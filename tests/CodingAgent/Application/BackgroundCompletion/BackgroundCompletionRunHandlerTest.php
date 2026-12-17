@@ -25,6 +25,8 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionConsumptionPolicy;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionRunHandler;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
@@ -38,11 +40,38 @@ use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
 {
+    public function testPendingBashWorkWrittenBeforeCleanupStillDecodes(): void
+    {
+        // The mailbox, transition journal and queue store native PHP objects.
+        // Every Bash delivery through 0.3.11 carried these null properties too.
+        $origin = ['kind' => 'bash', 'process_id' => 41];
+        $serializer = new PhpSerializer();
+        foreach ([
+            new BackgroundCompletionProvenanceDTO('job', 'owner'),
+            new BackgroundCompletionReceiptDTO('job', 'owner', 'owner', 'owner', 'owner', 'done', 'done', BackgroundCompletionDispositionEnum::Pending, $origin),
+            new DeliverBackgroundCompletionDTO('owner', 'job', 'done', origin: $origin),
+        ] as $message) {
+            $fields = (array) $message;
+            $fields['deferredId'] = null;
+            if (!$message instanceof BackgroundCompletionProvenanceDTO) {
+                $fields['invocation'] = null;
+            }
+            $body = $serializer->encode(new Envelope((object) $fields))['body'];
+            $legacy = str_replace('O:8:\\"stdClass\\"', \sprintf('O:%d:\\"%s\\"', \strlen($message::class), addslashes($message::class)), $body);
+            $decoded = $serializer->decode(['body' => $legacy])->getMessage();
+            $this->assertInstanceOf($message::class, $decoded);
+            $this->assertSame('job', $decoded->identity);
+            $this->assertSame($message->origin ?? null, $decoded->origin ?? null);
+        }
+    }
+
     #[TestWith(['bash', RunStatus::WaitingHuman, true])]
     #[TestWith(['subagent', RunStatus::WaitingHuman, true])]
     #[TestWith(['bash', RunStatus::WaitingHuman, false])]

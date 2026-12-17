@@ -11,7 +11,6 @@ use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolInterruptionReasonEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
@@ -110,19 +109,7 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
             throw new ToolPayloadException('Deferred correlation reference does not match its index.');
         }
 
-        $accepted = null;
-        if (null !== $row['accepted_result_reference_json']) {
-            $accepted = $this->serializer->deserialize($row['accepted_result_reference_json'], ToolPayloadReferenceDTO::class, 'json');
-            $this->validateReference($accepted);
-            if ('result' !== $accepted->kind || [$accepted->runId, $accepted->turnNo, $accepted->stepId, $accepted->toolCallId, $accepted->attempt, $accepted->idempotencyKey, $accepted->orderIndex]
-                !== [$row['run_id'], $row['turn_no'], $row['step_id'], $row['tool_call_id'], $row['attempt'], $row['idempotency_key'], $row['order_index']]) {
-                throw new ToolPayloadException('Deferred accepted result reference does not match its index.');
-            }
-        }
-
-        $accepted ??= DeferredToolCompletionStatusEnum::Pending === $status ? $this->payloads->findFirstResult($reference) : null;
-
-        return new DeferredToolCompletionMetadataDTO($row['deferred_id'], $reference, $status, null !== $row['ready_at'] ? new \DateTimeImmutable($row['ready_at']) : null, null !== $row['backgrounded_at'] ? new \DateTimeImmutable($row['backgrounded_at']) : null, $accepted, null === $row['interruption_reason'] ? null : DeferredToolInterruptionReasonEnum::from($row['interruption_reason']));
+        return new DeferredToolCompletionMetadataDTO($row['deferred_id'], $reference, $status, null !== $row['ready_at'] ? new \DateTimeImmutable($row['ready_at']) : null);
     }
 
     public function status(string $deferredId): ?DeferredToolCompletionStatusEnum
@@ -182,22 +169,6 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
                 throw new ToolPayloadException('Deferred completion is no longer pending for readiness.');
             }
             $fresh->readyAt = Clock::get()->now();
-            $this->getEntityManager()->flush();
-        });
-    }
-
-    public function markBackgrounded(string $deferredId, \DateTimeImmutable $acceptedAt): void
-    {
-        $entity = $this->require($deferredId);
-        $this->locks->synchronized($entity->runId, function () use ($deferredId, $acceptedAt): void {
-            $fresh = $this->require($deferredId);
-            if (null !== $fresh->backgroundedAt) {
-                return;
-            }
-            if (DeferredToolCompletionStatusEnum::Pending !== $fresh->status || null === $fresh->readyAt || null !== $fresh->acceptedResultReferenceJson) {
-                throw new ToolPayloadException('Deferred completion is not ready for backgrounding.');
-            }
-            $fresh->backgroundedAt = $acceptedAt;
             $this->getEntityManager()->flush();
         });
     }

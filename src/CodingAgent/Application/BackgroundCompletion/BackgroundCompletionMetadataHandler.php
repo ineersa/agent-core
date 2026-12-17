@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Application\BackgroundCompletion;
 
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\FinalizeCommandMetadataDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
@@ -21,7 +20,6 @@ final readonly class BackgroundCompletionMetadataHandler implements Coordination
 {
     public function __construct(
         private BackgroundCompletionReceiptRepository $receipts,
-        private DeferredToolCompletionRepositoryInterface $deferred,
         private ValidatorInterface $validator,
         private DenormalizerInterface $denormalizer,
     ) {
@@ -33,10 +31,6 @@ final readonly class BackgroundCompletionMetadataHandler implements Coordination
         $this->assertCaptured($action, $pending);
         $this->validate($action);
         $this->receipts->record($action->receipt);
-        if (null !== $action->receipt->deferredId && BackgroundCompletionDispositionEnum::Forwarding !== $action->receipt->disposition) {
-            // Durable mailbox admission owns deferred settlement for backgrounded hosts.
-            $this->deferred->markCompleted($action->receipt->deferredId);
-        }
     }
 
     #[AsMessageHandler(bus: 'agent.command.bus')]

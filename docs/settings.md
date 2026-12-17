@@ -197,10 +197,7 @@ stop-grace keys, `forks`, `context_budget_reminders.disable_for_forks`, provider
 `extensions.settings.observational_memory.{storage,model,observer,reflector,pools}`,
 and `tools.code_mode.*` (the `code_mode` tool was removed).
 Remove them from your overrides; Hatfield does not rewrite settings files.
-A session that had code mode work in an older version is fixed with `/repair`
-(see [session storage](session-storage.md#repair-safely)). Repairing a session in
-this version ends its code mode work for older versions too. The `fork`
-tool no longer exists, so remove it from `--tools` and `--tools-excluded` too.
+The `fork` tool no longer exists, so remove it from `--tools` and `--tools-excluded` too.
 
 Model `max_tokens` is descriptive catalog metadata, not an enforced output limit.
 

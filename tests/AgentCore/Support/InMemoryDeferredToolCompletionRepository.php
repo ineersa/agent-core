@@ -107,21 +107,6 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         }
     }
 
-    public function markBackgrounded(string $deferredId, \DateTimeImmutable $acceptedAt): void
-    {
-        if (!isset($this->byDeferredId[$deferredId])) {
-            throw new \RuntimeException(\sprintf('Deferred id "%s" is not registered.', $deferredId));
-        }
-        $row = &$this->byDeferredId[$deferredId];
-        if (isset($row['backgroundedAt'])) {
-            return;
-        }
-        if (DeferredToolCompletionStatusEnum::Pending !== $row['status'] || null === $row['readyAt']) {
-            throw new \RuntimeException(\sprintf('Deferred id "%s" is not ready for backgrounding.', $deferredId));
-        }
-        $row['backgroundedAt'] = $acceptedAt;
-    }
-
     private function store(DeferredToolCompletionCorrelation $correlation, bool $stampReadyAt): DeferredToolCompletionCorrelation
     {
         $key = $correlation->runId.'|'.$correlation->toolCallId;

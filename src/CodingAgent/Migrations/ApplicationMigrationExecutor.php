@@ -49,6 +49,7 @@ use DoctrineMigrations\Version20261205032113;
 use DoctrineMigrations\Version20261208041945;
 use DoctrineMigrations\Version20261208230438;
 use DoctrineMigrations\Version20261214014641;
+use DoctrineMigrations\Version20261217193429;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -152,6 +153,7 @@ final class ApplicationMigrationExecutor
         Version20261208041945::class,
         Version20261208230438::class,
         Version20261214014641::class,
+        Version20261217193429::class,
     ];
 
     private bool $ran = false;

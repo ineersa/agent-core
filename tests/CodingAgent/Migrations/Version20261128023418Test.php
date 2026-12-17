@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Migrations;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\Schema;
 use DoctrineMigrations\Version20261128023418;
+use Ineersa\CodingAgent\Tests\Support\PreCodeModeCleanupSchema;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Psr\Log\NullLogger;
 
@@ -15,6 +16,7 @@ final class Version20261128023418Test extends IsolatedKernelTestCase
     public function testForwardRebuildPreservesPopulatedRowsAndIndexes(): void
     {
         $db = self::getContainer()->get(Connection::class);
+        PreCodeModeCleanupSchema::restore($db);
         $tables = ['tool_batch', 'tool_deferred_completion'];
         foreach ($tables as $table) {
             $this->assertSame(0, (int) $db->fetchOne('SELECT COUNT(*) FROM '.$table));

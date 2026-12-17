@@ -28,25 +28,18 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
-use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
-use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
-use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 final readonly class SessionRepairService implements SessionRepairServiceInterface
 {
-    /** The removed code-mode tool, whose pending calls repair fails. */
-    private const string REMOVED_CODE_MODE_TOOL = 'code_mode';
-    private const string REMOVED_CODE_MODE_RESULT = 'Code mode was removed in this version of Hatfield. This code_mode script\'s result is lost; it was not retried.';
-
     private const string SYNTHETIC_FAILED_TOOL_MESSAGE = 'Tool result unavailable: the run failed before the result was committed.';
 
     private ToolExecutionEndPayloadCodec $toolExecutionEndPayloadCodec;
@@ -67,9 +60,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         private DeferredSubagentBatchRepository $deferredBatches,
         private DeferredToolCompletionRepository $deferred,
         private RunHistorySourceProviderInterface $sources,
-        private ProcessStore $processes,
-        private ProcessLifecycle $processLifecycle,
-        private BackgroundProcessConfig $backgroundProcesses,
     ) {
         $this->toolExecutionEndPayloadCodec = new ToolExecutionEndPayloadCodec($this->serializer);
     }
@@ -77,19 +67,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
     /** @param list<object> $postCommitActions */
     public function repair(string $runId, bool $apply, string $commandId, array $postCommitActions = []): RepairResult
     {
-        return $this->lockManager->synchronized($runId, function () use ($runId, $apply, $commandId, $postCommitActions): RepairResult {
-            $result = $this->applyRepair($runId, $apply, $commandId, $postCommitActions);
-            if ($apply && null === $result->refusalReason) {
-                try {
-                    $this->retireCodeModeWork($runId);
-                } catch (\Throwable $exception) {
-                    // The repair is committed; leftover code-mode work stays for a later repair.
-                    $this->logCodeModeRetirementFailure($runId, $exception);
-                }
-            }
-
-            return $result;
-        });
+        return $this->lockManager->synchronized($runId, fn (): RepairResult => $this->applyRepair($runId, $apply, $commandId, $postCommitActions));
     }
 
     public function cutIncompleteTail(string $runId, bool $apply): ?string
@@ -151,10 +129,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
                     postCommitEffects: $decision->effects,
                     postCommitActions: $decision->actions,
                 );
-                // Settle only once the answer is durable: a failed commit leaves them pending for another repair.
-                foreach ($decision->settledDeferredIds as $deferredId) {
-                    $this->deferred->markCompleted($deferredId);
-                }
                 if ([] !== $decision->events) {
                     $this->logger->info('session_repair.completed', [
                         'run_id' => $runId,
@@ -176,79 +150,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         }
 
         return $decision;
-    }
-
-    /**
-     * Retire what the removed code-mode runtime left for this run: its rows
-     * and its `code-mode-<run>-*` sidecar sets. Only explicit repair does this,
-     * under the controller owner lock: older versions sharing the project's
-     * database and storage directory may still own other sessions' work.
-     * Under each set's sidecar lock a host is stopped only when ownedPgid()
-     * proves the PID file names that set's live wrapper; nothing unproven is
-     * signalled. Busy sets stay for a later repair.
-     */
-    private function retireCodeModeWork(string $runId): void
-    {
-        $sets = [];
-        foreach ($this->processes->codeModeRecords($runId) as $statusPath => $ids) {
-            $set = ProcessLifecycle::canonicalSidecarPath($statusPath);
-            if (null === $set) {
-                // No storage directory, so no sidecars or host to prove: only the rows are left.
-                $this->processes->deleteCodeModeRecords($runId, $ids);
-                continue;
-            }
-            $sets[$set] = [...$sets[$set] ?? [], ...$ids];
-        }
-        $directory = $this->backgroundProcesses->storageDir;
-        $stem = 'code-mode-'.hash('sha256', $runId).'-';
-        if (is_dir($directory) && !is_link($directory) && false !== ($canonical = realpath($directory))) {
-            foreach (new \FilesystemIterator($canonical, \FilesystemIterator::SKIP_DOTS) as $file) {
-                // A live host has no status file yet, so any sibling names its set.
-                if (1 === preg_match('/^('.$stem.'[a-f0-9]{64})\.(?:pid|log|status)$/D', $file->getFilename(), $matches)) {
-                    $sets[$canonical.'/'.$matches[1].'.status'] ??= [];
-                }
-            }
-        }
-        foreach (array_chunk(array_keys($sets), ProcessLifecycle::LOCK_BATCH_SIZE) as $chunk) {
-            $locks = $this->processLifecycle->trySidecarLocks($chunk);
-            try {
-                foreach (array_keys($locks) as $status) {
-                    $this->retireCodeModeSet($runId, $status, $sets[$status] ?? []);
-                }
-            } finally {
-                foreach ($locks as $lock) {
-                    $lock->release();
-                }
-            }
-        }
-    }
-
-    /** @param list<int> $ids Caller holds the exact sidecar lock. */
-    private function retireCodeModeSet(string $runId, string $status, array $ids): void
-    {
-        try {
-            $pid = $this->processLifecycle->readPidFile($status);
-            if (null !== $pid && null !== $this->processLifecycle->ownedPgid($pid, $status)
-                && 'KILL' === $this->processLifecycle->stopProcess($pid, $pid, $status)->signalSent && $this->processLifecycle->isAlive($pid)) {
-                // Still exiting after KILL: a later repair retires it.
-                return;
-            }
-            if ([] !== $ids) {
-                $this->processes->deleteCodeModeRecords($runId, $ids);
-            }
-            $this->processLifecycle->deleteLockedRecordSidecars(substr($status, 0, -7).'.log', $status);
-        } catch (\Throwable $exception) {
-            // One set that cannot be retired now stays for a later repair; the others go on.
-            $this->logCodeModeRetirementFailure($runId, $exception);
-        }
-    }
-
-    private function logCodeModeRetirementFailure(string $runId, \Throwable $exception): void
-    {
-        $this->logger->warning('session_repair.code_mode_retirement_failed', [
-            'run_id' => $runId, 'session_id' => $runId, 'component' => 'session.repair',
-            'event_type' => 'session.repair.code_mode_retirement_failed', 'exception' => $exception, 'message' => $exception->getMessage(),
-        ]);
     }
 
     /** @return list<RunEvent>|RepairResult */
@@ -298,11 +199,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         }
 
         $storedState = $this->activeRunContext->requireLoaded($runId);
-        $removed = $this->failRemovedCodeModeCalls($runId, $apply, $storedState, $sorted, $leadingActions);
-        if (null !== $removed) {
-            return $removed;
-        }
-
         if ($storedState->isStreaming) {
             $this->logRefusal($runId, SessionRepairRefusalReasonEnum::ActiveStreaming);
 
@@ -1078,48 +974,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         }
         $pending = $this->deferred->findOneBy(['runId' => $state->runId, 'turnNo' => $state->turnNo, 'stepId' => $state->activeStepId, 'toolCallId' => $toolCallId, 'status' => DeferredToolCompletionStatusEnum::Pending]);
 
-        // A code_mode call can no longer complete, so it is not deferred work to wait for.
-        return null !== $pending && self::REMOVED_CODE_MODE_TOOL !== $pending->toolName;
-    }
-
-    /**
-     * Code mode was removed, so a code_mode call left pending by an older
-     * version can never complete. Fail it with a synthetic, non-retryable
-     * result so its turn can finish. A call that already has a durable end,
-     * or whose run has ended, needs no result: its row is only settled.
-     *
-     * @param list<RunEvent> $events
-     * @param list<object>   $leadingActions
-     */
-    private function failRemovedCodeModeCalls(string $runId, bool $apply, RunState $state, array $events, array $leadingActions): RepairResult|SessionRepairPlan|null
-    {
-        $pending = $this->deferred->findBy(['runId' => $runId, 'toolName' => self::REMOVED_CODE_MODE_TOOL, 'status' => DeferredToolCompletionStatusEnum::Pending], ['id' => 'ASC']);
-        if ([] === $pending) {
-            return null;
-        }
-        $ended = $this->hasTerminalAgentEnd($events);
-        $effects = [];
-        $answered = [];
-        foreach ($pending as $row) {
-            if ($ended || $this->hasDurableToolEnd($events, $row->toolCallId)) {
-                if ($apply) {
-                    $this->deferred->markCompleted($row->deferredId);
-                }
-                continue;
-            }
-            $correlation = $this->deferred->findByDeferredId($row->deferredId)
-                ?? throw new \UnexpectedValueException('Pending code_mode call has no correlation.');
-            $effects[] = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => self::REMOVED_CODE_MODE_RESULT]], ['retryable' => false], true, ['message' => self::REMOVED_CODE_MODE_RESULT, 'retryable' => false]);
-            $answered[] = $row->deferredId;
-        }
-        if ([] === $effects) {
-            return null;
-        }
-        if (!$apply) {
-            return new RepairResult(false, false, 'Pending code_mode calls can be failed: code mode was removed. Repair available.');
-        }
-
-        return new SessionRepairPlan($state, $state, [], $leadingActions, new RepairResult(false, false, 'Pending code_mode calls failed: code mode was removed and their results are lost.', activeOperationsRedriven: \count($effects)), $effects, $answered);
+        return null !== $pending;
     }
 
     /**

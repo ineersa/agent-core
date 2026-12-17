@@ -43,9 +43,6 @@ interface DeferredToolCompletionRepositoryInterface
 
     public function markCompleted(string $deferredId): void;
 
-    /** Owner readiness stamp after launch success, host ready, or communication acceptance. */
+    /** Owner readiness stamp after launch success or communication acceptance. */
     public function markReady(string $deferredId): void;
-
-    /** Owner acceptance stamp after a deferred background handoff. */
-    public function markBackgrounded(string $deferredId, \DateTimeImmutable $acceptedAt): void;
 }

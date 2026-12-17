@@ -3,6 +3,17 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Upgrade notes
+
+- **Before upgrading**, stop older Hatfield versions. If a session is still
+  waiting on `code_mode`, run `/repair` in Hatfield 0.3.11 first. This release
+  removes that repair path. On startup it migrates `.hatfield/state.sqlite`,
+  discarding code-mode jobs, deferred calls and background notifications while
+  preserving Bash jobs and session history. Do not share the migrated database
+  with older releases. The migration does not stop scripts or delete their files.
+
 ## 0.3.11 (2026-12-17)
 
 ### Added

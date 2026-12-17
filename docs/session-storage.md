@@ -180,13 +180,13 @@ reconstruct it. Then run `/reload` to attach. Damage anywhere other than the end
 
 It can also finish a cancellation that never settled, recording unfinished tool
 calls as cancelled, and add missing tool results to a malformed finished session.
-A session from an older version that was waiting on a `code_mode` script cannot
-continue on its own, because code mode was removed: `/repair` fails that call with
-an error result saying the script's result is lost, so the turn can finish. It also
-stops that session's code mode scripts and removes their records and files. This
-ends the session's code mode work for older Hatfield versions too; other sessions
-are not touched.
 If nothing needs repair it reports so and changes nothing.
+
+If an old session still needs a `code_mode` result, use `/repair` in Hatfield
+0.3.11 **before upgrading**. That version can finish the turn with an error
+result and retire the script. Current versions discard code-mode records on
+startup without stopping scripts or deleting files. Do not open the migrated
+project database with an older version.
 
 Repair refuses while a response is streaming, refuses unsafe/ambiguous cases and
 does not redispatch human-input waits.

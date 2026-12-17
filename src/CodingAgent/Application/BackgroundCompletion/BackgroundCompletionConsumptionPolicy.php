@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Application\BackgroundCompletion;
 
 use Ineersa\AgentCore\Contract\CommandConsumptionPolicyInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Command\DTO\CommandConsumptionDecisionDTO;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -18,13 +17,8 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final readonly class BackgroundCompletionConsumptionPolicy implements CommandConsumptionPolicyInterface
 {
-    public function __construct(private BackgroundCompletionReceiptRepository $receipts, private ValidatorInterface $validator, private DeferredToolCompletionRepositoryInterface $deferred, private SessionRunEventStore $events)
+    public function __construct(private BackgroundCompletionReceiptRepository $receipts, private ValidatorInterface $validator, private SessionRunEventStore $events)
     {
-    }
-
-    public function interrupted(?string $id): bool
-    {
-        return null !== $id && true === $this->deferred->findMetadataByDeferredId($id)?->interruptionReason?->preventsContinuation();
     }
 
     /** @param array<string, mixed> $origin */
@@ -51,7 +45,7 @@ final readonly class BackgroundCompletionConsumptionPolicy implements CommandCon
         if ($receipt->destinationRunId !== $state->runId || BackgroundCompletionDispositionEnum::Pending !== $receipt->disposition) {
             return new CommandConsumptionDecisionDTO('Background completion already consumed or transferred.');
         }
-        $interrupted = $this->interrupted($receipt->deferredId) || $this->notificationInterruption($receipt->origin, $state);
+        $interrupted = $this->notificationInterruption($receipt->origin, $state);
         // Passive completions must not authorize a new turn that abandons the
         // owner's human question. Interrupted receipts still retire immediately.
         if (!$interrupted && (RunStatus::WaitingHuman === $state->status || [] !== $state->pendingHumanInputRequests)) {

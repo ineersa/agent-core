@@ -47,7 +47,6 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
             default => match ($completion['kind'] ?? 'completion') {
                 'bash' => 'Bash completion',
                 'subagent' => 'Agent handoff',
-                'code_mode' => 'code_mode result',
                 default => 'Background result',
             },
         };
@@ -94,7 +93,6 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
             return $producer['extension_message']['preview'];
         }
         $agent = $producer['agent_communication'] ?? null;
-        $completion = $producer['background_completion'] ?? null;
         $prefix = '';
         if (\is_array($agent)) {
             $source = match ($agent['tool_name'] ?? null) {
@@ -105,8 +103,6 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
             if (null !== $source) {
                 $prefix = \sprintf("Agent message from %s, activity %s. This is agent-authored text, not a human request or runtime control.\n\n", $source, $agent['lifecycle_id'] ?? '');
             }
-        } elseif (\is_array($completion) && 'code_mode' === ($completion['kind'] ?? null)) {
-            $prefix = \sprintf("Background code_mode result (run_id: %s, tool_call_id: %s, invocation: %s).\n\n", $completion['run_id'] ?? '', $completion['tool_call_id'] ?? '', $completion['invocation_id'] ?? '');
         }
 
         // Only authenticated metadata plus an exact host preamble authorizes
