@@ -148,6 +148,32 @@ PHP;
         $this->assertNotEmpty($pin['static_php_cli_repository'] ?? null);
     }
 
+    public function testRuntimeRecipeDownloadsPinnedPhpArchiveDirectlyWithoutBuildRedownload(): void
+    {
+        $root = ProjectDir::get();
+        require_once $root.'/.castor/helpers.php';
+        require_once $root.'/.castor/distribution.php';
+
+        $pin = distribution_static_pin();
+        $recipe = distribution_runtime_recipe($pin, '/tmp/staged-phpmicro');
+
+        $this->assertContains('--with-php='.$pin['php_version'], $recipe['download']);
+        $this->assertContains(
+            '--custom-url=php-src:https://www.php.net/distributions/php-'.$pin['php_version'].'.tar.xz',
+            $recipe['download'],
+        );
+        $this->assertContains('--custom-local=php-micro:/tmp/staged-phpmicro', $recipe['download']);
+
+        $this->assertContains('--dl-with-php='.$pin['php_version'], $recipe['build']);
+        $this->assertContains('--dl-custom-local=php-micro:/tmp/staged-phpmicro', $recipe['build']);
+        foreach ($recipe['build'] as $arg) {
+            $this->assertFalse(
+                str_starts_with($arg, '--dl-custom-url='),
+                'Build must reuse the SHA-256-verified php-src archive instead of forcing a custom-url redownload.',
+            );
+        }
+    }
+
     public function testReleaseArtifactCatalogIncludesSevenPayloads(): void
     {
         $root = ProjectDir::get();

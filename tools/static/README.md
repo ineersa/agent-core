@@ -37,8 +37,9 @@ Remove once upstream no longer realpaths AT_EXECFN on Linux.
    built via `phar_ensure` for local standalone static.
 2. Look up the compiled runtime by fingerprint. On a miss, clone pinned SPC and
    phpmicro under `var/tmp/static-php-cli/` and apply the tracked Linux self-path patch.
-3. On a miss, run `spc download --with-php=8.5.14 --custom-local=php-micro:<path> …` then verify
-   `php-8.5.14.tar.xz` SHA-256 against the pin.
+3. On a miss, run `spc download --with-php=8.5.14 --custom-url=php-src:https://www.php.net/distributions/php-8.5.14.tar.xz --custom-local=php-micro:<path> …`
+   (bypassing php.net release metadata lag), then verify `php-8.5.14.tar.xz`
+   SHA-256 against the pin before `spc build` reuses that locked archive.
 4. On a miss, run `spc build` with `--with-packages=libjpeg,libwebp,nghttp2` and
    `--no-smoke-test=micro` (upstream bare-micro segfault workaround).
    `nghttp2` enables cURL HTTP/2 support so Symfony selects cURL instead of Amp.
