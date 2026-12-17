@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -54,6 +55,8 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Event\TickEvent;
@@ -901,6 +904,34 @@ final class TickPollListenerTest extends TestCase
         $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'shouldRejectOrphanedQuestion');
         $reject = $ref->invoke($this->runtimeQuestionHandler(), $state, $coordinator->activeRequest());
         $this->assertFalse($reject, 'Parent WaitingHuman question must not be self-healed as orphaned');
+    }
+
+    public function testWorkingTimerAdvancesWithoutEventsAndFreezesOnCompletion(): void
+    {
+        $previous = Clock::get();
+        Clock::set($clock = new MockClock('2025-01-01 12:00:00'));
+        try {
+            $dispatcher = new EventDispatcher();
+            $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
+            $applier = new TuiRuntimeEventApplier(new TranscriptProjector($dispatcher, new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null);
+            $state = new TuiSessionState('timer');
+            $state->handle = new RunHandle('timer');
+            $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), 'timer', new PromptEditor());
+            $tick = $this->registerTickHandler($this->createTickPollListener(), $state, screen: $screen);
+            $applier->apply($state, new RuntimeEvent('run.started', 'timer', 1, ['started_at' => $clock->now()->getTimestamp()]));
+            $clock->modify('+1 minute');
+            $applier->apply($state, new RuntimeEvent('turn.started', 'timer', 2, ['started_at' => $clock->now()->getTimestamp()]));
+            $tick();
+            $this->assertSame('Working... · 1m00s', $this->workingMessage($screen));
+            $clock->modify('+2 seconds');
+            $tick();
+            $this->assertSame('Working... · 1m02s', $this->workingMessage($screen));
+            $applier->apply($state, new RuntimeEvent('run.completed', 'timer', 3, ['ended_at' => $clock->now()->getTimestamp()]));
+            $tick();
+            $this->assertSame('', $this->workingMessage($screen));
+        } finally {
+            Clock::set($previous);
+        }
     }
 
     public function testTickRendersLlmRetryWorkingMessageAndClearsOnStreamStart(): void

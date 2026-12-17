@@ -122,7 +122,7 @@ final class SubagentProgressDisplayFormatter
         if (null !== $tok) {
             $parts[] = $tok;
         }
-        $parts[] = $this->formatElapsedHuman($data->elapsedMs);
+        $parts[] = ActivityTimeFormatter::duration($data->elapsedMs);
 
         return implode(' | ', $parts);
     }
@@ -192,21 +192,6 @@ final class SubagentProgressDisplayFormatter
         }
 
         return (string) $n;
-    }
-
-    private function formatElapsedHuman(int $ms): string
-    {
-        if ($ms < 1000) {
-            return \sprintf('%dms', max(0, $ms));
-        }
-        $seconds = (int) floor(max(0, $ms) / 1000);
-        if ($seconds < 60) {
-            return \sprintf('%ds', $seconds);
-        }
-        $minutes = (int) floor($seconds / 60);
-        $rem = $seconds % 60;
-
-        return \sprintf('%dm%02ds', $minutes, $rem);
     }
 
     private function retrieveGuidance(string $status): string

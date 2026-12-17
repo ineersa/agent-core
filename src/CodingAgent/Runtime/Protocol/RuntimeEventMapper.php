@@ -135,7 +135,7 @@ final class RuntimeEventMapper
         $p = $runEvent->payload;
         $userMessages = $this->extractUserMessages($runEvent);
 
-        $payload = ['step_id' => (string) ($p['step_id'] ?? '')];
+        $payload = ['started_at' => $runEvent->createdAt->getTimestamp(), 'step_id' => (string) ($p['step_id'] ?? '')];
         if ([] !== $userMessages) {
             $payload['user_messages'] = $userMessages;
         }
@@ -158,7 +158,7 @@ final class RuntimeEventMapper
             type: RuntimeEventTypeEnum::TurnStarted->value,
             runId: $runEvent->runId,
             seq: $runEvent->seq,
-            payload: ['turn_no' => (int) ($p['turn_no'] ?? 0), ...($scheduled ? ['trigger' => 'schedule'] : [])],
+            payload: ['started_at' => $runEvent->createdAt->getTimestamp(), 'turn_no' => (int) ($p['turn_no'] ?? 0), ...($scheduled ? ['trigger' => 'schedule'] : [])],
         );
     }
 
@@ -172,6 +172,7 @@ final class RuntimeEventMapper
             runId: $runEvent->runId,
             seq: $runEvent->seq,
             payload: [
+                'ended_at' => $runEvent->createdAt->getTimestamp(),
                 'reason' => '' !== $reason ? $reason : 'completed',
                 'error' => (string) ($p['error'] ?? ''),
                 'message_type' => (string) ($p['message_type'] ?? ''),

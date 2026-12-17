@@ -273,6 +273,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $this->assertInstanceOf(DeliverBackgroundCompletionDTO::class, $command);
         $this->assertStringContainsString('[BG_PROCESS_DONE]', $command->text ?? '');
         $this->assertStringContainsString($writerFailed ? 'PID 10001 finished (exit 0; log writer failed)' : 'PID 10001 finished (exit 0)', $command->text ?? '');
+        $this->assertStringContainsString('1m00s · finished '.$now->format('H:i:s'), $command->text);
         $this->assertStringContainsString('Hello world', $command->text ?? '');
 
         $entity = $this->findProcess(10001);

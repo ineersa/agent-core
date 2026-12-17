@@ -96,12 +96,13 @@ final class SubagentLivePickerControllerTest extends TestCase
         $client->expects($this->once())->method('backgroundWork')
             ->with('picker-history', null, [], true)
             ->willReturn(new BackgroundWorkSnapshotDTO(children: [
-                new BackgroundChildStatusDTO('completed-run', 'completed-artifact', 'scout', 'Completed inventory task', 'provider/model', 'low', 'completed', true),
+                new BackgroundChildStatusDTO('completed-run', 'completed-artifact', 'scout', 'Completed inventory task', 'provider/model', 'low', 'completed', true, startedAt: new \DateTimeImmutable('2025-01-01 11:00:00'), finishedAt: new \DateTimeImmutable('2025-01-01 11:01:02')),
             ], work: []));
         $picker = $this->picker($harness, $state, $client);
         $this->assertSame([], $state->subagentLiveCatalog->all());
         $picker->open();
         $this->assertTrue($picker->isOpen());
+        $this->assertStringContainsString('11:00:00 · 1m02s', $harness->plainScreenText());
         $this->assertStringContainsString('Completed inventory task', $harness->plainScreenText());
         $this->assertSame([], $state->subagentLiveCatalog->activeRunIds());
     }

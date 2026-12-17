@@ -7,6 +7,8 @@ namespace Ineersa\Tui\Picker;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\Tui\Export\SessionEventsExportService;
 use Ineersa\Tui\Export\SessionExportOutcomeEnum;
@@ -78,7 +80,7 @@ final class SubagentLivePickerController
             return;
         }
 
-        $this->openWithChildren($children);
+        $this->openWithChildren($children, array_column($snapshot->children, null, 'artifactId'));
     }
 
     public function isOpen(): bool
@@ -118,11 +120,12 @@ final class SubagentLivePickerController
     /**
      * Plain labels only — {@see SelectListWidget} owns selected-row marker/style.
      *
-     * @param list<SubagentLiveChildDTO> $children
+     * @param list<SubagentLiveChildDTO>              $children
+     * @param array<string, BackgroundChildStatusDTO> $statuses
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildItems(array $children): array
+    public static function buildItems(array $children, array $statuses = []): array
     {
         $items = [];
         foreach ($children as $child) {
@@ -131,6 +134,14 @@ final class SubagentLivePickerController
             $statusLabel = $child->needsAttention() ? '⚠ needs input' : $child->statusLabel();
             if ($child->backgrounded) {
                 $statusLabel .= ', backgrounded';
+            }
+            $status = $statuses[$child->artifactId] ?? null;
+            if (null !== $status?->startedAt) {
+                $start = $status->startedAt->getTimestamp();
+                $statusLabel .= ' · '.ActivityTimeFormatter::local($start);
+                if (!$child->isTerminal() || null !== $status->finishedAt) {
+                    $statusLabel .= ' · '.ActivityTimeFormatter::elapsed($start, $status->finishedAt?->getTimestamp());
+                }
             }
             // Keep the selectable identity ahead of free text when a narrow row truncates.
             $label = \sprintf('%s [%s] — %s', ltrim(($child->agentId ?? '').' '.$child->agentName), $statusLabel, $task);
@@ -150,9 +161,10 @@ final class SubagentLivePickerController
     }
 
     /**
-     * @param list<SubagentLiveChildDTO> $children
+     * @param list<SubagentLiveChildDTO>              $children
+     * @param array<string, BackgroundChildStatusDTO> $statuses
      */
-    private function openWithChildren(array $children): void
+    private function openWithChildren(array $children, array $statuses): void
     {
         if ($this->isOpen()) {
             return;
@@ -175,7 +187,7 @@ final class SubagentLivePickerController
         $kb = SelectListKeybindings::standard();
 
         // Picker rows are an open-time snapshot. Catalog updates appear after reopening.
-        $items = self::buildItems($children);
+        $items = self::buildItems($children, $statuses);
         $items = PickerListLabelFormatter::formatItems($items, $tui->getTerminal()->getColumns());
         $this->openItems = $items;
         $listWidget = new SelectListWidget(

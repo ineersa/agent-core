@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
@@ -295,10 +296,15 @@ final class BackgroundProcessCompletionPoller
 
         $commandPreview = u($process->command)->truncate(200, '...')->toString();
 
+        $timing = null === $process->finishedAt ? '' : ' · finished '.ActivityTimeFormatter::local($process->finishedAt->getTimestamp());
+        if (null !== $process->startedAt && null !== $process->finishedAt) {
+            $timing = ' · '.ActivityTimeFormatter::elapsed($process->startedAt->getTimestamp(), $process->finishedAt->getTimestamp()).$timing;
+        }
         $notification = \sprintf(
-            "[BG_PROCESS_DONE] PID %d finished (exit %s)\nCommand: %s\n\nOutput (last %d chars):\n%s",
+            "[BG_PROCESS_DONE] PID %d finished (exit %s)%s\nCommand: %s\n\nOutput (last %d chars):\n%s",
             $pid,
             $statusLabel,
+            $timing,
             $commandPreview,
             self::NOTIFICATION_TAIL_CHARS,
             $output,

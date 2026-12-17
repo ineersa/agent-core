@@ -60,7 +60,7 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
         [$call, $result] = self::exchange('long', 0, 3000);
         $call = $call->with(meta: [...$call->meta, 'arguments' => ['command' => 'echo '.str_repeat('long', 60)]]);
         $widget = $this->widget([$result, $call]);
-        $this->assertStringContainsString('● bash · 3s  $ echo', $this->render($widget, 28));
+        $this->assertStringContainsString('● bash · 3s · '.date('Y-m-d H:i:s', 1796558400).'  $ echo', $this->render($widget, 54));
     }
 
     public function testHiddenThinkingUsesCommonRunningAndDoneHeader(): void

@@ -68,7 +68,10 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $this->assertNotNull($agentId);
         $snapshot = $container->get(BackgroundWorkSnapshotProvider::class)->snapshot($root);
         $this->assertSame($agentId, $snapshot->children[0]->agentId);
-        $this->assertSame(\sprintf('PID 991235 | scout agent_id:%s | sleep 60', $agentId), $snapshot->work[0]->label);
+        $this->assertSame('scout agent_id:'.$agentId, $snapshot->work[0]->owner);
+        $this->assertSame(991235, $snapshot->work[0]->pid);
+        $this->assertSame('sleep 60', $snapshot->work[0]->command);
+        $this->assertNull($snapshot->work[0]->startedAt);
     }
 
     public function testSnapshotQueriesAreBoundedAndNeverReadHistoricalRegistries(): void

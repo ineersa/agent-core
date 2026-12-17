@@ -127,7 +127,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         // A newer terminal sequence alone is not enough: require an observed
         // cancellation or prove this is the original launch by its child identity.
         $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<SQL
-            SELECT batch.backgrounded_at,
+            SELECT batch.backgrounded_at, child.started_at, child.terminal_completed_at,
                 child.child_run_id, child.artifact_id, child.agent_name, child.task,
                 batch.parent_tool_call_id, child.batch_index,
                 CASE WHEN child.launch_status = :launched_child_launch AND child.terminal_status IS NULL

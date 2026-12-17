@@ -95,7 +95,8 @@ final readonly class TuiRuntimeEventApplier
         }
         // No partial blocks, usage, catalog or durable cursor become visible before
         // checksum validation and metadata decoding have both succeeded.
-        $this->hydrateProjectedTranscript($mounted['blocks']);
+        $state->activeSince = \is_int($data['active_since'] ?? null) ? $data['active_since'] : null;
+        $this->projector->replaceProjectedBlocks($mounted['blocks'], $state->activeSince);
         $state->replaceTranscript($mounted['blocks']);
         $state->usage = $usage;
         $state->subagentLiveCatalog = $catalog;
@@ -179,6 +180,7 @@ final readonly class TuiRuntimeEventApplier
             // Reset live projector for post-position events in the same poll batch.
             // Position transcript blocks are assigned wholesale by RuntimeEventPoller
             // from SessionTranscriptProvider (isolated projector).
+            $state->activeSince = null;
             $this->projector->reset();
 
             $state->footerInvocation = null;
@@ -267,6 +269,7 @@ final readonly class TuiRuntimeEventApplier
         $state->applyQueuedUserMessageEvent($event);
         $this->ingestSubagentProgress($state, $event);
         $this->projector->accept($event);
+        $state->activeSince = $this->projector->activeSince();
     }
 
     public function restoreDeferredInput(TuiSessionState $state): void

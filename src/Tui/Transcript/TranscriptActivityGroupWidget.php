@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -31,6 +32,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
     private int $frame = 0;
     private ?int $durationMs = null;
 
+    private ?int $bashStart = null;
     private ?float $earliestStart = null;
     private ?TranscriptBlock $singleTool = null;
     private bool $singleToolPreparing = false;
@@ -58,6 +60,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         $this->header = null;
         $this->running = [] !== $node->runningMembers;
         $this->durationMs = null;
+        $this->bashStart = null;
         $this->earliestStart = null;
         $this->singleTool = null;
         $this->singleToolPreparing = false;
@@ -133,6 +136,9 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         if (1 === \count($tools)) {
             $key = array_key_first($tools);
             $this->singleTool = $tools[$key][0];
+            if (isset($kinds['bash']) && null !== $earliest) {
+                $this->bashStart = (int) $earliest;
+            }
             $this->singleToolPreparing = isset($preparing[$key]);
             $this->singleToolCapped = isset($capped[$key]);
         }
@@ -219,13 +225,11 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
             default => '',
         };
         if (null !== $duration) {
-            $seconds = intdiv($duration, 1000);
-            $elapsed = match (true) {
-                !$this->running && $duration < 1000 => $duration.'ms',
-                $seconds < 60 => $seconds.'s',
-                default => intdiv($seconds, 60).'m'.($seconds % 60).'s',
-            };
+            $elapsed = ActivityTimeFormatter::duration($duration, $this->running);
             $suffix .= $this->theme->color(ThemeColorEnum::Dim, ' · '.$elapsed);
+        }
+        if (null !== $this->bashStart) {
+            $suffix .= $this->theme->color(ThemeColorEnum::Dim, ' · '.ActivityTimeFormatter::local($this->bashStart));
         }
         $label = null === $this->singleTool ? $this->label.$suffix : $this->factory->compactToolLine($this->singleTool, $this->theme, '', $suffix);
         $this->header?->setText($this->theme->color($this->running ? ThemeColorEnum::Working : ThemeColorEnum::Success, $indicator).' '.$label);

@@ -60,11 +60,17 @@ final readonly class TranscriptProjector implements TranscriptProjectorInterface
         $this->state->reset();
     }
 
+    public function activeSince(): ?int
+    {
+        return $this->state->activeSince;
+    }
+
     /**
      * @param list<TranscriptBlock> $blocks
      */
-    public function replaceProjectedBlocks(array $blocks): void
+    public function replaceProjectedBlocks(array $blocks, ?int $activeSince = null): void
     {
+        $this->state->activeSince = $activeSince;
         $this->state->replaceBlocks($blocks);
     }
 }

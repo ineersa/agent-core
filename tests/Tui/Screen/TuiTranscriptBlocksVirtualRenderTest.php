@@ -35,6 +35,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\CancellationProjectionSubscri
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\CompactionProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ExtensionAgentJobFailedProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ModelNotificationProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
@@ -1635,6 +1636,38 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
     }
 
     #[Test]
+    public function testTurnSummaryUsesFirstStartAcrossStepsAndSurvivesReplay(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
+        $dispatcher->addSubscriber(new CancellationProjectionSubscriber());
+        $mapper = new RuntimeEventMapper($dispatcher, new ToolExecutionEndPayloadCodec($serializer), $serializer);
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $start = new \DateTimeImmutable('2025-01-01 23:50:30');
+        foreach ([
+            [RunEventTypeEnum::RunStarted, 0, []],
+            [RunEventTypeEnum::TurnAdvanced, 600, []],
+            [RunEventTypeEnum::AgentEnd, 690, ['reason' => 'completed']],
+            [RunEventTypeEnum::TurnAdvanced, 3600, []],
+            [RunEventTypeEnum::AgentEnd, 3602, ['reason' => 'failed', 'error' => 'original error']],
+            [RunEventTypeEnum::TurnAdvanced, 7200, []],
+            [RunEventTypeEnum::AgentEnd, 7213, ['reason' => 'cancelled']],
+        ] as $index => [$type, $offset, $payload]) {
+            $event = $mapper->toRuntimeEvent(new RunEvent(self::SESSION_ID, $index + 1, 1, $type->value, $payload, $start->modify('+'.$offset.' seconds')));
+            $this->assertNotNull($event);
+            $projector->accept($event);
+        }
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
+        $harness->screen()->setTranscriptBlocks($projector->blocks());
+        $text = $harness->plainScreenText();
+        $this->assertStringContainsString('Worked for 11m30s · done 2025-01-02 00:02', $text);
+        $this->assertSame(1, substr_count($text, 'Worked for'));
+        $this->assertStringContainsString('Failed after 2s', $text);
+        $this->assertStringContainsString('original error', $text);
+        $this->assertStringContainsString('Cancelled after 13s', $text);
+    }
+
     public function testParallelBashToolExchangesCollapseInChatScreen(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);

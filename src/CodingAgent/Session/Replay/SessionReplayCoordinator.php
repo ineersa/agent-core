@@ -128,7 +128,7 @@ final readonly class SessionReplayCoordinator
      * @return list<TranscriptBlock> */
     public function extendDisplay(array $blocks, RunEvent $committed, SessionResumeMetadataProjection $resume): array
     {
-        $this->projector->replaceProjectedBlocks($blocks);
+        $this->projector->replaceProjectedBlocks($blocks, $resume->activeSince);
         try {
             foreach ($this->projectAlongside([$committed], $resume, $committed->seq) as $event) {
                 unset($event);
@@ -168,6 +168,9 @@ final readonly class SessionReplayCoordinator
             $resume?->observe($event, $runtime, $pending);
             if (null !== $runtime) {
                 $this->projector->accept($runtime);
+                if (null !== $resume) {
+                    $resume->activeSince = $this->projector->activeSince();
+                }
                 $this->projector->drainChanges();
                 $this->boundView($sizes);
             }
@@ -207,7 +210,7 @@ final readonly class SessionReplayCoordinator
                 unset($sizes[$block->id]);
             }
             $blocks = \array_slice($blocks, $boundary);
-            $this->projector->replaceProjectedBlocks($blocks);
+            $this->projector->replaceProjectedBlocks($blocks, $this->projector->activeSince());
         }
     }
 

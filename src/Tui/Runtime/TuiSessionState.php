@@ -36,6 +36,7 @@ final class TuiSessionState
     /** Controller transport readiness is not permission to submit session input. */
     public bool $sessionReady = true;
     public bool $bootstrapMounted = false;
+    public ?int $activeSince = null;
     public float $bootstrapStartedAt = 0.0;
     public ?string $bootstrapError = null;
 
@@ -232,6 +233,7 @@ final class TuiSessionState
         $this->sessionReady = false;
         $this->bootstrapMounted = false;
         $this->bootstrapError = null;
+        $this->activeSince = null;
         $this->bootstrapStartedAt = microtime(true);
         $this->editorChangedSinceAttach = false;
         $this->pendingEditorPromptText = null;

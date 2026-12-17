@@ -12,6 +12,17 @@ Colours come from the active theme; see [themes](themes.md).
 
 For installation and provider setup, see [installation and upgrades](installation.md).
 
+## Read activity times
+
+`Working... · 2m14s` measures the current request across model calls, tools and
+waits for input. It is separate from session age in the footer. When work ends,
+the transcript keeps the outcome and local finish time, for example
+`Worked for 2m14s · done 20:22:15`. A follow-up starts a fresh timer.
+
+Bash headers show the command start time alongside its duration. A background
+launch is not a completion: the job has its own timer below the editor.
+See [background work](background-processes.md) for inspection controls.
+
 ## Start and enter a prompt
 
 Start in the repository you want the agent to work on:

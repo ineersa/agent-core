@@ -21,6 +21,8 @@ final class TranscriptProjectionState
 {
     public const string MESSAGE_COMPLETED_META_KEY = 'message_completed';
 
+    public ?int $activeSince = null;
+
     /** @var array<string, TranscriptBlock> indexed by block ID */
     private array $blocks = [];
 
@@ -246,6 +248,7 @@ final class TranscriptProjectionState
         $this->blocks = [];
         $this->order = [];
         $this->orderIndex = [];
+        $this->activeSince = null;
         $this->nextSeq = 0;
         $this->dirtyIds = [];
         $this->dirtyOrder = [];
