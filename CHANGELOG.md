@@ -3,6 +3,21 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.11 (2026-12-17)
+
+### Added
+
+- The status row below the editor summarizes active schedules and the earliest
+  next run in local time. `/schedule` lets you step through schedules with ↑/↓
+  to inspect each command, interval, local next run and expiry before requesting
+  cancellation.
+
+### Fixed
+
+- Native release builds now download the pinned PHP 8.5.14 source archive
+  directly from php.net before SHA-256 verification so releases do not stall on
+  lagging release metadata mirrors.
+
 ## 0.3.10 (2026-12-17)
 
 ### Fixed

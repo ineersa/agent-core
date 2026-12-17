@@ -14,14 +14,18 @@ use Symfony\Component\Filesystem\Filesystem;
 function distribution_runtime_recipe(array $pin, string $phpmicroPath): array
 {
     $extensions = implode(',', $pin['extensions']);
+    $phpSourceUrl = 'php-src:https://www.php.net/distributions/php-'.$pin['php_version'].'.tar.xz';
     $customLocal = 'php-micro:'.$phpmicroPath;
 
     return [
-        'download' => ['download', '--for-extensions='.$extensions, '--with-php='.$pin['php_version'], '--custom-local='.$customLocal, '--prefer-binary'],
+        'download' => ['download', '--for-extensions='.$extensions, '--with-php='.$pin['php_version'], '--custom-url='.$phpSourceUrl, '--custom-local='.$customLocal, '--prefer-binary'],
         'build' => [
             'build', $extensions, '--build-cli', '--build-micro',
             // GD needs JPEG/WebP; nghttp2 enables curl HTTP/2.
             '--with-packages=libjpeg,libwebp,nghttp2',
+            // Do not pass --dl-custom-url here: pinned SPC treats custom-url as
+            // ignore-cache and would redownload php-src after our SHA-256 check.
+            // Without it, build reuses the already locked and verified archive.
             '--dl-with-php='.$pin['php_version'], '--dl-custom-local='.$customLocal,
             ...($pin['micro_fake_cli'] ? ['--with-micro-fake-cli'] : []),
             // The pinned bare micro smoke segfaults; retain CLI and fused artifact checks.
