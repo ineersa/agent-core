@@ -67,6 +67,28 @@ Messages routed to `run_control` in `config/packages/messenger.yaml`:
 Tool results and deferred completions have no YAML route; `ToolPayloadMiddleware`
 stamps them for `run_control`.
 
+### LLM envelope compression
+
+`llm` requests carry the complete prepared history, so only that transport uses
+`ZstdEnvelopeSerializer` around the native PHP serializer. Other transports store
+native envelopes. The native envelope, its stamps, retries and redelivery are
+unchanged; only the stored bytes differ:
+
+- A native body of at least 16 KiB and within `hatfield.sqlite_queue.max_payload`
+  is stored as one Zstd level 3 frame with `Content-Encoding: zstd` when that is
+  smaller. A body over the budget stays native so the broker refuses it as before.
+- `zstd` is optional for system PHP. Without it, every body is written native, and
+  native deliveries are read with or without it.
+- A compressed delivery read without `zstd` fails closed: the consumer stops with the
+  error and does not acknowledge or reject the claim, so the broker redelivers the
+  durable message after its reservation expires. Restarts exhaust the supervisor's
+  limit and surface the abandoned consumer; resume with a runtime that has `zstd`.
+- Decompression must declare its size in the frame header, within the payload
+  budget. Unsupported encodings, oversized or truncated frames and codec errors are
+  ordinary Messenger decoding failures carrying the original envelope and error.
+- The PHP extension writes no Zstd content checksum, so, as with a native body,
+  in-place corruption that still decodes is not detected.
+
 `StepDispatcher` sends coordination actions and non-execution effects such as
 `AdvanceRun` and `CompactRun` to `agent.command.bus`, and `Execute*` effects to
 `agent.execution.bus`. Tool calls are routed by middleware, in this order:
