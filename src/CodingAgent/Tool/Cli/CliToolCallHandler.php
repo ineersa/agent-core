@@ -135,7 +135,8 @@ final readonly class CliToolCallHandler
 
     /**
      * The call line of a tool: each top-level property a flag, optional ones in
-     * brackets, enums inline, a list or object's JSON shape from its schema.
+     * brackets, enums inline, a list or object's JSON shape from its schema, and an
+     * integer or number's inclusive bounds where its schema declares them.
      *
      * @param array<string, mixed>|null $parameters
      */
@@ -147,6 +148,14 @@ final readonly class CliToolCallHandler
         foreach ($properties as $property => $schema) {
             $type = self::type($schema);
             $value = \in_array($type, ['array', 'object'], true) ? self::shape($schema) : (self::enum($schema) ?? $type ?? 'json');
+            if (\is_array($schema) && \in_array($type, ['integer', 'number'], true) && null === self::enum($schema)) {
+                // `min`/`max` are inclusive, as in the schema; zero is a bound like any other.
+                foreach (['minimum' => 'min', 'maximum' => 'max'] as $keyword => $label) {
+                    if (\is_int($schema[$keyword] ?? null) || \is_float($schema[$keyword] ?? null)) {
+                        $value .= ' '.$label.'='.$schema[$keyword];
+                    }
+                }
+            }
             $flag = '--'.$property.('boolean' === $type ? '' : ' <'.$value.'>');
             $parts[] = \in_array($property, $required, true) ? $flag : '['.$flag.']';
         }

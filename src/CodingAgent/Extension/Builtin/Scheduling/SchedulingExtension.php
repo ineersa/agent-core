@@ -82,7 +82,8 @@ final class SchedulingExtension implements ConfigurableExtensionInterface, TuiEx
         } elseif ('create' === $action) {
             $tool = $arguments['tool'] ?? null;
             $input = $arguments['arguments'] ?? [];
-            $every = $arguments['every'] ?? null;
+            // A compact interval stands for its long form, which is what is stored, so timing, persistence and display all match it.
+            $every = self::expandCompactInterval($arguments['every']);
             $lifetime = $arguments['for_seconds'] ?? null;
             $now = new \DateTimeImmutable();
             $definition = new SessionScheduleDTO(bin2hex(random_bytes(16)), $context->runId, $controllerId, $tool, $input, $every, $now, null === $lifetime ? null : $now->modify('+'.$lifetime.' seconds'));
@@ -119,7 +120,7 @@ final class SchedulingExtension implements ConfigurableExtensionInterface, TuiEx
                 'action' => ['type' => 'string', 'enum' => ['create', 'list', 'cancel']],
                 'tool' => ['type' => 'string', 'enum' => ['bash'], 'description' => 'Execution tool; required for create.'],
                 'arguments' => ['type' => 'object', 'additionalProperties' => true, 'description' => 'Execution arguments for create. Default {}.'],
-                'every' => ['type' => 'string', 'description' => 'Human-readable or ISO 8601 duration; required for create.'],
+                'every' => ['type' => 'string', 'description' => 'Duration: human-readable (5 minutes), ISO 8601 (PT5M) or compact (5m, 30s, 2h); required for create.'],
                 'for_seconds' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Schedule lifetime in seconds, for create.'],
                 'id' => ['type' => 'string', 'description' => 'Schedule ID; required for cancel.'],
             ], 'required' => ['action'], 'additionalProperties' => false],
@@ -164,5 +165,15 @@ final class SchedulingExtension implements ConfigurableExtensionInterface, TuiEx
             ? $result->text
             : json_encode([] === $result->structuredContent ? new \stdClass() : $result->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR);
         $api->notifyOwner(new OwnerNotificationDTO($runId, 'schedule:'.$result->invocationId, \sprintf("Scheduled %s result [%s]:\n%s", $definition->tool, $definition->id, $text), $result->cancelled));
+    }
+
+    /** `30s`, `1m` and `2h` become `30 seconds`, `1 minute` and `2 hours`; anything else is returned unchanged for the interval parser to accept or reject. */
+    private static function expandCompactInterval(string $every): string
+    {
+        if (1 === preg_match('/^(\d+)([smh])$/D', $every, $match)) {
+            return $match[1].' '.['s' => 'second', 'm' => 'minute', 'h' => 'hour'][$match[2]].('1' === $match[1] ? '' : 's');
+        }
+
+        return $every;
     }
 }

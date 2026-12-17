@@ -46,6 +46,12 @@ final class TaskWorkflowExtensionRegistrationTest extends TestCase
                 $this->assertArrayHasKey($argument, $move['properties']);
             }
             $this->assertNotContains('ARCHIVE', $move['properties']['to']['enum']);
+            // The summaries the model reads on each surface say the receipt leaves the body out: promptSummary when
+            // offered directly, and the first sentence of the description, which the hatfield CLI listing shows.
+            $update = $api->tools[3];
+            $this->assertSame('update_task', $update->name);
+            $this->assertSame('update_task task [title] [body] [artifact] [comment] — edit current task content; the receipt omits the issue body', $update->promptSummary);
+            $this->assertStringStartsWith('Edit the current issue title/body, or set artifact to target those edits at that document instead; the receipt omits the issue body. ', $update->description);
             $this->assertContains('tasks-init', array_column($api->commands, 'name'));
             $prompt = $api->prompts[0]->contribute();
             $this->assertStringContainsString('acme/project', $prompt);

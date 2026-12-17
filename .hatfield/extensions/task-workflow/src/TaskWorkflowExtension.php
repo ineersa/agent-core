@@ -116,7 +116,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
         ));
         $api->registerTool(new ToolRegistrationDTO(
             name: 'update_task',
-            description: 'Edit the current issue title/body, or set artifact to target those edits at that document instead. At least one edit or intentional discussion comment is required. Does not change Workflow.',
+            description: 'Edit the current issue title/body, or set artifact to target those edits at that document instead; the receipt omits the issue body. At least one edit or intentional discussion comment is required. Does not change Workflow.',
             parametersJsonSchema: $schema([
                 'task' => $reference,
                 'title' => ['type' => 'string', 'description' => 'New issue title, or artifact name when artifact is selected.'],
@@ -125,7 +125,7 @@ final class TaskWorkflowExtension implements ConfigurableExtensionInterface, Log
                 'comment' => $text,
             ], ['task']),
             handler: new UpdateTaskHandler($store, $states, $settings),
-            promptSummary: 'update_task task [title] [body] [artifact] [comment] — edit current task content',
+            promptSummary: 'update_task task [title] [body] [artifact] [comment] — edit current task content; the receipt omits the issue body',
             promptGuidelines: ['Keep the specification, decisions, test plan and actual QA current in the issue body. Do not append work logs or agent metadata.'],
         ));
         $api->registerTool(new ToolRegistrationDTO(
