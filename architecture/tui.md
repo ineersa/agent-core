@@ -161,17 +161,15 @@ covers libuv making stdin and stdout's shared tty description nonblocking. A
 stalled terminal reader therefore holds the UI, just as with blocking terminal
 output, and rendering and redraw policy remain Symfony's responsibility.
 `tests/Tui/Terminal/UpstreamTerminalWriteTest.php` proves the short-write
-completion against the vendored library version. Nothing detects a dead
-terminal any more: when Hatfield outlives its terminal (`nohup`, `setsid`,
-ignored signals) and the terminal dies, the session keeps running headless
-instead of being logged and stopped, and it uses a full core while its stdin
-stays unreadable. This loss is accepted because Hatfield handles only SIGTERM
-and SIGINT, so closing the terminal's pty ends the process with SIGHUP unless
-the signal is ignored. PHP CLI ignores SIGPIPE, so a stdout pipe whose reader
-exits (`hatfield | tee log`) is not covered: the library drops the failed
-write and the session keeps running headless, without the spin because stdin
-stays readable. The stdin spin is fixed by symfony/symfony#68868, which the
-vendored fork does not include.
+completion against the vendored library version.
+
+On a failed stdin read or EOF, Symfony cancels the input watcher so the event
+loop does not keep reading the same failed stream (symfony/symfony#68868).
+An empty read without EOF leaves the watcher active. Cancelling the watcher
+neither restores input nor stops the session. If Hatfield survives terminal
+loss (for example, because SIGHUP is ignored), it can keep running headless.
+PHP CLI also ignores SIGPIPE: if a stdout pipe's reader exits (`hatfield | tee
+log`), the library drops the failed write and the session keeps running.
 
 Tool elapsed labels derive from the canonical `started_at` and terminal
 `duration_ms`. Active labels update in whole seconds; terminal labels freeze from
