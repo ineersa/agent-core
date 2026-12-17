@@ -96,7 +96,9 @@ framework:
                 serializer: 'messenger.transport.native_php_serializer'
             llm:
                 dsn: '%env(HATFIELD_LLM_TRANSPORT_DSN)%'
-                serializer: 'messenger.transport.native_php_serializer'
+                # Native envelopes stored as Zstd level 3 frames when large and smaller.
+                # Plain bodies stay readable without the optional zstd extension.
+                serializer: 'Ineersa\CodingAgent\Runtime\Messenger\ZstdEnvelopeSerializer'
             tool:
                 dsn: '%env(HATFIELD_TOOL_TRANSPORT_DSN)%'
                 serializer: 'messenger.transport.native_php_serializer'

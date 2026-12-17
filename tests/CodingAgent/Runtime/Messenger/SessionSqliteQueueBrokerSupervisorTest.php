@@ -21,9 +21,14 @@ use Ineersa\SqliteQueue\Messenger\BrokerConnection;
 use Ineersa\SqliteQueue\Messenger\Transport;
 use Ineersa\SqliteQueue\Protocol\Limits;
 use Ineersa\SqliteQueue\ValueObject\QueueName;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Stamp\BusNameStamp;
+use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
+use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
@@ -293,6 +298,48 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         }
     }
 
+    #[RequiresPhpExtension('zstd')]
+    public function testConfiguredLlmSerializerStoresZstdFramesAndDeliversTheExactEnvelope(): void
+    {
+        $serializer = $this->configuredLlmSerializer();
+        $supervisor = new SessionSqliteQueueBrokerSupervisor(new TestLogger(), $this->runtimeConfig(), readyTimeoutSeconds: 15.0);
+        $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'broker-zstd');
+        $messages = [];
+        for ($i = 0; $i < 64; ++$i) {
+            $messages[] = new AgentMessage('tool', [['type' => 'text', 'text' => str_repeat("line $i: return \$value * $i;\n", 200)]], null, null, "call-$i", 'read', ['turn' => $i]);
+        }
+        $envelope = new Envelope(
+            new ExecuteLlmStep('run-zstd', 2, 'step-zstd', 1, 'idem-zstd', 'tools-zstd', $messages),
+            [new BusNameStamp('agent.execution.bus'), new RedeliveryStamp(1)],
+        );
+        $native = (new PhpSerializer())->encode($envelope)['body'];
+
+        $transport = null;
+        try {
+            $supervisor->start($paths);
+            $connect = static fn (): Client => Client::connect($paths->endpointPath);
+            $transport = new Transport(new BrokerConnection($connect), new QueueName('llm'), $serializer, new BrokerConnection($connect), $paths->endpointPath);
+            $transport->send($envelope);
+
+            $stored = (new \PDO('sqlite:'.$paths->databasePath))->query('SELECT body, headers FROM queue_messages')->fetchAll(\PDO::FETCH_ASSOC);
+            $this->assertCount(1, $stored);
+            $this->assertSame(zstd_compress($native, 3), $stored[0]['body']);
+            $this->assertSame(['Content-Encoding' => 'zstd'], json_decode($stored[0]['headers'], true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertLessThan(\strlen($native) / 10, \strlen($stored[0]['body']));
+
+            $received = iterator_to_array($transport->get());
+            $this->assertCount(1, $received);
+            $this->assertEquals($envelope->getMessage(), $received[0]->getMessage());
+            $this->assertEquals($envelope->all(BusNameStamp::class), $received[0]->all(BusNameStamp::class));
+            $this->assertEquals($envelope->all(RedeliveryStamp::class), $received[0]->all(RedeliveryStamp::class));
+            $transport->ack($received[0]);
+            $this->assertSame([], iterator_to_array($transport->get()));
+        } finally {
+            $transport?->close();
+            $supervisor->shutdownUntil(microtime(true) + 5.0);
+        }
+    }
+
     public function testReadyEventBelowTopologyRequirementFailsClosed(): void
     {
         $logger = new TestLogger();
@@ -422,6 +469,22 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             $this->assertSame(1_000_000_000, $value);
 
             return $value;
+        } finally {
+            $kernel->shutdown();
+        }
+    }
+
+    private function configuredLlmSerializer(): SerializerInterface
+    {
+        $kernel = new Kernel('test', false);
+        $kernel->boot();
+        try {
+            $locator = $kernel->getContainer()->get('test.service_container')->get('messenger.transport.serializer_locator');
+            $this->assertInstanceOf(ContainerInterface::class, $locator);
+            $serializer = $locator->get('llm');
+            $this->assertInstanceOf(SerializerInterface::class, $serializer);
+
+            return $serializer;
         } finally {
             $kernel->shutdown();
         }

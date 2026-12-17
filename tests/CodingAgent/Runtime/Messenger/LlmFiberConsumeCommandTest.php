@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmPlatformAdapter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\AmpRetryClock;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -23,6 +24,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Ineersa\CodingAgent\Runtime\Messenger\FiberMessageExecutionStrategy;
 use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeWaitSubscriber;
@@ -289,6 +291,58 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             \sprintf('Fiber concurrency %d', $concurrency),
             (string) preg_replace('/\s+/', ' ', $output->fetch()),
         );
+    }
+
+    public function testUndecodableCompressedDeliveryExitsWithTheCodecCodeWithoutSettlingIt(): void
+    {
+        $receiver = new class implements ReceiverInterface {
+            /** @var list<string> */
+            public array $settled = [];
+
+            public function get(): iterable
+            {
+                throw new ZstdCodecUnavailableException();
+            }
+
+            public function ack(Envelope $envelope): void
+            {
+                $this->settled[] = 'ack';
+            }
+
+            public function reject(Envelope $envelope): void
+            {
+                $this->settled[] = 'reject';
+            }
+        };
+        $bus = new class implements MessageBusInterface {
+            public function dispatch(object $message, array $stamps = []): Envelope
+            {
+                return Envelope::wrap($message, $stamps);
+            }
+        };
+        $logger = new TestLogger();
+        $command = new LlmFiberConsumeCommand(
+            new RoutableMessageBus(new ServiceLocator(['default' => static fn (): MessageBusInterface => $bus]), $bus),
+            new ServiceLocator(['llm' => static fn (): ReceiverInterface => $receiver]),
+            new EventDispatcher(),
+            $logger,
+        );
+        $output = new BufferedOutput();
+        $input = new ArrayInput(['--memory-limit' => '256M']);
+        $input->bind($command->getDefinition());
+
+        $status = $command->run($input, $output);
+
+        $this->assertSame(LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE, $status);
+        $this->assertSame([], $receiver->settled);
+        $records = array_values(array_filter(
+            $logger->records,
+            static fn (array $record): bool => 'consumer.zstd_codec_unavailable' === ($record['context']['event_type'] ?? null),
+        ));
+        $this->assertCount(1, $records);
+        $this->assertSame('critical', $records[0]['level']);
+        $this->assertInstanceOf(ZstdCodecUnavailableException::class, $records[0]['context']['exception']);
+        $this->assertStringContainsString('lacks the zstd extension', (string) preg_replace('/\s+/', ' ', $output->fetch()));
     }
 
     private function assertWorkerAdmission(string $role, int $total, int $capacity, ?string $failure = null): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Messenger;
 
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
@@ -44,6 +45,9 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
     public const int KEEPALIVE_SECONDS = 5;
 
     public const string MEMORY_LIMIT = '256M';
+
+    /** ConsumerSupervisor does not restart an llm consumer that exits with this code (EX_CONFIG). */
+    public const int EXIT_ZSTD_CODEC_UNAVAILABLE = 78;
 
     private const int LLM_ADMISSION_LIMIT = 10;
 
@@ -193,6 +197,19 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
                 $options['fetch_size'] = $concurrency;
             }
             $this->worker->run($options);
+        } catch (ZstdCodecUnavailableException $exception) {
+            // The claim stays unsettled, so the durable delivery is redelivered after its
+            // reservation expires. A restart could not decode it either. In-flight handlers
+            // are cancelled below like any worker failure, and are redelivered later.
+            $this->logger?->critical('llm.consumer.zstd_codec_unavailable', [
+                'component' => 'LlmFiberConsumeCommand',
+                'event_type' => 'consumer.zstd_codec_unavailable',
+                'transport_names' => $transportNames,
+                'exception' => $exception,
+            ]);
+            $io->error($exception->getMessage());
+
+            return self::EXIT_ZSTD_CODEC_UNAVAILABLE;
         } finally {
             if (null !== $keepaliveWatcher) {
                 EventLoop::cancel($keepaliveWatcher);

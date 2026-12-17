@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
 use Ineersa\CodingAgent\Runtime\Process\ProcessDiagnosticTailBuffer;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
@@ -29,6 +30,9 @@ use Symfony\Component\Process\Process;
  *   a critical warning is logged.
  * - The restart window is sliding: if 60 seconds pass without a
  *   restart, the counter resets.
+ * - An llm consumer exiting with LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE
+ *   is abandoned at once: its compressed delivery is redelivered only after
+ *   the 60-second reservation expires, so restarts would never reach the limit.
  *
  * Process management:
  * - Launch: creates a non-blocking Symfony Process with timeout(null) and
@@ -104,11 +108,11 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     private bool $shuttingDown = false;
 
     /**
-     * Optional callback invoked when a consumer is abandoned after the restart
-     * limit is reached. Receives the consumer key and transport name so the
-     * controller can surface a diagnostic to the TUI.
+     * Optional callback invoked when a consumer is abandoned. Receives the
+     * consumer key, transport name and diagnostic so the controller can
+     * surface it to the TUI.
      *
-     * @var (callable(string, string): void)|null
+     * @var (callable(string, string, string): void)|null
      */
     private $onConsumerAbandoned;
 
@@ -253,6 +257,24 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             unset($this->stderrTails[$key]);
             unset($this->consumers[$key]);
 
+            if ('llm' === $transportName && LlmFiberConsumeCommand::EXIT_ZSTD_CODEC_UNAVAILABLE === $exitCode) {
+                $this->logger->critical('LLM consumer stopped: zstd codec unavailable', [
+                    'component' => 'ConsumerSupervisor',
+                    'event_type' => 'consumer.zstd_codec_unavailable',
+                    'key' => $key,
+                    'transport' => $transportName,
+                    'pid' => $process->getPid(),
+                    'exit_code' => $exitCode,
+                    'error' => ZstdCodecUnavailableException::MESSAGE,
+                    'stderr' => '' !== $stderr ? $stderr : null,
+                ]);
+                // A restart would claim the same compressed delivery again once its reservation expires.
+                unset($this->restartCounts[$key], $this->restartWindows[$key]);
+                $this->abandon($key, $transportName, \sprintf('LLM consumer stopped: transport=%s key=%s. %s', $transportName, $key, ZstdCodecUnavailableException::MESSAGE));
+
+                continue;
+            }
+
             if (0 === $exitCode) {
                 $this->logger->info('Consumer process exited gracefully, recycling', [
                     'component' => 'ConsumerSupervisor',
@@ -394,11 +416,12 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     }
 
     /**
-     * Set a callback that is invoked when a consumer is abandoned after the
-     * restart limit is reached.  The callback receives the consumer key and
-     * transport name so the controller can emit a diagnostic runtime event.
+     * Set a callback that is invoked when a consumer is abandoned: after the
+     * restart limit is reached, or at once when an llm consumer reports that
+     * this runtime cannot decode its zstd-compressed queue. The callback
+     * receives the consumer key, transport name and the diagnostic to emit.
      *
-     * @param callable(string, string): void $callback
+     * @param callable(string, string, string): void $callback
      */
     public function onConsumerAbandoned(callable $callback): void
     {
@@ -414,6 +437,17 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     public function onConsumerLaunched(callable $callback): void
     {
         $this->onConsumerLaunched = $callback;
+    }
+
+    /**
+     * Notify the controller so it can surface a diagnostic to the TUI
+     * instead of leaving the user staring at "Working..." forever.
+     */
+    private function abandon(string $key, string $transportName, string $error): void
+    {
+        if (null !== $this->onConsumerAbandoned) {
+            ($this->onConsumerAbandoned)($key, $transportName, $error);
+        }
     }
 
     private function drainAndClearStderr(string $key, Process $process): void
@@ -464,11 +498,11 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
                 'window_seconds' => self::RESTART_WINDOW_SECONDS,
             ]);
 
-            // Notify controller so it can surface a diagnostic to the TUI
-            // instead of leaving the user staring at "Working..." forever.
-            if (null !== $this->onConsumerAbandoned) {
-                ($this->onConsumerAbandoned)($key, $transportName);
-            }
+            $this->abandon($key, $transportName, \sprintf(
+                'Consumer abandoned after restart limit: transport=%s key=%s. Some agent capabilities may be unavailable.',
+                $transportName,
+                $key,
+            ));
 
             return;
         }
