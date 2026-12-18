@@ -571,7 +571,8 @@ final class AgentArtifactRegistry
      *
      * New artifacts are bound to this lifetime; cancellation and steering accept
      * only matching bindings, while agent_resume and agent_retrieve reach every
-     * artifact of the same parent.
+     * artifact of the same parent. A continuation that agent_resume starts here is
+     * bound on start (see bindToCurrentParentLifetime); other children keep theirs.
      */
     public function beginParentLifetime(string $parentRunId): void
     {
@@ -591,7 +592,32 @@ final class AgentArtifactRegistry
     }
 
     /**
-     * True only when the artifact was launched in the current parent invocation.
+     * Binds one existing artifact to the current parent lifetime, under the parent lock the
+     * other lifetime writes take.
+     *
+     * Used where a continuation of this parent's own child starts in this lifetime, so the
+     * live controls (cancellation, steering, child notices) apply to that continuation as to
+     * any child launched here. It grants nothing to earlier activities: their batch lifecycle
+     * and origin checks stay with the callers, and other children keep their binding.
+     */
+    public function bindToCurrentParentLifetime(string $parentRunId, string $artifactId): void
+    {
+        $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
+        $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
+        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
+        while (!$lock->acquire()) {
+            delay(0.02);
+        }
+
+        try {
+            $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * True only when the artifact was launched, or continued, in the current parent invocation.
      */
     public function belongsToCurrentParentLifetime(string $parentRunId, string $artifactId): bool
     {

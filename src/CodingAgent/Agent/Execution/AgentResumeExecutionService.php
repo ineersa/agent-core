@@ -158,6 +158,9 @@ final class AgentResumeExecutionService
                     status: AgentArtifactStatusEnum::Running,
                     startedAt: Clock::get()->now(),
                 );
+                // The continuation starts in this parent lifetime: its live controls apply to it
+                // again. A dispatch that fails next leaves a terminal child no control accepts.
+                $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $child->artifactId);
             } catch (\Throwable $markRunningFailure) {
                 $this->logger->warning('agent_resume.artifact_running_persist_failed', [
                     'run_id' => $parentRunId,
@@ -378,7 +381,8 @@ final class AgentResumeExecutionService
         $entry = $this->resolveTargetIdentity($parentRunId, $task);
 
         // A parent reattach starts a new parent lifetime, but the same parent keeps its own children: the launch
-        // lifetime is not an eligibility rule for continuation, unlike for cancellation and steering.
+        // lifetime is not an eligibility rule for continuation. The continuation is bound to the current lifetime
+        // when it starts, so cancellation and steering reach it while it runs.
         if (\in_array($entry->status, [AgentArtifactStatusEnum::Running, AgentArtifactStatusEnum::NeedsClarification], true)) {
             throw new ToolCallException(\sprintf('Child "%s" is already in flight (status=%s).', $task->agent_id, $entry->status->value), retryable: false);
         }

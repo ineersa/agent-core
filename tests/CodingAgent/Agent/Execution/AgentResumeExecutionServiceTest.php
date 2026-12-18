@@ -586,6 +586,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $artifactId = 'agent_reattach';
         $childRunId = 'child-reattach';
         $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        $siblingArtifactId = 'agent_reattach_sibling';
+        $this->seedCompletedChildRun($parent, $siblingArtifactId, 'child-reattach-sibling');
         $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
         $this->assertSame(RunStatus::Completed, $reader->findOperationalStatus($childRunId)?->status);
         $commandBus = new TestMessageBus();
@@ -619,6 +621,10 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame($artifactId, $entry->artifactId);
         $this->assertSame($childRunId, $entry->agentRunId);
         $this->assertSame(AgentArtifactStatusEnum::Running, $entry->status);
+        // The continuation belongs to the current parent lifetime, so the live controls reach it; the
+        // sibling that was not continued keeps its earlier binding.
+        $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
+        $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $siblingArtifactId));
     }
 
     #[DataProvider('reattachEvidenceGaps')]
@@ -648,6 +654,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             );
         } catch (ToolCallException $exception) {
             $this->assertStringContainsString($previous, $exception->getPrevious()?->getMessage() ?? '');
+            // A refused resume starts no continuation: the child keeps its earlier binding.
+            $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
             throw $exception;
         }
     }

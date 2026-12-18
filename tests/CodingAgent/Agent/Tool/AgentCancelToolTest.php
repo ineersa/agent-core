@@ -73,6 +73,22 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $this->assertSame(['status' => 'cancellation_requested', 'agent_id' => $f->agentId], $this->execute($f->parent, ['agent_id' => $f->agentId]));
     }
 
+    public function testReattachedChildIsCancellableOnceItsContinuationIsBoundToTheCurrentLifetime(): void
+    {
+        $c = self::getContainer();
+        $f = new SubmissionFixture($c);
+        $transport = $c->get('messenger.transport.run_control');
+        $transport->reset();
+        // A parent reattach starts a new lifetime: the earlier child stays refused, as every control requires.
+        $c->get(AgentArtifactRegistry::class)->beginParentLifetime($f->parent);
+        $this->assertRefused($f->parent, $f->agentId, 'Unknown direct child');
+
+        // agent_resume binds the child when its continuation starts; from then on the live controls reach it.
+        $c->get(AgentArtifactRegistry::class)->bindToCurrentParentLifetime($f->parent, $f->artifact);
+        $this->assertSame(['status' => 'cancellation_requested', 'agent_id' => $f->agentId], $this->execute($f->parent, ['agent_id' => $f->agentId]));
+        $this->assertCount(1, $transport->getSent());
+    }
+
     public function testToolIsMainOnlyAndRequiresExactlyOneNonblankHandle(): void
     {
         $c = self::getContainer();

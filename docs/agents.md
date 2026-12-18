@@ -233,6 +233,7 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
 - Rejects in-flight artifacts (`running`, `needs_clarification`). The same parent keeps its own children eligible after `/resume`: a child left without an operational row by the reattach is continued on its durable terminal record only when that record matches the child's canonical tail, otherwise the resume fails closed. Foreign-session and otherwise ineligible targets fail with actionable errors.
+- A continuation started after `/resume` belongs to the current parent lifetime: `agent_cancel`, `agent_steer` and `notify_parent` apply to it while it runs. Children of earlier lifetimes that were not continued keep their earlier binding, so those controls still refuse them.
 - Refuses oversized children when latest input tokens are near context limit (`min(75% contextWindow, 200k)`; 200k when window unknown).
 - Each call resumes one child and returns its full handoff inline. Submit independent calls together for concurrent execution. Responses over 50,000 characters return a notice and the child's `agent_id` instead.
 - The child keeps its `agent_id`; each finalize appends an immutable handoff under `handoffs/<uuid>.md`.
