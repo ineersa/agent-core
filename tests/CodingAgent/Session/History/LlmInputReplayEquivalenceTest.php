@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Tests\Session\History;
 use Ineersa\AgentCore\Application\Handler\ExecuteCompactionStepWorker;
 use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
-use Ineersa\AgentCore\Application\Replay\DTO\LlmInputDigestDTO;
 use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
@@ -37,7 +36,7 @@ use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\JsonlRunEventLog;
-use Ineersa\CodingAgent\Tests\Support\ProjectDir;
+use Ineersa\CodingAgent\Session\PendingTransitionWorkDTO;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ImageProcessing\RunVisionCheckService;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -48,14 +47,11 @@ use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Result\ToolCall;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
-
-use function Amp\async;
-use function Amp\delay;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 
 /**
  * #1160 proof: the live LLM input is exactly reproducible from the committed
@@ -266,114 +262,41 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     }
 
     /**
-     * Descriptive cost comparison, not a performance threshold. Histories are
-     * produced by the configured pipeline, so the archive holds exactly the
-     * records a real session writes. Timings go to the QA report directory.
+     * The reference that replaces the full input carries no history: its
+     * payload through the configured Zstd serializer and the owner's journaled
+     * work stay the same size for a small and a large history.
      */
-    public function testReplayCostAtEventDerivedHistorySizes(): void
+    public function testReferencePayloadDoesNotGrowWithHistory(): void
     {
         $container = self::getContainer();
-        $container->get(ToolFilterRuntimeConfig::class)->surface = ToolSurfaceModeEnum::Direct;
         $this->installScriptedPlatform();
         $client = $container->get(InProcessAgentSessionClient::class);
-        $transport = $container->get(ZstdEnvelopeSerializer::class);
-        // Deterministic, weakly compressible tool-like text with JSON escapes, so the
-        // configured Zstd transport is not measured on trivially repetitive bytes.
-        mt_srand(1160);
-        $vocabulary = array_map(static fn (int $index): string => substr(hash('sha256', (string) $index), 0, mt_rand(3, 12)), range(1, 4096));
-        $report = [];
-        foreach (['16 KiB' => 16 * 1024, '1 MiB' => 1024 * 1024, '8 MiB' => 8 * 1024 * 1024] as $name => $bytes) {
+        $serializer = $container->get(ZstdEnvelopeSerializer::class);
+        $sizes = [];
+        foreach (['16 KiB' => 16 * 1024, '512 KiB' => 512 * 1024] as $name => $bytes) {
             $this->live = [];
             $this->delivered = [];
             $this->coldAtDelivery = [];
-            $run = $container->get(HatfieldSessionStore::class)->createSession('replay cost '.$name);
-            $turns = 4;
-            $chunk = '';
-            while (\strlen($chunk) < intdiv($bytes, $turns)) {
-                $chunk .= 'src/'.$vocabulary[mt_rand(0, 4095)].'.php:'.mt_rand(1, 999).': $'.$vocabulary[mt_rand(0, 4095)].' = "'.$vocabulary[mt_rand(0, 4095)].'\\\\'.$vocabulary[mt_rand(0, 4095)]."\";\n";
-            }
-            $chunk = substr($chunk, 0, intdiv($bytes, $turns));
-            $this->script = array_map(static fn (int $turn): PlatformInvocationResult => new PlatformInvocationResult(SymfonyAiTestMessages::assistantText('Reply '.$turn), model: 'test/model-a'), range(1, $turns + 1));
+            $run = $container->get(HatfieldSessionStore::class)->createSession('reference size '.$name);
+            $this->script = array_map(static fn (int $turn): PlatformInvocationResult => new PlatformInvocationResult(SymfonyAiTestMessages::assistantText('Reply '.$turn), model: 'test/model-a'), range(1, 3));
             $client->start(new StartRunRequest('Measure', $run));
             $this->pump();
-            for ($turn = 1; $turn <= $turns; ++$turn) {
-                $client->send($run, new UserCommand(UserCommandTypeEnum::Message, $turn.' '.$chunk));
+            foreach ([1, 2] as $turn) {
+                $client->send($run, new UserCommand(UserCommandTypeEnum::Message, $turn.' '.substr(str_repeat(hash('sha256', $name.$turn), intdiv($bytes, 128) + 1), 0, intdiv($bytes, 2))));
                 $this->pump();
             }
-            $this->assertCount($turns + 1, $this->live);
-            $final = $this->live[$turns];
-            $previousEnd = $this->startRecordEnd($this->live[$turns - 1]);
-            $end = $this->startRecordEnd($final);
-            $source = $container->get(RunHistorySourceProviderInterface::class)->historySource($run);
-            clearstatcache();
-            $measured = ['archive_bytes' => filesize($source->path), 'cut_end_offset' => $end, 'suffix_bytes' => $end - $previousEnd, 'input_messages' => \count($final->messages)];
-
-            $cold = [];
-            $warm = [];
-            $digest = [];
-            for ($repetition = 0; $repetition < 2; ++$repetition) {
-                gc_collect_cycles();
-                memory_reset_peak_usage();
-                $baseline = memory_get_usage();
-                [$time, $cpu, [$messages, $read]] = $this->timed(fn (): array => $this->coldReplay($run, $end));
-                $cold[] = ['wall_ms' => $time, 'cpu_ms' => $cpu, 'read_bytes' => $read, 'peak_bytes' => memory_get_peak_usage() - $baseline];
-                if (0 === $repetition) {
-                    // Text-only turns carry no float or tool metadata: replay must be exact.
-                    $this->assertSame($this->typed($final->messages), $this->typed($messages), $name);
-                }
-                unset($messages);
-
-                $cache = [];
-                $this->warmReplay($cache, $run, $previousEnd, true);
-                gc_collect_cycles();
-                memory_reset_peak_usage();
-                $baseline = memory_get_usage();
-                [$time, $cpu, [, $read, $mode]] = $this->timed(fn (): array => $this->warmReplay($cache, $run, $end, true));
-                $this->assertSame('warm', $mode);
-                $warm[] = ['wall_ms' => $time, 'cpu_ms' => $cpu, 'read_bytes' => $read, 'peak_bytes' => memory_get_peak_usage() - $baseline];
-                unset($cache);
-
-                if (0 === $repetition) {
-                    $primed = [];
-                    $this->warmReplay($primed, $run, $previousEnd, true);
-                    $measured['fiber_tick_delay_ms'] = [
-                        'cold' => $this->longestTickDelay(fn (): array => $this->coldReplay($run, $end)),
-                        'warm_last_suffix' => $this->longestTickDelay(function () use (&$primed, $run, $end): array {
-                            return $this->warmReplay($primed, $run, $end, true);
-                        }),
-                    ];
-                    unset($primed);
-                }
-
-                // The producer's actual digest of the prepared input.
-                gc_collect_cycles();
-                memory_reset_peak_usage();
-                $baseline = memory_get_usage();
-                [$time, $cpu, $fingerprint] = $this->timed(static fn (): LlmInputDigestDTO => (new LlmInputDigestCodec())->digest($final));
-                $digest[] = ['wall_ms' => $time, 'cpu_ms' => $cpu, 'hashed_bytes' => $fingerprint->byteCount, 'peak_bytes' => memory_get_peak_usage() - $baseline];
-            }
-            $handoff = [];
-            for ($repetition = 0; $repetition < 3; ++$repetition) {
-                [$encodeMs, , $encoded] = $this->timed(static fn (): array => $transport->encode(new Envelope($final)));
-                [$decodeMs, $decodeCpu] = $this->timed(static fn (): Envelope => $transport->decode($encoded));
-                $handoff[] = ['encode_wall_ms' => $encodeMs, 'decode_wall_ms' => $decodeMs, 'decode_cpu_ms' => $decodeCpu];
-            }
-            $measured['current_llm_transport'] = $this->summarize($handoff);
-            $measured['current_llm_transport_body_bytes'] = \strlen($encoded['body']);
-            $measured['current_llm_transport_headers'] = array_intersect_key($encoded['headers'] ?? [], array_flip(['Content-Encoding', 'X-Message-Encoding']));
-            $measured['cold'] = $this->summarize($cold);
-            $measured['warm_last_suffix'] = $this->summarize($warm);
-            $measured['digest'] = $this->summarize($digest);
-            $report[$name] = $measured;
-            $this->assertGreaterThanOrEqual($end, $cold[0]['read_bytes'], $name.': cold replay reads the prefix.');
-            $this->assertSame($end - $previousEnd, $warm[0]['read_bytes'], $name.': warm replay reads exactly the committed suffix.');
+            $reference = $this->delivered[array_key_last($this->delivered)];
+            $this->assertInstanceOf(ExecuteLlmStepReference::class, $reference);
+            $this->assertGreaterThan($bytes, $reference->endOffset);
+            $encoded = $serializer->encode(new Envelope($reference));
+            $sizes[$name] = [
+                'queue' => \strlen($encoded['body']) + \strlen(json_encode($encoded['headers'] ?? [], \JSON_THROW_ON_ERROR)),
+                'work' => \strlen(json_encode((new PhpSerializer())->encode(new Envelope(new PendingTransitionWorkDTO(['run_id' => $run, 'effects' => [$reference], 'actions' => []]))), \JSON_THROW_ON_ERROR)),
+            ];
         }
-
-        $this->assertGreaterThan(8 * 1024 * 1024, $report['8 MiB']['cut_end_offset']);
-        $reports = getenv('HATFIELD_QA_REPORTS_DIR');
-        if (\is_string($reports) && '' !== $reports) {
-            $reports = str_starts_with($reports, '/') ? $reports : ProjectDir::get().'/'.$reports;
-            (new Filesystem())->dumpFile($reports.'/llm-input-replay-cost.json', json_encode($report, \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
+        $this->assertLessThan(1024, $sizes['512 KiB']['queue']);
+        foreach (['queue', 'work'] as $payload) {
+            $this->assertLessThan(16, abs($sizes['512 KiB'][$payload] - $sizes['16 KiB'][$payload]), $payload.' grows only with the digits of the offset.');
         }
     }
 
@@ -429,62 +352,6 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     {
         $this->assertIsFloat($actual);
         $this->assertSame(\sprintf('%.17g', $expected), \sprintf('%.17g', $actual));
-    }
-
-    /**
-     * Longest observed delay of a 1 ms timer fiber while replay runs in a
-     * sibling fiber on the same Revolt loop, as the Fiber LLM consumer does.
-     */
-    private function longestTickDelay(\Closure $replay): float
-    {
-        $delays = [];
-        $done = false;
-        $ticker = async(static function () use (&$delays, &$done): void {
-            $last = hrtime(true);
-            while (!$done) {
-                delay(0.001);
-                $now = hrtime(true);
-                $delays[] = ($now - $last) / 1_000_000;
-                $last = $now;
-            }
-        });
-        delay(0.003);
-        async($replay)->await();
-        $done = true;
-        $ticker->await();
-
-        return round(max($delays), 3);
-    }
-
-    /** @return array{float, float, mixed} */
-    private function timed(callable $work): array
-    {
-        $usage = getrusage();
-        $started = hrtime(true);
-        $result = $work();
-        $wall = (hrtime(true) - $started) / 1_000_000;
-        $after = getrusage();
-        $cpu = (($after['ru_utime.tv_sec'] - $usage['ru_utime.tv_sec']) * 1_000_000 + $after['ru_utime.tv_usec'] - $usage['ru_utime.tv_usec']
-            + ($after['ru_stime.tv_sec'] - $usage['ru_stime.tv_sec']) * 1_000_000 + $after['ru_stime.tv_usec'] - $usage['ru_stime.tv_usec']) / 1000;
-
-        return [round($wall, 3), round($cpu, 3), $result];
-    }
-
-    /**
-     * @param list<array<string, int|float>> $samples
-     *
-     * @return array<string, array{median: int|float, max: int|float}>
-     */
-    private function summarize(array $samples): array
-    {
-        $summary = [];
-        foreach (array_keys($samples[0]) as $key) {
-            $values = array_column($samples, $key);
-            sort($values);
-            $summary[$key] = ['median' => $values[intdiv(\count($values), 2)], 'max' => $values[array_key_last($values)]];
-        }
-
-        return $summary;
     }
 
     /**

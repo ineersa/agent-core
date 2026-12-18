@@ -48,7 +48,7 @@ connection to `.hatfield/state.sqlite`.
 | Consumer process | Queues / responsibility |
 |---|---|
 | `run_control` | Serialized commands, results, canonical transitions and lifecycle metadata |
-| `llm` | `ExecuteLlmStep` and `ExecuteCompactionStep`; internal admission limit of **10** |
+| `llm` | `ExecuteLlmStepReference`, `ExecuteLlmStep` and `ExecuteCompactionStep`; internal admission limit of **10** |
 | Shared `tool` | `tool` and `agent` queues: tools, direct shell, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
 | `mcp` | MCP initialize/refresh/disconnect and MCP-backed tool calls; one consumer per session, serialized |
 | `extension_agent` | Ordinary extension-agent job dispatch; launched only if handlers are registered |
@@ -67,9 +67,41 @@ Messages routed to `run_control` in `config/packages/messenger.yaml`:
 Tool results and deferred completions have no YAML route; `ToolPayloadMiddleware`
 stamps them for `run_control`.
 
+### LLM input references
+
+`AdvanceRunHandler` records an `llm_input` digest on the step's `turn_advanced`
+record when the prepared input survives committed replay unchanged, and then
+issues an `ExecuteLlmStepReference` instead of `ExecuteLlmStep`. The digest covers
+its version, the operation identity, `toolsRef` and the ordered typed messages; the
+record carries only the digest, never history. Input that is not provably lossless
+records why it is ineligible and still travels as a full `ExecuteLlmStep`. That
+choice is made once, while preparing the step; a reference is never replaced by a
+full step later.
+
+- **Binding.** `JsonlAppendJournal` binds the reference to the staged start record:
+  identity, type, digest, sequence and end offset. A reference that matches no
+  staged record, or more than one, is refused before the work file is written, and
+  `StepDispatcher` refuses to send an unbound one. Other effects, their order and
+  envelope stamps are unchanged.
+- **Resolution.** On the `llm` consumer, `CommittedLlmInputResolver` rebuilds the
+  input from the archive up to the record's end offset and checks the digest before
+  any provider request. A cold replay reads the archive twice:
+  `HistoryAnchorReplayPlan` derives, from records up to the cut only, the selection
+  startup recovery would make at that cut, then the reducer replays it. A later
+  `/history` branch or tail discard does not change what an issued reference
+  rebuilds. A small in-process cache (`LlmInputReplayCache`, 32 MiB, 8 entries,
+  16 MiB per entry, provisional) lets the next step of the same run replay only the
+  appended suffix when nothing navigated history; the start record is checked on a
+  cache hit too. Replay yields to sibling Fibers every 256 KiB.
+- **Failure.** A missing, altered, undecodable or mismatched archive refuses the
+  reference: the worker returns a terminal `LlmStepResult` with
+  `llm_input_reference_refused` and the refusal message. An archive replaced during
+  replay is a transient error and the delivery is retried. `/repair` redrives the
+  original bound reference, never the latest context.
+
 ### LLM envelope compression
 
-`llm` requests carry the complete prepared history, so only that transport uses
+Full `llm` requests carry the complete prepared history, so only that transport uses
 `ZstdEnvelopeSerializer` around the native PHP serializer. Other transports store
 native envelopes. The native envelope, its stamps, retries and redelivery are
 unchanged; only the stored bytes differ:
