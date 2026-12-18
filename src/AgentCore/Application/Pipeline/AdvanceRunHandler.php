@@ -7,6 +7,7 @@ namespace Ineersa\AgentCore\Application\Pipeline;
 use Ineersa\AgentCore\Application\Handler\AdvanceRunCoordinationFactory;
 use Ineersa\AgentCore\Application\Handler\CommandMailboxCoordinationFactory;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Contract\Compaction\CompactionTriggerEnum;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
@@ -25,6 +26,7 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         private EventFactory $eventFactory,
         private RunTracer $tracer,
         private PreLlmCompactionGuardInterface $preLlmCompactionGuard,
+        private LlmInputDigestCodec $llmInputDigestCodec,
     ) {
     }
 
@@ -310,6 +312,13 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             messages: $preparedState->messages,
         );
 
+        // Fingerprint the prepared input on its start record, synchronously under
+        // the owner lock. The record carries the digest, never history bodies.
+        $digest = $this->tracer->inSpan('llm_input.digest', ['run_id' => $runId, 'turn_no' => $nextTurnNo], fn () => $this->llmInputDigestCodec->digest($effect));
+        $llmInput = null === $digest->digest
+            ? ['version' => $digest->version, 'ineligible' => $digest->ineligibility?->value]
+            : ['version' => $digest->version, 'digest' => $digest->digest];
+
         $previousTurnNo = $preparedState->turnNo > 0 ? $preparedState->turnNo : null;
         // Only a single applied command can supply unambiguous turn-opening provenance.
         $applied = array_values(array_filter($boundaryEventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type']));
@@ -328,6 +337,7 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
                     'operation_attempt' => 1,
                     'operation_idempotency_key' => $effect->idempotencyKey(),
                     'advance_idempotency_key' => $message->idempotencyKey(),
+                    'llm_input' => $llmInput,
                 ],
             ],
             [

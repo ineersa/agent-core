@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
@@ -707,6 +708,7 @@ final class ApplyCommandHandlerTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
         $drainResult = $advanceHandler->handle($commandBus->messages[0], $result->nextState);
         $this->assertSame(RunStatus::Running, $drainResult->nextState->status);

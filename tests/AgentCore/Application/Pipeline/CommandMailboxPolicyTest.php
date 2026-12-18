@@ -20,6 +20,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Contract\CommandConsumptionPolicyInterface;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
@@ -503,6 +504,7 @@ final class CommandMailboxPolicyTest extends TestCase
                     eventFactory: new EventFactory(),
                     tracer: new RunTracer(new NullLogger()),
                     preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+                    llmInputDigestCodec: new LlmInputDigestCodec(),
                 ),
                 new LlmStepResultHandler(
                     commandMailboxPolicy: $commandMailboxPolicy,

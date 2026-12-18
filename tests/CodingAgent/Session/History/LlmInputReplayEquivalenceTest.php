@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Session\History;
 use Ineersa\AgentCore\Application\Handler\ExecuteCompactionStepWorker;
 use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Replay\DTO\LlmInputDigestDTO;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Model\PlatformInterface;
@@ -194,6 +196,8 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
 
         $this->assertInstanceOf(\stdClass::class, $this->toolCallArguments($this->live[1]->messages, 'probe-1')['y']);
         $this->assertSame([], $this->toolCallArguments($this->coldReplay($run, $this->startRecordEnd($this->live[1]))[0], 'probe-1')['y']);
+        // The producer recognises the input as not provably lossless at preparation.
+        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'ineligible' => 'non_array_object'], $this->startRecord($this->live[1])['payload']['llm_input']);
     }
 
     /**
@@ -241,6 +245,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
             $end = $this->startRecordEnd($live);
             [$cold] = $this->coldReplay($run, $end);
             $this->assertSame($this->typed($live->messages), $this->typed($cold), 'turn '.$live->turnNo());
+            $this->assertRecordedDigestMatches($live, $cold);
             $this->assertSame($this->typed($cold), $this->typed($this->warmReplay($cache, $run, $end, false)[0]));
         }
         $final = $this->live[array_key_last($this->live)]->messages;
@@ -328,10 +333,12 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
                     unset($primed);
                 }
 
-                // Proxy for digesting the prepared input: one ordered JSON
-                // encoding of every message, hashed. The final codec is not built.
-                [$time, $cpu] = $this->timed(static fn (): string => hash('sha256', json_encode(array_map(static fn (AgentMessage $message): array => $message->toArray(), $final->messages), \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR)));
-                $digest[] = ['wall_ms' => $time, 'cpu_ms' => $cpu];
+                // The producer's actual digest of the prepared input.
+                gc_collect_cycles();
+                memory_reset_peak_usage();
+                $baseline = memory_get_usage();
+                [$time, $cpu, $fingerprint] = $this->timed(static fn (): LlmInputDigestDTO => (new LlmInputDigestCodec())->digest($final));
+                $digest[] = ['wall_ms' => $time, 'cpu_ms' => $cpu, 'hashed_bytes' => $fingerprint->byteCount, 'peak_bytes' => memory_get_peak_usage() - $baseline];
             }
             $handoff = [];
             for ($repetition = 0; $repetition < 3; ++$repetition) {
@@ -344,7 +351,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
             $measured['current_llm_transport_headers'] = array_intersect_key($encoded['headers'] ?? [], array_flip(['Content-Encoding', 'X-Message-Encoding']));
             $measured['cold'] = $this->summarize($cold);
             $measured['warm_last_suffix'] = $this->summarize($warm);
-            $measured['digest_proxy'] = $this->summarize($digest);
+            $measured['digest'] = $this->summarize($digest);
             $report[$name] = $measured;
             $this->assertGreaterThanOrEqual(2 * $end, $cold[0]['read_bytes'], $name.': cold replay reads the prefix twice.');
             $this->assertSame($end - $previousEnd, $warm[0]['read_bytes'], $name.': warm replay reads exactly the committed suffix.');
@@ -491,6 +498,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         foreach ($this->live as $live) {
             $end = $this->startRecordEnd($live);
             [$cold] = $this->coldReplay($live->runId(), $end);
+            $this->assertRecordedDigestMatches($live, $cold);
             $expected = $this->typed($live->messages);
             $actual = $this->typed($cold);
             [$warm, , $mode] = $this->warmReplay($perRun, $live->runId(), $end, false);
@@ -510,13 +518,34 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
 
     private function startRecordEnd(ExecuteLlmStep $live): int
     {
+        return $this->startRecord($live)['end'];
+    }
+
+    /** @return array{end: int, payload: array<string, mixed>} */
+    private function startRecord(ExecuteLlmStep $live): array
+    {
         $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($live->runId());
         foreach ($this->records($source->log, $source->path, 0, null) as [$event, $offset, $length]) {
             if (RunEventTypeEnum::TurnAdvanced->value === $event->type && $live->idempotencyKey() === ($event->payload['operation_idempotency_key'] ?? null)) {
-                return $offset + $length;
+                return ['end' => $offset + $length, 'payload' => $event->payload];
             }
         }
         $this->fail('Live input has no canonical start record.');
+    }
+
+    /**
+     * The producer's recorded digest of its live input equals the digest of the
+     * cold replay under the same operation identity.
+     *
+     * @param list<AgentMessage> $cold
+     */
+    private function assertRecordedDigestMatches(ExecuteLlmStep $live, array $cold): void
+    {
+        $codec = new LlmInputDigestCodec();
+        $recorded = $this->startRecord($live)['payload']['llm_input'] ?? null;
+        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $codec->digest($live)->digest], $recorded);
+        $replayed = new ExecuteLlmStep($live->runId(), $live->turnNo(), $live->stepId(), $live->attempt(), $live->idempotencyKey(), $live->toolsRef, $cold);
+        $this->assertSame($recorded['digest'], $codec->digest($replayed)->digest);
     }
 
     /**
