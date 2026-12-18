@@ -121,7 +121,10 @@ runs. Use ↑/↓ to inspect the highlighted command, interval, expiry and short
 **No repeat** means there is no further run before expiry. Reopen to refresh.
 Press Enter to confirm cancellation (default **No**). No or Esc returns to the
 same row; Esc from the list closes the picker.
-`every` takes a human-readable duration such as `5 minutes`, or an ISO 8601 duration such as `PT1H`.
+`every` takes a human-readable duration such as `5 minutes`, an ISO 8601 duration such as `PT1H`,
+or a compact one: a positive integer with `s`, `m` or `h`, such as `30s`, `1m` or `2h`. A compact
+duration is stored and reported as the long form it stands for (`2h` is `2 hours`); anything else is
+rejected as before.
 
 - First execution is immediately eligible. `next` describes the next recurring
   occurrence, not an initial delay.

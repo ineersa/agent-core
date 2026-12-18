@@ -174,7 +174,7 @@ Enable it in one of two ways, then restart Hatfield or run `/reload`:
 
 It adds:
 
-- `schedule`, a main-only tool. `action` is `create`, `list` or `cancel`. `create` requires `tool` (`bash`) and `every`, and accepts `arguments` and `for_seconds`. `cancel` requires `id`.
+- `schedule`, a main-only tool. `action` is `create`, `list` or `cancel`. `create` requires `tool` (`bash`) and `every` (human-readable, ISO 8601 or compact, such as `5 minutes`, `PT5M` or `5m`), and accepts `arguments` and `for_seconds`. `cancel` requires `id`.
 - `/schedule`, a terminal picker for inspecting commands, local next-run times and expiry. Use ↑/↓ for details and Enter to request cancellation. The row below the editor summarizes active schedules.
 
 Usage examples are in [Background and recurring work](background-processes.md#recurring-work-schedule).

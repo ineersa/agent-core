@@ -275,7 +275,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $this->assertSame(2, $sections[$usage]['exit'], $sections[$usage]['text']);
         }
         $this->assertStringContainsString('Invalid arguments for hatfield tools bg_status: action: Invalid action', $sections[10]['text']);
-        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer>] [--verbose].', $sections[10]['text']);
+        $this->assertStringContainsString('Call it as hatfield tools bg_status --action <list|log|stop> [--pid <integer min=1>] [--verbose].', $sections[10]['text']);
         $this->assertStringContainsString('Unknown flag --nope.', $sections[11]['text']);
         $this->assertStringContainsString('Flag --tags takes a JSON array', $sections[12]['text']);
         $this->assertStringContainsString('Unknown tool \\"no_such_tool\\".', $sections[13]['text']);
@@ -379,7 +379,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             (new TaskWorkflowExtension())->register($api);
             $handlers = [];
             foreach ($api->tools as $tool) {
-                if (!\in_array($tool->name, ['task_list', 'move_task'], true)) {
+                if (!\in_array($tool->name, ['task_list', 'move_task', 'update_task'], true)) {
                     continue;
                 }
                 // Exercise the real bundled schemas through the CLI without GitHub actions.
@@ -387,7 +387,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 $registry->addDynamicTool('contract_'.$tool->name, $tool->description, $handlers[$tool->name], $tool->parametersJsonSchema);
             }
             $toolSets = $this->createStub(ToolSetResolverInterface::class);
-            $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'contract_task_list', 'contract_move_task']));
+            $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'contract_task_list', 'contract_move_task', 'contract_update_task']));
             $sections = self::sections($this->runBash(implode('; ', [
                 self::cli('tools contract_task_list --help'),
                 self::cli('tools contract_move_task --help'),
@@ -397,11 +397,18 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 self::cli('tools contract_move_task --task 7 --to DONE --acceptedHead abc'),
                 self::cli('tools contract_move_task --task 7 --to DONE --prTitle Title'),
                 self::cli('tools contract_move_task --task 7 --to DONE --prBody Body'),
+                // The listing: each tool's usage line and the first sentence of its description.
+                self::cli('tools'),
             ]), toolSets: $toolSets));
             $this->assertStringContainsString('--per_page', $sections[0]['text']);
+            // Help and listing carry the bounds the real schemas declare, and the listing the receipt fact as its first sentence.
+            $this->assertStringContainsString('usage: "hatfield tools contract_task_list [--project <string>] [--status <TODO|IN-PROGRESS|CODE-REVIEW|DONE|CANCELLED>] [--page <integer min=1 max=1000>] [--per_page <integer min=1 max=100>]"', $sections[0]['text']);
             foreach (['accepted_head', 'pr_title', 'pr_body'] as $argument) {
                 $this->assertStringContainsString('--'.$argument, $sections[1]['text']);
             }
+            $this->assertStringContainsString("contract_task_list,\"hatfield tools contract_task_list [--project <string>] [--status <TODO|IN-PROGRESS|CODE-REVIEW|DONE|CANCELLED>] [--page <integer min=1 max=1000>] [--per_page <integer min=1 max=100>]\",List bounded GitHub Workflow pages including closed active issues and unfinished local workspaces.\n", $sections[8]['text']);
+            $this->assertStringContainsString("contract_update_task,\"hatfield tools contract_update_task --task <string> [--title <string>] [--body <string>] [--artifact <string>] [--comment <string>]\",\"Edit the current issue title/body, or set artifact to target those edits at that document instead; the receipt omits the issue body.\"\n", $sections[8]['text']);
+            $this->assertStringNotContainsString('At least one edit', $sections[8]['text']);
             $this->assertSame(0, $sections[2]['exit'], $sections[2]['text']);
             $this->assertSame(0, $sections[3]['exit'], $sections[3]['text']);
             $this->assertSame([['per_page' => 5]], $handlers['task_list']->invocations);
@@ -411,10 +418,40 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 $this->assertStringContainsString('Unknown flag --'.$argument, $sections[$index]['text']);
             }
         } finally {
-            $registry->removeDynamicTool('contract_task_list');
-            $registry->removeDynamicTool('contract_move_task');
+            foreach (['contract_task_list', 'contract_move_task', 'contract_update_task'] as $name) {
+                $registry->removeDynamicTool($name);
+            }
             $workspace->close();
         }
+    }
+
+    /** Integer and number flags show the inclusive bounds their schema declares; nothing else changes. */
+    public function testUsageShowsTheInclusiveBoundsOfIntegerAndNumberFlags(): void
+    {
+        $schema = json_decode('{"type": "object", "properties": {
+            "both": {"type": "integer", "minimum": 1, "maximum": 4000},
+            "at_least": {"type": "integer", "minimum": 60},
+            "at_most": {"type": "integer", "maximum": 100},
+            "zero_min": {"type": "integer", "minimum": 0, "maximum": 4000},
+            "zero_max": {"type": "number", "maximum": 0},
+            "fraction": {"type": "number", "minimum": 0.5, "maximum": 1.5},
+            "nullable": {"type": ["integer", "null"], "minimum": 1},
+            "unbounded": {"type": "integer"},
+            "choice": {"type": "integer", "enum": [1, 2, 3], "minimum": 1, "maximum": 3},
+            "text": {"type": "string", "minimum": 1, "maximum": 5},
+            "flag": {"type": "boolean", "minimum": 0},
+            "untyped": {"minimum": 0, "maximum": 1},
+            "worded": {"type": "integer", "minimum": "1", "maximum": "4000"}
+        }}', true, flags: \JSON_THROW_ON_ERROR);
+
+        $this->assertSame(
+            'hatfield tools bounds [--both <integer min=1 max=4000>] [--at_least <integer min=60>] [--at_most <integer max=100>] [--zero_min <integer min=0 max=4000>]'
+            .' [--zero_max <number max=0>] [--fraction <number min=0.5 max=1.5>] [--nullable <integer min=1>] [--unbounded <integer>] [--choice <1|2|3>]'
+            .' [--text <string>] [--flag] [--untyped <json>] [--worded <integer>]',
+            CliToolCallHandler::usage('tools', 'bounds', $schema),
+        );
+        // A required flag keeps its bounds without the brackets.
+        $this->assertSame('hatfield tools bounds --both <integer min=1 max=4000>', CliToolCallHandler::usage('tools', 'bounds', ['type' => 'object', 'properties' => ['both' => $schema['properties']['both']], 'required' => ['both']]));
     }
 
     /** An MCP call prints the server's structured content as JSON, else its text parts; a server-reported error is a failed call. */

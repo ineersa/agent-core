@@ -107,7 +107,10 @@ hatfield mcp create_issue --title "Bug" --labels '["ui"]' --fields '{"priority":
 
 Each top-level argument of a tool is a `--flag`, typed from its schema; a list or
 object is JSON on its own flag, and the usage line shows its shape (`--labels
-<string[]>`, `--fields <{priority?: low|high}>`). An argument without a type
+<string[]>`, `--fields <{priority?: low|high}>`). An integer or number flag shows
+the inclusive bounds its schema declares, each side only when present
+(`--limit <integer min=1 max=4000>`, `--offset <integer min=0>`); the prompt's
+tool list, `hatfield tools` and `--help` print the same line. An argument without a type
 (`<json>`) takes any JSON value, and a value that is not JSON stays a plain string:
 `--value abc` is the string `abc`, `--value 123` the number, `--value '"123"'` the
 string `"123"`. A flag is given once. There are

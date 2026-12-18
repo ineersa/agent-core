@@ -69,6 +69,9 @@ final class HatfieldDocsToolTest extends TestCase
         $this->assertSame(ToolExecutionMode::Parallel, $def->executionMode);
         // Typed DTO tool: schema is generated natively from HatfieldDocsArgumentsDTO.
         $this->assertNull($def->parametersJsonSchema);
+        // Both summaries name each operation's result format, which the shapes below keep.
+        $this->assertSame('List or read bundled Hatfield documentation by logical document ID: list returns JSON, read returns Markdown.', $def->description);
+        $this->assertSame('hatfield_docs list|read [id] — list bundled Hatfield docs as JSON, or read one as Markdown', $def->promptLine);
 
         $schema = NativeToolSchemaProbe::for($this->tool);
         $args = $schema['properties'];

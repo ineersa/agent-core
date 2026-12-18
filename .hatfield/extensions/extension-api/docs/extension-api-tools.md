@@ -33,7 +33,9 @@ How the model reaches the tool depends on the session's
   runs it from bash as `hatfield tools my_tool --path …`, one flag per top-level
   property of `parametersJsonSchema`. It learns the tool from a line of the system
   prompt's `<hatfield_cli>` section built from that schema and the first sentence of `description`, so
-  make that sentence say what the tool does. `promptSummary` and `promptGuidelines`
+  make that sentence say what the tool does. An integer or number property with `minimum` or
+  `maximum` shows them as inclusive bounds in that line (`--limit <integer min=1 max=4000>`), so
+  declare the bounds the tool validates. `promptSummary` and `promptGuidelines`
   appear only where the tool is offered directly.
 - `direct` (and every ACP session): the tool is declared with its schema, and
   `promptSummary` and `promptGuidelines` go into the system prompt.

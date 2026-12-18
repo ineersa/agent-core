@@ -195,7 +195,7 @@ final class MailToolsTest extends TestCase
         $this->assertArrayHasKey('include_tool_output', $properties);
         $this->assertArrayNotHasKey('includeToolOutput', $properties);
         $usage = CliToolCallHandler::usage('tools', 'read_worker', $registrations['read_worker']->parametersJsonSchema);
-        $this->assertStringContainsString('[--include_tool_output]', $usage);
+        $this->assertSame('hatfield tools read_worker --name <string> [--view <status|reply|transcript>] [--cursor <string>] [--limit <integer min=1 max=4000>] [--include_tool_output]', $usage);
         $this->assertStringNotContainsString('includeToolOutput', $usage);
         $tools = array_column($api->getRegistrations(), 'handler', 'name');
         $context = new ToolInvocationContextDTO('1');

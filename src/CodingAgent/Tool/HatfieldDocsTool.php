@@ -25,7 +25,7 @@ final class HatfieldDocsTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'hatfield_docs';
 
-    public const string DESCRIPTION = 'List or read bundled Hatfield documentation by logical document ID.';
+    public const string DESCRIPTION = 'List or read bundled Hatfield documentation by logical document ID: list returns JSON, read returns Markdown.';
 
     /**
      * Lazy catalog keyed by logical document ID (filename stem).
@@ -66,7 +66,7 @@ final class HatfieldDocsTool implements HatfieldToolProviderInterface
             description: self::DESCRIPTION,
             handler: $this,
             executionMode: ToolExecutionMode::Parallel,
-            promptLine: 'hatfield_docs list|read [id] — list or read bundled Hatfield docs',
+            promptLine: 'hatfield_docs list|read [id] — list bundled Hatfield docs as JSON, or read one as Markdown',
             promptGuidelines: [
                 'hatfield_docs lists and reads the bundled Hatfield documentation (behaviour, configuration, usage).',
             ],
