@@ -154,6 +154,78 @@ final class RunStateReducerTest extends TestCase
         $this->assertArrayNotHasKey('structuredContent', $message->details);
     }
 
+    /**
+     * Replay split at every event boundary, including inside a tool batch,
+     * equals one uninterrupted replay, and advancing never changes a state
+     * returned earlier.
+     */
+    public function testSplitReplayMatchesUninterruptedReplayAtEveryBoundary(): void
+    {
+        $codec = new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer());
+        $end = static fn (int $seq, string $call, int $order, float $value): RunEvent => new RunEvent('split', $seq, 1, RunEventTypeEnum::ToolExecutionEnd->value, $codec->toEventPayload(
+            new ToolCallResult('split', 1, 'step-1', 1, $call, $call, $order, ['tool_name' => 'probe', 'content' => [['type' => 'text', 'text' => $call]], 'structuredContent' => ['value' => $value]]),
+        ));
+        // Sequence gaps (2, 5, 8) are deliberate: replay keeps actual sequence numbers.
+        $events = [
+            new RunEvent('split', 1, 0, RunEventTypeEnum::RunStarted->value, ['step_id' => 'start', 'payload' => ['messages' => [
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Start']]],
+            ]]]),
+            new RunEvent('split', 3, 1, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1, 'step_id' => 'step-1', 'operation_idempotency_key' => 'llm-1']),
+            new RunEvent('split', 4, 1, RunEventTypeEnum::LlmStepCompleted->value, ['step_id' => 'step-1', 'model' => 'test/model', 'assistant_message' => [
+                'role' => 'assistant',
+                'content' => [['type' => 'text', 'text' => 'Two probes']],
+                'tool_calls' => [
+                    ['id' => 'call-a', 'name' => 'probe', 'arguments' => ['n' => 1.0], 'order_index' => 0],
+                    ['id' => 'call-b', 'name' => 'probe', 'arguments' => ['n' => -0.0], 'order_index' => 1],
+                ],
+            ]]),
+            new RunEvent('split', 6, 1, RunEventTypeEnum::ToolExecutionStart->value, ['tool_call_id' => 'call-a', 'attempt' => 1]),
+            new RunEvent('split', 7, 1, RunEventTypeEnum::ToolExecutionStart->value, ['tool_call_id' => 'call-b', 'attempt' => 1]),
+            $end(9, 'call-b', 1, -0.0),
+            $end(10, 'call-a', 0, 2.5),
+            new RunEvent('split', 11, 1, RunEventTypeEnum::ToolBatchCommitted->value, []),
+            new RunEvent('split', 12, 2, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 2, 'step_id' => 'step-2', 'operation_idempotency_key' => 'llm-2']),
+            new RunEvent('split', 13, 2, RunEventTypeEnum::WaitingHuman->value, ['kind' => 'interrupt', 'question_id' => 'q-1', 'prompt' => 'Which one?']),
+            new RunEvent('split', 14, 2, RunEventTypeEnum::AgentCommandQueued->value, ['kind' => 'human_response', 'idempotency_key' => 'hr-1']),
+            new RunEvent('split', 15, 2, RunEventTypeEnum::AgentCommandApplied->value, [
+                'kind' => 'human_response', 'idempotency_key' => 'hr-1', 'question_id' => 'q-1',
+                'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'The first']]],
+            ]),
+        ];
+        $reducer = $this->reducer();
+        $initial = new RunState(runId: 'split', status: RunStatus::Running, version: 3, turnNo: 9, lastSeq: 9, model: 'test/model');
+        $whole = $reducer->replay($initial, $events);
+        $this->assertSame(15, $whole->lastSeq);
+        $this->assertCount(5, $whole->messages);
+        $this->assertSame([], $whole->pendingHumanInputRequests);
+
+        $sawOpenBatch = false;
+        for ($split = 0; $split <= \count($events); ++$split) {
+            $cursor = $reducer->startReplay($initial);
+            $reducer->advanceReplay($cursor, \array_slice($events, 0, $split));
+            $partial = $reducer->finishReplay($cursor);
+            $partialBytes = serialize($partial);
+            $sawOpenBatch = $sawOpenBatch || \in_array(false, $partial->pendingToolCalls, true);
+
+            // Advance one event at a time from the split, finishing after each.
+            $resumed = [];
+            foreach (\array_slice($events, $split) as $event) {
+                $reducer->advanceReplay($cursor, [$event]);
+                $resumed[] = $reducer->finishReplay($cursor);
+            }
+            $final = $reducer->finishReplay($cursor);
+
+            $this->assertEquals($reducer->replay($initial, \array_slice($events, 0, $split)), $partial, 'Prefix state at split '.$split);
+            $this->assertSame($partialBytes, serialize($partial), 'State returned at split '.$split.' changed after advancing.');
+            $this->assertEquals($whole, $final, 'Split at '.$split);
+            $this->assertSame(serialize($whole), serialize($final));
+            foreach ($resumed as $offset => $state) {
+                $this->assertEquals($reducer->replay($initial, \array_slice($events, 0, $split + $offset + 1)), $state);
+            }
+        }
+        $this->assertTrue($sawOpenBatch, 'A split fell inside an open tool batch.');
+    }
+
     private function reducer(): RunStateReducer
     {
         return new RunStateReducer(

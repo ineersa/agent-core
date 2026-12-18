@@ -164,6 +164,10 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $this->assertTypedFloat(1.0, $probed['b']);
         $this->assertTypedFloat(-0.0, $probed['a']['n']);
         $this->assertTypedFloat(2.5, $probed['a']['f']);
+
+        foreach (array_unique(array_map(static fn (ExecuteLlmStep $live): string => $live->runId(), $this->live)) as $runId) {
+            $this->assertSplitReplayMatchesUninterruptedReplay($runId);
+        }
     }
 
     /**
@@ -355,6 +359,37 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     }
 
     /**
+     * Splits the selected committed history of a run at every event boundary,
+     * which includes open tool batches, the steer inside one, a pending human
+     * question and, for the parent, the sequence gaps left by a discarded branch.
+     */
+    private function assertSplitReplayMatchesUninterruptedReplay(string $runId): void
+    {
+        $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($runId);
+        $end = (int) filesize($source->path);
+        $observation = new JsonlPhysicalReadObservation();
+        $plan = HistoryReplayPlan::build($this->events($source->log, $source->path, 0, $end, $observation));
+        $events = array_values(array_filter(iterator_to_array($this->events($source->log, $source->path, 0, $end, $observation), false), $plan->includes(...)));
+        $reducer = self::getContainer()->get(RunStateReducer::class);
+        $whole = serialize($reducer->replay(RunState::queued($runId), $events));
+        $openBatch = 0;
+        for ($split = 0; $split <= \count($events); ++$split) {
+            $cursor = $reducer->startReplay(RunState::queued($runId));
+            $reducer->advanceReplay($cursor, \array_slice($events, 0, $split));
+            $partial = $reducer->finishReplay($cursor);
+            $partialBytes = serialize($partial);
+            $openBatch += \in_array(false, $partial->pendingToolCalls, true) ? 1 : 0;
+            $reducer->advanceReplay($cursor, \array_slice($events, $split));
+            $this->assertSame($whole, serialize($reducer->finishReplay($cursor)), $runId.' split at '.$split);
+            $this->assertSame($partialBytes, serialize($partial), $runId.' state returned at split '.$split.' changed after advancing.');
+        }
+        if ($runId === $this->live[0]->runId()) {
+            $this->assertGreaterThan(0, $openBatch, 'Some splits fall inside an open tool batch.');
+            $this->assertNotSame(\count($events), $events[array_key_last($events)]->seq, 'Selected parent history has sequence gaps.');
+        }
+    }
+
+    /**
      * @param list<AgentMessage> $messages
      *
      * @return array<string, mixed>
@@ -494,14 +529,17 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($runId);
         $observation = new JsonlPhysicalReadObservation();
         $plan = HistoryReplayPlan::build($this->events($source->log, $source->path, 0, $end, $observation));
-        $cursor = ['run' => $runId, 'end' => $end, 'identity' => $source->log->committedIdentity($source->path), 'state' => RunState::queued($runId), 'messages' => [], 'pending' => [], 'completed' => []];
-        foreach ($this->events($source->log, $source->path, 0, $end, $observation) as $event) {
-            if ($plan->includes($event)) {
-                $this->applyToCursor($cursor, $event);
+        $reducer = self::getContainer()->get(RunStateReducer::class);
+        $cursor = ['end' => $end, 'identity' => $source->log->committedIdentity($source->path), 'replay' => $reducer->startReplay(RunState::queued($runId))];
+        $reducer->advanceReplay($cursor['replay'], (function () use ($source, $end, $observation, $plan): \Generator {
+            foreach ($this->events($source->log, $source->path, 0, $end, $observation) as $event) {
+                if ($plan->includes($event)) {
+                    yield $event;
+                }
             }
-        }
+        })());
 
-        return [$cursor['messages'], $observation->archiveBytesRead(), $cursor];
+        return [$reducer->finishReplay($cursor['replay'])->messages, $observation->archiveBytesRead(), $cursor];
     }
 
     /**
@@ -522,13 +560,12 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
             $linear = [] === array_filter($suffix, static fn (RunEvent $event): bool => RunEventTypeEnum::HistoryTailDiscarded->value === $event->type
                 || (RunEventTypeEnum::HistoryPositionSet->value === $event->type && 'history_select' === ($event->payload['reason'] ?? null)));
             if ($linear) {
-                foreach ($suffix as $event) {
-                    $this->applyToCursor($cursor, $event);
-                }
+                $reducer = self::getContainer()->get(RunStateReducer::class);
+                $reducer->advanceReplay($cursor['replay'], $suffix);
                 $cursor['end'] = $end;
                 $cache = $singleSlot ? [$runId => $cursor] : [$runId => $cursor] + $cache;
 
-                return [$cursor['messages'], $observation->archiveBytesRead(), 'warm'];
+                return [$reducer->finishReplay($cursor['replay'])->messages, $observation->archiveBytesRead(), 'warm'];
             }
             $reason = 'cold:navigation';
         }
@@ -536,21 +573,6 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $cache = $singleSlot ? [$runId => $cursor] : [$runId => $cursor] + $cache;
 
         return [$messages, $bytes, $reason ?? 'cold:miss'];
-    }
-
-    /**
-     * Test-only probe of the reducer's per-event step with its by-reference
-     * accumulators carried across calls, which replay() resets on entry.
-     *
-     * @param array<string, mixed> $cursor
-     */
-    private function applyToCursor(array &$cursor, RunEvent $event): void
-    {
-        static $apply = null;
-        $apply ??= new \ReflectionMethod(RunStateReducer::class, 'applyEvent');
-        $reducer = self::getContainer()->get(RunStateReducer::class);
-        $state = $apply->invokeArgs($reducer, [$cursor['state'], $event, &$cursor['messages'], &$cursor['pending'], &$cursor['completed']]);
-        $cursor['state'] = $state->with(['lastSeq' => $event->seq]);
     }
 
     /** @return list<string> */
