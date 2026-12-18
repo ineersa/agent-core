@@ -15,10 +15,11 @@ use Symfony\Component\Messenger\MessageBusInterface;
 /**
  * Rebuilds a referenced LLM input and runs it through the ordinary worker once.
  *
- * Input that cannot be rebuilt exactly fails the step without a provider call,
- * with the resolver's own message. Any other resolver failure propagates so the
- * transport retries the same reference; when retries run out the operation stays
- * interrupted and remains eligible for /repair.
+ * Input that cannot be rebuilt exactly, including history the replay cannot
+ * decode or apply, fails the step without a provider call, with the resolver's
+ * own message. Any other resolver failure, such as a failed archive read,
+ * propagates so the transport retries the same reference; when retries run out
+ * the operation stays interrupted and remains eligible for /repair.
  */
 final readonly class ExecuteLlmStepReferenceWorker
 {

@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\History\HistoryAnchorReplayPlan;
 use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\LlmInput\DTO\LlmInputReplayCacheEntryDTO;
+use Ineersa\CodingAgent\Session\LlmInput\Exception\CanonicalHistoryReadException;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
@@ -30,9 +31,15 @@ use Revolt\EventLoop;
  * only: later branches or discards cannot change what an issued reference
  * rebuilds. Both passes read the same pinned cut; the archive identity is
  * checked before and after, and the last record must be the reference's own
- * start record at its exact end offset, also on a cache hit. The input is returned only after its digest matches. A warm
- * mismatch replays cold once; a cold mismatch refuses, never falling back to
- * newer context.
+ * start record at its exact end offset, also on a cache hit. The input is
+ * returned only after its digest matches. A warm mismatch replays cold once; a
+ * cold mismatch refuses, never falling back to newer context.
+ *
+ * A failed read or a replaced archive is transient
+ * (`CanonicalHistoryReadException`), so the same reference is retried. Records
+ * that cannot be decoded, selected or applied refuse the reference with their
+ * own error. Like startup replay, records of an incompatible schema major
+ * version are skipped.
  *
  * Replay runs without any lock and, inside a Fiber, yields to the event loop at
  * record and message boundaries every `yieldBytes`. A single record is never
@@ -141,7 +148,9 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
             if ('linear' === $outcome) {
                 $this->assertStartRecord($reference, $last);
             }
-        } catch (LlmInputReferenceRefusedException $exception) {
+        } catch (CanonicalHistoryReadException $exception) {
+            throw $exception;
+        } catch (\RuntimeException|\LogicException|\TypeError|\ValueError $exception) {
             // The cold replay decides whether the input itself is unusable.
             $this->logWarmFallback($reference, 'invalid_suffix', $exception);
 
@@ -195,10 +204,12 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
         };
         try {
             $plan = HistoryAnchorReplayPlan::build($events(), (int) $reference->startSeq);
-        } catch (LlmInputReferenceRefusedException $exception) {
+        } catch (LlmInputReferenceRefusedException|CanonicalHistoryReadException $exception) {
             throw $exception;
-        } catch (\RuntimeException $exception) {
-            // The pinned cut does not end at a turn record with the referenced sequence.
+        } catch (\RuntimeException|\LogicException|\TypeError|\ValueError $exception) {
+            // The pinned cut does not end at a turn record with the referenced
+            // sequence; unless the archive was replaced meanwhile, that is final.
+            $this->assertSameArchive($source, $identity);
             throw new LlmInputReferenceRefusedException('Canonical history cannot select the LLM input start record: '.$exception->getMessage(), previous: $exception);
         }
         $this->assertSameArchive($source, $identity);
@@ -210,9 +221,16 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
             }
         };
         $cursor = $this->reducer->startReplay(RunState::queued($reference->runId()));
-        $this->reducer->advanceReplay($cursor, $plan->select($all()));
-        $this->assertStartRecord($reference, $last);
+        try {
+            $this->reducer->advanceReplay($cursor, $plan->select($all()));
+        } catch (LlmInputReferenceRefusedException|CanonicalHistoryReadException $exception) {
+            throw $exception;
+        } catch (\RuntimeException|\LogicException|\TypeError|\ValueError $exception) {
+            $this->assertSameArchive($source, $identity);
+            throw new LlmInputReferenceRefusedException('Canonical history cannot be replayed: '.$exception->getMessage(), previous: $exception);
+        }
         $this->assertSameArchive($source, $identity);
+        $this->assertStartRecord($reference, $last);
 
         [$step, $bytes] = $this->verify($reference, $cursor);
         if (null === $step) {
@@ -223,22 +241,32 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     }
 
     /**
-     * Strictly decoded records of the pinned range; an undecodable or
-     * incompatible record is refused, never skipped.
+     * Strictly decoded records of the pinned range. An undecodable record is
+     * refused; a record of an incompatible schema major version is skipped, as
+     * startup replay skips it, so the owner's input never held it. A failed
+     * read is transient.
      *
      * @return \Generator<int, array{RunEvent, array<string, mixed>, int, int}>
      */
     private function records(RunHistorySourceDTO $source, string $runId, int $start, int $end, JsonlPhysicalReadObservation $observation): \Generator
     {
         $sinceYield = 0;
-        foreach ($source->log->locatedLines($source->path, $start, $observation, $end) as $location) {
+        foreach ($this->lines($source, $start, $end, $observation) as $location) {
             try {
                 $record = $source->log->decodeLine($location['line']);
             } catch (\JsonException $exception) {
                 throw new LlmInputReferenceRefusedException(\sprintf('Canonical record at offset %d cannot be decoded: %s', $location['offset'], $exception->getMessage()), previous: $exception);
             }
-            if (!\is_array($record) || $source->log->isIncompatibleSchemaVersion($record)) {
+            if (!\is_array($record)) {
                 throw new LlmInputReferenceRefusedException(\sprintf('Canonical record at offset %d is not a compatible event.', $location['offset']));
+            }
+            if ($source->log->isIncompatibleSchemaVersion($record)) {
+                $this->logger->warning('llm_input.incompatible_schema_record', [
+                    'run_id' => $runId, 'session_id' => $runId, 'component' => 'llm_input_reference',
+                    'event_type' => 'llm_input.incompatible_schema_record', 'offset' => $location['offset'],
+                ]);
+                unset($record);
+                continue;
             }
             $event = $source->log->denormalizeRunEvent($record);
             if (null === $event || $event->runId !== $runId) {
@@ -247,6 +275,21 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
             yield [$event, RunEventTypeEnum::TurnAdvanced->value === $event->type ? $record : [], $location['offset'], $location['length']];
             unset($event, $record);
             $this->pause($sinceYield, $location['length']);
+        }
+    }
+
+    /**
+     * The reader's own failures are transient. A consumer's exception is raised
+     * in the consumer's frame, never inside this generator, so it is not caught.
+     *
+     * @return \Generator<int, array{offset: int, length: int, line: string}>
+     */
+    private function lines(RunHistorySourceDTO $source, int $start, int $end, JsonlPhysicalReadObservation $observation): \Generator
+    {
+        try {
+            yield from $source->log->locatedLines($source->path, $start, $observation, $end);
+        } catch (\RuntimeException $exception) {
+            throw new CanonicalHistoryReadException('Canonical history cannot be read for the LLM input: '.$exception->getMessage(), previous: $exception);
         }
     }
 
@@ -261,10 +304,14 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     /** @param array{device: int, inode: int, end_offset: int} $identity */
     private function assertSameArchive(RunHistorySourceDTO $source, array $identity): void
     {
-        $current = $source->log->committedIdentity($source->path);
+        try {
+            $current = $source->log->committedIdentity($source->path);
+        } catch (\RuntimeException $exception) {
+            throw new CanonicalHistoryReadException('Canonical history cannot be read for the LLM input: '.$exception->getMessage(), previous: $exception);
+        }
         if ($current['device'] !== $identity['device'] || $current['inode'] !== $identity['inode']) {
             // Transient: a retry resolves against the archive as it then exists.
-            throw new \RuntimeException('Canonical history was replaced while the LLM input was replayed.');
+            throw new CanonicalHistoryReadException('Canonical history was replaced while the LLM input was replayed.');
         }
     }
 

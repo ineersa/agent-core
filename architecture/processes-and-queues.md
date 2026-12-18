@@ -70,8 +70,11 @@ stamps them for `run_control`.
 ### LLM input references
 
 `AdvanceRunHandler` records an `llm_input` digest on the step's `turn_advanced`
-record when the prepared input survives committed replay unchanged, and then
-issues an `ExecuteLlmStepReference` instead of `ExecuteLlmStep`. The digest covers
+record when every value in the prepared input is of a kind committed replay
+reproduces exactly (`LlmInputDigestCodec`), and then issues an
+`ExecuteLlmStepReference` instead of `ExecuteLlmStep`. It does not replay
+history to confirm this; the replay-equivalence tests do, and an input that
+still differs fails closed on the consumer. The digest covers
 its version, the operation identity, `toolsRef` and the ordered typed messages; the
 record carries only the digest, never history. Input that is not provably lossless
 records why it is ineligible and still travels as a full `ExecuteLlmStep`. That
@@ -93,10 +96,13 @@ full step later.
   16 MiB per entry, provisional) lets the next step of the same run replay only the
   appended suffix when nothing navigated history; the start record is checked on a
   cache hit too. Replay yields to sibling Fibers every 256 KiB.
-- **Failure.** A missing, altered, undecodable or mismatched archive refuses the
-  reference: the worker returns a terminal `LlmStepResult` with
-  `llm_input_reference_refused` and the refusal message. An archive replaced during
-  replay is a transient error and the delivery is retried. `/repair` redrives the
+- **Failure.** A missing, altered or mismatched archive, or a record replay cannot
+  decode or apply, refuses the reference: the worker returns a terminal
+  `LlmStepResult` with `llm_input_reference_refused` and the refusal message.
+  A failed archive read or an archive replaced during replay is transient
+  (`CanonicalHistoryReadException`): the delivery is retried, and when retries run
+  out the operation stays interrupted for `/repair`. Records of an incompatible
+  schema major version are skipped, as startup replay skips them. `/repair` redrives the
   original bound reference, never the latest context.
 
 ### LLM envelope compression

@@ -23,6 +23,7 @@ use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
+use Ineersa\AgentCore\Schema\SchemaVersion;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
@@ -39,6 +40,7 @@ use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\LlmInput\CommittedLlmInputResolver;
 use Ineersa\CodingAgent\Session\LlmInput\DTO\LlmInputReplayCacheEntryDTO;
+use Ineersa\CodingAgent\Session\LlmInput\Exception\CanonicalHistoryReadException;
 use Ineersa\CodingAgent\Session\LlmInput\LlmInputReplayCache;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -207,6 +209,7 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
             'malformed record' => [$reference, static fn (string $bytes): string => preg_replace('/"seq":2,/', '"seq"?2,', $bytes, 1) ?? '', 'cannot be decoded'],
             'record that is not an object' => [$reference, static fn (string $bytes): string => self::replaceLine($bytes, 1, static fn (string $line): string => str_pad('1', \strlen($line))), 'not a compatible event'],
             'record of another run' => [$reference, static fn (string $bytes): string => self::replaceLine($bytes, 1, static fn (string $line): string => str_replace('"run_id":"'.$run.'"', '"run_id":"'.substr_replace($run, '9' === $run[-1] ? '8' : (string) ((int) $run[-1] + 1), -1).'"', $line)), 'not a compatible event'],
+            'record the reducer cannot apply' => [$reference, static fn (string $bytes): string => preg_replace('/"is_error":false/', '"timestamp":"xx"', $bytes, 1) ?? '', 'Invalid timestamp in AgentMessage payload: "xx"'],
             'another digest at the start record' => [(new ExecuteLlmStepReference($reference->runId(), $reference->turnNo(), $reference->stepId(), $reference->attempt(), $reference->idempotencyKey(), $reference->toolsRef, 1, str_repeat('0', 64)))->bindCanonicalStartRecord((int) $reference->startSeq, (int) $reference->endOffset), null, 'not the LLM input start record'],
         ];
         foreach ($cases as $name => [$candidate, $tamper, $message]) {
@@ -299,10 +302,39 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
             $this->fail('Replay must notice the replaced archive.');
         } catch (LlmInputReferenceRefusedException $exception) {
             $this->fail('A replaced archive is transient: '.$exception->getMessage());
-        } catch (\RuntimeException $exception) {
+        } catch (CanonicalHistoryReadException $exception) {
             $this->assertSame('Canonical history was replaced while the LLM input was replayed.', $exception->getMessage());
         }
         $this->assertSame($this->typed($second[1]), $this->typed($this->resolver()->resolve($second[0])->messages), 'The retry resolves against the new archive.');
+    }
+
+    /**
+     * Startup replay skips a record of an incompatible schema major version, so
+     * the owner's input never holds it; the reference replay skips it too.
+     */
+    public function testRecordOfAnIncompatibleSchemaIsSkippedAsStartupSkipsIt(): void
+    {
+        [$run] = $this->threeTurns();
+        $container = self::getContainer();
+        $archive = $this->archive($run);
+        $original = (string) file_get_contents($archive);
+        $lines = explode("\n", $original);
+        $index = array_key_first(array_filter($lines, static fn (string $line): bool => str_contains($line, '"type":"agent_command_applied"') && str_contains($line, 'Q2_PROMPT')));
+        $this->assertIsInt($index);
+        $major = explode('.', SchemaVersion::CURRENT, 2)[0];
+        $lines[$index] = str_replace('"schema_version":"'.$major.'.', '"schema_version":"'.((int) $major + 1).'.', $lines[$index], $count);
+        $this->assertSame(1, $count);
+        file_put_contents($archive, implode("\n", $lines));
+        $container->get(ActiveRunContextInterface::class)->release($run);
+        $container->get(InProcessAgentSessionClient::class)->send($run, new UserCommand(UserCommandTypeEnum::Message, 'Q4_PROMPT'));
+        $this->pump(dropLlm: true);
+        $sent = $container->get('messenger.transport.llm')->getSent();
+        $reference = $sent[array_key_last($sent)]->getMessage();
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $reference);
+        $live = $container->get(ActiveRunContextInterface::class)->requireLoaded($run)->messages;
+        $this->assertStringNotContainsString('Q2_PROMPT', $this->text($live));
+
+        $this->assertSame($this->typed($live), $this->typed($this->resolver()->resolve($reference)->messages));
     }
 
     public function testRepairRedrivesTheOriginalReferenceWithoutANewStartRecord(): void
