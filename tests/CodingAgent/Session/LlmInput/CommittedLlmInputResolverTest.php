@@ -120,34 +120,24 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         }
     }
 
-    public function testLaunchAbandonedBySelectionStaysOutOfTheReplay(): void
+    /**
+     * Selecting an answer abandons a launch recorded after it completed. The
+     * live owner continues exactly as a restarted owner would, so the issued
+     * reference rebuilds its input on both paths.
+     */
+    public function testLaunchAbandonedBySelectionStaysOutWithOrWithoutRestart(): void
     {
         $this->installScriptedPlatform();
-        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('abandoned launch');
-        PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), [
-            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [self::message('user', 'U1')]]]),
-            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'one']),
-            RunEvent::forAppend($run, 1, 'llm_step_completed', ['step_id' => 'one', 'assistant_message' => self::message('assistant', 'A1')]),
-            RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed']),
-            RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'idempotency_key' => 'abandoned', 'message' => self::message('user', 'ABANDONED_LAUNCH')]),
-        ]);
-
-        // Selecting the answer abandons the launch recorded after it completed;
-        // the restarted owner continues from the selection.
-        $this->select($run, 1, 'select-answer');
-        $this->assertContains('history_select', array_column(array_column(self::getContainer()->get(EventStoreInterface::class)->allFor($run), 'payload'), 'reason'));
-        self::getContainer()->get(ActiveRunContextInterface::class)->release($run);
-        self::getContainer()->get(InProcessAgentSessionClient::class)->send($run, new UserCommand(UserCommandTypeEnum::Message, 'NEXT_PROMPT'));
-        $this->pump(dropLlm: true);
-        $sent = self::getContainer()->get('messenger.transport.llm')->getSent();
-        $reference = $sent[array_key_last($sent)]->getMessage();
-        $this->assertInstanceOf(ExecuteLlmStepReference::class, $reference);
-        $live = self::getContainer()->get(ActiveRunContextInterface::class)->requireLoaded($run)->messages;
-
-        $replayed = $this->resolver()->resolve($reference)->messages;
-        $this->assertSame($this->typed($live), $this->typed($replayed));
-        $this->assertStringContainsString('NEXT_PROMPT', $this->text($replayed));
-        $this->assertStringNotContainsString('ABANDONED_LAUNCH', $this->text($replayed));
+        $inputs = [];
+        foreach (['without restart' => false, 'with restart' => true] as $name => $restart) {
+            [$reference, $live] = $this->continueAfterAbandonedLaunch($restart);
+            $replayed = $this->resolver()->resolve($reference)->messages;
+            $this->assertSame($this->typed($live), $this->typed($replayed), $name);
+            $this->assertStringNotContainsString('ABANDONED_LAUNCH', $this->text($replayed), $name);
+            $this->assertSame(1, substr_count($this->text($replayed), 'NEXT_PROMPT'), $name);
+            $inputs[$name] = array_map(static fn (AgentMessage $message): array => [$message->role, $message->content], $replayed);
+        }
+        $this->assertSame($inputs['with restart'], $inputs['without restart']);
     }
 
     public function testWarmReplayContinuesFromTheVerifiedCutAndNeverPassesTheReference(): void
@@ -363,6 +353,33 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame(SessionRepairRefusalReasonEnum::AmbiguousPendingWork, $result->refusalReason, (string) $result->message);
         $this->assertSame('Session repair refused: the current LLM step has more than one start record.', $result->message);
         $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
+    }
+
+    /** @return array{ExecuteLlmStepReference, list<AgentMessage>} the issued reference and the owner's live input */
+    private function continueAfterAbandonedLaunch(bool $restart): array
+    {
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('abandoned launch');
+        PreparedEventStoreSeeder::appendMany($container->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [self::message('user', 'U1')]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'one']),
+            RunEvent::forAppend($run, 1, 'llm_step_completed', ['step_id' => 'one', 'assistant_message' => self::message('assistant', 'A1')]),
+            RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed']),
+            RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'idempotency_key' => 'abandoned', 'message' => self::message('user', 'ABANDONED_LAUNCH')]),
+        ]);
+        $this->select($run, 1, 'select-answer');
+        $this->assertContains('history_select', array_column(array_column($container->get(EventStoreInterface::class)->allFor($run), 'payload'), 'reason'));
+        if ($restart) {
+            $container->get(ActiveRunContextInterface::class)->release($run);
+        }
+        $container->get(InProcessAgentSessionClient::class)->send($run, new UserCommand(UserCommandTypeEnum::Message, 'NEXT_PROMPT'));
+        $this->pump(dropLlm: true);
+        $sent = $container->get('messenger.transport.llm')->getSent();
+        $reference = $sent[array_key_last($sent)]->getMessage();
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $reference);
+        $this->assertSame($run, $reference->runId());
+
+        return [$reference, $container->get(ActiveRunContextInterface::class)->requireLoaded($run)->messages];
     }
 
     /**

@@ -279,8 +279,15 @@ final readonly class RunHistoryIndex
         }
     }
 
-    /** @return \Generator<int, array{string, array<string, mixed>}> */
-    public function locatedRecords(JsonlRunEventLog $log, string $path, string $runId, int $startSeq, int $endSeq, ?int $anchor = null, bool $retained = false): \Generator
+    /**
+     * With `$selecting`, the retained selection is the one a history_select of
+     * the anchor's position, appended next, will leave: launches recorded after
+     * the anchor's turn completed and never consumed are abandoned, exactly as
+     * indexing that record suppresses them.
+     *
+     * @return \Generator<int, array{string, array<string, mixed>}>
+     */
+    public function locatedRecords(JsonlRunEventLog $log, string $path, string $runId, int $startSeq, int $endSeq, ?int $anchor = null, bool $retained = false, bool $selecting = false): \Generator
     {
         if (!is_file($path)) {
             return;
@@ -304,7 +311,12 @@ final readonly class RunHistoryIndex
                 // retainedTurnNos/seen-sequence set. History controls are always visible.
                 $sql = 'WITH RECURSIVE prefix(anchor) AS (SELECT ? WHERE ? > 0 UNION ALL SELECT t.predecessor FROM turn_anchor t JOIN prefix p ON t.anchor = p.anchor WHERE t.predecessor > 0) '.$sql;
                 $params = [$anchor, $anchor, $startSeq, $endSeq, RunEventTypeEnum::HistoryPositionSet->value, RunEventTypeEnum::HistoryTailDiscarded->value];
-                $sql .= ' AND (e.turn_no = 0 OR e.type IN (?, ?) OR (e.anchor IN (SELECT anchor FROM prefix) AND NOT EXISTS (SELECT 1 FROM command_record c WHERE c.seq = e.seq AND (c.suppressed = 1 OR (c.target_anchor IS NOT NULL AND c.target_anchor NOT IN (SELECT anchor FROM prefix))))))';
+                $completion = $selecting && $anchor > 0 ? (int) $db->fetchOne('SELECT completion_seq FROM turn_anchor WHERE anchor = ?', [$anchor]) : 0;
+                $abandoned = $completion > 0 ? ' OR (c.target_anchor IS NULL AND c.source_anchor = ? AND c.seq > ?)' : '';
+                $sql .= ' AND (e.turn_no = 0 OR e.type IN (?, ?) OR (e.anchor IN (SELECT anchor FROM prefix) AND NOT EXISTS (SELECT 1 FROM command_record c WHERE c.seq = e.seq AND (c.suppressed = 1 OR (c.target_anchor IS NOT NULL AND c.target_anchor NOT IN (SELECT anchor FROM prefix))'.$abandoned.'))))';
+                if ($completion > 0) {
+                    array_push($params, $anchor, $completion);
+                }
             }
             $result = $db->executeQuery($sql.' ORDER BY e.seq', $params);
         } catch (\Throwable $exception) {
