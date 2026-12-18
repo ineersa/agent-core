@@ -337,6 +337,27 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame($this->typed($live), $this->typed($this->resolver()->resolve($reference)->messages));
     }
 
+    /** A failed archive read is retried, never refused. */
+    public function testUnreadableArchiveIsRetriedNotRefused(): void
+    {
+        [$run, , $second] = $this->threeTurns();
+        $archive = $this->archive($run);
+        $this->assertStringStartsWith($this->isolatedCwd().'/', $archive);
+        file_put_contents($archive.'.append.pending.json', '{}');
+
+        try {
+            $this->resolver()->resolve($second[0]);
+            $this->fail('An unreadable archive cannot rebuild input.');
+        } catch (LlmInputReferenceRefusedException $exception) {
+            $this->fail('A failed read is transient: '.$exception->getMessage());
+        } catch (CanonicalHistoryReadException $exception) {
+            $this->assertSame('Canonical history cannot be read for the LLM input: Invalid canonical append manifest.', $exception->getMessage());
+        } finally {
+            unlink($archive.'.append.pending.json');
+        }
+        $this->assertSame($this->typed($second[1]), $this->typed($this->resolver()->resolve($second[0])->messages), 'The retry resolves once the archive is readable.');
+    }
+
     public function testRepairRedrivesTheOriginalReferenceWithoutANewStartRecord(): void
     {
         $this->installScriptedPlatform();

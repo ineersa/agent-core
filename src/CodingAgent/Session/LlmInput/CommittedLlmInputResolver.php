@@ -69,7 +69,7 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
         if (!is_file($source->path)) {
             throw new LlmInputReferenceRefusedException('Canonical history for the LLM input reference is missing.');
         }
-        $identity = $source->log->committedIdentity($source->path);
+        $identity = $this->identity($source);
         if ($identity['end_offset'] < (int) $reference->endOffset) {
             throw new LlmInputReferenceRefusedException('Published canonical history ends before the referenced start record.');
         }
@@ -293,6 +293,16 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
         }
     }
 
+    /** @return array{device: int, inode: int, end_offset: int} */
+    private function identity(RunHistorySourceDTO $source): array
+    {
+        try {
+            return $source->log->committedIdentity($source->path);
+        } catch (\RuntimeException $exception) {
+            throw new CanonicalHistoryReadException('Canonical history cannot be read for the LLM input: '.$exception->getMessage(), previous: $exception);
+        }
+    }
+
     /** @param array{array<string, mixed>, int}|null $last */
     private function assertStartRecord(ExecuteLlmStepReference $reference, ?array $last): void
     {
@@ -304,11 +314,7 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     /** @param array{device: int, inode: int, end_offset: int} $identity */
     private function assertSameArchive(RunHistorySourceDTO $source, array $identity): void
     {
-        try {
-            $current = $source->log->committedIdentity($source->path);
-        } catch (\RuntimeException $exception) {
-            throw new CanonicalHistoryReadException('Canonical history cannot be read for the LLM input: '.$exception->getMessage(), previous: $exception);
-        }
+        $current = $this->identity($source);
         if ($current['device'] !== $identity['device'] || $current['inode'] !== $identity['inode']) {
             // Transient: a retry resolves against the archive as it then exists.
             throw new CanonicalHistoryReadException('Canonical history was replaced while the LLM input was replayed.');
