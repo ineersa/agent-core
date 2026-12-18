@@ -51,38 +51,42 @@ final class SchedulingExtensionTest extends TestCase
     }
 
     /** @return iterable<string, array{string, string, int}> */
-    public static function compactIntervals(): iterable
+    public static function intervals(): iterable
     {
-        yield 'seconds' => ['30s', '30 seconds', 30];
-        yield 'one second' => ['1s', '1 second', 1];
-        yield 'minutes' => ['5m', '5 minutes', 300];
-        yield 'one minute' => ['1m', '1 minute', 60];
-        yield 'hours' => ['2h', '2 hours', 7200];
-        yield 'one hour' => ['1h', '1 hour', 3600];
+        yield 'compact seconds' => ['30s', '30 seconds', 30];
+        yield 'compact one second' => ['1s', '1 second', 1];
+        yield 'compact minutes' => ['5m', '5 minutes', 300];
+        yield 'compact one minute' => ['1m', '1 minute', 60];
+        yield 'compact hours' => ['2h', '2 hours', 7200];
+        yield 'compact one hour' => ['1h', '1 hour', 3600];
+        yield 'ISO 8601, unchanged spelling' => ['PT5M', 'PT5M', 300];
+        yield 'human-readable, unchanged spelling' => ['5 minutes', '5 minutes', 300];
     }
 
-    #[DataProvider('compactIntervals')]
-    public function testACompactIntervalIsStoredAndReportedAsItsLongForm(string $compact, string $long, int $seconds): void
+    #[DataProvider('intervals')]
+    public function testAnIntervalIsStoredAndReportedWithItsLongFormSpelling(string $given, string $stored, int $seconds): void
     {
         // A lifetime of two intervals, so the first occurrence precedes expiry for every unit.
-        $receipt = $this->create($compact, $seconds * 2);
+        $receipt = $this->create($given, $seconds * 2);
         $this->assertCount(1, $receipt['schedules']);
         $schedule = $receipt['schedules'][0];
         $this->assertSame(['id', 'tool', 'arguments', 'every', 'next', 'expires_at'], array_keys($schedule));
-        $this->assertSame($long, $schedule['every']);
+        $this->assertSame($stored, $schedule['every']);
         // As a reload or another reader finds it: in the shared store, not only in the receipt.
-        $stored = $this->repository()->all(self::RUN);
-        $this->assertSame([$schedule['id']], array_keys($stored));
-        $this->assertSame($long, $stored[$schedule['id']]->every);
-        $this->assertSame(['command' => 'echo tick'], $stored[$schedule['id']]->arguments);
-        $this->assertSame($schedule['expires_at'], $stored[$schedule['id']]->expiresAt?->format(\DateTimeInterface::ATOM));
-        // The first recurring occurrence: seconds, minutes or hours later, as the unit says, not months.
-        $next = new \DateTimeImmutable($schedule['next']);
-        $this->assertGreaterThan($stored[$schedule['id']]->createdAt->modify('+'.($seconds - 1).' seconds'), $next);
-        $this->assertLessThanOrEqual($stored[$schedule['id']]->createdAt->modify('+'.($seconds + 1).' seconds'), $next);
+        $reloaded = $this->repository()->all(self::RUN);
+        $this->assertSame([$schedule['id']], array_keys($reloaded));
+        $row = $reloaded[$schedule['id']];
+        $this->assertSame($stored, $row->every);
+        $this->assertSame(['command' => 'echo tick'], $row->arguments);
+        $this->assertSame($schedule['expires_at'], $row->expiresAt?->format(\DateTimeInterface::ATOM));
+        // The first recurring occurrence, computed from the stored definition as the scheduler computes it: exactly the interval
+        // after creation, so the unit means seconds, minutes or hours, never months. The receipt's own `next` is relative to the
+        // wall clock when the receipt was written, so it is not what this asserts.
+        $first = $this->repository()->recurring($row)->getTrigger()->getNextRunDate($row->createdAt);
+        $this->assertSame($row->createdAt->modify('+'.$seconds.' seconds')->format('Y-m-d\TH:i:s.u'), $first?->format('Y-m-d\TH:i:s.u'));
         $jobs = iterator_to_array($this->extension->jobs(self::RUN), false);
         $this->assertCount(1, $jobs);
-        $this->assertSame($long, $jobs[0]->every);
+        $this->assertSame($stored, $jobs[0]->every);
     }
 
     /** @return iterable<string, array{string, string}> */
