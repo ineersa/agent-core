@@ -392,8 +392,9 @@ final class AgentResumeExecutionService
         }
 
         try {
-            $state = $this->runLockManager->synchronized($entry->agentRunId, function () use ($entry): RunOperationalStatusDTO {
-                $status = $this->operationalStatusReader->findOperationalStatus($entry->agentRunId);
+            $state = $this->runLockManager->synchronized($entry->agentRunId, function () use ($entry, $parentRunId): RunOperationalStatusDTO {
+                $status = $this->operationalStatusReader->findOperationalStatus($entry->agentRunId)
+                    ?? $this->reattachTerminalStatus($parentRunId, $entry);
                 if (null === $status) {
                     throw new \RuntimeException('Operational child status is unavailable; recovery required.');
                 }
@@ -425,6 +426,30 @@ final class AgentResumeExecutionService
         $this->assertContextBudgetAllowsResume($entry, $task->agent_id);
 
         return $entry;
+    }
+
+    /**
+     * Controller startup intentionally clears the owner session's disposable operational rows, so after the
+     * same parent reattaches, a child launched in an earlier lifetime has none left. Only then, and only for
+     * this parent's own terminal child, the durable deferred child projection is the terminal evidence; the
+     * caller still checks its committed cursor against the actual canonical tail. A present row, a same-lifetime
+     * gap, or any doubt keeps failing closed.
+     */
+    private function reattachTerminalStatus(string $parentRunId, AgentArtifactEntryDTO $entry): ?RunOperationalStatusDTO
+    {
+        if ($this->artifactRegistry->belongsToCurrentParentLifetime($parentRunId, $entry->artifactId)) {
+            return null;
+        }
+
+        $child = $this->childRepository->findByChildRunId($entry->agentRunId);
+        $projection = $child?->childLifecycleProjection;
+        if (null === $child || null === $projection || $child->artifactId !== $entry->artifactId
+            || $this->childRepository->findParentRunId($entry->agentRunId) !== $parentRunId
+            || !$projection->childStatus->isTerminal() || $projection->childStatus->value !== $child->terminalStatus) {
+            return null;
+        }
+
+        return new RunOperationalStatusDTO($projection->childStatus, $projection->lastCommittedSeq);
     }
 
     private function assertContextBudgetAllowsResume(AgentArtifactEntryDTO $entry, string $agentId): void

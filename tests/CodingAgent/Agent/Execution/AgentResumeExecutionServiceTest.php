@@ -55,6 +55,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Config\AgentsConfig;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -64,6 +65,7 @@ use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
+use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
@@ -78,6 +80,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\NullLogger;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Messenger\Handler\HandlersLocator;
@@ -577,49 +580,115 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame($toolCallId, $logger->records[0]['context']['tool_call_id'] ?? null);
     }
 
-    public function testSameParentResumesItsOwnChildAfterAttach(): void
+    public function testSameParentResumesItsOwnChildAfterControllerStartupCleanupAndAttach(): void
     {
-        $parent = $this->parentSession('lifetime');
-        $artifactId = 'agent_lifetime';
-        $childRunId = 'child-lifetime';
-        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        $parent = $this->parentSession('reattach');
+        $artifactId = 'agent_reattach';
+        $childRunId = 'child-reattach';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
+        $this->assertSame(RunStatus::Completed, $reader->findOperationalStatus($childRunId)?->status);
         $commandBus = new TestMessageBus();
         $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
 
-        $this->resume(
-            parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
-            childRunId: $childRunId,
-            agentRunner: $agentRunner,
-            toolCallId: 'tc-lifetime-before-attach',
-        );
-        $this->registry()->update($parent, $artifactId, status: AgentArtifactStatusEnum::Completed);
-
+        // The actual controller startup disposal: the owner session's operational rows are cleared, then the
+        // same parent attaches, which starts a new parent lifetime. Nothing recreates a terminal child's row.
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        $this->assertNull($reader->findOperationalStatus($childRunId));
         self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
-        // The attach started a new parent lifetime; the child stays bound to the earlier one, as cancellation and steering require.
         $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
 
         $this->resume(
             parentRunId: $parent,
-            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after attach'),
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after reattach'),
             childRunId: $childRunId,
             agentRunner: $agentRunner,
-            toolCallId: 'tc-lifetime-after-attach',
+            toolCallId: 'tc-reattach',
+            operationalStatusReader: $reader,
+            eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
         );
 
-        // Both continuations went to the same child run under the same artifact; no replacement was launched.
-        $this->assertCount(2, $commandBus->messages);
-        foreach ([$commandBus->messages[0], $commandBus->messages[1]] as $command) {
-            $this->assertInstanceOf(ApplyCommand::class, $command);
-            $this->assertSame($childRunId, $command->runId());
-        }
-        $this->assertSame('continue', $commandBus->messages[0]->payload['message']['content'][0]['text']);
-        $this->assertSame('continue after attach', $commandBus->messages[1]->payload['message']['content'][0]['text']);
+        // The same child run continues under the same artifact; no replacement was launched.
+        $this->assertCount(1, $commandBus->messages);
+        $command = $commandBus->messages[0];
+        $this->assertInstanceOf(ApplyCommand::class, $command);
+        $this->assertSame($childRunId, $command->runId());
+        $this->assertSame('continue after reattach', $command->payload['message']['content'][0]['text']);
         $entry = $this->registry()->get($parent, $artifactId);
         $this->assertNotNull($entry);
         $this->assertSame($artifactId, $entry->artifactId);
         $this->assertSame($childRunId, $entry->agentRunId);
         $this->assertSame(AgentArtifactStatusEnum::Running, $entry->status);
+    }
+
+    #[DataProvider('reattachEvidenceGaps')]
+    public function testReattachWithoutConsistentDurableTerminalEvidenceFailsClosed(string $gap, string $previous): void
+    {
+        $parent = $this->parentSession('reattach-gap');
+        $artifactId = 'agent_reattach_gap';
+        $childRunId = 'child-reattach-gap';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId, gap: $gap);
+        $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('is unusable for resume');
+        try {
+            $this->resume(
+                parentRunId: $parent,
+                task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after reattach'),
+                childRunId: $childRunId,
+                agentRunner: $runner,
+                toolCallId: 'tc-reattach-gap',
+                operationalStatusReader: $reader,
+                eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
+            );
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString($previous, $exception->getPrevious()?->getMessage() ?? '');
+            throw $exception;
+        }
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function reattachEvidenceGaps(): iterable
+    {
+        yield 'absent projection' => ['absent projection', 'status is unavailable'];
+        yield 'nonterminal projection' => ['nonterminal projection', 'status is unavailable'];
+        yield 'cancelling projection' => ['cancelling projection', 'status is unavailable'];
+        yield 'terminal status mismatch' => ['terminal status mismatch', 'status is unavailable'];
+        yield 'artifact mismatch' => ['artifact mismatch', 'status is unavailable'];
+        yield 'foreign batch parent' => ['foreign batch parent', 'status is unavailable'];
+        yield 'stale committed cursor' => ['stale committed cursor', 'status is not current'];
+        yield 'empty canonical tail' => ['empty canonical tail', 'status is not current'];
+    }
+
+    public function testMissingStatusInTheCurrentParentLifetimeStillFailsClosed(): void
+    {
+        $parent = $this->parentSession('reattach-same-lifetime');
+        $artifactId = 'agent_reattach_same_lifetime';
+        $childRunId = 'child-reattach-same-lifetime';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
+        // The cleanup without a reattach: the child still belongs to the current parent lifetime.
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('is unusable for resume');
+        $this->resume(
+            parentRunId: $parent,
+            task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
+            childRunId: $childRunId,
+            agentRunner: $runner,
+            toolCallId: 'tc-reattach-same-lifetime',
+            operationalStatusReader: $reader,
+            eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
+        );
     }
 
     public function testRejectsChildOfAnotherParent(): void
@@ -1427,6 +1496,55 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
                 return $service->resume($parentRunId, $task);
             },
         );
+    }
+
+    /**
+     * A completed child as a real launch leaves it: artifact, batch and child rows with the durable lifecycle
+     * projection, the canonical tail the projection's committed cursor names, and the operational row the
+     * controller startup later disposes. $gap corrupts one piece of that evidence.
+     */
+    private function seedCompletedChildRun(string $parent, string $artifactId, string $childRunId, string $gap = ''): void
+    {
+        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        $batch = new DeferredSubagentBatch();
+        $batch->lifecycleId = 'batch-'.$childRunId;
+        $batch->parentRunId = 'foreign batch parent' === $gap ? $this->parentSession('foreign-batch-parent') : $parent;
+        $batch->parentToolCallId = 'tc-launch-'.$childRunId;
+        $em = self::getContainer()->get('doctrine')->getManager();
+        $em->persist($batch);
+        $em->flush();
+
+        $connection = $em->getConnection();
+        $projection = (array) json_decode((string) $connection->fetchOne(
+            'SELECT child_lifecycle_projection FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId],
+        ), true, flags: \JSON_THROW_ON_ERROR);
+        $tail = 'stale committed cursor' === $gap ? 6 : 5;
+        $projection['last_committed_seq'] = 5;
+        $terminalStatus = 'completed';
+        match ($gap) {
+            'nonterminal projection' => [$projection['child_status'], $terminalStatus] = [RunStatus::Running->value, null],
+            'cancelling projection' => [$projection['child_status'], $terminalStatus] = [RunStatus::Cancelling->value, null],
+            'terminal status mismatch' => $terminalStatus = RunStatus::Failed->value,
+            default => null,
+        };
+        $connection->executeStatement(
+            'UPDATE deferred_subagent_child SET child_lifecycle_projection = ?, terminal_status = ?'.('artifact mismatch' === $gap ? ', artifact_id = ?' : '').' WHERE child_run_id = ?',
+            'artifact mismatch' === $gap
+                ? ['absent projection' === $gap ? null : json_encode($projection, \JSON_THROW_ON_ERROR), $terminalStatus, 'agent_other_child', $childRunId]
+                : ['absent projection' === $gap ? null : json_encode($projection, \JSON_THROW_ON_ERROR), $terminalStatus, $childRunId],
+        );
+
+        $store = self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId);
+        if ('empty canonical tail' !== $gap) {
+            $history = [RunEvent::forAppend($childRunId, 1, 'run_started')];
+            for ($seq = 2; $seq < $tail; ++$seq) {
+                $history[] = RunEvent::forAppend($childRunId, $seq, 'turn_advanced');
+            }
+            $history[] = RunEvent::forAppend($childRunId, $tail, 'agent_end', ['status' => 'completed']);
+            PreparedEventStoreSeeder::appendMany($store, $history);
+        }
+        self::getContainer()->get(RunOperationalProjectionRepository::class)
+            ->replace(new RunState($childRunId, RunStatus::Completed, parentRunId: $parent, lastSeq: 5));
     }
 
     private function seedTerminalChild(
