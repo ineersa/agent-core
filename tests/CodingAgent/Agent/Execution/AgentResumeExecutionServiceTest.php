@@ -665,6 +665,73 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         yield 'empty canonical tail' => ['empty canonical tail', 'status is not current'];
     }
 
+    public function testReattachDoesNotOverrideAStaleOperationalRow(): void
+    {
+        $parent = $this->parentSession('reattach-stale-row');
+        $artifactId = 'agent_reattach_stale_row';
+        $childRunId = 'child-reattach-stale-row';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
+        // A row that is present but behind the canonical tail wins over the consistent durable evidence and is refused as stale.
+        self::getContainer()->get(RunOperationalProjectionRepository::class)
+            ->replace(new RunState($childRunId, RunStatus::Completed, parentRunId: $parent, lastSeq: 4));
+        $this->assertSame(4, $reader->findOperationalStatus($childRunId)?->lastEventSequence);
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('is unusable for resume');
+        try {
+            $this->resume(
+                parentRunId: $parent,
+                task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after reattach'),
+                childRunId: $childRunId,
+                agentRunner: $runner,
+                toolCallId: 'tc-reattach-stale-row',
+                operationalStatusReader: $reader,
+                eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
+            );
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString('status is not current', $exception->getPrevious()?->getMessage() ?? '');
+            throw $exception;
+        }
+    }
+
+    public function testReattachKeepsTheOriginalCauseOfAFailingEvidenceRead(): void
+    {
+        $parent = $this->parentSession('reattach-unreadable');
+        $artifactId = 'agent_reattach_unreadable';
+        $childRunId = 'child-reattach-unreadable';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_child SET child_lifecycle_projection = ? WHERE child_run_id = ?', ['{"child_status": "not-a-status"}', $childRunId],
+        );
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('is unusable for resume');
+        try {
+            $this->resume(
+                parentRunId: $parent,
+                task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after reattach'),
+                childRunId: $childRunId,
+                agentRunner: $runner,
+                toolCallId: 'tc-reattach-unreadable',
+                operationalStatusReader: self::getContainer()->get(RunOperationalStatusReaderInterface::class),
+                eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
+            );
+        } catch (ToolCallException $exception) {
+            // The projection read's own failure is the cause, not the generic missing-status refusal.
+            $this->assertStringContainsString('Invalid deferred child lifecycle projection', $exception->getPrevious()?->getMessage() ?? '');
+            throw $exception;
+        }
+    }
+
     public function testMissingStatusInTheCurrentParentLifetimeStillFailsClosed(): void
     {
         $parent = $this->parentSession('reattach-same-lifetime');
