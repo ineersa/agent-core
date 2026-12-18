@@ -590,6 +590,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->seedCompletedChildRun($parent, $siblingArtifactId, 'child-reattach-sibling');
         $reader = self::getContainer()->get(RunOperationalStatusReaderInterface::class);
         $this->assertSame(RunStatus::Completed, $reader->findOperationalStatus($childRunId)?->status);
+        $launchLifetime = json_decode((string) file_get_contents($this->lifetimesPath($parent)), true, flags: \JSON_THROW_ON_ERROR)['artifact_lifetimes'][$artifactId];
+        $this->assertNull($this->registry()->knownPriorLifetimeOf($parent, $artifactId), 'Before the reattach the child is of the current lifetime.');
         $commandBus = new TestMessageBus();
         $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
 
@@ -599,6 +601,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertNull($reader->findOperationalStatus($childRunId));
         self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
         $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
+        $this->assertSame($launchLifetime, $this->registry()->knownPriorLifetimeOf($parent, $artifactId), 'Two distinct known lifetimes: positive evidence of an earlier one.');
 
         $this->resume(
             parentRunId: $parent,
@@ -738,6 +741,128 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('Invalid deferred child lifecycle projection', $exception->getPrevious()?->getMessage() ?? '');
             throw $exception;
         }
+    }
+
+    #[DataProvider('unknownLifetimeEvidence')]
+    public function testReattachWithUnknownLifetimeEvidenceFailsClosedWithoutMintingAnything(string $evidence): void
+    {
+        $parent = $this->parentSession('reattach-unknown-lifetime');
+        $artifactId = 'agent_reattach_unknown_lifetime';
+        $childRunId = 'child-reattach-unknown-lifetime';
+        $this->seedCompletedChildRun($parent, $artifactId, $childRunId);
+        $lifetimes = $this->lifetimesPath($parent);
+        self::getContainer()->get(EventDispatcherInterface::class)->dispatch(new ControllerSessionStartingEvent($parent));
+        self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
+        $current = json_decode((string) file_get_contents($lifetimes), true, flags: \JSON_THROW_ON_ERROR);
+        match ($evidence) {
+            'missing metadata' => unlink($lifetimes),
+            'corrupt metadata' => file_put_contents($lifetimes, '{not json'),
+            'missing binding' => file_put_contents($lifetimes, json_encode(['current_id' => $current['current_id'], 'artifact_lifetimes' => []], \JSON_THROW_ON_ERROR)),
+            'empty current lifetime' => file_put_contents($lifetimes, json_encode(['current_id' => '', 'artifact_lifetimes' => $current['artifact_lifetimes']], \JSON_THROW_ON_ERROR)),
+            default => throw new \LogicException('Unknown evidence case.'),
+        };
+        $evidenceBefore = file_exists($lifetimes) ? file_get_contents($lifetimes) : null;
+        $this->assertNull($this->registry()->knownPriorLifetimeOf($parent, $artifactId));
+        $runner = $this->createMock(AgentRunnerInterface::class);
+        $runner->expects($this->never())->method('followUp');
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('is unusable for resume');
+        try {
+            $this->resume(
+                parentRunId: $parent,
+                task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after reattach'),
+                childRunId: $childRunId,
+                agentRunner: $runner,
+                toolCallId: 'tc-reattach-unknown-lifetime',
+                operationalStatusReader: self::getContainer()->get(RunOperationalStatusReaderInterface::class),
+                eventStore: self::getContainer()->get(AgentChildRunEventStoreFactory::class)->create($parent, $childRunId, $artifactId),
+            );
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString('status is unavailable', $exception->getPrevious()?->getMessage() ?? '');
+            // Unknown evidence is neither minted nor rewritten: a refused resume leaves the metadata exactly as found.
+            $this->assertSame($evidenceBefore, file_exists($lifetimes) ? file_get_contents($lifetimes) : null);
+            throw $exception;
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unknownLifetimeEvidence(): iterable
+    {
+        yield 'missing metadata' => ['missing metadata'];
+        yield 'corrupt metadata' => ['corrupt metadata'];
+        yield 'missing binding' => ['missing binding'];
+        yield 'empty current lifetime' => ['empty current lifetime'];
+    }
+
+    public function testContinuationIsNotDispatchedWhenTheLifetimeBindingFailsAndTheRetryBindsFirst(): void
+    {
+        $parent = $this->parentSession('binding-fails');
+        $artifactId = 'agent_binding_fails';
+        $childRunId = 'child-binding-fails';
+        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        $lifetimes = $this->lifetimesPath($parent);
+        // The binding write fails closed: its target is a directory.
+        unlink($lifetimes);
+        mkdir($lifetimes);
+        $commandBus = new TestMessageBus();
+        $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
+        $task = new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue');
+
+        try {
+            $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-binding-fails');
+            $this->fail('A continuation without its lifetime binding must not start.');
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString('could not bind the continuation', $exception->getMessage());
+            $this->assertStringContainsString('Failed to write agent parent lifetime', $exception->getPrevious()?->getMessage() ?? '');
+        }
+        $this->assertSame([], $commandBus->messages, 'Nothing is dispatched before the binding.');
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry()->get($parent, $artifactId)?->status, 'No stranded running artifact.');
+        $this->assertDirectoryExists($lifetimes);
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Reserved, self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'tc-binding-fails')?->launchStatus);
+
+        // The redelivered intent prepares the same reservation again and dispatches exactly once, bound first.
+        rmdir($lifetimes);
+        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-binding-fails');
+        $this->assertCount(1, $commandBus->messages);
+        $this->assertSame($childRunId, $commandBus->messages[0]->runId());
+        $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
+        $this->assertSame(AgentArtifactStatusEnum::Running, $this->registry()->get($parent, $artifactId)?->status);
+    }
+
+    public function testContinuationIsNotBoundNorDispatchedWhenTheRunningMarkFails(): void
+    {
+        $parent = $this->parentSession('running-mark-fails');
+        $artifactId = 'agent_running_mark_fails';
+        $childRunId = 'child-running-mark-fails';
+        $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        $lifetimes = $this->lifetimesPath($parent);
+        $lifetimesBefore = file_get_contents($lifetimes);
+        // Registry reads keep working; the artifact write fails closed.
+        $agentsDirectory = \dirname($lifetimes);
+        chmod($agentsDirectory, 0o555);
+        $commandBus = new TestMessageBus();
+        $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
+        $task = new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue');
+
+        try {
+            $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-running-mark-fails');
+            $this->fail('A continuation that cannot be marked running must not start.');
+        } catch (ToolCallException $exception) {
+            $this->assertStringContainsString('could not mark the child running', $exception->getMessage());
+            $this->assertNotNull($exception->getPrevious(), 'The actual write failure is preserved as the cause.');
+        } finally {
+            chmod($agentsDirectory, 0o755);
+        }
+        $this->assertSame([], $commandBus->messages);
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry()->get($parent, $artifactId)?->status);
+        $this->assertSame($lifetimesBefore, file_get_contents($lifetimes), 'No binding without a started continuation.');
+
+        // Once the write works again, the same redelivered intent starts the continuation exactly once.
+        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-running-mark-fails');
+        $this->assertCount(1, $commandBus->messages);
+        $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
+        $this->assertSame(AgentArtifactStatusEnum::Running, $this->registry()->get($parent, $artifactId)?->status);
     }
 
     public function testMissingStatusInTheCurrentParentLifetimeStillFailsClosed(): void
@@ -1152,9 +1277,12 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $status = RunStatus::Running;
         $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
         $connection->executeStatement("UPDATE deferred_subagent_batch SET launch_status = 'reserved' WHERE lifecycle_id = ?", [$first->deferredId]);
+        // An old canonical command proves the earlier start; it never rebinds that activity to a newer parent lifetime.
+        $this->registry()->beginParentLifetime($parent);
         $this->assertSame($first->deferredId, $invoke()->deferredId);
         $this->assertCount(2, $commands->messages);
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Launched, $batches->findByLifecycleId($first->deferredId)->launchStatus);
+        $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $artifact));
 
         // Finishing the associated execution does not authorize another follow_up.
         PreparedEventStoreSeeder::append($canonicalStore, RunEvent::forAppend($child, 2, 'agent_end', ['status' => 'completed']));
@@ -1676,6 +1804,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     private function registry(): AgentArtifactRegistry
     {
         return self::getContainer()->get(AgentArtifactRegistry::class);
+    }
+
+    private function lifetimesPath(string $parent): string
+    {
+        return self::getContainer()->get(SessionAgentArtifactPathResolver::class)->absolutePath($parent, 'artifacts/agents/lifetimes.json');
     }
 
     private static function agentId(string $parent, string $artifactId): string

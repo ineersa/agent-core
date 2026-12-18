@@ -617,7 +617,32 @@ final class AgentArtifactRegistry
     }
 
     /**
+     * The lifetime an artifact was launched in, only when that binding and the current parent
+     * lifetime are both known, nonempty and distinct: positive evidence that the artifact
+     * predates the current parent invocation.
+     *
+     * Null for an artifact of the current lifetime and for any unknown evidence (missing,
+     * unreadable or corrupt lifetime metadata, missing current lifetime or binding), which
+     * callers must treat as unknown, never as prior. Reads only; nothing is minted or rewritten.
+     */
+    public function knownPriorLifetimeOf(string $parentRunId, string $artifactId): ?string
+    {
+        $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
+        $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
+        $lifetime = $this->readParentLifetimes($parentRunId);
+        $currentId = $lifetime['current_id'] ?? null;
+        $boundId = $lifetime['artifact_lifetimes'][$artifactId] ?? null;
+        if (!\is_string($currentId) || '' === $currentId || !\is_string($boundId) || '' === $boundId || $currentId === $boundId) {
+            return null;
+        }
+
+        return $boundId;
+    }
+
+    /**
      * True only when the artifact was launched, or continued, in the current parent invocation.
+     * False also when the lifetime evidence is unknown; use knownPriorLifetimeOf to tell the
+     * two apart.
      */
     public function belongsToCurrentParentLifetime(string $parentRunId, string $artifactId): bool
     {

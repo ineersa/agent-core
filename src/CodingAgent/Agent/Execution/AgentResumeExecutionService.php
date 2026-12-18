@@ -151,71 +151,48 @@ final class AgentResumeExecutionService
         }
 
         try {
-            try {
-                $this->artifactRegistry->update(
-                    parentRunId: $parentRunId,
-                    artifactId: $child->artifactId,
-                    status: AgentArtifactStatusEnum::Running,
-                    startedAt: Clock::get()->now(),
-                );
-                // The continuation starts in this parent lifetime: its live controls apply to it
-                // again. A dispatch that fails next leaves a terminal child no control accepts.
-                $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $child->artifactId);
-            } catch (\Throwable $markRunningFailure) {
-                $this->logger->warning('agent_resume.artifact_running_persist_failed', [
-                    'run_id' => $parentRunId,
-                    'tool_call_id' => $toolCallId,
-                    'child_run_id' => $child->childRunId,
-                    'artifact_id' => $child->artifactId,
-                    'component' => 'agent.execution',
-                    'event_type' => 'agent_resume.artifact_running_persist_failed',
-                    'exception_class' => $markRunningFailure::class,
-                ]);
-            }
-            try {
-                $message = new AgentMessage(
-                    role: 'user',
-                    content: [['type' => 'text', 'text' => $requestedTask]],
-                    metadata: ['agent_task' => ['artifact_id' => $child->artifactId]],
-                );
-                $this->commandBus->dispatch(new ApplyCommand(
-                    runId: $child->childRunId,
-                    turnNo: 0,
-                    stepId: $stepId,
-                    attempt: 1,
-                    idempotencyKey: $commandKey,
-                    kind: CoreCommandKind::FollowUp,
-                    payload: ['message' => $this->normalizer->normalize($message)],
-                ));
-            } catch (\Throwable $followUpFailure) {
-                try {
-                    $this->artifactRegistry->update(
-                        parentRunId: $parentRunId,
-                        artifactId: $child->artifactId,
-                        status: $priorStatus,
-                    );
-                } catch (\Throwable $revertFailure) {
-                    $this->logger->warning('agent_resume.artifact_running_revert_failed', [
-                        'run_id' => $parentRunId,
-                        'tool_call_id' => $toolCallId,
-                        'child_run_id' => $child->childRunId,
-                        'artifact_id' => $child->artifactId,
-                        'prior_status' => $priorStatus->value,
-                        'component' => 'agent.execution',
-                        'event_type' => 'agent_resume.artifact_running_revert_failed',
-                        'exception_class' => $revertFailure::class,
-                    ]);
-                }
-
+            $this->artifactRegistry->update(
+                parentRunId: $parentRunId,
+                artifactId: $child->artifactId,
+                status: AgentArtifactStatusEnum::Running,
+                startedAt: Clock::get()->now(),
+            );
+        } catch (\Throwable $markRunningFailure) {
+            throw new ToolCallException('agent_resume could not mark the child running.', retryable: false, previous: $markRunningFailure);
+        }
+        try {
+            // The continuation belongs to the current parent lifetime before anything runs in it, so
+            // cancellation, steering and child notices reach it. Without that binding nothing is
+            // dispatched and the child returns to its prior terminal state; a binding left by a
+            // dispatch that then failed authorizes nothing, because no control accepts a terminal child.
+            $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $child->artifactId);
+        } catch (\Throwable $bindingFailure) {
+            $this->revertRunningMark($parentRunId, $toolCallId, $child, $priorStatus);
+            throw new ToolCallException('agent_resume could not bind the continuation to the current parent lifetime.', retryable: false, previous: $bindingFailure);
+        }
+        try {
+            $message = new AgentMessage(
+                role: 'user',
+                content: [['type' => 'text', 'text' => $requestedTask]],
+                metadata: ['agent_task' => ['artifact_id' => $child->artifactId]],
+            );
+            $this->commandBus->dispatch(new ApplyCommand(
+                runId: $child->childRunId,
+                turnNo: 0,
+                stepId: $stepId,
+                attempt: 1,
+                idempotencyKey: $commandKey,
+                kind: CoreCommandKind::FollowUp,
+                payload: ['message' => $this->normalizer->normalize($message)],
+            ));
+        } catch (\Throwable $followUpFailure) {
+            // Failed followUp restores the child's prior terminal artifact status (best-effort).
+            $this->revertRunningMark($parentRunId, $toolCallId, $child, $priorStatus);
+            if ($followUpFailure instanceof ToolCallException) {
                 throw $followUpFailure;
             }
-        } catch (\Throwable $e) {
-            // Failed followUp restores the child's prior terminal artifact status (best-effort).
-            if ($e instanceof ToolCallException) {
-                throw $e;
-            }
 
-            throw new ToolCallException('agent_resume failed to follow_up the child.', retryable: false, previous: $e);
+            throw new ToolCallException('agent_resume failed to follow_up the child.', retryable: false, previous: $followUpFailure);
         }
 
         try {
@@ -240,6 +217,29 @@ final class AgentResumeExecutionService
         }
 
         return new DeferredToolCompletionOutcome($lifecycleId);
+    }
+
+    /** Best-effort return to the prior terminal status when a continuation did not start; a failed revert is logged, never hidden. */
+    private function revertRunningMark(string $parentRunId, string $toolCallId, DeferredSubagentChildProjectionDTO $child, AgentArtifactStatusEnum $priorStatus): void
+    {
+        try {
+            $this->artifactRegistry->update(
+                parentRunId: $parentRunId,
+                artifactId: $child->artifactId,
+                status: $priorStatus,
+            );
+        } catch (\Throwable $revertFailure) {
+            $this->logger->warning('agent_resume.artifact_running_revert_failed', [
+                'run_id' => $parentRunId,
+                'tool_call_id' => $toolCallId,
+                'child_run_id' => $child->childRunId,
+                'artifact_id' => $child->artifactId,
+                'prior_status' => $priorStatus->value,
+                'component' => 'agent.execution',
+                'event_type' => 'agent_resume.artifact_running_revert_failed',
+                'exception_class' => $revertFailure::class,
+            ]);
+        }
     }
 
     /**
@@ -436,12 +436,14 @@ final class AgentResumeExecutionService
      * Controller startup intentionally clears the owner session's disposable operational rows, so after the
      * same parent reattaches, a child launched in an earlier lifetime has none left. Only then, and only for
      * this parent's own terminal child, the durable deferred child projection is the terminal evidence; the
-     * caller still checks its committed cursor against the actual canonical tail. A present row, a same-lifetime
-     * gap, or any doubt keeps failing closed.
+     * caller still checks its committed cursor against the actual canonical tail. A present row, a current-lifetime
+     * gap, unknown lifetime evidence, or any doubt keeps failing closed.
      */
     private function reattachTerminalStatus(string $parentRunId, AgentArtifactEntryDTO $entry): ?RunOperationalStatusDTO
     {
-        if ($this->artifactRegistry->belongsToCurrentParentLifetime($parentRunId, $entry->artifactId)) {
+        // Positive evidence of an earlier lifetime only; unknown evidence (missing or corrupt lifetime
+        // metadata, no current lifetime, no binding) fails closed exactly like a current-lifetime gap.
+        if (null === $this->artifactRegistry->knownPriorLifetimeOf($parentRunId, $entry->artifactId)) {
             return null;
         }
 
