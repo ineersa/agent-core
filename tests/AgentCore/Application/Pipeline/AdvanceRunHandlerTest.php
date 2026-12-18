@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -74,14 +75,18 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertSame(12, $result->events[0]->payload['turn_no']);
 
         $this->assertCount(1, $result->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $result->effects[0]);
-        $this->assertSame(12, $result->effects[0]->turnNo());
-        $this->assertSame('turn-12-step', $result->effects[0]->stepId());
-        $this->assertFalse(property_exists($result->effects[0], 'model'), 'Scheduling must not snapshot a model onto ExecuteLlmStep.');
-        $this->assertSame(
-            ['version' => LlmInputDigestCodec::VERSION, 'digest' => (new LlmInputDigestCodec())->digest($result->effects[0])->digest],
-            $result->events[0]->payload['llm_input'],
-        );
+        $effect = $result->effects[0];
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $effect);
+        $this->assertSame(12, $effect->turnNo());
+        $this->assertSame('turn-12-step', $effect->stepId());
+        $this->assertFalse(property_exists($effect, 'model'), 'Scheduling must not snapshot a model onto the LLM step.');
+        // Proven input travels as an unbound reference; the store binds it to the record it writes.
+        $this->assertFalse($effect->isBoundToCanonicalStartRecord());
+        $expected = (new LlmInputDigestCodec())->digest(new ExecuteLlmStep('run-advance-handler-1', 12, 'turn-12-step', 1, $effect->idempotencyKey(), $effect->toolsRef, $state->messages));
+        $this->assertSame($expected->digest, $effect->digest);
+        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $expected->digest], $result->events[0]->payload['llm_input']);
+        $this->assertTrue($effect->isCanonicalStartRecord(['type' => 'turn_advanced', 'run_id' => 'run-advance-handler-1', 'seq' => 12, 'payload' => $result->events[0]->payload]));
+        $this->assertFalse($effect->isCanonicalStartRecord(['type' => 'turn_advanced', 'run_id' => 'run-advance-handler-1', 'seq' => 12, 'payload' => ['llm_input' => ['version' => 1, 'digest' => 'other']] + $result->events[0]->payload]));
 
         $this->assertSame([], $result->postCommitEffects);
         $this->assertSame([], $result->postCommitActions);
@@ -217,7 +222,7 @@ final class AdvanceRunHandlerTest extends TestCase
 
         // Should produce an LLM step effect (the agent will process the follow-up)
         $this->assertCount(1, $result->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $result->effects[0]);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $result->effects[0]);
     }
 
     public function testWaitingHumanRunWithFollowUpTransitionsToRunning(): void
@@ -278,7 +283,7 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertContains('history_position_set', $eventTypes, 'Expected history_position_set event');
 
         $this->assertCount(1, $result->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $result->effects[0]);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $result->effects[0]);
     }
 
     public function testHandleFirstTurnHasNullParentTurnNo(): void
@@ -746,7 +751,7 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertCount(1, $result->nextState->messages);
         $this->assertSame('After cancel', $result->nextState->messages[0]->content[0]['text'] ?? '');
         $this->assertCount(1, $result->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $result->effects[0]);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $result->effects[0]);
         $eventTypes = array_map(static fn ($e) => $e->type, $result->events);
         $this->assertContains('agent_command_applied', $eventTypes);
         $this->assertContains('turn_advanced', $eventTypes);

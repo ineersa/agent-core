@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use PHPUnit\Framework\TestCase;
@@ -85,5 +86,26 @@ final class StepDispatcherTest extends TestCase
         $this->assertSame(1, $outcomes[0]->accepted);
         $this->assertSame(1, $outcomes[0]->failed);
         $this->assertStringNotContainsString('sensitive transport detail', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+    }
+
+    public function testUnboundStartRecordEffectSendsNothing(): void
+    {
+        $commandBus = new TestMessageBus();
+        $executionBus = new TestMessageBus();
+        $dispatcher = new StepDispatcher($commandBus, $executionBus, new TestLogger(), new EventDispatcher());
+        $unbound = new ExecuteLlmStepReference('run-1', 2, 'step-2', 1, 'key-2', 'tools-2', 1, 'abc');
+
+        try {
+            $dispatcher->dispatchEffects([new AdvanceRun('run-1', 1, 'advance-1', 1, 'advance-key'), new Envelope($unbound)]);
+            $this->fail('An unbound reference must not be sent.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Refusing to send an effect that is not bound to its canonical start record.', $exception->getMessage());
+        }
+        $this->assertSame([], $commandBus->messages, 'Effects before the unbound one are not sent either.');
+        $this->assertSame([], $executionBus->messages);
+
+        $bound = $unbound->bindCanonicalStartRecord(5, 1024);
+        $dispatcher->dispatchEffects([$bound]);
+        $this->assertSame([$bound], $executionBus->messages);
     }
 }

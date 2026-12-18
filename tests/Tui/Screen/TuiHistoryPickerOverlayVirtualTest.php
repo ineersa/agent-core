@@ -9,11 +9,13 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
+use Ineersa\AgentCore\Contract\LlmInputReferenceResolverInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
@@ -357,7 +359,9 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         $processor->process('test', new AdvanceRun($run, 100, 'advance-edited', 1, 'advance-edited'));
         $sent = $container->get('messenger.transport.llm')->getSent();
         $this->assertCount(1, $sent);
-        $request = $sent[0]->getMessage();
+        // The edited branch is sent by reference; resolving it replays the navigated history.
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $sent[0]->getMessage());
+        $request = $container->get(LlmInputReferenceResolverInterface::class)->resolve($sent[0]->getMessage());
         $body = json_encode(array_map(static fn ($entry): array => $entry->toArray(), $request->messages), \JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('A1_FINAL_ANSWER', $body);
         $this->assertStringContainsString('U2_EDITED', $body);

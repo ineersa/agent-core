@@ -17,6 +17,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\CanonicalStartRecordTestBinder;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
@@ -199,6 +200,7 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
             $this->appended[] = $persisted;
             $out[] = $persisted;
         }
+        $work = CanonicalStartRecordTestBinder::bind($work, $out);
         if ($this->decodeWork) {
             $work = unserialize(serialize($work));
             $this->journaledWork[$runId] = $work;

@@ -27,6 +27,7 @@ use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\Extension\HookSubscriberInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
+use Ineersa\AgentCore\Contract\LlmInputReferenceResolverInterface;
 use Ineersa\AgentCore\Contract\Model\PlatformInterface;
 use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
@@ -46,6 +47,7 @@ use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
@@ -204,7 +206,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $resolveTool($toolTransport->getSent()[0]);
         $consumeOwner();
         $belowThreshold = $llmTransport->getSent()[1]->getMessage();
-        $this->assertInstanceOf(ExecuteLlmStep::class, $belowThreshold, 'Below threshold, the next tool cycle must run without compaction.');
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $belowThreshold, 'Below threshold, the next tool cycle must run without compaction.');
         $consumeLlm();
         $consumeOwner();
         $this->assertCount(3, $toolTransport->getSent());
@@ -332,7 +334,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $envelopes = iterator_to_array($llmTransport->get());
             $this->assertCount(1, $envelopes);
             $continuation = $envelopes[0]->getMessage();
-            $this->assertInstanceOf(ExecuteLlmStep::class, $continuation);
+            $this->assertInstanceOf(ExecuteLlmStepReference::class, $continuation);
             $platform = $this->createMock(PlatformInterface::class);
             $platform->expects($this->once())->method('invoke')->willReturnCallback(function (ModelInvocationRequest $request): PlatformInvocationResult {
                 $history = json_encode(array_map(static fn ($message): array => $message->toArray(), $request->input->messages), \JSON_THROW_ON_ERROR);
@@ -681,8 +683,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertNotNull($container->get(DeferredSubagentBatchRepository::class)->findByLifecycleId($batchId)->terminalCompletionEnqueuedAt);
         $next = iterator_to_array($llm->get());
         $this->assertCount(1, $next);
-        $parentRequest = $this->executionMessage($next[0]);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $parentRequest);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $this->executionMessage($next[0]));
+        $parentRequest = $this->llmInput($this->executionMessage($next[0]));
         $this->assertSame($run, $parentRequest->runId(), 'The parent must continue after receiving the repaired child result.');
         $messages = json_encode(array_map(static fn ($message): array => $message->toArray(), $parentRequest->messages), \JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('Continue after abandoning the fork.', $messages);
@@ -881,7 +883,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('auto', $compact->trigger);
         $this->assertTrue($compact->continueAfterCompaction, 'The compaction holds the request, and the turn continues once it is done.');
         $this->assertContains('context_compaction_requested', array_column(self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->allFor($run), 'type'));
-        $this->assertNotContains(ExecuteLlmStep::class, array_map(static fn ($envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()), 'No model request may leave before the compaction.');
+        $this->assertSame([], array_map(static fn ($envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()), 'No model request may leave before the compaction.');
     }
 
     public function testAsyncFifoAttachFinishesCleanupBeforeAlreadyQueuedFollowUp(): void
@@ -983,6 +985,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $saved = $archive.'.incomplete-tail-'.\strlen($complete);
         $this->assertSame(\sprintf('Cut an incomplete tail of %d bytes left by an unclean shutdown and saved it to %s. History now ends at sequence %d; the next event is sequence %d.', \strlen($tail), $saved, $lastKept, $lastKept + $expectedNext), $result->tailRepair);
         // The interrupted turn continues: its lost model step is requested again.
+        // Its start record predates LLM input digests, so the full input is sent.
         $this->assertSame(1, $result->activeOperationsRedriven);
         $this->assertSame([ExecuteLlmStep::class], array_map(static fn (Envelope $envelope): string => $envelope->getMessage()::class, $container->get('messenger.transport.llm')->getSent()));
         $this->assertNull($result->refusalReason);
@@ -1090,8 +1093,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $processor->process('test', new AdvanceRun($run, 1, 'invoke-retained', 1, 'invoke-retained'));
         $sent = $container->get('messenger.transport.llm')->getSent();
         $this->assertCount(1, $sent);
-        $request = $sent[0]->getMessage();
-        $this->assertInstanceOf(ExecuteLlmStep::class, $request);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $sent[0]->getMessage());
+        $request = $this->llmInput($sent[0]->getMessage());
         $texts = json_encode(array_map(static fn ($message): array => $message->toArray(), $request->messages), \JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('RETAINED_ASSISTANT', $texts);
         $this->assertStringContainsString('CONTINUE_RETAINED', $texts);
@@ -1574,5 +1577,11 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     {
         $bus = self::getContainer()->get('agent.command.bus');
         $bus->dispatch($bus->dispatch($result)->with(new ReceivedStamp('run_control')));
+    }
+
+    /** The input a delivered LLM step gives the provider, rebuilt as the llm consumer does. */
+    private function llmInput(object $message): ExecuteLlmStep
+    {
+        return $message instanceof ExecuteLlmStepReference ? self::getContainer()->get(LlmInputReferenceResolverInterface::class)->resolve($message) : $message;
     }
 }

@@ -15,6 +15,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -318,6 +319,11 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         $llmInput = null === $digest->digest
             ? ['version' => $digest->version, 'ineligible' => $digest->ineligibility?->value]
             : ['version' => $digest->version, 'digest' => $digest->digest];
+        // Proven input travels as a reference to its start record; anything else
+        // keeps the full ExecuteLlmStep. Decided here, never after delivery.
+        if (null !== $digest->digest) {
+            $effect = new ExecuteLlmStepReference($runId, $nextTurnNo, $nextStepId, 1, $effect->idempotencyKey(), $effect->toolsRef, $digest->version, $digest->digest);
+        }
 
         $previousTurnNo = $preparedState->turnNo > 0 ? $preparedState->turnNo : null;
         // Only a single applied command can supply unambiguous turn-opening provenance.

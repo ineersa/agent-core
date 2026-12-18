@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Handler;
 
+use Ineersa\AgentCore\Contract\CanonicalStartRecordBoundEffectInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Psr\Log\LoggerInterface;
@@ -39,6 +41,13 @@ final readonly class StepDispatcher
     /** @param list<object> $effects */
     public function dispatchEffects(array $effects): void
     {
+        // Check every effect before sending any, so a refusal never leaves a partial send.
+        foreach ($effects as $effect) {
+            $message = $effect instanceof Envelope ? $effect->getMessage() : $effect;
+            if ($message instanceof CanonicalStartRecordBoundEffectInterface && !$message->isBoundToCanonicalStartRecord()) {
+                throw new \RuntimeException('Refusing to send an effect that is not bound to its canonical start record.');
+            }
+        }
         /** @var array<array-key, int> $accepted */
         $accepted = [];
         /** @var array<array-key, int> $failed */
@@ -48,7 +57,7 @@ final readonly class StepDispatcher
             if (!$message instanceof AbstractAgentBusMessage) {
                 throw new \RuntimeException('Unsupported owner transition message.');
             }
-            $bus = $message instanceof ExecuteLlmStep || $message instanceof ExecuteToolCall || $message instanceof ExecuteShellToolCall || $message instanceof ExecuteCompactionStep
+            $bus = $message instanceof ExecuteLlmStep || $message instanceof ExecuteLlmStepReference || $message instanceof ExecuteToolCall || $message instanceof ExecuteShellToolCall || $message instanceof ExecuteCompactionStep
                 ? $this->executionBus : $this->commandBus;
             try {
                 $bus->dispatch($effect);

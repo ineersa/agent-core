@@ -16,6 +16,7 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -34,7 +35,6 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\History\HistoryReplayPlan;
 use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\JsonlRunEventLog;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
@@ -58,13 +58,14 @@ use function Amp\async;
 use function Amp\delay;
 
 /**
- * #1160 proof: the live ExecuteLlmStep input is exactly reproducible from the
- * committed canonical prefix ending at its turn_advanced record.
+ * #1160 proof: the live LLM input is exactly reproducible from the committed
+ * canonical prefix ending at its turn_advanced record.
  *
- * Live inputs come from the configured pipeline. Cold replay reads only the
- * bounded JSONL prefix (no history index, no owner state). Warm replay carries
- * the reducer accumulators across successive cuts. Both are test-only probes;
- * production delivery still sends the full Zstd envelope.
+ * The configured pipeline delivers references; the owner records the digest
+ * of its live input and the provider receives the resolver's rebuild. An
+ * independent oracle, startup recovery's history selection at the same cut
+ * taken when the reference was resolved, must equal it. The warm replay here
+ * is a test-only probe of cursor reuse across successive cuts.
  */
 final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCase
 {
@@ -73,6 +74,15 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
 
     /** @var list<ExecuteLlmStep> */
     private array $live = [];
+
+    /** @var list<ExecuteLlmStep|ExecuteLlmStepReference> messages as delivered on the llm transport */
+    private array $delivered = [];
+
+    /** @var list<AgentMessage>|null */
+    private ?array $provided = null;
+
+    /** @var list<list<AgentMessage>|null> */
+    private array $coldAtDelivery = [];
 
     public function testLiveInputsMatchColdReplayAtTheirStartRecords(): void
     {
@@ -162,7 +172,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $this->assertEquals(['warm' => 12, 'cold:miss' => 3, 'cold:navigation' => 1], array_count_values($modes['single_slot']));
 
         // Float types survive the canonical round trip, including the sign of zero.
-        $probed = $this->toolCallArguments($this->coldReplay($run, $this->startRecordEnd($this->live[2]))[0], 'probe-1');
+        $probed = $this->toolCallArguments($this->coldAtDelivery[2] ?? [], 'probe-1');
         $this->assertTypedFloat(1.0, $probed['b']);
         $this->assertTypedFloat(-0.0, $probed['a']['n']);
         $this->assertTypedFloat(2.5, $probed['a']['f']);
@@ -274,6 +284,8 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $report = [];
         foreach (['16 KiB' => 16 * 1024, '1 MiB' => 1024 * 1024, '8 MiB' => 8 * 1024 * 1024] as $name => $bytes) {
             $this->live = [];
+            $this->delivered = [];
+            $this->coldAtDelivery = [];
             $run = $container->get(HatfieldSessionStore::class)->createSession('replay cost '.$name);
             $turns = 4;
             $chunk = '';
@@ -353,7 +365,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
             $measured['warm_last_suffix'] = $this->summarize($warm);
             $measured['digest'] = $this->summarize($digest);
             $report[$name] = $measured;
-            $this->assertGreaterThanOrEqual(2 * $end, $cold[0]['read_bytes'], $name.': cold replay reads the prefix twice.');
+            $this->assertGreaterThanOrEqual($end, $cold[0]['read_bytes'], $name.': cold replay reads the prefix.');
             $this->assertSame($end - $previousEnd, $warm[0]['read_bytes'], $name.': warm replay reads exactly the committed suffix.');
         }
 
@@ -373,10 +385,9 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     private function assertSplitReplayMatchesUninterruptedReplay(string $runId): void
     {
         $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($runId);
-        $end = (int) filesize($source->path);
-        $observation = new JsonlPhysicalReadObservation();
-        $plan = HistoryReplayPlan::build($this->events($source->log, $source->path, 0, $end, $observation));
-        $events = array_values(array_filter(iterator_to_array($this->events($source->log, $source->path, 0, $end, $observation), false), $plan->includes(...)));
+        $cut = $source->log->historyCut($source->path, $runId);
+        $this->assertNotNull($cut);
+        $events = iterator_to_array($source->log->selectedEvents($source->path, $runId, $cut['sequence'], $cut['anchor']), false);
         $reducer = self::getContainer()->get(RunStateReducer::class);
         $whole = serialize($reducer->replay(RunState::queued($runId), $events));
         $openBatch = 0;
@@ -487,17 +498,15 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $perRun = [];
         $singleSlot = [];
         $modes = ['per_run' => [], 'single_slot' => []];
-        // Replay reads only the bounded archive prefix, never the derived index.
-        $sources = self::getContainer()->get(RunHistorySourceProviderInterface::class);
-        foreach (array_unique(array_map(static fn (ExecuteLlmStep $live): string => $live->runId(), $this->live)) as $runId) {
-            $index = \dirname($sources->historySource($runId)->path).'/history-index.sqlite';
-            $this->assertStringStartsWith($this->isolatedCwd().'/', $index);
-            $this->assertFileExists($index);
-            unlink($index);
-        }
-        foreach ($this->live as $live) {
+        foreach ($this->live as $index => $live) {
             $end = $this->startRecordEnd($live);
-            [$cold] = $this->coldReplay($live->runId(), $end);
+            // Proven input travels as a reference bound to its own start record.
+            $delivered = $this->delivered[$index];
+            $this->assertInstanceOf(ExecuteLlmStepReference::class, $delivered);
+            $this->assertSame($end, $delivered->endOffset);
+            $this->assertSame($this->startRecord($live)['seq'], $delivered->startSeq);
+            $cold = $this->coldAtDelivery[$index];
+            $this->assertNotNull($cold);
             $this->assertRecordedDigestMatches($live, $cold);
             $expected = $this->typed($live->messages);
             $actual = $this->typed($cold);
@@ -521,13 +530,13 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         return $this->startRecord($live)['end'];
     }
 
-    /** @return array{end: int, payload: array<string, mixed>} */
+    /** @return array{end: int, seq: int, payload: array<string, mixed>} */
     private function startRecord(ExecuteLlmStep $live): array
     {
         $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($live->runId());
         foreach ($this->records($source->log, $source->path, 0, null) as [$event, $offset, $length]) {
             if (RunEventTypeEnum::TurnAdvanced->value === $event->type && $live->idempotencyKey() === ($event->payload['operation_idempotency_key'] ?? null)) {
-                return ['end' => $offset + $length, 'payload' => $event->payload];
+                return ['end' => $offset + $length, 'seq' => $event->seq, 'payload' => $event->payload];
             }
         }
         $this->fail('Live input has no canonical start record.');
@@ -549,7 +558,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     }
 
     /**
-     * Two bounded passes over the committed prefix: plan, then reducer.
+     * The startup-recovery selection of the committed prefix, through the reducer.
      *
      * @return array{list<AgentMessage>, int, array<string, mixed>}
      */
@@ -557,16 +566,16 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     {
         $source = self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($runId);
         $observation = new JsonlPhysicalReadObservation();
-        $plan = HistoryReplayPlan::build($this->events($source->log, $source->path, 0, $end, $observation));
+        // The selection startup recovery reads, pinned at the start record: its
+        // turn anchor is the record's own sequence.
+        $start = null;
+        foreach ($this->records($source->log, $source->path, 0, $end, $observation) as [$event, $offset, $length]) {
+            $start = $offset + $length === $end && RunEventTypeEnum::TurnAdvanced->value === $event->type ? $event->seq : null;
+        }
+        $this->assertNotNull($start, 'The cut ends at a start record.');
         $reducer = self::getContainer()->get(RunStateReducer::class);
         $cursor = ['end' => $end, 'identity' => $source->log->committedIdentity($source->path), 'replay' => $reducer->startReplay(RunState::queued($runId))];
-        $reducer->advanceReplay($cursor['replay'], (function () use ($source, $end, $observation, $plan): \Generator {
-            foreach ($this->events($source->log, $source->path, 0, $end, $observation) as $event) {
-                if ($plan->includes($event)) {
-                    yield $event;
-                }
-            }
-        })());
+        $reducer->advanceReplay($cursor['replay'], $source->log->selectedEvents($source->path, $runId, $start, $start));
 
         return [$reducer->finishReplay($cursor['replay'])->messages, $observation->archiveBytesRead(), $cursor];
     }
@@ -669,6 +678,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
         $platform = $this->createStub(PlatformInterface::class);
         $platform->method('invoke')->willReturnCallback(function (ModelInvocationRequest $request): PlatformInvocationResult {
             $this->assertNotSame([], $this->script, 'Unexpected provider call.');
+            $this->provided = $request->input->messages;
 
             return array_shift($this->script);
         });
@@ -693,12 +703,19 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
                     }
                     $transport->ack($envelope);
                     $consumed = true;
-                    if ($envelope->getMessage() instanceof ExecuteLlmStep) {
-                        $this->live[] = $envelope->getMessage();
-                    }
+                    $message = $envelope->getMessage();
+                    $this->provided = null;
                     $handled = $container->get($bus)->dispatch($envelope->with(new ReceivedStamp($name)))->last(HandledStamp::class)?->getResult();
                     if ($handled instanceof RuntimeEvent && RuntimeEventTypeEnum::ProtocolError->value === $handled->type) {
                         $this->fail('Maintenance failed: '.json_encode($handled->payload));
+                    }
+                    // The live input is what the provider received for this delivery.
+                    if ($message instanceof ExecuteLlmStep || $message instanceof ExecuteLlmStepReference) {
+                        $this->assertNotNull($this->provided, 'The delivered LLM step reached the provider.');
+                        $this->delivered[] = $message;
+                        // Independent cold replay of the same cut, taken when it was resolved.
+                        $this->coldAtDelivery[] = $message instanceof ExecuteLlmStepReference ? $this->coldReplay($message->runId(), (int) $message->endOffset)[0] : null;
+                        $this->live[] = new ExecuteLlmStep($message->runId(), $message->turnNo(), $message->stepId(), $message->attempt(), $message->idempotencyKey(), $message->toolsRef, $this->provided);
                     }
                     continue 3;
                 }

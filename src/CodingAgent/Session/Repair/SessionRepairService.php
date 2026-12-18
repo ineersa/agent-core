@@ -21,6 +21,7 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
@@ -917,7 +918,11 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             }
             $effects[] = $request;
         } elseif (null !== $operation && !$standaloneShellOperation) {
-            $effects[] = new ExecuteLlmStep($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, \sprintf('toolset:run:%s:turn:%d', $runId, $operation->turnNo), $state->messages);
+            $llmStep = $this->llmOperationEffect($runId, $operation, $state);
+            if ($llmStep instanceof RepairResult) {
+                return $llmStep;
+            }
+            $effects[] = $llmStep;
         }
         if (null !== $state->activeStepId && [] !== $state->pendingToolCalls) {
             $batch = $this->toolBatchStore->load($runId, $state->turnNo, $state->activeStepId);
@@ -946,6 +951,41 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         // Explicit repair authorizes these ordinary sends. Canonical start events
         // establish identity and input, not whether an external tool already acted.
         return new SessionRepairPlan($stored, $state->with(['version' => $stored->version]), [], $leadingActions, new RepairResult(false, false, 'Active operation redrive requested. Sends run after owner-lock release; failed sends produce a runtime error notification. External effects may already have occurred.', activeOperationsRedriven: \count($effects)), $effects);
+    }
+
+    /**
+     * A referenced step is redriven with its original bound reference, never
+     * with latest context. Only steps whose start record holds no digest (input
+     * that was not provably lossless, or records from before references) are
+     * rebuilt from replayed state as before.
+     */
+    private function llmOperationEffect(string $runId, CurrentOperationDTO $operation, RunState $state): ExecuteLlmStep|ExecuteLlmStepReference|RepairResult
+    {
+        $toolsRef = \sprintf('toolset:run:%s:turn:%d', $runId, $operation->turnNo);
+        $source = $this->sources->historySource($runId);
+        $starts = [];
+        foreach ($source->log->locatedLines($source->path) as $location) {
+            if (!str_contains($location['line'], $operation->idempotencyKey)) {
+                continue;
+            }
+            $record = $source->log->decodeLine($location['line']);
+            $payload = \is_array($record) && \is_array($record['payload'] ?? null) ? $record['payload'] : [];
+            if (RunEventTypeEnum::TurnAdvanced->value === ($record['type'] ?? null) && $operation->idempotencyKey === ($payload['operation_idempotency_key'] ?? null)) {
+                $starts[] = [$record, $location['offset'] + $location['length']];
+            }
+        }
+        if (\count($starts) > 1) {
+            return $this->refusalResult($runId, 'Session repair refused: the current LLM step has more than one start record.', SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
+        }
+        [$record, $endOffset] = $starts[0] ?? [[], 0];
+        $llmInput = $record['payload']['llm_input'] ?? null;
+        if (!\is_array($llmInput) || !\is_string($llmInput['digest'] ?? null) || !\is_int($llmInput['version'] ?? null) || !\is_int($record['seq'] ?? null)) {
+            return new ExecuteLlmStep($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, $toolsRef, $state->messages);
+        }
+
+        // The operation was replayed from this record, so the reference names it exactly.
+        return (new ExecuteLlmStepReference($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, $toolsRef, $llmInput['version'], $llmInput['digest']))
+            ->bindCanonicalStartRecord($record['seq'], $endOffset);
     }
 
     private function hasOnlyDeferredChildWork(RunState $state): bool
