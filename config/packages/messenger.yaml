@@ -28,7 +28,7 @@
 # - StartRun, ApplyCommand, ApplyShellCommand, AdvanceRun, CompactRun → run_control.
 #   StepDispatcher sends the state transitions to agent.command.bus; only
 #   external-I/O Execute* effects use agent.execution.bus.
-# - ExecuteLlmStep, ExecuteCompactionStep → llm.
+# - ExecuteLlmStep, ExecuteLlmStepReference, ExecuteCompactionStep → llm.
 # - ExecuteToolCall and ExecuteShellToolCall have no YAML route.
 #   SubagentExecuteToolCallRoutingMiddleware stamps subagent and agent_resume
 #   calls for the agent transport, McpExecuteToolCallRoutingMiddleware stamps
@@ -143,6 +143,7 @@ framework:
             Ineersa\AgentCore\Domain\Message\AdvanceRun: run_control
             Ineersa\AgentCore\Domain\Message\CompactRun: run_control
             Ineersa\AgentCore\Domain\Message\ExecuteLlmStep: llm
+            Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference: llm
             Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep: llm
             Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand: mcp
             Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand: mcp

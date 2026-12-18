@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Application\Pipeline;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
@@ -139,6 +140,7 @@ final class CompactRunHandlerTest extends TestCase
             new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $guard,
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
         $advanceResult = $advance->handle(new AdvanceRun('run-pre-llm-compact', 0, 'advance-1', 1, 'advance-key'), $state);
 

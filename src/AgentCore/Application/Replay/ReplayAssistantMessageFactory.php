@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Replay;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 
 final readonly class ReplayAssistantMessageFactory
 {
@@ -100,20 +101,12 @@ final readonly class ReplayAssistantMessageFactory
      */
     private function replayedAssistantMetadata(array $payload): array
     {
-        $metadata = [];
-
         $rawToolCalls = \is_array($payload['tool_calls'] ?? null) ? $payload['tool_calls'] : [];
-        if ([] !== $rawToolCalls) {
-            $metadata['tool_calls'] = $rawToolCalls;
-        }
 
         // Derive request-local source identity from the step model. Do not
         // require a duplicated source_model field inside assistant_message.
         $sourceModel = \is_string($payload['model'] ?? null) ? $payload['model'] : null;
-        if (\is_string($sourceModel) && '' !== $sourceModel) {
-            $metadata['source_model'] = $sourceModel;
-        }
 
-        return $metadata;
+        return AgentMessageNormalizer::assistantMetadata($sourceModel, $rawToolCalls);
     }
 }

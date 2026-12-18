@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
@@ -18,7 +19,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -70,6 +71,7 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
         $result = $handler->handle(
             new AdvanceRun($runId, 0, 'adv-1', 1, 'ik-1'),
@@ -78,11 +80,11 @@ final class RunStateModelIdentityTest extends TestCase
 
         $step = null;
         foreach ($result->effects as $effect) {
-            if ($effect instanceof ExecuteLlmStep) {
+            if ($effect instanceof ExecuteLlmStepReference) {
                 $step = $effect;
             }
         }
-        $this->assertInstanceOf(ExecuteLlmStep::class, $step);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $step);
         $this->assertFalse(property_exists($step, 'model'), 'Scheduling must not snapshot RunState model.');
         $this->assertSame('deepseek/deepseek-v4-flash', $result->nextState?->model, 'Replay projection stays intact.');
     }
@@ -215,6 +217,7 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $guard,
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
         $state = new RunState(runId: 'run-auto-compact', status: RunStatus::Running);
         $advance = new AdvanceRun('run-auto-compact', 0, 'advance-1', 1, 'advance-key-1');
@@ -262,16 +265,17 @@ final class RunStateModelIdentityTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
         $result = $handler->handle(new AdvanceRun($runId, 0, 'adv-missing', 1, 'ik-missing'), $state);
 
         $step = null;
         foreach ($result->effects as $effect) {
-            if ($effect instanceof ExecuteLlmStep) {
+            if ($effect instanceof ExecuteLlmStepReference) {
                 $step = $effect;
             }
         }
-        $this->assertInstanceOf(ExecuteLlmStep::class, $step);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $step);
         $this->assertFalse(property_exists($step, 'model'), 'Missing RunState model is not a scheduling failure: the provider boundary resolves it.');
     }
 }

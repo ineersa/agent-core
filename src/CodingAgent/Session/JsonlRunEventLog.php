@@ -105,7 +105,9 @@ final class JsonlRunEventLog
             }
             $records = (function () use ($persisted): iterable {
                 foreach ($persisted as $event) {
-                    yield json_encode($this->eventPayloadNormalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR)."\n";
+                    // Keep float types (1.0, -0.0) so replayed history equals the live
+                    // owner's values. Records written earlier stay as they are.
+                    yield json_encode($this->eventPayloadNormalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION)."\n";
                 }
             })();
             (new JsonlAppendJournal())->append($path, $records, $work);
@@ -625,11 +627,15 @@ final class JsonlRunEventLog
         return $this->historyIndex->latestCommandSequences($path, $runId, $keys, $sequence);
     }
 
-    /** @return \Generator<int, RunEvent> */
-    public function selectedEvents(string $path, string $runId, int $sequence, int $anchor): \Generator
+    /**
+     * @param bool $selecting select for a history_select of the anchor's position that is about to be committed
+     *
+     * @return \Generator<int, RunEvent>
+     */
+    public function selectedEvents(string $path, string $runId, int $sequence, int $anchor, bool $selecting = false): \Generator
     {
         $decoded = false;
-        foreach ($this->historyIndex->locatedRecords($this, $path, $runId, 1, $sequence, $anchor, true) as [, $record]) {
+        foreach ($this->historyIndex->locatedRecords($this, $path, $runId, 1, $sequence, $anchor, true, $selecting) as [, $record]) {
             if ($this->isIncompatibleSchemaVersion($record)) {
                 $this->logger->warning('session_replay.incompatible_schema_record', [
                     'run_id' => $runId, 'session_id' => $runId, 'component' => 'session_replay',

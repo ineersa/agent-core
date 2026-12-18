@@ -890,6 +890,25 @@ services:
   Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface:
     alias: Ineersa\CodingAgent\Compaction\CodingAgentPreLlmCompactionGuard
 
+  # Referenced LLM input is rebuilt from the child-aware canonical archive.
+  Ineersa\AgentCore\Contract\LlmInputReferenceResolverInterface:
+    alias: Ineersa\CodingAgent\Session\LlmInput\CommittedLlmInputResolver
+
+  Ineersa\CodingAgent\Session\LlmInput\CommittedLlmInputResolver:
+    arguments:
+      # Yield to the LLM consumer's event loop at record and message
+      # boundaries after this many bytes; one record is never split.
+      $yieldBytes: 262144
+
+  # Provisional ceiling for the llm consumer (256M memory limit, up to 10
+  # concurrent requests): estimated bytes are the digest byte count of the
+  # cached messages. An entry above $maxEntryBytes bypasses the cache.
+  Ineersa\CodingAgent\Session\LlmInput\LlmInputReplayCache:
+    arguments:
+      $maxBytes: 33554432
+      $maxEntries: 8
+      $maxEntryBytes: 16777216
+
   # Context-budget wrap-up reminder thresholds (CodingAgent after-turn hook).
   Ineersa\CodingAgent\Config\ContextBudgetReminderConfig:
     factory: ['Ineersa\CodingAgent\Config\ContextBudgetReminderConfig', 'fromAppConfig']

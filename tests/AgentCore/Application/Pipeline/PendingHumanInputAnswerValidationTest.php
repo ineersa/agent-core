@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
@@ -188,6 +189,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
             eventFactory: new EventFactory(),
             tracer: new RunTracer(new NullLogger()),
             preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+            llmInputDigestCodec: new LlmInputDigestCodec(),
         );
 
         $store->enqueue(new PendingCommand(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Replay;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\DTO\ReplayCursorDTO;
 use Ineersa\AgentCore\Contract\Compaction\CompactionTriggerEnum;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -39,7 +40,19 @@ final readonly class RunStateReducer
      */
     public function replay(RunState $existingState, iterable $events): RunState
     {
-        $state = new RunState(
+        $cursor = $this->startReplay($existingState);
+        $this->advanceReplay($cursor, $events);
+
+        return $this->finishReplay($cursor);
+    }
+
+    /**
+     * Replay can be split at any event boundary: start, advance any number of
+     * times, finish. The result equals one uninterrupted replay of the same events.
+     */
+    public function startReplay(RunState $existingState): ReplayCursorDTO
+    {
+        return new ReplayCursorDTO(new RunState(
             runId: $existingState->runId,
             status: RunStatus::Queued,
             version: $existingState->version,
@@ -49,29 +62,39 @@ final readonly class RunStateReducer
             currentToolCalls: [],
             model: $existingState->model,
             parentRunId: $existingState->parentRunId,
-        );
+        ));
+    }
 
-        // By-ref accumulators: reducers append to these arrays; intermediate
-        // RunState objects carry stale copies (see docblock invariant above).
-        $messages = [];
-        $pendingToolCalls = [];
-        /** @var array<string, ToolCallResult> $completedToolResultsByCallId */
-        $completedToolResultsByCallId = [];
-
+    /**
+     * Applies events in place. If an event throws, the cursor holds a partial
+     * application and must be discarded.
+     *
+     * @param iterable<RunEvent> $events chronological canonical events continuing the cursor
+     */
+    public function advanceReplay(ReplayCursorDTO $cursor, iterable $events): void
+    {
         foreach ($events as $event) {
-            $state = $this->applyEvent($state, $event, $messages, $pendingToolCalls, $completedToolResultsByCallId);
+            // By-ref accumulators: reducers append to the cursor's arrays in
+            // place; intermediate RunState objects carry stale copies.
+            $state = $this->applyEvent($cursor->state, $event, $cursor->messages, $cursor->pendingToolCalls, $cursor->completedToolResultsByCallId);
 
             // Advance lastSeq to the current event's sequence number.
-            $state = $state->with(['lastSeq' => $event->seq]);
+            $cursor->state = $state->with(['lastSeq' => $event->seq]);
             // Drop the processed record before the source decodes its successor.
-            unset($event);
+            unset($event, $state);
         }
+    }
 
-        // Copy mutable collections back into a new RunState with final values.
-        return $state->with([
+    /**
+     * Combines the cursor into a RunState. The cursor stays usable; later
+     * advances never change a RunState already returned.
+     */
+    public function finishReplay(ReplayCursorDTO $cursor): RunState
+    {
+        return $cursor->state->with([
             'isStreaming' => false,
-            'pendingToolCalls' => $pendingToolCalls,
-            'messages' => $messages,
+            'pendingToolCalls' => $cursor->pendingToolCalls,
+            'messages' => $cursor->messages,
         ]);
     }
 

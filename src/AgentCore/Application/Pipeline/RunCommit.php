@@ -59,6 +59,10 @@ final readonly class RunCommit
             }
             $verifiedSource = $this->probe('commit.verify_pending', $attributes, fn () => $this->eventStore->verifiedPendingTransition($nextState->runId));
             if (null !== $verifiedSource) {
+                // Send the journaled work, as PendingTransitionRecovery does, so
+                // hot delivery and recovery dispatch the same values.
+                $effects = $verifiedSource->work['effects'] ?? [];
+                $postCommitEffects = $verifiedSource->work['post_commit_effects'] ?? [];
                 $postCommitActions = $verifiedSource->work['actions'] ?? [];
                 $afterTurnActions = $verifiedSource->work['after_turn_actions'] ?? [];
                 foreach ([...$postCommitActions, ...$afterTurnActions] as $action) {

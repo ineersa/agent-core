@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session;
 
+use Ineersa\AgentCore\Domain\Message\AdvanceRun;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\CodingAgent\Session\JsonlAppendJournal;
 use Ineersa\CodingAgent\Tests\Session\Support\JournalWorkDecodeCounter;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 use Symfony\Component\Process\Process;
 
 final class JsonlAppendJournalTest extends TestCase
@@ -249,5 +253,76 @@ final class JsonlAppendJournalTest extends TestCase
         } finally {
             TestDirectoryIsolation::removeDirectory($dir);
         }
+    }
+
+    public function testPreparedReferenceIsBoundToTheStagedStartRecordItMatches(): void
+    {
+        $dir = TestDirectoryIsolation::createProjectTempDir('append-start-record');
+        try {
+            $path = $dir.'/events.jsonl';
+            $predecessor = "{\"seq\":1}\n";
+            file_put_contents($path, $predecessor);
+            $reference = self::reference();
+            $records = [self::startRecord(4, 'other-key'), self::startRecord(5, 'key-5'), "{\"seq\":6,\"type\":\"history_position_set\"}\n"];
+            $follow = new AdvanceRun('run-1', 5, 'advance', 1, 'advance');
+            $journal = new JsonlAppendJournal();
+            $journal->append($path, $records, ['effects' => [new Envelope($reference, [new DelayStamp(250)]), $follow], 'post_commit_effects' => [$reference], 'actions' => []]);
+
+            $work = $journal->verifiedPending($path)?->work;
+            $this->assertIsArray($work);
+            $end = \strlen($predecessor.$records[0].$records[1]);
+            $envelope = $work['effects'][0];
+            $this->assertInstanceOf(Envelope::class, $envelope);
+            $bound = $envelope->getMessage();
+            $this->assertInstanceOf(ExecuteLlmStepReference::class, $bound);
+            $this->assertSame([5, $end], [$bound->startSeq, $bound->endOffset]);
+            $this->assertSame(250, $envelope->last(DelayStamp::class)?->getDelay(), 'Envelope stamps survive binding.');
+            $this->assertEquals($follow, $work['effects'][1], 'Other effects keep their order.');
+            $this->assertEquals($bound, $work['post_commit_effects'][0]);
+            $journal->finalizeVerified($path, $journal->verifiedPending($path)->identity);
+            $this->assertSame($records[1], substr((string) file_get_contents($path), $end - \strlen($records[1]), \strlen($records[1])), 'The bound offset ends the matching record.');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
+    }
+
+    /** @param list<string> $records */
+    #[DataProvider('unbindableStartRecords')]
+    public function testPreparedReferenceWithoutExactlyOneStagedStartRecordIsNotAppended(array $records, string $error): void
+    {
+        $dir = TestDirectoryIsolation::createProjectTempDir('append-start-record-refused');
+        try {
+            $path = $dir.'/events.jsonl';
+            file_put_contents($path, "{\"seq\":1}\n");
+            try {
+                (new JsonlAppendJournal())->append($path, $records, ['effects' => [self::reference()], 'actions' => []]);
+                $this->fail('An unbindable reference must refuse the append.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame($error, $exception->getMessage());
+            }
+            $this->assertFileDoesNotExist($path.'.append.pending.json');
+            $this->assertSame("{\"seq\":1}\n", file_get_contents($path));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
+    }
+
+    /** @return iterable<string, array{list<string>, string}> */
+    public static function unbindableStartRecords(): iterable
+    {
+        yield 'no start record' => [[self::startRecord(4, 'other-key')], 'Prepared effect has no matching staged start record.'];
+        yield 'two start records' => [[self::startRecord(4, 'key-5'), self::startRecord(5, 'key-5')], 'Prepared effect matches more than one staged start record.'];
+    }
+
+    private static function reference(): ExecuteLlmStepReference
+    {
+        return new ExecuteLlmStepReference('run-1', 5, 'step-5', 1, 'key-5', 'toolset:run:run-1:turn:5', 1, 'abc');
+    }
+
+    private static function startRecord(int $seq, string $key): string
+    {
+        return json_encode(['run_id' => 'run-1', 'seq' => $seq, 'turn_no' => 5, 'type' => 'turn_advanced', 'payload' => [
+            'turn_no' => 5, 'step_id' => 'step-5', 'operation_attempt' => 1, 'operation_idempotency_key' => $key, 'llm_input' => ['version' => 1, 'digest' => 'abc'],
+        ]], \JSON_THROW_ON_ERROR)."\n";
     }
 }

@@ -43,7 +43,9 @@ final readonly class SessionReplayCoordinator
         $this->projector->reset();
         try {
             $resume = $withTranscript ? new SessionResumeMetadataProjection() : null;
-            $events = $source->log->selectedEvents($source->path, $existing->runId, $cut['sequence'], $cut['anchor']);
+            // A positioned rebuild precedes the history_select it prepares, so it
+            // already leaves out the launches that selection abandons.
+            $events = $source->log->selectedEvents($source->path, $existing->runId, $cut['sequence'], $cut['anchor'], null !== $positionTurnNo);
             if ($withTranscript) {
                 $events = $this->projectAlongside($events, $resume, $cut['sequence']);
             }

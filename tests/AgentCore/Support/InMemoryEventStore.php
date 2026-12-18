@@ -44,6 +44,7 @@ final class InMemoryEventStore implements PreparedTransitionEventStoreInterface
         foreach ($events as $event) {
             $persisted[] = $this->persist($event);
         }
+        $work = CanonicalStartRecordTestBinder::bind($work, $persisted);
         $this->pending[$runId] = new VerifiedTransitionDTO(
             hash('sha256', serialize([$work, $persisted])),
             $work,

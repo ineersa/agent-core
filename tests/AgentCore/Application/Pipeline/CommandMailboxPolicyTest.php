@@ -20,6 +20,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunOrchestrator;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
 use Ineersa\AgentCore\Contract\CommandConsumptionPolicyInterface;
 use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
@@ -33,7 +34,7 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\StartRunPayload;
@@ -137,7 +138,7 @@ final class CommandMailboxPolicyTest extends TestCase
                     $message = $message->getMessage();
                 }
 
-                return $message instanceof ExecuteLlmStep;
+                return $message instanceof ExecuteLlmStepReference;
             },
         ));
         $this->assertCount(1, $llmSteps, 'Turn-start must schedule exactly one LLM continuation for the drained batch.');
@@ -503,6 +504,7 @@ final class CommandMailboxPolicyTest extends TestCase
                     eventFactory: new EventFactory(),
                     tracer: new RunTracer(new NullLogger()),
                     preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+                    llmInputDigestCodec: new LlmInputDigestCodec(),
                 ),
                 new LlmStepResultHandler(
                     commandMailboxPolicy: $commandMailboxPolicy,

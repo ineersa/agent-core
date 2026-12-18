@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Session;
 
 use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
+use Ineersa\AgentCore\Contract\CanonicalStartRecordBoundEffectInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
@@ -42,6 +43,7 @@ final readonly class JsonlAppendJournal
             $length = 0;
             $sequences = [];
             $previousSequence = $work['predecessor_seq'] ?? 0;
+            $bindings = $this->unboundStartRecordEffects($work);
             foreach ($records as $record) {
                 $bytes = \strlen($record);
                 if ($bytes > self::MAX_RECORD_BYTES || $length + $bytes > self::MAX_STAGED_BYTES) {
@@ -55,12 +57,31 @@ final readonly class JsonlAppendJournal
                 }
                 $sequences[] = $decoded['seq'];
                 $previousSequence = $decoded['seq'];
+                foreach ($bindings as $index => $binding) {
+                    if (!$binding['message']->isCanonicalStartRecord($decoded)) {
+                        continue;
+                    }
+                    if (null !== $binding['seq']) {
+                        throw new \RuntimeException('Prepared effect matches more than one staged start record.');
+                    }
+                    // The staged bytes are appended at the archive's current size.
+                    $bindings[$index]['seq'] = $decoded['seq'];
+                    $bindings[$index]['end_offset'] = $stat['size'] + $length;
+                }
                 unset($decoded);
             }
             if (!fflush($stage)) {
                 throw new \RuntimeException('Cannot flush staged canonical bytes.');
             }
             $work['event_sequences'] = $sequences;
+            foreach ($bindings as $binding) {
+                if (null === $binding['seq'] || null === $binding['end_offset']) {
+                    throw new \RuntimeException('Prepared effect has no matching staged start record.');
+                }
+                $bound = $binding['message']->bindCanonicalStartRecord($binding['seq'], $binding['end_offset']);
+                $effect = $work[$binding['list']][$binding['index']];
+                $work[$binding['list']][$binding['index']] = $effect instanceof Envelope ? new Envelope($bound, array_merge(...array_values($effect->all()))) : $bound;
+            }
             foreach (['actions', 'after_turn_actions'] as $key) {
                 foreach ($work[$key] ?? [] as $index => $action) {
                     if ($action instanceof CanonicalSequenceBoundActionInterface) {
@@ -259,6 +280,27 @@ final readonly class JsonlAppendJournal
         }
 
         return $manifest['offset'];
+    }
+
+    /**
+     * @param array<string, mixed> $work
+     *
+     * @return list<array{list: string, index: array-key, message: CanonicalStartRecordBoundEffectInterface, seq: int|null, end_offset: int|null}>
+     */
+    private function unboundStartRecordEffects(array $work): array
+    {
+        $bindings = [];
+        foreach (['effects', 'post_commit_effects'] as $list) {
+            foreach ($work[$list] ?? [] as $index => $effect) {
+                $message = $effect instanceof Envelope ? $effect->getMessage() : $effect;
+                // Already bound effects, such as a repaired reference, name an earlier record.
+                if ($message instanceof CanonicalStartRecordBoundEffectInterface && !$message->isBoundToCanonicalStartRecord()) {
+                    $bindings[] = ['list' => $list, 'index' => $index, 'message' => $message, 'seq' => null, 'end_offset' => null];
+                }
+            }
+        }
+
+        return $bindings;
     }
 
     /** @return array{version: int, offset: int, device: int, inode: int, boundary_length: int, boundary_hash: string, length: int, stage_hash: string, transition: bool, work_hash: string|null}|null */

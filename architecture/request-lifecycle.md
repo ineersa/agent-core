@@ -22,7 +22,7 @@ sequenceDiagram
     RC->>Log: Commit run start, or agent_command_queued plus mailbox row
     RC->>RC: AdvanceRun (coordination action)
     RC->>Log: Drain mailbox, commit turn_advanced and operation identity
-    RC->>LLM: ExecuteLlmStep
+    RC->>LLM: ExecuteLlmStepReference, or ExecuteLlmStep when input is ineligible
     loop Streaming
         LLM-->>Controller: Transient delta, sequence 0
         Controller-->>TUI: Incremental text / reasoning / tool arguments
@@ -103,7 +103,7 @@ flowchart TD
     Compact -->|Yes| Hold["Commit boundary events; compaction drives the next AdvanceRun"]
     Compact -->|No| Guard{"Pre-LLM compaction guard?"}
     Guard -->|Yes| Req["context_compaction_requested plus CompactRun continuing after compaction"]
-    Guard -->|No| Llm["turn_advanced, history_position_set, ExecuteLlmStep"]
+    Guard -->|No| Llm["turn_advanced, history_position_set, LLM step or its reference"]
 ```
 
 `CompactRun` runs on `run_control`, sets the run to `compacting` and sends

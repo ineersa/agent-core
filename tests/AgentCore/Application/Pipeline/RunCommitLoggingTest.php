@@ -12,8 +12,12 @@ use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Message\AdvanceRun;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\CanonicalStartRecordTestBinder;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
@@ -21,7 +25,9 @@ use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 /** Regression: commits log one canonical-event summary, not one line per event. */
 final class RunCommitLoggingTest extends TestCase
@@ -89,6 +95,44 @@ final class RunCommitLoggingTest extends TestCase
         $this->assertSame($next, $activeRunContext->requireLoaded('run-1'));
     }
 
+    /**
+     * Hot delivery sends the work decoded from the journal, which is what
+     * PendingTransitionRecovery sends, with effect order and envelope stamps.
+     */
+    public function testHotDispatchSendsTheVerifiedJournalWorkLikeRecovery(): void
+    {
+        $active = new TestActiveRunContext();
+        $previous = RunState::queued('run-1');
+        $active->loadRecovered($previous);
+        $store = new RecordingEventStore();
+        $store->decodeWork = true;
+        $commandBus = new TestMessageBus();
+        $executionBus = new TestMessageBus();
+        $commit = new RunCommit(
+            activeRunContext: $active,
+            eventStore: $store,
+            logger: new TestLogger(),
+            finalizer: TestTransitionFinalizerFactory::create($store, new StepDispatcher($commandBus, $executionBus, new TestLogger(), events: new EventDispatcher())),
+            hookDispatcher: new HookDispatcher([]),
+            tracer: new RunTracer(new NullLogger()),
+            actionValidator: new CoordinationActionValidator(),
+        );
+        $first = new ExecuteLlmStep('run-1', 1, 'step-1', 1, 'key-1', 'tools', [new AgentMessage('user', [['type' => 'text', 'text' => 'hi']])]);
+        $delayed = new Envelope(new ExecuteLlmStep('run-1', 1, 'step-2', 1, 'key-2', 'tools'), [new DelayStamp(5)]);
+        $advance = new AdvanceRun('run-1', 1, 'advance', 1, 'advance-key');
+
+        $commit->commit($previous, $previous->with(['status' => RunStatus::Running]), [new RunEvent('run-1', 0, 1, 'turn_advanced', ['turn_no' => 1])], [$first, $delayed], postCommitEffects: [$advance]);
+
+        $journaled = $store->journaledWork['run-1'];
+        $this->assertSame($journaled['effects'], $executionBus->messages);
+        $this->assertSame($journaled['post_commit_effects'], $commandBus->messages);
+        $this->assertNotSame($first, $executionBus->messages[0]);
+        $this->assertEquals($first, $executionBus->messages[0]);
+        $this->assertInstanceOf(Envelope::class, $executionBus->messages[1]);
+        $this->assertEquals([new DelayStamp(5)], $executionBus->messages[1]->all(DelayStamp::class));
+        $this->assertEquals($advance, $commandBus->messages[0]);
+    }
+
     public function testNoEventCommitCannotBypassPendingTransition(): void
     {
         $active = new TestActiveRunContext();
@@ -124,6 +168,12 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
 {
     public bool $failAppend = false;
 
+    /** Keep work as the journal returns it: decoded, not the caller's objects. */
+    public bool $decodeWork = false;
+
+    /** @var array<string, array<string, mixed>> */
+    public array $journaledWork = [];
+
     public int $appendManyCalls = 0;
 
     /** @var list<RunEvent> */
@@ -149,6 +199,11 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
             $persisted = new RunEvent($event->runId, \count($this->appended) + 1, $event->turnNo, $event->type, $event->payload, $event->createdAt);
             $this->appended[] = $persisted;
             $out[] = $persisted;
+        }
+        $work = CanonicalStartRecordTestBinder::bind($work, $out);
+        if ($this->decodeWork) {
+            $work = unserialize(serialize($work));
+            $this->journaledWork[$runId] = $work;
         }
         $this->pending[$runId] = new VerifiedTransitionDTO(
             hash('sha256', serialize([$work, $out])),

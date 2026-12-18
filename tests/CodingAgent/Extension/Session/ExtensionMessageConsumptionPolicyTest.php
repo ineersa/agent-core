@@ -20,7 +20,7 @@ use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
@@ -76,7 +76,7 @@ final class ExtensionMessageConsumptionPolicyTest extends IsolatedKernelTestCase
         $this->assertSame([], $state->pendingHumanInputRequests);
         $drain = $advance->handle($this->advanceFrom($dismissed), $state);
         $this->assertCount(1, $drain->effects);
-        $this->assertInstanceOf(ExecuteLlmStep::class, $drain->effects[0]);
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $drain->effects[0]);
         $state = $this->commit($state, $drain);
         $this->assertSame([], $store->pendingKeys($run));
         $this->assertCount(4, $state->messages);

@@ -16,14 +16,7 @@ final readonly class AgentMessageNormalizer
     {
         $content = $this->orderedAssistantContent($assistantMessage);
 
-        $metadata = [];
-        if (null !== $sourceModel && '' !== $sourceModel) {
-            $metadata['source_model'] = $sourceModel;
-        }
-        $toolCalls = $this->normalizeToolCalls($assistantMessage->getToolCalls());
-        if ([] !== $toolCalls) {
-            $metadata['tool_calls'] = $toolCalls;
-        }
+        $metadata = self::assistantMetadata($sourceModel, $this->normalizeToolCalls($assistantMessage->getToolCalls()));
 
         $details = $this->extractDisplayThinkingDetails($assistantMessage);
 
@@ -33,6 +26,27 @@ final readonly class AgentMessageNormalizer
             details: [] !== $details ? $details : null,
             metadata: $metadata,
         );
+    }
+
+    /**
+     * The one builder for assistant metadata, shared with replay so live and
+     * replayed messages carry the same keys in the same order.
+     *
+     * @param array<array-key, mixed> $toolCalls
+     *
+     * @return array<string, mixed>
+     */
+    public static function assistantMetadata(?string $sourceModel, array $toolCalls): array
+    {
+        $metadata = [];
+        if (null !== $sourceModel && '' !== $sourceModel) {
+            $metadata['source_model'] = $sourceModel;
+        }
+        if ([] !== $toolCalls) {
+            $metadata['tool_calls'] = $toolCalls;
+        }
+
+        return $metadata;
     }
 
     /**
