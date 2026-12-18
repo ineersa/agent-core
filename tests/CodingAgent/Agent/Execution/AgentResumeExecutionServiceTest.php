@@ -577,31 +577,75 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame($toolCallId, $logger->records[0]['context']['tool_call_id'] ?? null);
     }
 
-    public function testArtifactCanResumeDuringCurrentParentLifetimeButNotAfterAttach(): void
+    public function testSameParentResumesItsOwnChildAfterAttach(): void
     {
         $parent = $this->parentSession('lifetime');
         $artifactId = 'agent_lifetime';
         $childRunId = 'child-lifetime';
         $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        $commandBus = new TestMessageBus();
+        $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
 
         $this->resume(
             parentRunId: $parent,
             task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue'),
             childRunId: $childRunId,
+            agentRunner: $agentRunner,
             toolCallId: 'tc-lifetime-before-attach',
         );
         $this->registry()->update($parent, $artifactId, status: AgentArtifactStatusEnum::Completed);
 
         self::getContainer()->get(InProcessAgentSessionClient::class)->attach($parent);
+        // The attach started a new parent lifetime; the child stays bound to the earlier one, as cancellation and steering require.
+        $this->assertFalse($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
 
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('belongs to a previous parent lifetime');
         $this->resume(
             parentRunId: $parent,
             task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'continue after attach'),
             childRunId: $childRunId,
+            agentRunner: $agentRunner,
             toolCallId: 'tc-lifetime-after-attach',
         );
+
+        // Both continuations went to the same child run under the same artifact; no replacement was launched.
+        $this->assertCount(2, $commandBus->messages);
+        foreach ([$commandBus->messages[0], $commandBus->messages[1]] as $command) {
+            $this->assertInstanceOf(ApplyCommand::class, $command);
+            $this->assertSame($childRunId, $command->runId());
+        }
+        $this->assertSame('continue', $commandBus->messages[0]->payload['message']['content'][0]['text']);
+        $this->assertSame('continue after attach', $commandBus->messages[1]->payload['message']['content'][0]['text']);
+        $entry = $this->registry()->get($parent, $artifactId);
+        $this->assertNotNull($entry);
+        $this->assertSame($artifactId, $entry->artifactId);
+        $this->assertSame($childRunId, $entry->agentRunId);
+        $this->assertSame(AgentArtifactStatusEnum::Running, $entry->status);
+    }
+
+    public function testRejectsChildOfAnotherParent(): void
+    {
+        $owner = $this->parentSession('child-owner');
+        $artifactId = 'agent_foreign_owner';
+        $this->seedTerminalChild($owner, $artifactId, 'child-foreign-owner', latestInputTokens: 10, contextWindow: 200_000);
+        $foreignAgentId = self::agentId($owner, $artifactId);
+        $other = $this->parentSession('other-parent');
+        $commandBus = new TestMessageBus();
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage(\sprintf('Unknown agent_id "%s" in the current parent session.', $foreignAgentId));
+
+        try {
+            $this->resume(
+                parentRunId: $other,
+                task: new AgentResumeArgumentsDTO(agent_id: $foreignAgentId, task: 'continue'),
+                childRunId: 'child-foreign-owner',
+                agentRunner: new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class)),
+                toolCallId: 'tc-foreign-parent',
+            );
+        } catch (ToolCallException $exception) {
+            $this->assertSame([], $commandBus->messages);
+            throw $exception;
+        }
     }
 
     public function testMissingOperationalStatusFailsClosed(): void

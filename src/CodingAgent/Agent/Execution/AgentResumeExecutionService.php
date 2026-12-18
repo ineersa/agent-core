@@ -377,10 +377,8 @@ final class AgentResumeExecutionService
 
         $entry = $this->resolveTargetIdentity($parentRunId, $task);
 
-        if (!$this->artifactRegistry->belongsToCurrentParentLifetime($parentRunId, $entry->artifactId)) {
-            throw new ToolCallException(\sprintf('Child "%s" belongs to a previous parent lifetime and cannot be resumed after parent /resume.', $task->agent_id), retryable: false);
-        }
-
+        // A parent reattach starts a new parent lifetime, but the same parent keeps its own children: the launch
+        // lifetime is not an eligibility rule for continuation, unlike for cancellation and steering.
         if (\in_array($entry->status, [AgentArtifactStatusEnum::Running, AgentArtifactStatusEnum::NeedsClarification], true)) {
             throw new ToolCallException(\sprintf('Child "%s" is already in flight (status=%s).', $task->agent_id, $entry->status->value), retryable: false);
         }

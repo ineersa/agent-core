@@ -569,8 +569,9 @@ final class AgentArtifactRegistry
     /**
      * Starts a new parent invocation lifetime without touching persistent artifacts.
      *
-     * New artifacts are bound to this lifetime; agent_resume accepts only matching
-     * bindings, while agent_retrieve remains able to read every artifact.
+     * New artifacts are bound to this lifetime; cancellation and steering accept
+     * only matching bindings, while agent_resume and agent_retrieve reach every
+     * artifact of the same parent.
      */
     public function beginParentLifetime(string $parentRunId): void
     {

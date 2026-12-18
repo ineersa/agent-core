@@ -173,7 +173,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
-        // but agent_resume must not continue children launched before /resume.
+        // and the same parent may still resume its own terminal children, while
+        // cancellation and steering keep the current-lifetime guard.
         $this->artifactRegistry?->beginParentLifetime($runId);
 
         // Dispatch MCP session initialize on attach so reopened sessions
