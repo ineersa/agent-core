@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\DeferredSubagentBatchInterruptionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
 use Ineersa\CodingAgent\Application\Message\DeferredAfterTurnCoordinationDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -15,7 +16,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 
 final readonly class DeferredAfterTurnCoordinationHandler implements CoordinationActionValidatorInterface
 {
-    public function __construct(private DeferredSubagentBatchRepository $batches, private MessageBusInterface $commandBus)
+    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredSubagentBatchInterruptionService $interruptions, private MessageBusInterface $commandBus)
     {
     }
 
@@ -30,10 +31,8 @@ final readonly class DeferredAfterTurnCoordinationHandler implements Coordinatio
             // An ordinary parent cancellation must survive a lost wakeup. Preserve
             // first-wins and natural completion just as the interruption consumer does.
             $batch = $this->batches->findByLifecycleId($action->message->batchLifecycleId);
-            if (null !== $batch && $batch->parentRunId === $action->runId && null === $batch->interruptionKind
-                && null === $batch->completionSource && null === $batch->terminalCompletionEnqueuedAt
-                && !$this->batches->allChildrenTerminal($batch)) {
-                $this->batches->persistInterruptionIntent($batch->lifecycleId, $action->message->kind, new \DateTimeImmutable(), $batch->projectionVersion);
+            if ($batch?->parentRunId === $action->runId) {
+                $this->interruptions->claimInterruption($batch->lifecycleId, $action->message->kind);
             }
 
             return;

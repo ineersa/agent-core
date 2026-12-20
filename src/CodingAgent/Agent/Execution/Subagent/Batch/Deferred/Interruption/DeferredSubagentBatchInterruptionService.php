@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MonotonicClock;
@@ -34,26 +35,17 @@ final readonly class DeferredSubagentBatchInterruptionService
         private ChildRunBatchLifecyclePolicyDTO $lifecyclePolicy,
         private MessageBusInterface $commandBus,
         private LoggerInterface $logger,
+        private DeferredSubagentBatchRecoveryService $recovery,
         private ClockInterface $clock = new MonotonicClock(),
     ) {
     }
 
     public function interrupt(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
     {
-        $row = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
-        if (null === $row) {
-            return;
-        }
-
-        if (null !== $row->terminalCompletionEnqueuedAt) {
-            return;
-        }
-
         $projection = $this->batchRepository->findByLifecycleId($batchLifecycleId);
-        if (null === $projection) {
+        if (null === $projection || null !== $projection->terminalCompletionEnqueuedAt) {
             return;
         }
-
         if (null !== $projection->completionSource) {
             $this->deliveryService->deliver($batchLifecycleId);
 
@@ -76,42 +68,15 @@ final readonly class DeferredSubagentBatchInterruptionService
             }
         }
 
-        // Check if all children are naturally terminal before first intent — deliver normally.
-        if (null === $projection->interruptionKind && $this->batchRepository->allChildrenTerminal($projection)) {
+        $projection = $this->claimInterruption($batchLifecycleId, $kind);
+        if (null === $projection || null !== $projection->terminalCompletionEnqueuedAt) {
+            return;
+        }
+        $effectiveKind = $projection->interruptionKind;
+        if (null === $effectiveKind) {
             $this->deliveryService->deliver($batchLifecycleId);
 
             return;
-        }
-
-        $effectiveKind = $projection->interruptionKind ?? $kind;
-        $expectedVersion = $row->projectionVersion;
-
-        // First-wins interruption intent persistence
-        if (null === $projection->interruptionKind) {
-            try {
-                $this->batchRepository->persistInterruptionIntent(
-                    batchLifecycleId: $batchLifecycleId,
-                    kind: $kind,
-                    requestedAt: $this->clock->now(),
-                    expectedProjectionVersion: $expectedVersion,
-                );
-            } catch (OptimisticLockException $exception) {
-                $this->logger->warning('deferred_subagent_batch.interruption_intent_conflict', [
-                    'batch_lifecycle_id' => $batchLifecycleId,
-                    'kind' => $kind->value,
-                    'component' => 'agent.execution',
-                    'event_type' => 'deferred_subagent_batch.interruption_intent_conflict',
-                    'exception_class' => $exception::class,
-                ]);
-
-                throw $exception;
-            }
-
-            $projection = $this->batchRepository->findByLifecycleId($batchLifecycleId);
-            if (null === $projection) {
-                return;
-            }
-            $effectiveKind = $projection->interruptionKind ?? $kind;
         }
 
         // Cancel reserved/launched children immediately; completion still waits
@@ -141,6 +106,39 @@ final readonly class DeferredSubagentBatchInterruptionService
         $this->cancelStartedChildren($projection, $effectiveKind);
 
         $this->deliveryService->deliver($batchLifecycleId);
+    }
+
+    /** No sends: parent cancellation also claims intent in the owner transaction. */
+    public function claimInterruption(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): ?DeferredSubagentBatchProjectionDTO
+    {
+        // A committed child may have lost its observation or be behind us in the FIFO.
+        $this->recovery->reconcileChildren($batchLifecycleId);
+        $projection = $this->batchRepository->findByLifecycleId($batchLifecycleId);
+        if (null === $projection || null !== $projection->interruptionKind || null !== $projection->completionSource || null !== $projection->terminalCompletionEnqueuedAt
+            || array_all($projection->children, static fn ($child): bool => true === $child->childLifecycleProjection?->childStatus->isTerminal())) {
+            return $projection;
+        }
+
+        try {
+            $this->batchRepository->persistInterruptionIntent(
+                batchLifecycleId: $batchLifecycleId,
+                kind: $kind,
+                requestedAt: $this->clock->now(),
+                expectedProjectionVersion: $projection->projectionVersion,
+            );
+        } catch (OptimisticLockException $exception) {
+            $this->logger->warning('deferred_subagent_batch.interruption_intent_conflict', [
+                'batch_lifecycle_id' => $batchLifecycleId,
+                'kind' => $kind->value,
+                'component' => 'agent.execution',
+                'event_type' => 'deferred_subagent_batch.interruption_intent_conflict',
+                'exception_class' => $exception::class,
+            ]);
+
+            throw $exception;
+        }
+
+        return $this->batchRepository->findByLifecycleId($batchLifecycleId);
     }
 
     private function cancelStartedChildren(

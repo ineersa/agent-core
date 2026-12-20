@@ -119,6 +119,7 @@ use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -189,7 +190,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
     #[TestWith([false])]
     #[TestWith([true])]
-    public function testParentCancellationRespectsCommittedChildBeforeQueuedObservation(bool $resume): void
+    #[TestWith([false, true])]
+    public function testInterruptionRespectsCommittedChildBeforeQueuedObservation(bool $resume, bool $timeout = false): void
     {
         $c = self::getContainer();
         $repo = $c->get(DeferredSubagentBatchRepository::class);
@@ -199,7 +201,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $identity = $factory->childIdentity($parent, 'launch', 1);
         $run = $identity['childRunId'];
         $intent = new DeferredSubagentBatchChildIntentDTO(1, $run, $identity['artifactId'], 'scout', 'inspect', 'llama_cpp_test/test', 'medium');
-        $repo->reserveBatch($lifecycle, $parent, 1, 'launch', 0, new \DateTimeImmutable('+600 seconds'), $intent);
+        $repo->reserveBatch($lifecycle, $parent, 1, 'launch', 0, new \DateTimeImmutable($timeout ? '-1 minute' : '+600 seconds'), $intent);
         $c->get(AgentArtifactRegistry::class)->create($parent, $identity['artifactId'], $run, 'scout');
         $repo->applyLaunchSuccessState($parent, 'launch', $lifecycle, new \DateTimeImmutable());
         $previous = new RunState($run, RunStatus::Running, turnNo: 1, parentRunId: $parent);
@@ -220,6 +222,20 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $repo->reserveBatch($lifecycle, $parent, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), $intent);
             $repo->applyLaunchSuccessState($parent, 'resume', $lifecycle, new \DateTimeImmutable());
         }
+        if ($timeout) {
+            $this->registerCorrelation(new DeferredToolCompletionCorrelation($lifecycle, $parent, 1, 'step', 1, 'key', 'launch', 'subagent', [], 0));
+            $appended = [];
+            $bus = new TestMessageBus();
+            $service = new DeferredSubagentBatchInterruptionService($repo, $this->buildLifecycleDelivery($bus, $this->createSpyProgressAppender($appended)), $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(ChildRunBatchLifecyclePolicyDTO::class), $bus, new TestLogger(), $c->get(DeferredSubagentBatchRecoveryService::class));
+            $service->interrupt($lifecycle, DeferredSubagentInterruptionKindEnum::Timeout);
+            $this->assertCount(1, $bus->messages);
+            $this->assertInstanceOf(CompleteDeferredToolCall::class, $bus->messages[0]);
+            $this->assertFalse($bus->messages[0]->isError);
+            $this->assertStringContainsString('successful handoff', json_encode($bus->messages[0], \JSON_THROW_ON_ERROR));
+
+            return;
+        }
+        $c->get(RunOperationalProjectionRepository::class)->deleteForOwnerSession($parent);
         // Cancellation was ahead of the observation in the owner FIFO.
         $hook = new DeferredSubagentBatchParentCancelHookSubscriber($repo);
         $actions = $hook->prepareAfterTurnCommit(new AfterTurnCommitHookContext($parent, 2, 'cancelling', [], 0, new RunState($parent, RunStatus::Cancelling, turnNo: 2)), 0);
@@ -233,7 +249,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertNull($repo->findByLifecycleId($lifecycle)->interruptionKind);
         $c->get(DeferredSubagentBatchInterruptionService::class)->interrupt($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled);
         $this->assertNull($repo->findByLifecycleId($lifecycle)->interruptionKind);
-        $observe($observation);
         $child = $repo->findByLifecycleId($lifecycle)->children[0];
         $this->assertSame(RunStatus::Completed, $child->childLifecycleProjection->childStatus);
         $this->assertSame('successful handoff', $child->childLifecycleProjection->assistantResultText);
@@ -685,6 +700,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             self::getContainer()->get(ChildRunBatchLifecyclePolicyDTO::class),
             $commandBus,
             new TestLogger(),
+            self::getContainer()->get(DeferredSubagentBatchRecoveryService::class),
             $mockClock,
         );
 
@@ -973,6 +989,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             self::getContainer()->get(ChildRunBatchLifecyclePolicyDTO::class),
             $commandBus,
             new TestLogger(),
+            self::getContainer()->get(DeferredSubagentBatchRecoveryService::class),
             new MockClock(new \DateTimeImmutable()),
         );
 
