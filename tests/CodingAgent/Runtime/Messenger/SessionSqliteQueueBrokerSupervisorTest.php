@@ -321,7 +321,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             $transport = new Transport(new BrokerConnection($connect), new QueueName('llm'), $serializer, new BrokerConnection($connect), $paths->endpointPath);
             $transport->send($envelope);
 
-            $stored = (new \PDO('sqlite:'.$paths->databasePath))->query('SELECT body, headers FROM queue_messages')->fetchAll(\PDO::FETCH_ASSOC);
+            $stored = (new \PDO('sqlite:'.$paths->databasePath))->query('SELECT body, headers FROM queue_payloads')->fetchAll(\PDO::FETCH_ASSOC);
             $this->assertCount(1, $stored);
             $this->assertSame(zstd_compress($native, 3), $stored[0]['body']);
             $this->assertSame(['Content-Encoding' => 'zstd'], json_decode($stored[0]['headers'], true, flags: \JSON_THROW_ON_ERROR));
