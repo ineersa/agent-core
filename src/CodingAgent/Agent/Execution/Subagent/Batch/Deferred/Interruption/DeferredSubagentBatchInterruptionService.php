@@ -77,20 +77,10 @@ final readonly class DeferredSubagentBatchInterruptionService
         }
 
         // Check if all children are naturally terminal before first intent — deliver normally.
-        if (null === $projection->interruptionKind) {
-            $allTerminal = true;
-            foreach ($projection->children as $child) {
-                $cp = $child->childLifecycleProjection;
-                if (null === $cp || !$cp->childStatus->isTerminal()) {
-                    $allTerminal = false;
-                    break;
-                }
-            }
-            if ($allTerminal) {
-                $this->deliveryService->deliver($batchLifecycleId);
+        if (null === $projection->interruptionKind && $this->batchRepository->allChildrenTerminal($projection)) {
+            $this->deliveryService->deliver($batchLifecycleId);
 
-                return;
-            }
+            return;
         }
 
         $effectiveKind = $projection->interruptionKind ?? $kind;

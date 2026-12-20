@@ -189,6 +189,58 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
     #[TestWith([false])]
     #[TestWith([true])]
+    public function testParentCancellationRespectsCommittedChildBeforeQueuedObservation(bool $resume): void
+    {
+        $c = self::getContainer();
+        $repo = $c->get(DeferredSubagentBatchRepository::class);
+        $factory = new DeferredSubagentBatchIdentityFactory();
+        $parent = $c->get(HatfieldSessionStore::class)->createSession('queued child observation');
+        $lifecycle = $factory->batchLifecycleId($parent, 'launch');
+        $identity = $factory->childIdentity($parent, 'launch', 1);
+        $run = $identity['childRunId'];
+        $intent = new DeferredSubagentBatchChildIntentDTO(1, $run, $identity['artifactId'], 'scout', 'inspect', 'llama_cpp_test/test', 'medium');
+        $repo->reserveBatch($lifecycle, $parent, 1, 'launch', 0, new \DateTimeImmutable('+600 seconds'), $intent);
+        $c->get(AgentArtifactRegistry::class)->create($parent, $identity['artifactId'], $run, 'scout');
+        $repo->applyLaunchSuccessState($parent, 'launch', $lifecycle, new \DateTimeImmutable());
+        $previous = new RunState($run, RunStatus::Running, turnNo: 1, parentRunId: $parent);
+        $c->get(ActiveRunContextInterface::class)->loadRecovered($previous);
+        $transport = $c->get('messenger.transport.run_control');
+        $transport->reset();
+        $c->get(RunCommit::class)->commit($previous, $previous->with(['status' => RunStatus::Completed]), [
+            RunEvent::forAppend($run, 1, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'successful handoff']]]]),
+            RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed']),
+        ]);
+        $observation = $transport->getSent()[0]->getMessage();
+        $this->assertInstanceOf(ObserveDeferredSubagentBatchChildTurnMessage::class, $observation);
+        $observe = $c->get(ObserveDeferredSubagentBatchChildTurnHandler::class);
+        if ($resume) {
+            $observe($observation);
+            $repo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $repo->findByLifecycleId($lifecycle)->projectionVersion);
+            $lifecycle = $factory->batchLifecycleId($parent, 'resume');
+            $repo->reserveBatch($lifecycle, $parent, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), $intent);
+            $repo->applyLaunchSuccessState($parent, 'resume', $lifecycle, new \DateTimeImmutable());
+        }
+        // Cancellation was ahead of the observation in the owner FIFO.
+        $hook = new DeferredSubagentBatchParentCancelHookSubscriber($repo);
+        $actions = $hook->prepareAfterTurnCommit(new AfterTurnCommitHookContext($parent, 2, 'cancelling', [], 0, new RunState($parent, RunStatus::Cancelling, turnNo: 2)), 0);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $parent, 0, [RunEvent::forAppend($parent, 2, 'agent_end', ['reason' => 'cancelled'])], $actions);
+        $c->get(PendingTransitionRecovery::class)->recover($parent);
+        if ($resume) {
+            $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $repo->findByLifecycleId($lifecycle)->interruptionKind);
+
+            return;
+        }
+        $this->assertNull($repo->findByLifecycleId($lifecycle)->interruptionKind);
+        $c->get(DeferredSubagentBatchInterruptionService::class)->interrupt($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled);
+        $this->assertNull($repo->findByLifecycleId($lifecycle)->interruptionKind);
+        $observe($observation);
+        $child = $repo->findByLifecycleId($lifecycle)->children[0];
+        $this->assertSame(RunStatus::Completed, $child->childLifecycleProjection->childStatus);
+        $this->assertSame('successful handoff', $child->childLifecycleProjection->assistantResultText);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
     public function testRegistrationListenerAndParentCancelHookEnqueueCorrectMessages(bool $backgrounded): void
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);

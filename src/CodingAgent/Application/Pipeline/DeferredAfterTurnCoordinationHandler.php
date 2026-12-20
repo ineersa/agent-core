@@ -32,7 +32,7 @@ final readonly class DeferredAfterTurnCoordinationHandler implements Coordinatio
             $batch = $this->batches->findByLifecycleId($action->message->batchLifecycleId);
             if (null !== $batch && $batch->parentRunId === $action->runId && null === $batch->interruptionKind
                 && null === $batch->completionSource && null === $batch->terminalCompletionEnqueuedAt
-                && array_any($batch->children, static fn ($child): bool => !$child->childLifecycleProjection?->childStatus->isTerminal())) {
+                && !$this->batches->allChildrenTerminal($batch)) {
                 $this->batches->persistInterruptionIntent($batch->lifecycleId, $action->message->kind, new \DateTimeImmutable(), $batch->projectionVersion);
             }
 

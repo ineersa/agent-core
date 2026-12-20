@@ -12,6 +12,7 @@ use Doctrine\ORM\Query;
 use Doctrine\ORM\Query\Expr\Join;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -39,6 +40,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         private readonly DeferredSubagentChildRepository $childRepository,
         private readonly SerializerInterface $serializer,
         private readonly DeferredSubagentBatchIdentityFactory $identityFactory,
+        private readonly RunOperationalStatusReaderInterface $statuses,
     ) {
         parent::__construct($registry, DeferredSubagentBatch::class);
     }
@@ -554,6 +556,29 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->getQuery()
             ->setHint(Query::HINT_REFRESH, true)
             ->getResult();
+    }
+
+    public function allChildrenTerminal(DeferredSubagentBatchProjectionDTO $batch): bool
+    {
+        foreach ($batch->children as $child) {
+            if ($child->childLifecycleProjection?->childStatus->isTerminal()) {
+                continue;
+            }
+            // The owner commits terminal status before the observation reaches
+            // the FIFO. A resume inherits the old cursor and terminal row; only
+            // trust a newer status for the original launch or an observed turn
+            // of this generation (rebind resets childTurnNo to zero).
+            $status = $this->statuses->findOperationalStatus($child->childRunId);
+            if (null === $status || !$status->status->isTerminal() || $status->lastEventSequence <= $child->childEventCursor) {
+                return false;
+            }
+            if (0 === ($child->childLifecycleProjection->childTurnNo ?? 0)
+                && $child->childRunId !== $this->identityFactory->childIdentity($batch->parentRunId, $batch->parentToolCallId, $child->batchIndex)['childRunId']) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
