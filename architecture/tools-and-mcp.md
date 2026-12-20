@@ -36,6 +36,21 @@ child) with the rules `resolve()` applies later, and
 guidelines, and prompt lines for a custom template's `{available_tools_list}`,
 come from that set's `toolNames`.
 
+### Interpreting CLI results in session history
+
+A Bash `tool_execution_end` records the outer call, not a separate result for
+each CLI request inside it. A pipeline can succeed despite a parser error, or
+fail after a tool has already made a change. For example, `update_task` omits
+the issue body from its receipt. A filter expecting that body can fail even
+when the edit succeeded. When available, `cli_tool_call.completed` logs the
+CLI handler's exit code, not the outcome of downstream filters.
+
+For an offline check, count each execution end once in its own run. Group child
+runs under the parent when counting affected sessions. Treat large or repeated
+results as leads, not proof of waste. A stronger signal is the same correction
+across independent sessions, such as switching from a JSON parser to a text
+reader for `hatfield_docs` after moving from `list` (JSON) to `read` (Markdown).
+
 ## Execution
 
 Tool-call hooks run inside the worker, in `RegistryBackedToolbox`, not in
