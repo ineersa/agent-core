@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
@@ -71,11 +72,14 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionRunHandler;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
+use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
+use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Compaction\AutoCompactionHookSubscriber;
 use Ineersa\CodingAgent\Compaction\ProviderContextUsageResolver;
@@ -110,6 +114,7 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -358,6 +363,60 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     {
         yield 'post-tool continuation' => [true];
         yield 'manual maintenance' => [false];
+    }
+
+    public function testRepairRedrivesCommittedManualCompactionAfterTerminalEnd(): void
+    {
+        $c = self::getContainer();
+        $state = $this->completedForInterruptedDispatch();
+        $run = $state->runId;
+        $command = new CompactRun($run, 1, 'compact-test', 1, 'manual-key');
+        $result = $c->get(CompactRunHandler::class)->handle($command, $state);
+        $this->assertSame('context_compaction_started', $result->events[0]->type);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $run, 3, $result->events, $result->postCommitActions);
+        $bus = $c->get('agent.command.bus');
+        $bus->dispatch($command, [new ReceivedStamp('run_control')]);
+        $bus->dispatch(new RepairSession($run, false, 'preview'), [new ReceivedStamp('run_control')]);
+        $llm = $c->get('messenger.transport.llm');
+        $this->assertSame([], $llm->getSent());
+        $bus->dispatch(new RepairSession($run, true, 'retry'), [new ReceivedStamp('run_control')]);
+        $this->assertCount(1, $llm->getSent());
+        $this->assertEquals($result->effects[0], $llm->getSent()[0]->getMessage());
+        $this->assertSame(4, $c->get(PreparedTransitionEventStoreInterface::class)->latestSequenceFor($run));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testRepairAdvancesTerminalMailboxAfterLostWakeOnlyOnce(bool $background): void
+    {
+        $c = self::getContainer();
+        $state = $this->completedForInterruptedDispatch();
+        $run = $state->runId;
+        if ($background) {
+            $command = new DeliverBackgroundCompletionDTO($run, 'lost-wake', 'background result', origin: ['kind' => 'bash', 'process_id' => 71]);
+            $result = $c->get(BackgroundCompletionRunHandler::class)->handle($command, $state);
+        } else {
+            $command = new ApplyCommand($run, 1, 'follow', 1, 'lost-wake', 'follow_up', ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'continue']]]]);
+            $result = $c->get(ApplyCommandHandler::class)->handle($command, $state);
+        }
+        PreparedEventStoreSeeder::commitBeforePublication($c, $run, 3, $result->events, $result->postCommitActions);
+        $bus = $c->get('agent.command.bus');
+        $owner = $c->get('messenger.transport.run_control');
+        $bus->dispatch($command, [new ReceivedStamp('run_control')]);
+        $bus->dispatch(new RepairSession($run, false, 'preview'), [new ReceivedStamp('run_control')]);
+        $this->assertSame([], $owner->getSent());
+        $bus->dispatch(new RepairSession($run, true, 'retry'), [new ReceivedStamp('run_control')]);
+        $this->assertCount(1, $owner->getSent());
+        $wake = $owner->getSent()[0]->getMessage();
+        $this->assertInstanceOf(AdvanceRun::class, $wake);
+        $bus->dispatch(new RepairSession($run, true, 'repeat'), [new ReceivedStamp('run_control')]);
+        $this->assertEquals($wake, $owner->getSent()[1]->getMessage());
+        foreach ([$wake, $owner->getSent()[1]->getMessage(), $result->postCommitActions[array_key_last($result->postCommitActions)]->message] as $advance) {
+            $bus->dispatch($advance, [new ReceivedStamp('run_control')]);
+        }
+        $this->assertSame([], $c->get(CommandStoreInterface::class)->pending($run));
+        $this->assertCount(1, $c->get('messenger.transport.llm')->getSent());
+        $this->assertCount(1, array_filter($c->get(PreparedTransitionEventStoreInterface::class)->allFor($run), static fn ($event) => 'agent_command_applied' === $event->type));
     }
 
     public function testManualCompactionAfterCancelledToolRecoversColdOwnerAndReplacesCanonicalHistory(): void
@@ -1210,6 +1269,27 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
         ));
+    }
+
+    private function completedForInterruptedDispatch(): RunState
+    {
+        $c = self::getContainer();
+        $run = $c->get(HatfieldSessionStore::class)->createSession('interrupted dispatch');
+        $c->get(AppConfig::class)->compaction = new CompactionConfig(autoEnabled: false, keepRecentTokens: 10, model: 'llama_cpp_test/test');
+        PreparedEventStoreSeeder::appendMany($c->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => str_repeat('old question ', 100)]]],
+                ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => str_repeat('old answer ', 100)]]],
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'recent question']]],
+            ]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'old-step']),
+            RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed']),
+        ]);
+        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($run, new RepairSession($run, false, 'init'));
+        $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+        $this->assertSame(RunStatus::Completed, $state->status);
+
+        return $state;
     }
 
     private function consumeContendedRepair(Envelope $command, string $child, bool $refuse): void

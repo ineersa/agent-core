@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Session\Repair;
 
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
+use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
@@ -35,6 +36,7 @@ use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Serializer\Exception\ExceptionInterface as SerializerException;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
@@ -56,6 +58,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         private ToolBatchStoreInterface $toolBatchStore,
         private NormalizerInterface&DenormalizerInterface $serializer,
         private RunCommit $runCommit,
+        private CommandMailboxPolicy $mailbox,
         private HistoryReplayFilter $historyReplayFilter,
         private DeferredSubagentBatchRepository $deferredBatches,
         private DeferredToolCompletionRepository $deferred,
@@ -212,7 +215,25 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
         $replayed = $this->retainedReplay($runId, $sorted);
 
+        // Manual compaction can start after agent_end without opening a new turn.
+        if (RunStatus::Compacting === $replayed->status) {
+            return $this->currentOperationRedrive($runId, $apply, $sorted, $replayed, $leadingActions) ?? $this->ambiguousRefusal($runId);
+        }
+
         if ($this->hasTerminalAgentEnd($sorted)) {
+            // Preview the same eligibility as AdvanceRun, never commit this preview.
+            // The ordinary turn/operation guards and mailbox policy run again on receipt.
+            if ($replayed->status->isTerminal() && null === $replayed->currentOperation
+                && [] === $replayed->pendingToolCalls && [] === $replayed->pendingShellToolCalls
+                && [] === $replayed->pendingHumanInputRequests && [] === $this->missingToolResultIds($replayed->messages)
+                && $this->mailbox->applyPendingTurnStartCommands($replayed)->hasContinuation()) {
+                if (!$apply) {
+                    return new RepairResult(false, false, 'Pending message advancement available.');
+                }
+
+                return new SessionRepairPlan($storedState, $storedState, [], $leadingActions, new RepairResult(false, false, 'Pending message advancement requested.', activeOperationsRedriven: 1), [$this->repairAdvance($replayed)]);
+            }
+
             if ($this->terminalReasonIs($sorted, $replayed, RunStatus::Failed, 'failed')) {
                 return $this->repairTerminalFailedMalformedBatch(
                     runId: $runId,
@@ -903,14 +924,24 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         if (RunStatus::Compacting === $state->status) {
             $request = null;
             foreach (array_reverse($events) as $event) {
-                if (RunEventTypeEnum::ContextCompactionStarted->value !== $event->type || !\is_array($event->payload['worker_request'] ?? null)) {
+                if (RunEventTypeEnum::ContextCompactionStarted->value !== $event->type) {
                     continue;
                 }
-                $candidate = $this->serializer->denormalize($event->payload['worker_request'], ExecuteCompactionStep::class);
-                if ($candidate instanceof ExecuteCompactionStep && $candidate->runId() === $runId && $operation?->matchesMessage($candidate)) {
-                    $request = $candidate;
+                // Never substitute an older start for a missing or malformed current request.
+                if (!\is_array($event->payload['worker_request'] ?? null)) {
                     break;
                 }
+                try {
+                    $candidate = $this->serializer->denormalize($event->payload['worker_request'], ExecuteCompactionStep::class);
+                } catch (SerializerException $exception) {
+                    $this->logRefusal($runId, SessionRepairRefusalReasonEnum::AmbiguousPendingWork, ['error' => $exception->getMessage()]);
+
+                    return new RepairResult(false, false, 'Session repair refused: invalid compaction input. '.$exception->getMessage(), SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
+                }
+                if ($candidate instanceof ExecuteCompactionStep && $candidate->runId() === $runId && $operation?->matchesMessage($candidate)) {
+                    $request = $candidate;
+                }
+                break;
             }
             if (null === $request) {
                 return $this->refusalResult($runId, 'Session repair refused: current compaction input cannot be reconstructed.', SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
@@ -933,7 +964,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             }
         }
         if ([] === $effects && null === $operation && RunStatus::Running === $state->status && [] === $state->pendingToolCalls && [] === $state->pendingShellToolCalls) {
-            $effects[] = new AdvanceRun($runId, $state->turnNo, \sprintf('repair-advance-%d', $state->turnNo), 1, hash('sha256', \sprintf('%s|repair-advance|%d|%d', $runId, $state->turnNo, $state->lastSeq)));
+            $effects[] = $this->repairAdvance($state);
         }
         if ([] === $effects) {
             return null;
@@ -946,6 +977,11 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         // Explicit repair authorizes these ordinary sends. Canonical start events
         // establish identity and input, not whether an external tool already acted.
         return new SessionRepairPlan($stored, $state->with(['version' => $stored->version]), [], $leadingActions, new RepairResult(false, false, 'Active operation redrive requested. Sends run after owner-lock release; failed sends produce a runtime error notification. External effects may already have occurred.', activeOperationsRedriven: \count($effects)), $effects);
+    }
+
+    private function repairAdvance(RunState $state): AdvanceRun
+    {
+        return new AdvanceRun($state->runId, $state->turnNo, \sprintf('repair-advance-%d', $state->turnNo), 1, hash('sha256', \sprintf('%s|repair-advance|%d|%d', $state->runId, $state->turnNo, $state->lastSeq)));
     }
 
     private function hasOnlyDeferredChildWork(RunState $state): bool

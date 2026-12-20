@@ -170,6 +170,10 @@ Large tool outputs can have different lifetimes:
 current work, so first check whether a command or remote tool already performed
 its external action. Repair does not roll back effects or promise exactly-once
 execution. Restarting a worker alone is not repair of a stranded effect.
+On a finished session, `/repair` can retry a currently active manual compaction
+or request advancement for an eligible queued message. The normal mailbox
+checks still apply; repair does not start a new turn just because the session
+has finished.
 
 If a parent repair stops partway through cancelling deferred children, run
 `/repair` again. It checks which children still need attention, keeps completed

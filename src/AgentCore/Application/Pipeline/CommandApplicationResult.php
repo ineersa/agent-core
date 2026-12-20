@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Pipeline;
 
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 
 /**
@@ -27,5 +28,11 @@ readonly class CommandApplicationResult
         public array $effects = [],
         public bool $deferred = false,
     ) {
+    }
+
+    public function hasContinuation(): bool
+    {
+        return array_any($this->eventSpecs, static fn (array $spec): bool => RunEventTypeEnum::AgentCommandApplied->value === $spec['type']
+            && (\is_array($spec['payload']['message'] ?? null) || 'continue' === ($spec['payload']['kind'] ?? null)));
     }
 }

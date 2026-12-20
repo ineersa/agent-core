@@ -58,7 +58,7 @@ final class SubmissionFixture
                 'tools_scope' => ['allowed_tools' => $childTools, 'mcp' => ['mode' => 'none', 'tools' => []]],
             ]]]);
             $this->append($state->runId, 2, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'step']);
-            $this->append($state->runId, 3, 1, 'llm_step_completed', ['assistant_message' => ['tool_calls' => array_map(static fn (string $id): array => ['id' => $id], array_keys($state->pendingToolCalls))]]);
+            $this->append($state->runId, 3, 1, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'tool_calls' => array_map(static fn (string $id): array => ['id' => $id], array_keys($state->pendingToolCalls))]]);
         }
     }
 

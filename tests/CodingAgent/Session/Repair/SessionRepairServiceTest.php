@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
+use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
@@ -62,6 +63,7 @@ use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
@@ -291,7 +293,10 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertCount(2, $this->readEvents($runId));
     }
 
-    public function testConflictingNormalizedCompactionEnvelopeIsRefusedWithoutDispatch(): void
+    #[TestWith(['conflict'])]
+    #[TestWith(['missing'])]
+    #[TestWith(['malformed'])]
+    public function testInvalidCurrentCompactionAfterTerminalEndIsRefusedWithoutDispatch(string $mode): void
     {
         $runId = 'repair-compaction-conflict';
         $key = 'compact-key';
@@ -305,16 +310,21 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->persistRunEvents($runId, $factory->eventsFromSpecs($runId, 4, 1, [
             ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['payload' => ['messages' => []]]],
             ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 4, 'step_id' => 'step-4']],
+            ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => ['reason' => 'completed']],
             ['type' => RunEventTypeEnum::ContextCompactionStarted->value, 'payload' => [
                 'turn_no' => 4,
                 'step_id' => 'compact-step',
                 'operation_attempt' => 1,
                 'operation_idempotency_key' => $key,
-                'worker_request' => $serializer->normalize($request),
+                'worker_request' => match ($mode) {
+                    'missing' => null,
+                    'malformed' => [],
+                    default => $serializer->normalize($request),
+                },
             ]],
         ]));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Compacting, version: 1, turnNo: 4, lastSeq: 3, activeStepId: 'compact-step'));
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Compacting, version: 1, turnNo: 4, lastSeq: 4, activeStepId: 'compact-step'));
         $bus = new TestMessageBus();
 
         $result = $this->createService($store, dispatcherBus: $bus)->repair($runId, true, Uuid::v4()->toRfc4122());
@@ -1017,6 +1027,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             toolBatchStore: $toolBatchStore,
             serializer: AttributeSerializerValidatorTestFactory::create()[0],
             historyReplayFilter: new HistoryReplayFilter(new HistoryProjector()),
+            mailbox: self::getContainer()->get(CommandMailboxPolicy::class),
             runCommit: new RunCommit(
                 activeRunContext: $activeRunContext,
                 eventStore: $eventStore,
