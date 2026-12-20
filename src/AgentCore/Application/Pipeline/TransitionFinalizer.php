@@ -40,8 +40,14 @@ final readonly class TransitionFinalizer
         }
         // No transport send belongs to the SQL decision or blocks the owner lock.
         $this->locks->afterRelease($runId, function () use ($plan): void {
-            $this->probe('coordination', $plan->runId, fn () => $this->dispatcher->dispatchCoordinationActions($plan->syncActions, $plan->verified));
-            $this->probe('effects_after_release', $plan->runId, fn () => $this->dispatcher->dispatchEffects($plan->messages));
+            // An observation wakeup can fail after the decision is irrevocable.
+            // Keep the original failure (including correlated repair failures),
+            // but never strand independent execution behind that failed send.
+            try {
+                $this->probe('coordination', $plan->runId, fn () => $this->dispatcher->dispatchCoordinationActions($plan->syncActions, $plan->verified));
+            } finally {
+                $this->probe('effects_after_release', $plan->runId, fn () => $this->dispatcher->dispatchEffects($plan->messages));
+            }
         });
     }
 

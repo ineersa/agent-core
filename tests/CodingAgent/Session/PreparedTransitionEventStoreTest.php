@@ -38,11 +38,40 @@ use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 use Symfony\Component\Process\Process;
 
 final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
 {
+    public function testFailedChildObservationDoesNotStrandExecution(): void
+    {
+        $c = self::getContainer();
+        $run = $c->get(HatfieldSessionStore::class)->createSession('observation send failure');
+        $state = RunState::queued($run);
+        $c->get(ActiveRunContextInterface::class)->loadRecovered($state);
+        $observation = new DeferredAfterTurnCoordinationDTO($run, 0, new ObserveDeferredSubagentBatchChildTurnMessage('batch', 1, $run, RunStatus::Running, 1, [new AfterTurnCommitEventSummary(0, 'turn_advanced', [])]));
+        $effect = new ExecuteLlmStep($run, 1, 'step', 1, 'invocation', 'tools');
+        $events = $c->get('event_dispatcher');
+        $fail = static function (SendMessageToTransportsEvent $event): void {
+            if ($event->getEnvelope()->getMessage() instanceof ObserveDeferredSubagentBatchChildTurnMessage) {
+                throw new \RuntimeException('Observation transport unavailable.');
+            }
+        };
+        $events->addListener(SendMessageToTransportsEvent::class, $fail);
+        try {
+            $c->get(RunLockManager::class)->synchronized($run, static fn () => $c->get(RunCommit::class)->commit($state, $state, [RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1])], [$effect], false, postCommitActions: [$observation]));
+            $this->fail('The original coordination error must remain visible.');
+        } catch (HandlerFailedException $failure) {
+            $this->assertStringContainsString('Observation transport unavailable.', $failure->getMessage());
+        } finally {
+            $events->removeListener(SendMessageToTransportsEvent::class, $fail);
+        }
+        $this->assertSame(1, $c->get(PreparedTransitionEventStoreInterface::class)->latestSequenceFor($run));
+        $this->assertContains($effect, array_map(static fn (Envelope $sent): object => $sent->getMessage(), $c->get('messenger.transport.llm')->getSent()));
+    }
+
     public static function reuseModes(): iterable
     {
         yield 'hot commit' => ['commit'];
