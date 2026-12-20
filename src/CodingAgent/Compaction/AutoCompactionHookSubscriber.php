@@ -30,7 +30,7 @@ use Psr\Log\NullLogger;
  * first LLM call to produce a measurement).
  *
  * Prepares a stable CompactRun descriptor before owner intent publication.
- * Failed delivery retains the journal for recovery.
+ * Interrupted transport dispatch requires explicit repair.
  *
  * Guards:
  *  - Isolated sessions (ACP systemPrompt override): no model but the turn's sees their content

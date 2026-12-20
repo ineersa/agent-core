@@ -26,11 +26,11 @@ final class StreamingCommittedRuntimeEventStoreSequencingTest extends TestCase
         $inner = $this->createMock(PreparedTransitionEventStoreInterface::class);
         $input = new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []);
         $persisted = new RunEvent('run-a', 42, 0, RunEventTypeEnum::RunStarted->value, []);
-        $pending = new VerifiedTransitionDTO('transition-a', ['run_id' => 'run-a'], [42]);
+        $pending = new VerifiedTransitionDTO('transition-a', 'run-a', [42]);
 
-        $inner->expects($this->once())->method('appendTransition')->with([$input], ['run_id' => 'run-a'])->willReturn([$persisted]);
+        $inner->expects($this->once())->method('appendTransition')->with([$input], 0)->willReturn([$persisted]);
         $inner->expects($this->never())->method('verifiedPendingTransition');
-        $inner->expects($this->once())->method('finalizeVerifiedTransition')->with('run-a', $pending);
+        $inner->expects($this->once())->method('finalizeVerifiedTransition')->with('run-a', $pending, true);
         $inner->expects($this->never())->method('rangeFor');
 
         $sink = new class implements RuntimeEventSinkInterface {
@@ -50,9 +50,9 @@ final class StreamingCommittedRuntimeEventStoreSequencingTest extends TestCase
         );
         $store = new StreamingCommittedRuntimeEventStore($inner, $mapper, $sink, true, new EventDispatcher());
 
-        $returned = $store->appendTransition([$input], ['run_id' => 'run-a'])[0];
+        $returned = $store->appendTransition([$input], 0)[0];
         $this->assertCount(0, $sink->emitted);
-        $store->finalizeVerifiedTransition('run-a', $pending);
+        $store->finalizeVerifiedTransition('run-a', $pending, true);
 
         $this->assertSame(42, $returned->seq);
         $this->assertCount(1, $sink->emitted);

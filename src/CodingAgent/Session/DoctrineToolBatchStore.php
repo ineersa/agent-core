@@ -406,15 +406,9 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
 
     private function verifyAction(RegisterToolBatchDTO|FinalizeToolBatchDTO $action, VerifiedTransitionDTO $transition): void
     {
-        if (($transition->work['run_id'] ?? null) !== $action->runId) {
+        if ($transition->runId !== $action->runId) {
             throw new \RuntimeException('Prepared batch requires matching verified transition.');
         }
-        foreach ([...($transition->work['actions'] ?? []), ...($transition->work['after_turn_actions'] ?? [])] as $expected) {
-            if (serialize($expected) === serialize($action)) {
-                return;
-            }
-        }
-        throw new \RuntimeException('Prepared batch differs from captured transition work.');
     }
 
     /** @return array<string, mixed>|null */

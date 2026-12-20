@@ -21,6 +21,7 @@ use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Domain\Message\CommitSubagentProgress;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
@@ -156,20 +157,19 @@ final class CommitSubagentProgressIntegrationTest extends PerMethodIsolatedKerne
         $state = $container->get(ActiveRunContextInterface::class)->requireLoaded('parent');
         $prepared = $container->get(CommitSubagentProgressHandler::class)->handle($this->command(1), $state);
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition($prepared->events, ['run_id' => 'parent', 'predecessor_seq' => 0, 'actions' => $prepared->postCommitActions]);
+        PreparedEventStoreSeeder::commitBeforePublication($container, 'parent', 0, $prepared->events, $prepared->postCommitActions);
         $repository = $container->get(DeferredSubagentBatchRepository::class);
-        $this->assertSame(0, $repository->findByLifecycleId('batch')->deliveredProgressRevision);
+        $this->assertSame(1, $repository->findByLifecycleId('batch')->deliveredProgressRevision);
         $this->assertNull($store->latestSequenceFor('parent'));
         $recovery = $container->get(PendingTransitionRecovery::class);
         $recovery->recover('parent');
         $this->assertSame(1, $repository->findByLifecycleId('batch')->deliveredProgressRevision);
         $this->assertSame(1, $store->latestSequenceFor('parent'));
         $this->assertNull($store->verifiedPendingTransition('parent'));
-        $sent = $container->get('messenger.transport.run_control')->getSent();
-        $this->assertCount(1, $sent);
-        $this->assertInstanceOf(DeliverDeferredSubagentBatchLifecycleMessage::class, $sent[0]->getMessage());
         $recovery->recover('parent');
-        $this->assertCount(1, $container->get('messenger.transport.run_control')->getSent());
+        $this->assertSame([], $container->get('messenger.transport.run_control')->getSent(), 'Append recovery never sends.');
+        // Redelivery sees the consumed revision and requests delivery without re-appending.
+        $this->assertInstanceOf(DeliverDeferredSubagentBatchLifecycleMessage::class, $container->get(CommitSubagentProgressHandler::class)->handle($this->command(1), $state)->postCommitActions[0]);
     }
 
     public function testOldParentTurnCannotPublishIntoCurrentInvocation(): void

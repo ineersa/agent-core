@@ -660,8 +660,9 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
             $scoped[$run] = $payloads->forRun($run);
             $calls[$run] = $call;
             $register = new RegisterToolBatchDTO($run, 1, 'tools', [$call], ['call' => 0], [], ['call' => true]);
-            $apply = $batches->prepareChanges([$register], new VerifiedTransitionDTO('register', ['run_id' => $run, 'actions' => [$register]]));
+            $apply = $batches->prepareChanges([$register], new VerifiedTransitionDTO('register', $run));
             $connection->transactional($apply);
+            $connection->insert('run_transition', ['run_id' => $run, 'transition_id' => 'last']);
             $reference = $payloads->publish($call);
             $files[$run] = \dirname($paths->resolveToolBatchesDirectory($run)).'/tool-payloads/'.hash('sha256', 'call').'/'.$reference->sha256.'.json';
             $this->assertFileExists($files[$run]);
@@ -695,6 +696,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertTrue($this->store->exists($owner));
         foreach ($files as $run => $file) {
             $this->assertFileExists($file);
+            $this->assertSame('last', $connection->fetchOne('SELECT transition_id FROM run_transition WHERE run_id = ?', [$run]));
             $this->assertSame((string) $run, $scoped[$run]->read($scoped[$run]->publish($calls[$run]))->runId(), 'Rollback retains cached writer authority.');
             $this->assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM tool_batch WHERE run_id = ?', [(string) $run]));
             $this->assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM tool_batch_call WHERE run_id = ?', [(string) $run]));
@@ -702,6 +704,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->store->deleteSession($owner);
         $this->assertFalse($this->store->exists($owner));
         foreach ([$owner, $child, $grandchild] as $run) {
+            $this->assertFalse($connection->fetchOne('SELECT transition_id FROM run_transition WHERE run_id = ?', [$run]));
             foreach ([static fn () => $scoped[$run]->publish($calls[$run]), static fn () => $scoped[$run]->saveAttachment($run, 'call', static fn ($handle) => fwrite($handle, 'late'))] as $write) {
                 try {
                     $write();

@@ -145,6 +145,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
                 && 1 === $state->lastSeq));
 
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
+        $eventStore->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO('failure', self::RUN_ID, [1]));
         $eventStore->expects($this->once())
             ->method('appendTransition')
             ->with($this->callback(static fn (array $events): bool => self::RUN_ID === $events[0]->runId
@@ -186,6 +187,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
                 && str_contains($state->errorMessage ?? '', 'transition failed')));
 
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
+        $eventStore->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO('failure', self::RUN_ID, [6]));
         $eventStore->expects($this->once())
             ->method('appendTransition')
             ->willReturnCallback(static fn (array $events): array => [new RunEvent(
@@ -211,6 +213,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
             ->willThrowException(new \RuntimeException('projection unavailable'));
 
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
+        $eventStore->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO('failure', self::RUN_ID, [5]));
         $eventStore->expects($this->once())
             ->method('appendTransition')
             ->willReturn([new RunEvent(self::RUN_ID, 5, 1, 'agent_end', ['reason' => 'failed'])]);
@@ -258,9 +261,9 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         $seed = static function (ToolBatchStoreInterface $batches, string $runId, int $turnNo, string $stepId): void {
             $register = new RegisterToolBatchDTO($runId, $turnNo, $stepId, [], [], [], []);
-            $batches->prepareChanges([$register], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), ['run_id' => $runId, 'actions' => [$register]]))();
+            $batches->prepareChanges([$register], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId))();
             $finalize = new FinalizeToolBatchDTO($runId, $turnNo, $stepId, pendingQueue: [], inFlight: [], awaitingHumanInput: [], finalized: true);
-            $batches->prepareChanges([$finalize], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), ['run_id' => $runId, 'actions' => [$finalize]]))();
+            $batches->prepareChanges([$finalize], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId))();
         };
         $seed($batches, $runId, 1, 'older');
         $seed($batches, $runId, 2, 'current');
@@ -306,6 +309,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
                 return RunState::queued(self::RUN_ID);
             });
             $store = $this->createMock(PreparedTransitionEventStoreInterface::class);
+            $store->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO('failure', self::RUN_ID, [1]));
             $store->expects($this->once())->method('appendTransition')->willReturnCallback(function (array $events) use ($other, &$order): array {
                 $event = $events[0];
                 $this->assertFalse($other->acquire());
@@ -387,6 +391,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         });
         $batches = $store;
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
+        $eventStore->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO('failure', self::RUN_ID, [1]));
         $eventStore->expects($this->once())->method('appendTransition')->willReturnCallback(static fn (array $events): array => [new RunEvent($events[0]->runId, 1, $events[0]->turnNo, $events[0]->type, $events[0]->payload)]);
         $logger = new TestLogger();
         $bus = new TestMessageBus();

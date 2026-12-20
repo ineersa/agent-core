@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionReceiptRepository;
@@ -76,9 +77,8 @@ final class SubmissionRunHandlerTest extends IsolatedKernelTestCase
         $repo = $c->get(SubmissionReceiptRepository::class);
         Assert::assertNull($repo->receipt($f->parent, $receipt->identity));
         $store = $c->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition($result->events, ['run_id' => $f->parent, 'predecessor_seq' => 3, 'actions' => $result->postCommitActions]);
-        // Simulate a stopped owner after physical append but before metadata
-        // finalization. Shared recovery, not a new submission journal, finishes it.
+        PreparedEventStoreSeeder::commitBeforePublication($c, $f->parent, 3, $result->events, $result->postCommitActions);
+        // Simulate a stopped owner after SQL commit but before publication. Shared recovery, not a new submission journal, finishes it.
         Assert::assertNull($repo->receipt($f->parent, $receipt->identity));
         $c->get(PendingTransitionRecovery::class)->recover($f->parent);
         Assert::assertEquals($receipt, $repo->receipt($f->parent, $receipt->identity));

@@ -56,14 +56,12 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $sql = $container->get('test.sql_logger');
         $sql->records = [];
         $store->assertTransitionReady($run);
-        $store->appendTransition([RunEvent::forAppend($run, 0, 'run_started', [])], [
-            'run_id' => $run, 'predecessor_seq' => 0, 'effects' => [], 'actions' => [], 'post_commit_effects' => [],
-        ]);
+        $store->appendTransition([RunEvent::forAppend($run, 0, 'run_started', [])], 0);
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
         $this->assertCount(1, $store->verifiedPendingBatch($run, $pending));
         $store->assertVerifiedTransition($run, $pending);
-        $store->finalizeVerifiedTransition($run, $pending);
+        $store->finalizeVerifiedTransition($run, $pending, true);
         $store->assertTransitionReady($run);
         // One commit resolves its established parent once, not once per phase.
         $queries = array_column(array_column($sql->records, 'context'), 'sql');

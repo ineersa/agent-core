@@ -7,8 +7,8 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
-use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
@@ -23,7 +23,6 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 final readonly class RepairDeferredChildrenHandler implements CoordinationActionValidatorInterface
 {
     public function __construct(
-        private PreparedTransitionEventStoreInterface $store,
         private DeferredSubagentBatchRepository $deferredBatches,
         private DeferredSubagentBatchRecoveryService $deferredRecovery,
         private ActiveRunContextInterface $registry,
@@ -34,14 +33,15 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
     }
 
     #[AsMessageHandler(bus: 'agent.command.bus')]
-    public function __invoke(RepairDeferredChildrenDTO $action): void
+    public function __invoke(RepairDeferredChildrenDTO $action, VerifiedTransitionDTO $transition): void
     {
         $this->validate($action);
-        $pending = $this->store->verifiedPendingTransition($action->runId);
-        if (null === $pending || !array_any($pending->work['actions'] ?? [], static fn (mixed $captured): bool => $captured instanceof RepairDeferredChildrenDTO && serialize($captured) === serialize($action))) {
-            throw new \RuntimeException('Deferred child maintenance requires its complete verified owner transition.');
+        if ($transition->runId !== $action->runId) {
+            throw new \RuntimeException('Deferred child maintenance requires its owner transition.');
         }
 
+        // Each child commits independently. If interrupted, a new explicit repair
+        // re-evaluates what remains; do not replay a stale list automatically.
         foreach ($action->obligations as $obligation) {
             $batch = $this->deferredBatches->findByLifecycleId($obligation->lifecycleId);
             // Original parent-turn fence: an old repair must not touch a newer generation.

@@ -28,10 +28,10 @@ final class StreamingCommittedRuntimeEventStore implements PreparedTransitionEve
     ) {
     }
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $persisted = $this->inner->appendTransition($events, $work);
-        $runId = $events[0]->runId ?? $work['run_id'] ?? null;
+        $persisted = $this->inner->appendTransition($events, $predecessorSeq);
+        $runId = $events[0]->runId ?? null;
         if (!\is_string($runId) || '' === $runId) {
             throw new \InvalidArgumentException('Prepared transition requires run identity.');
         }
@@ -57,8 +57,14 @@ final class StreamingCommittedRuntimeEventStore implements PreparedTransitionEve
         $this->inner->assertVerifiedTransition($runId, $verified);
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
+        if (!$committed) {
+            $this->inner->finalizeVerifiedTransition($runId, $verified, false);
+            unset($this->pendingEvents[$runId]);
+
+            return;
+        }
         $hotBatch = $this->pendingEvents[$runId] ?? null;
         if (null === $hotBatch) {
             // Cold recovery uses owner-only staged bytes. Public range readers still honor the cut.
@@ -66,7 +72,7 @@ final class StreamingCommittedRuntimeEventStore implements PreparedTransitionEve
         }
         $this->assertVerifiedBatch($verified, $hotBatch);
 
-        $this->probe('canonical_finalize', $runId, fn () => $this->inner->finalizeVerifiedTransition($runId, $verified));
+        $this->probe('canonical_finalize', $runId, fn () => $this->inner->finalizeVerifiedTransition($runId, $verified, $committed));
         unset($this->pendingEvents[$runId]);
         foreach ($hotBatch as $event) {
             $this->probe('listeners', $runId, fn () => $this->dispatcher->dispatch(new RunEventPublishedEvent($event)));
@@ -114,7 +120,7 @@ final class StreamingCommittedRuntimeEventStore implements PreparedTransitionEve
             throw new \RuntimeException('Verified transition batch sequences do not match captured identities.');
         }
         foreach ($batch as $event) {
-            if (($pending->work['run_id'] ?? null) !== $event->runId) {
+            if ($pending->runId !== $event->runId) {
                 throw new \RuntimeException('Verified transition batch run identity mismatch.');
             }
         }

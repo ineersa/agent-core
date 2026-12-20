@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\CodingAgent\Session\JsonlAppendJournal;
-use Ineersa\CodingAgent\Tests\Session\Support\JournalWorkDecodeCounter;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -13,21 +12,28 @@ use Symfony\Component\Process\Process;
 
 final class JsonlAppendJournalTest extends TestCase
 {
-    public function testAppendRejectsEmptyWorkDescriptor(): void
+    public function testStagingDoesNotAppendOrPersistWork(): void
     {
-        $dir = TestDirectoryIsolation::createProjectTempDir('append-empty-work');
+        $dir = TestDirectoryIsolation::createProjectTempDir('append-stage');
         try {
             $path = $dir.'/events.jsonl';
-            $this->expectException(\InvalidArgumentException::class);
-            $this->expectExceptionMessage('Canonical append requires captured owner coordination work.');
-            (new JsonlAppendJournal())->append($path, ["x\n"], []);
+            $journal = new JsonlAppendJournal();
+            $journal->append($path, ['{"seq":1}'."\n"], 'run', 0);
+            $this->assertSame('', file_get_contents($path));
+            $this->assertFileDoesNotExist($path.'.append.work');
+            $pending = $journal->verifiedPending($path);
+            $this->assertSame('', file_get_contents($path));
+            $journal->finalizeVerified($path, $pending->identity, false);
+            $this->assertSame('', file_get_contents($path));
+            $this->assertFileDoesNotExist($path.'.append.staged');
+            $this->assertFileDoesNotExist($path.'.append.pending.json');
         } finally {
             TestDirectoryIsolation::removeDirectory($dir);
         }
     }
 
     #[DataProvider('matchingPrefixes')]
-    public function testSeparateProcessCompletesExactPreparedBytesWithoutFinalizingCoordination(int $prefix): void
+    public function testSeparateProcessFinalizesExactPreparedBytes(int $prefix): void
     {
         $dir = TestDirectoryIsolation::createProjectTempDir('append-journal');
         try {
@@ -40,29 +46,18 @@ final class JsonlAppendJournalTest extends TestCase
             $suffix = implode('', $records);
             file_put_contents($path, $predecessor);
             $journal = new JsonlAppendJournal();
-            $journal->append($path, $records, ['effects' => [], 'actions' => []]);
+            $journal->append($path, $records, 'run', 0);
             $verified = $journal->verifiedPending($path);
             $this->assertNotNull($verified);
             $this->assertSame([4, 8], $verified->eventSequences);
-            $manifestBytes = file_get_contents($path.'.append.pending.json');
-            $handle = fopen($path, 'r+b');
-            $this->assertIsResource($handle);
-            try {
-                $this->assertTrue(ftruncate($handle, \strlen($predecessor) + min($prefix, \strlen($suffix))));
-            } finally {
-                fclose($handle);
-            }
+            file_put_contents($path, substr($suffix, 0, $prefix), \FILE_APPEND);
+            clearstatcache(true, $path);
             $this->assertSame(\strlen($predecessor), $journal->readableOffset($path, filesize($path)));
             $process = new Process([\PHP_BINARY, __DIR__.'/Support/ReconcileJsonlAppend.php', $path], env: ['HATFIELD_SESSION_ID' => false]);
             $process->setTimeout(5);
             $process->mustRun();
             $this->assertSame("reconciled\n", $process->getOutput());
             $this->assertSame($predecessor.$suffix, file_get_contents($path));
-            $this->assertSame($manifestBytes, file_get_contents($path.'.append.pending.json'));
-            $this->assertSame($verified->identity, (new JsonlAppendJournal())->verifiedPending($path)->identity);
-            $this->assertSame(['effects' => [], 'actions' => [], 'event_sequences' => [4, 8]], (new JsonlAppendJournal())->verifiedPending($path)->work);
-            $this->assertSame(\strlen($predecessor), $journal->readableOffset($path, filesize($path)), 'Physical completion does not publish an unfinished owner transition.');
-            $journal->finalizeVerified($path, $verified->identity);
             $this->assertFileDoesNotExist($path.'.append.pending.json');
             $this->assertSame(\strlen($predecessor.$suffix), $journal->readableOffset($path, filesize($path)));
         } finally {
@@ -78,30 +73,6 @@ final class JsonlAppendJournalTest extends TestCase
         yield 'complete' => [\PHP_INT_MAX];
     }
 
-    public function testVerifiedByteConsumersDoNotDeserializeCapturedWorkAgain(): void
-    {
-        $dir = TestDirectoryIsolation::createProjectTempDir('append-work-decodes');
-        JournalWorkDecodeCounter::$decodes = 0;
-        try {
-            $path = $dir.'/events.jsonl';
-            $records = ["{\"seq\":1}\n"];
-            $journal = new JsonlAppendJournal();
-            $journal->append($path, $records, ['actions' => [], 'probe' => new JournalWorkDecodeCounter()]);
-            $verified = $journal->verifiedPending($path);
-            $this->assertNotNull($verified);
-            $this->assertSame(1, JournalWorkDecodeCounter::$decodes);
-            $this->assertSame($records, $journal->verifiedStagedRecords($path, $verified->identity));
-            $journal->finalizeVerified($path, $verified->identity);
-            $this->assertSame(1, JournalWorkDecodeCounter::$decodes);
-            $this->assertFileDoesNotExist($path.'.append.pending.json');
-            $this->assertFileDoesNotExist($path.'.append.work');
-            $this->assertFileDoesNotExist($path.'.append.staged');
-        } finally {
-            JournalWorkDecodeCounter::$decodes = 0;
-            TestDirectoryIsolation::removeDirectory($dir);
-        }
-    }
-
     #[DataProvider('changedVerifiedEvidence')]
     public function testVerifiedConsumersRecheckChangedEvidenceAndRetainPendingCut(string $operation, string $change): void
     {
@@ -110,7 +81,7 @@ final class JsonlAppendJournalTest extends TestCase
             $path = $dir.'/events.jsonl';
             file_put_contents($path, "prefix\n");
             $journal = new JsonlAppendJournal();
-            $journal->append($path, ["{\"seq\":2}\n"], ['actions' => []]);
+            $journal->append($path, ["{\"seq\":2}\n"], 'run', 0);
             $verified = $journal->verifiedPending($path);
             $this->assertNotNull($verified);
             $identity = $verified->identity;
@@ -118,11 +89,8 @@ final class JsonlAppendJournalTest extends TestCase
                 case 'wrong identity':
                     $identity = str_repeat('0', 64);
                     break;
-                case 'work':
-                    file_put_contents($path.'.append.work', 'corrupt work');
-                    break;
-                case 'missing work':
-                    unlink($path.'.append.work');
+                case 'missing stage':
+                    unlink($path.'.append.staged');
                     break;
                 case 'stage':
                     file_put_contents($path.'.append.staged', "{\"seq\":3}\n");
@@ -142,7 +110,7 @@ final class JsonlAppendJournalTest extends TestCase
                     break;
                 case 'manifest identity':
                     $manifest = json_decode(file_get_contents($path.'.append.pending.json'), true, flags: \JSON_THROW_ON_ERROR);
-                    $manifest['work_hash'] = hash('sha256', 'changed work');
+                    $manifest['identity'] = str_repeat('0', 64);
                     file_put_contents($path.'.append.pending.json', json_encode($manifest, \JSON_THROW_ON_ERROR));
                     break;
             }
@@ -152,7 +120,7 @@ final class JsonlAppendJournalTest extends TestCase
                 if ('batch' === $operation) {
                     $journal->verifiedStagedRecords($path, $identity);
                 } else {
-                    $journal->finalizeVerified($path, $identity);
+                    $journal->finalizeVerified($path, $identity, true);
                 }
                 $this->fail('Changed evidence must not be consumed or finalized.');
             } catch (\RuntimeException $exception) {
@@ -160,7 +128,9 @@ final class JsonlAppendJournalTest extends TestCase
             }
             $this->assertSame($physical, file_get_contents($path));
             $this->assertFileExists($path.'.append.pending.json');
-            $this->assertFileExists($path.'.append.staged');
+            if ('missing stage' !== $change) {
+                $this->assertFileExists($path.'.append.staged');
+            }
         } finally {
             TestDirectoryIsolation::removeDirectory($dir);
         }
@@ -169,7 +139,7 @@ final class JsonlAppendJournalTest extends TestCase
     public static function changedVerifiedEvidence(): iterable
     {
         foreach (['batch', 'finalize'] as $operation) {
-            foreach (['wrong identity', 'work', 'missing work', 'stage', 'suffix', 'extra tail', 'predecessor', 'archive identity', 'manifest identity'] as $change) {
+            foreach (['wrong identity', 'missing stage', 'stage', 'suffix', 'extra tail', 'predecessor', 'archive identity', 'manifest identity'] as $change) {
                 yield $operation.' '.$change => [$operation, $change];
             }
         }
@@ -183,7 +153,7 @@ final class JsonlAppendJournalTest extends TestCase
             $path = $dir.'/events.jsonl';
             file_put_contents($path, "prefix\n");
             $journal = new JsonlAppendJournal();
-            $journal->append($path, ["{\"seq\":2}\n"], ['actions' => [], 'predecessor_seq' => 0]);
+            $journal->append($path, ["{\"seq\":2}\n"], 'run', 0);
             match ($change) {
                 'different suffix' => file_put_contents($path, "prefix\n{\"seq\":9}\n"),
                 'extra tail' => file_put_contents($path, "extra\n", \FILE_APPEND),
@@ -193,7 +163,7 @@ final class JsonlAppendJournalTest extends TestCase
             };
             $physical = file_get_contents($path);
             try {
-                $journal->reconcile($path);
+                $journal->finalizeVerified($path, $journal->verifiedPending($path)->identity, true);
                 $this->fail('Inconsistent append must not be reconciled.');
             } catch (\RuntimeException $exception) {
                 $this->assertNotSame('', $exception->getMessage());
@@ -219,10 +189,10 @@ final class JsonlAppendJournalTest extends TestCase
         try {
             $path = $dir.'/events.jsonl';
             $journal = new JsonlAppendJournal();
-            $journal->append($path, ["{\"seq\":1}\n"], ['actions' => [], 'predecessor_seq' => 0]);
+            $journal->append($path, ["{\"seq\":1}\n"], 'run', 0);
             $intent = file_get_contents($path.'.append.pending.json');
             try {
-                $journal->append($path, ["{\"seq\":2}\n"], ['actions' => [], 'predecessor_seq' => 0]);
+                $journal->append($path, ["{\"seq\":2}\n"], 'run', 0);
                 $this->fail('Pending append must block another append.');
             } catch (\RuntimeException $exception) {
                 $this->assertStringContainsString('existing pending append', $exception->getMessage());
@@ -240,7 +210,7 @@ final class JsonlAppendJournalTest extends TestCase
         try {
             $path = $dir.'/events.jsonl';
             $journal = new JsonlAppendJournal();
-            $journal->append($path, ["{\"seq\":1}\n"], ['actions' => [], 'predecessor_seq' => 0]);
+            $journal->append($path, ["{\"seq\":1}\n"], 'run', 0);
             file_put_contents($path, "unexpected\n", \FILE_APPEND);
             clearstatcache(true, $path);
             $this->expectException(\RuntimeException::class);

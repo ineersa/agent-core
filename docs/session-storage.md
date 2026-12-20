@@ -171,6 +171,13 @@ current work, so first check whether a command or remote tool already performed
 its external action. Repair does not roll back effects or promise exactly-once
 execution. Restarting a worker alone is not repair of a stranded effect.
 
+If a parent repair stops partway through cancelling deferred children, run
+`/repair` again. It checks which children still need attention, keeps completed
+results and does not launch replacements. Ordinary parent cancellation does not
+require this manual retry. If recovery reports missing or corrupt committed
+staging, `/repair` cannot reconstruct those bytes. Preserve the session and its
+matching application database for investigation.
+
 After an unclean shutdown such as a power loss, a session can fail to open with
 "Session history ends with an incomplete record". Run `/repair` in that session.
 It saves the incomplete last bytes as `events.jsonl.incomplete-tail-<offset>`,

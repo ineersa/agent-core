@@ -44,20 +44,16 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
         $this->resetSqlLog();
 
         $subscriber->onStarted(new WorkerStartedEvent($worker));
+        $this->assertSame(['a-owner', 'b-child'], $visited, 'Startup checks every child before deferred recovery runs.');
+        $this->assertSame(2, $this->ownershipSelectCount());
         $this->registerChild('c-new-child');
         $subscriber->onRunning(new WorkerRunningEvent($worker, false));
         $subscriber->onStarted(new WorkerStartedEvent(new Worker(['llm' => new InMemoryTransport()], new TestMessageBus())));
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
-        $this->assertSame(['a-owner', 'b-child'], $visited);
-        $this->assertSame(2, $this->ownershipSelectCount(), 'One ownership traversal for the two-run snapshot.');
-
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
-        $this->assertSame(['a-owner', 'b-child'], $visited, 'The existing empty boundary opportunity is preserved.');
-        $this->assertSame(2, $this->ownershipSelectCount());
-        for ($index = 0; $index < 3; ++$index) {
+        foreach (['a-owner', 'b-child', 'c-new-child'] as $index => $run) {
             $subscriber->onRunning(new WorkerRunningEvent($worker, true));
+            $this->assertCount(3 + $index, $visited, 'One candidate per idle tick.');
+            $this->assertSame($run, $visited[2 + $index]);
         }
-        $this->assertSame(['a-owner', 'b-child', 'a-owner', 'b-child', 'c-new-child'], $visited);
         $this->assertSame(5, $this->ownershipSelectCount(), 'The next sweep traverses the expanded tree exactly once.');
     }
 
@@ -75,12 +71,9 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
         $worker = new Worker(['run_control' => new InMemoryTransport()], new TestMessageBus());
         $this->resetSqlLog();
 
-        $subscriber->onStarted(new WorkerStartedEvent($worker));
+        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
         $this->registerChild('b-new-child');
         $subscriber->onStarted(new WorkerStartedEvent($worker));
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
-
         $this->assertSame(['a-owner', 'a-owner', 'b-new-child', 'c-child'], $visited);
         $this->assertSame(5, $this->ownershipSelectCount());
     }
@@ -105,14 +98,12 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
         $this->resetSqlLog();
 
         $subscriber->onStarted(new WorkerStartedEvent($worker));
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
         $this->assertSame(['a-owner', 'b-failed', 'c-healthy'], $visited);
         $this->assertSame(3, $this->ownershipSelectCount());
         $this->assertCount(1, $logger->records);
         $this->assertSame('runtime.pending_transition_recovery_failed', $logger->records[0]['message']);
         $this->assertSame('b-failed', $logger->records[0]['context']['run_id']);
-        $subscriber->onRunning(new WorkerRunningEvent($worker, true));
+        $this->assertSame('Isolated corrupt pending transition', $logger->records[0]['context']['exception_message']);
         $subscriber->onRunning(new WorkerRunningEvent($worker, true));
         $this->assertSame(['a-owner', 'b-failed', 'c-healthy', 'a-owner'], $visited);
         $this->assertSame(6, $this->ownershipSelectCount());

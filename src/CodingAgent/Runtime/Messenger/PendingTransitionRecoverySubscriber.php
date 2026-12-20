@@ -14,10 +14,9 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 
-/** Reconciles one owned unfinished canonical transition per startup or idle tick. */
+/** Complete one snapshot before the first cursor wakeup; check one candidate per idle tick thereafter. */
 final class PendingTransitionRecoverySubscriber
 {
-    private string $pendingRunCursor = '';
     /** @var list<string> */
     private array $ownedRuns = [];
     private int $ownedRunIndex = 0;
@@ -37,10 +36,11 @@ final class PendingTransitionRecoverySubscriber
     public function onStarted(WorkerStartedEvent $event): void
     {
         if (\in_array('run_control', $event->getWorker()->getMetadata()->getTransportNames(), true)) {
-            $this->pendingRunCursor = '';
             $this->ownedRuns = [];
             $this->ownedRunIndex = 0;
-            $this->reconcilePendingTransition();
+            foreach ($this->snapshot() as $runId) {
+                $this->reconcilePendingTransition($runId);
+            }
         }
     }
 
@@ -48,23 +48,38 @@ final class PendingTransitionRecoverySubscriber
     public function onRunning(WorkerRunningEvent $event): void
     {
         if ($event->isWorkerIdle() && \in_array('run_control', $event->getWorker()->getMetadata()->getTransportNames(), true)) {
-            $this->reconcilePendingTransition();
-        }
-    }
-
-    private function reconcilePendingTransition(): void
-    {
-        if ('' === trim($this->sessionId) || 'unknown' === $this->sessionId) {
-            return;
-        }
-        try {
-            $runId = $this->nextOwnedRun();
+            if ([] === $this->ownedRuns) {
+                $this->ownedRuns = $this->snapshot();
+            }
+            $runId = $this->ownedRuns[$this->ownedRunIndex++] ?? null;
             if (null === $runId) {
-                $this->pendingRunCursor = '';
+                $this->ownedRuns = [];
+                $this->ownedRunIndex = 0;
 
                 return;
             }
-            $this->pendingRunCursor = $runId;
+            $this->reconcilePendingTransition($runId);
+        }
+    }
+
+    /** @return list<string> */
+    private function snapshot(): array
+    {
+        if ('' === trim($this->sessionId) || 'unknown' === $this->sessionId) {
+            return [];
+        }
+        try {
+            return $this->ownership->forOwner($this->sessionId);
+        } catch (\Throwable $exception) {
+            $this->logFailure($this->sessionId, $exception);
+
+            return [];
+        }
+    }
+
+    private function reconcilePendingTransition(string $runId): void
+    {
+        try {
             if (null === $this->transitions->verifiedPendingTransition($runId)) {
                 return;
             }
@@ -73,24 +88,8 @@ final class PendingTransitionRecoverySubscriber
                 $this->recovery->recover($runId);
             });
         } catch (\Throwable $exception) {
-            $this->logFailure('' !== $this->pendingRunCursor ? $this->pendingRunCursor : $this->sessionId, $exception);
+            $this->logFailure($runId, $exception);
         }
-    }
-
-    private function nextOwnedRun(): ?string
-    {
-        // Reuse one traversal until every snapshot candidate has had its idle
-        // opportunity, including failed candidates. New children enter next sweep.
-        if ([] === $this->ownedRuns) {
-            $this->ownedRuns = $this->ownership->forOwner($this->sessionId);
-        }
-        $run = $this->ownedRuns[$this->ownedRunIndex++] ?? null;
-        if (null === $run) {
-            $this->ownedRuns = [];
-            $this->ownedRunIndex = 0;
-        }
-
-        return $run;
     }
 
     private function logFailure(string $runId, \Throwable $exception): void
@@ -101,6 +100,7 @@ final class PendingTransitionRecoverySubscriber
             'run_id' => $runId,
             'session_id' => $this->sessionId,
             'exception_class' => $exception::class,
+            'exception_message' => $exception->getMessage(),
         ]);
     }
 }

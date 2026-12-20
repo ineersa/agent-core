@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Contract;
 
-/** Validates supported journal actions before any recovery effect is dispatched. */
+/** Validates live coordination actions before staging. */
 interface CoordinationActionValidatorInterface
 {
     public function supports(object $action): bool;

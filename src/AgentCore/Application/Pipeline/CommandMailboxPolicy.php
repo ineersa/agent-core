@@ -179,7 +179,7 @@ final readonly class CommandMailboxPolicy
 
     /**
      * Prepare a rejection event without changing the captured mailbox cutoff.
-     * The owner journals its corresponding status decision before finalization.
+     * The owner commits the status decision in the owner metadata transaction.
      *
      * @return array{type: string, payload: array<string, mixed>}
      */

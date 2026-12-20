@@ -132,9 +132,9 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
     /** @var array<string, VerifiedTransitionDTO> */
     private array $pending = [];
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $runId = $events[0]->runId ?? $work['run_id'] ?? null;
+        $runId = $events[0]->runId ?? null;
         if (!\is_string($runId) || '' === $runId) {
             throw new \InvalidArgumentException('Prepared transition requires run identity.');
         }
@@ -151,8 +151,8 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
             $out[] = $persisted;
         }
         $this->pending[$runId] = new VerifiedTransitionDTO(
-            hash('sha256', serialize([$work, $out])),
-            $work,
+            hash('sha256', serialize($out)),
+            $runId,
             array_map(static fn (RunEvent $event): int => $event->seq, $out),
         );
 
@@ -178,7 +178,7 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
         return [];
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         if (($this->pending[$runId]->identity ?? null) !== $verified->identity) {
             throw new \RuntimeException('Fixture transition identity mismatch.');

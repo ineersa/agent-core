@@ -30,7 +30,7 @@ final readonly class StepDispatcher
     public function dispatchCoordinationActions(array $actions, ?VerifiedTransitionDTO $verified): void
     {
         foreach ($actions as $action) {
-            // Unrouted local coordinators complete before canonical publication.
+            // Local metadata executes inside the SQL transaction; wakeups run after release.
             // Messenger keeps these synchronous handler arguments out of transport serialization.
             $this->commandBus->dispatch($action, [new HandlerArgumentsStamp([$verified])]);
         }

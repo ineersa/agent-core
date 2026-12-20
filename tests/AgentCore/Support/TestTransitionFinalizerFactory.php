@@ -29,6 +29,18 @@ final class TestTransitionFinalizerFactory
         ?RunLockManager $locks = null,
     ): TransitionFinalizer {
         $transactions = new class implements ApplicationDbTransactionInterface {
+            private array $decisions = [];
+
+            public function recordTransition(string $runId, string $identity): void
+            {
+                $this->decisions[$runId] = $identity;
+            }
+
+            public function committedTransition(string $runId): ?string
+            {
+                return $this->decisions[$runId] ?? null;
+            }
+
             public function transactional(callable $callback): mixed
             {
                 return $callback();

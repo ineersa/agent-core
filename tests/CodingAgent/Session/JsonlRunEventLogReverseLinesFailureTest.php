@@ -269,14 +269,14 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
             file_put_contents($path, $first."\n");
             $pending = '{"seq":2,"payload":"'.str_repeat('x', 2097152).'"}';
             $journal = new JsonlAppendJournal();
-            $journal->append($path, [$pending."\n"], ['actions' => [], 'predecessor_seq' => 1]);
+            $journal->append($path, [$pending."\n"], 'run', 1);
             $observation = new JsonlPhysicalReadObservation();
             $this->assertSame([$first], iterator_to_array($this->log()->reverseLines($path, $observation), false));
             $this->assertSame(\strlen($first) + 1, $observation->archiveBytesRead());
             $this->assertTrue($observation->fullScan());
             $verified = $journal->verifiedPending($path);
             $this->assertNotNull($verified);
-            $journal->finalizeVerified($path, $verified->identity);
+            $journal->finalizeVerified($path, $verified->identity, true);
             $this->assertSame([$pending, $first], iterator_to_array($this->log()->reverseLines($path), false));
         } finally {
             TestDirectoryIsolation::removeDirectory($dir);

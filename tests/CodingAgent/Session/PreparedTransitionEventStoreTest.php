@@ -4,16 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session;
 
-use Ineersa\AgentCore\Application\Handler\AdvanceRunCoordinationFactory;
-use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
-use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
-use Ineersa\AgentCore\Contract\CommandStoreInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
@@ -23,8 +19,6 @@ use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
@@ -35,18 +29,14 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\PendingTransitionWorkDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Monolog\Handler\TestHandler;
 use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Messenger\Stamp\HandlerArgumentsStamp;
 use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 use Symfony\Component\Process\Process;
 
@@ -88,7 +78,9 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         } else {
             // Appending through the durable inner store simulates loss of the hot stream batch.
             $writer = 'cold-recovery' === $mode ? $container->get(ChildAwareEventStore::class) : $store;
-            $writer->appendTransition([$event], ['run_id' => $run, 'predecessor_seq' => 0, 'effects' => [$effect], 'post_commit_effects' => [new Envelope($compaction)], 'after_turn_actions' => [$action]]);
+            $writer->appendTransition([$event], 0);
+            $db = $container->get(ApplicationDbTransactionInterface::class);
+            $db->transactional(static fn () => $db->recordTransition($run, $writer->verifiedPendingTransition($run)->identity));
             $this->assertNull($store->latestSequenceFor($run));
             $container->get(PendingTransitionRecovery::class)->recover($run);
         }
@@ -157,21 +149,18 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
                 : new AgentMessage('tool', [['type' => 'text', 'text' => $text]], toolCallId: 'call-'.$index, toolName: 'bash'), range(1, $scenario['messages']));
             $messages[0] = new AgentMessage('user', [['type' => 'text', 'text' => $text]], metadata: ['probe' => new Support\JournalWorkDecodeCounter()]);
             $turn = $scenario['archive_events'] + 1;
-            $probe = new ExecuteLlmStep($run, $turn, 'probe', 1, 'probe-key', 'tools', $messages);
-            $store->appendTransition([new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn])], [
-                'run_id' => $run, 'predecessor_seq' => $seeded[array_key_last($seeded)]->seq, 'effects' => [$probe], 'post_commit_effects' => [], 'actions' => [], 'after_turn_actions' => [],
-            ]);
+            $store->appendTransition([new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn])], $seeded[array_key_last($seeded)]->seq);
             clearstatcache();
             $observed = [
                 'context_text_bytes' => $scenario['messages'] * \strlen($text),
                 'archive_bytes' => filesize($path),
-                'work_bytes' => filesize($path.'.append.work'),
+                'work_bytes' => is_file($path.'.append.work') ? filesize($path.'.append.work') : 0,
                 'staged_bytes' => filesize($path.'.append.staged'),
                 'manifest_bytes' => filesize($path.'.append.pending.json'),
             ];
             $pending = $store->verifiedPendingTransition($run);
             $this->assertNotNull($pending);
-            $store->finalizeVerifiedTransition($run, $pending);
+            $store->finalizeVerifiedTransition($run, $pending, true);
             $runs->loadRecovered(RunState::queued($run)->with(['lastSeq' => $store->latestSequenceFor($run), 'turnNo' => $turn]));
             $state[$name] = ['run' => $run, 'path' => $path, 'messages' => $messages];
             $report[$name] = ['observed' => $observed, 'decodes' => 0, 'index_archive_bytes_read' => [], 'phases_ms' => [], 'finalize_marks_ms' => [], 'handoff_ms' => []];
@@ -249,7 +238,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $context = $report['context 1 MiB, archive 64 KiB'];
         $archive = $report['context 16 KiB, archive 8 MiB'];
         $this->assertGreaterThan(8 * 1024 * 1024, $archive['observed']['archive_bytes']);
-        $this->assertSame($small['observed']['work_bytes'], $context['observed']['work_bytes'], 'Journal excludes the prepared conversation.');
+        $this->assertSame(0, $context['observed']['work_bytes']);
         $this->assertLessThan(64, abs($archive['observed']['work_bytes'] - $small['observed']['work_bytes']), 'Archive size does not enter captured work.');
         $this->assertLessThan(64, abs($context['observed']['staged_bytes'] - $archive['observed']['staged_bytes']), 'The staged event suffix stays fixed.');
         foreach ($report as $name => $measured) {
@@ -266,7 +255,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
 
     public static function changedEvidence(): iterable
     {
-        foreach (['manifest', 'work', 'stage', 'archive'] as $part) {
+        foreach (['manifest', 'stage', 'archive'] as $part) {
             yield $part.' before coordination' => [$part, true];
             yield $part.' before finalization' => [$part, false];
         }
@@ -281,13 +270,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $inner = $container->get(SessionRunEventStore::class);
         $sink = new InMemoryRuntimeEventSink();
         $store = new StreamingCommittedRuntimeEventStore($inner, $container->get(RuntimeEventMapper::class), $sink, true, $container->get('event_dispatcher'));
-        $summary = new AfterTurnCommitEventSummary(0, 'run_started', []);
-        $action = new DeferredAfterTurnCoordinationDTO($run, 0,
-            new ObserveDeferredSubagentBatchChildTurnMessage(
-                'evidence-batch', 1, $run, RunStatus::Running, 1, [$summary],
-            ),
-        );
-        $store->appendTransition([new RunEvent($run, 0, 0, 'run_started', [])], ['run_id' => $run, 'predecessor_seq' => 0, 'after_turn_actions' => [$action]]);
+        $store->appendTransition([new RunEvent($run, 0, 0, 'run_started', [])], 0);
         $verified = $store->verifiedPendingTransition($run);
         $this->assertNotNull($verified);
         $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
@@ -300,20 +283,19 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             rename($path, $path.'.replaced');
             file_put_contents($path, $bytes);
         } else {
-            file_put_contents($path.('work' === $part ? '.append.work' : '.append.staged'), 'changed', \FILE_APPEND);
+            file_put_contents($path.'.append.staged', 'changed', \FILE_APPEND);
         }
         clearstatcache();
         try {
             if ($coordination) {
-                $container->get('agent.command.bus')->dispatch($verified->work['after_turn_actions'][0], [new HandlerArgumentsStamp([$verified])]);
+                $store->assertVerifiedTransition($run, $verified);
             } else {
-                $store->finalizeVerifiedTransition($run, $verified);
+                $store->finalizeVerifiedTransition($run, $verified, true);
             }
             $this->fail('Changed physical evidence cannot use an earlier verification.');
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString(match ($part) {
                 'manifest' => 'identity changed',
-                'work' => 'work is missing or corrupt',
                 'stage' => 'bytes are missing or corrupt',
                 'archive' => 'predecessor or tail is inconsistent',
             }, $exception->getMessage());
@@ -331,26 +313,18 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $first = PreparedEventStoreSeeder::append($store, new RunEvent($run, 0, 0, 'run_started', []));
         $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
         $container->get(FileRunSequenceAllocator::class)->allocateBlock(FileRunSequenceAllocator::counterPathForEventsLog($path), 2);
-        $action = AdvanceRunCoordinationFactory::create($run, 0, 'prepared');
-        $persisted = $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed'])], [
-            'run_id' => $run, 'predecessor_seq' => $first->seq, 'actions' => [$action], 'effects' => [], 'post_commit_effects' => [], 'after_turn_hooks' => false,
-        ]);
+        $persisted = $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed'])], $first->seq);
         $this->assertSame(4, $persisted[0]->seq);
         $this->assertSame(1, $store->latestSequenceFor($run));
         $this->assertCount(1, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX)));
         $this->assertCount(1, iterator_to_array($store->reverseFor($run)));
         $manifest = json_decode(file_get_contents($path.'.append.pending.json'), true, flags: \JSON_THROW_ON_ERROR);
-        $this->assertArrayNotHasKey('actions', $manifest, 'Pending manifest references work instead of embedding it.');
+        $this->assertArrayNotHasKey('actions', $manifest, 'Pending manifest contains no work.');
         $this->assertArrayNotHasKey('messages', $manifest);
-        /** @var SerializerInterface $serializer */
-        $serializer = $container->get('messenger.transport.native_php_serializer');
-        $encoded = json_decode(file_get_contents($path.'.append.work'), true, flags: \JSON_THROW_ON_ERROR);
-        $restored = $serializer->decode($encoded)->getMessage();
-        $this->assertInstanceOf(PendingTransitionWorkDTO::class, $restored);
-        $this->assertSame($action->message->stepId(), $restored->work['actions'][0]->message->stepId());
+        $this->assertFileDoesNotExist($path.'.append.work');
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
-        $store->finalizeVerifiedTransition($run, $pending);
+        $store->finalizeVerifiedTransition($run, $pending, true);
         $this->assertSame(4, $store->latestSequenceFor($run));
         $this->assertCount(2, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX)));
     }
@@ -366,26 +340,26 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $stream = new StreamingCommittedRuntimeEventStore($store, $container->get(RuntimeEventMapper::class), $sink, true, $container->get('event_dispatcher'));
         PreparedEventStoreSeeder::append($store, new RunEvent($child, 0, 0, 'run_started', []));
         $this->assertCount(0, iterator_to_array($sink->drain($child)), 'Seeding the inner store does not emit streaming events.');
-        $stream->appendTransition([new RunEvent($child, 0, 0, 'agent_end', ['reason' => 'completed'])], ['run_id' => $child, 'predecessor_seq' => 1]);
+        $stream->appendTransition([new RunEvent($child, 0, 0, 'agent_end', ['reason' => 'completed'])], 1);
         $this->assertSame(1, $stream->latestSequenceFor($child));
         $this->assertCount(0, iterator_to_array($sink->drain($child)));
         $this->assertFileExists($sessions->resolveSessionsBasePath().'/'.$parent.'/artifacts/agents/artifact-prepared/events.jsonl.append.pending.json');
         $this->assertDirectoryDoesNotExist($sessions->resolveSessionsBasePath().'/'.$child);
         $pending = $stream->verifiedPendingTransition($child);
         $this->assertNotNull($pending);
-        $stream->finalizeVerifiedTransition($child, $pending);
+        $stream->finalizeVerifiedTransition($child, $pending, true);
         $this->assertSame(2, $stream->latestSequenceFor($child));
         $this->assertCount(1, iterator_to_array($sink->drain($child)));
     }
 
-    public function testColdOwnerReconcilesPhysicalSuffixButRefusesReplayBeforeCoordinationRecovery(): void
+    public function testColdOwnerRefusesUnexpectedPhysicalSuffixWithoutSqlDecision(): void
     {
         $container = self::getContainer();
         $sessions = $container->get(HatfieldSessionStore::class);
         $run = $sessions->createSession('unfinished owner');
         $store = $container->get(SessionRunEventStore::class);
         PreparedEventStoreSeeder::append($store, new RunEvent($run, 0, 0, 'run_started', []));
-        $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed'])], ['run_id' => $run, 'predecessor_seq' => 1, 'effects' => [new \stdClass()]]);
+        $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed'])], 1);
         $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
         $manifest = json_decode(file_get_contents($path.'.append.pending.json'), true, flags: \JSON_THROW_ON_ERROR);
         $handle = fopen($path, 'r+b');
@@ -400,10 +374,10 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             $container->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($run, new AdvanceRun($run, 0, 'next', 1, 'next'));
             $this->fail('Unresolved coordination must block owner admission.');
         } catch (\RuntimeException $exception) {
-            $this->assertSame('Unsupported owner transition message.', $exception->getMessage());
+            $this->assertStringContainsString('Cannot discard', $exception->getMessage());
         }
         clearstatcache(true, $path);
-        $this->assertSame($manifest['offset'] + $manifest['length'], filesize($path));
+        $this->assertSame($manifest['offset'] + 7, filesize($path));
         $this->assertFileExists($path.'.append.pending.json');
         $this->assertSame(1, $store->latestSequenceFor($run));
         $this->expectException(RunContextNotLoadedException::class);
@@ -421,7 +395,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $counter = FileRunSequenceAllocator::counterPathForEventsLog($path);
         $before = file_get_contents($counter);
         try {
-            $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', [])], ['run_id' => $run, 'predecessor_seq' => 0]);
+            $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', [])], 0);
             $this->fail('A stale owner must not append.');
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('predecessor sequence changed', $exception->getMessage());
@@ -442,7 +416,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $container->get(FileRunSequenceAllocator::class)->allocateBlock(FileRunSequenceAllocator::counterPathForEventsLog($path), 1);
         $persisted = $store->appendTransition([
             new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed']),
-        ], ['run_id' => $run, 'predecessor_seq' => 1]);
+        ], 1);
         $this->assertSame([3], array_map(static fn (RunEvent $event): int => $event->seq, $persisted));
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
@@ -451,7 +425,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $this->assertSame([1], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
         $beforeBytes = file_get_contents($path);
         $beforeManifest = file_get_contents($path.'.append.pending.json');
-        $beforeWork = file_get_contents($path.'.append.work');
+        $this->assertFileDoesNotExist($path.'.append.work');
         $beforeStage = file_get_contents($path.'.append.staged');
 
         $process = new Process([
@@ -473,12 +447,11 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertSame(3, $store->latestSequenceFor($run));
         $this->assertSame([1, 3], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
-        $this->assertSame($beforeBytes, file_get_contents($path));
+        $this->assertSame($beforeBytes.$beforeStage, file_get_contents($path));
         $this->assertFileDoesNotExist($path.'.append.pending.json');
         $this->assertFileDoesNotExist($path.'.append.work');
         $this->assertFileDoesNotExist($path.'.append.staged');
         $this->assertNotFalse($beforeManifest);
-        $this->assertNotFalse($beforeWork);
         $this->assertNotFalse($beforeStage);
     }
 
@@ -492,81 +465,15 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         PreparedEventStoreSeeder::append($store, new RunEvent($run, 0, 0, 'run_started', []));
         $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
         $container->get(FileRunSequenceAllocator::class)->allocateBlock(FileRunSequenceAllocator::counterPathForEventsLog($path), 2);
-        $summary = new AfterTurnCommitEventSummary(0, 'agent_end', ['reason' => 'completed']);
-        $observation = new ObserveDeferredSubagentBatchChildTurnMessage(
-            'batch-cold',
-            1,
-            $run,
-            RunStatus::Completed,
-            1,
-            [$summary],
-        );
-        $action = new DeferredAfterTurnCoordinationDTO($run, 1, $observation);
-        $request = new ExecuteLlmStep($run, 1, 'llm-cold', 1, 'llm-cold-key', 'tools');
-        $persisted = $store->appendTransition([
-            new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed']),
-        ], [
-            'run_id' => $run,
-            'predecessor_seq' => 1,
-            'effects' => [$request],
-            'after_turn_actions' => [$action],
-        ]);
-        $this->assertSame([4], array_map(static fn (RunEvent $event): int => $event->seq, $persisted));
+        PreparedEventStoreSeeder::commitBeforePublication($container, $run, 1, [new RunEvent($run, 0, 0, 'agent_end', ['reason' => 'completed'])]);
         $pending = $store->verifiedPendingTransition($run);
-        $this->assertNotNull($pending);
         $this->assertSame([4], $pending->eventSequences);
-        $this->assertSame(4, $pending->work['after_turn_actions'][0]->message->committedEvents[0]->seq);
+        $suffix = file_get_contents($path.'.append.staged');
+        $prefix = file_get_contents($path);
+        file_put_contents($path, substr($suffix, 0, 12), \FILE_APPEND);
         $this->assertSame(1, $store->latestSequenceFor($run));
-        $this->assertSame([1], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
-        $manifest = json_decode((string) file_get_contents($path.'.append.pending.json'), true, flags: \JSON_THROW_ON_ERROR);
-        $handle = fopen($path, 'r+b');
-        $this->assertIsResource($handle);
-        try {
-            $this->assertTrue(ftruncate($handle, $manifest['offset'] + 12));
-        } finally {
-            fclose($handle);
-        }
-        $this->assertSame(1, $store->latestSequenceFor($run));
-        $this->assertSame([1], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
-        $order = [];
-        $cutVisibleDuringObservation = null;
-        $failure = $this->createMock(MessageBusInterface::class);
-        $failure->expects($this->atLeastOnce())->method('dispatch')->willReturnCallback(static function (object $message) use (&$order, &$cutVisibleDuringObservation, $store, $run): Envelope {
-            if ($message instanceof Envelope) {
-                $message = $message->getMessage();
-            }
-            $order[] = $message::class;
-            if ($message instanceof ExecuteLlmStep) {
-                throw new \RuntimeException('gated delivery must wait for finalization');
-            }
-            if ($message instanceof DeferredAfterTurnCoordinationDTO
-                || $message instanceof ObserveDeferredSubagentBatchChildTurnMessage) {
-                $cutVisibleDuringObservation = null !== $store->verifiedPendingTransition($run);
-            }
-
-            return new Envelope($message);
-        });
-        $recovery = new PendingTransitionRecovery(
-            $store,
-            $container->get(ActiveRunContextInterface::class),
-            TestTransitionFinalizerFactory::create(
-                $store,
-                new StepDispatcher($failure, $failure, new TestLogger(), events: new EventDispatcher()),
-                batches: $container->get(ToolBatchStoreInterface::class),
-                commands: $container->get(CommandStoreInterface::class),
-            ),
-            $container->get(CoordinationActionValidator::class),
-        );
-        // Interrupted model dispatch requires explicit repair.
-        $recovery->recover($run);
-
-        $this->assertNull($store->verifiedPendingTransition($run));
-        $this->assertSame(4, $store->latestSequenceFor($run));
-        $this->assertSame([1, 4], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
-        $this->assertContains(DeferredAfterTurnCoordinationDTO::class, $order);
-        $this->assertNotContains(ExecuteLlmStep::class, $order);
-        $this->assertTrue($cutVisibleDuringObservation);
-
+        $container->get(PendingTransitionRecovery::class)->recover($run);
+        $this->assertSame($prefix.$suffix, file_get_contents($path));
         $publishedBytes = file_get_contents($path);
         $process = new Process([
             \PHP_BINARY,

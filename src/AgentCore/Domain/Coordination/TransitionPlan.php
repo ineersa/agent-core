@@ -16,7 +16,7 @@ final readonly class TransitionPlan
      */
     public function __construct(
         public string $runId,
-        public ?VerifiedTransitionDTO $verified,
+        public VerifiedTransitionDTO $verified,
         public array $localActions,
         public array $syncActions,
         public array $messages,

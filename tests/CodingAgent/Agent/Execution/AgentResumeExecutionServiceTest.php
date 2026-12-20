@@ -1533,7 +1533,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $store = self::getContainer()->get(ToolBatchStoreInterface::class);
         $action = (new ToolBatchCollector($store))->prepareCollect($result)->action;
         $this->assertNotNull($action);
-        $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO('collect-'.$result->toolCallId, ['run_id' => $result->runId(), 'actions' => [$action]]));
+        $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO('collect-'.$result->toolCallId, $result->runId()));
         self::getContainer()->get(EntityManagerInterface::class)->getConnection()->transactional($apply);
     }
 

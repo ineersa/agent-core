@@ -62,7 +62,7 @@ final class TestToolBatchRegistration
         ToolBatchStoreInterface $store,
         RegisterToolBatchDTO $action,
     ): void {
-        $transition = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), ['run_id' => $action->runId, 'actions' => [$action]]);
+        $transition = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $action->runId);
         $store->prepareChanges([$action], $transition)();
     }
 }

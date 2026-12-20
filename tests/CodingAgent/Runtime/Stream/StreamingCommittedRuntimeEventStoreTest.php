@@ -31,12 +31,12 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
 
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
         $this->assertCount(0, $sink->emitted);
 
         $pending = $store->verifiedPendingTransition('run-a');
         $this->assertNotNull($pending);
-        $store->finalizeVerifiedTransition('run-a', $pending);
+        $store->finalizeVerifiedTransition('run-a', $pending, true);
 
         $this->assertSame(0, $inner->rangeForCalls);
         $this->assertCount(1, $sink->emitted);
@@ -54,10 +54,10 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
 
         $store->appendTransition([
             new RunEvent($childRunId, 0, 1, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1]),
-        ], ['run_id' => $childRunId, 'predecessor_seq' => 0]);
+        ], 0);
         $pending = $store->verifiedPendingTransition($childRunId);
         $this->assertNotNull($pending);
-        $store->finalizeVerifiedTransition($childRunId, $pending);
+        $store->finalizeVerifiedTransition($childRunId, $pending, true);
 
         $this->assertSame(0, $inner->rangeForCalls);
         $this->assertSame($childRunId, $sink->emitted[0]->runId);
@@ -74,10 +74,10 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1]),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
         $pending = $store->verifiedPendingTransition('run-a');
         $this->assertNotNull($pending);
-        $store->finalizeVerifiedTransition('run-a', $pending);
+        $store->finalizeVerifiedTransition('run-a', $pending, true);
 
         $this->assertSame(0, $inner->rangeForCalls);
         $this->assertSame([1, 2], array_map(static fn (RuntimeEvent $event): int => $event->seq, $sink->emitted));
@@ -92,13 +92,13 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1]),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
         $pending = $store->verifiedPendingTransition('run-a');
         $this->assertNotNull($pending);
 
         // Simulate a restarted stream wrapper that lost the hot batch.
         $cold = $this->store($inner, $sink, true);
-        $cold->finalizeVerifiedTransition('run-a', $pending);
+        $cold->finalizeVerifiedTransition('run-a', $pending, true);
 
         $this->assertSame(0, $inner->rangeForCalls);
         $this->assertSame(1, $inner->verifiedPendingBatchCalls);
@@ -115,10 +115,10 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
 
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
 
         try {
-            $store->finalizeVerifiedTransition('run-a', new VerifiedTransitionDTO('stale-identity', ['run_id' => 'run-a'], [1]));
+            $store->finalizeVerifiedTransition('run-a', new VerifiedTransitionDTO('stale-identity', 'run-a', [1]), true);
             $this->fail('Stale identities must refuse before publication.');
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('identity changed', $exception->getMessage());
@@ -138,14 +138,14 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1]),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
         $pending = $store->verifiedPendingTransition('run-a');
         $this->assertNotNull($pending);
         unset($inner->eventsByRun['run-a'][1]);
 
         $cold = $this->store($inner, $sink, true);
         try {
-            $cold->finalizeVerifiedTransition('run-a', $pending);
+            $cold->finalizeVerifiedTransition('run-a', $pending, true);
             $this->fail('Corrupt verified batches must refuse publication.');
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('could not be reconstructed', $exception->getMessage());
@@ -175,10 +175,10 @@ final class StreamingCommittedRuntimeEventStoreTest extends TestCase
 
         $store->appendTransition([
             new RunEvent('run-a', 0, 0, RunEventTypeEnum::RunStarted->value, []),
-        ], ['run_id' => 'run-a', 'predecessor_seq' => 0]);
+        ], 0);
         $pending = $store->verifiedPendingTransition('run-a');
         $this->assertNotNull($pending);
-        $store->finalizeVerifiedTransition('run-a', $pending);
+        $store->finalizeVerifiedTransition('run-a', $pending, true);
 
         $this->assertCount(1, $inner->appended);
         $this->assertCount(0, $sink->emitted);
@@ -218,9 +218,9 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
     /** @var array<string, VerifiedTransitionDTO> */
     private array $pending = [];
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $runId = $events[0]->runId ?? $work['run_id'] ?? null;
+        $runId = $events[0]->runId ?? null;
         if (!\is_string($runId) || '' === $runId) {
             throw new \InvalidArgumentException('Prepared transition requires run identity.');
         }
@@ -234,8 +234,8 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
             $out[] = $persisted;
         }
         $this->pending[$runId] = new VerifiedTransitionDTO(
-            hash('sha256', serialize([$work, $out])),
-            $work,
+            hash('sha256', serialize($out)),
+            $runId,
             array_map(static fn (RunEvent $event): int => $event->seq, $out),
         );
 
@@ -269,7 +269,7 @@ final class RecordingEventStore implements PreparedTransitionEventStoreInterface
         return $out;
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         if (($this->pending[$runId]->identity ?? null) !== $verified->identity) {
             throw new \RuntimeException('Fixture transition identity changed.');

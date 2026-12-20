@@ -93,6 +93,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
+use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
@@ -522,6 +523,41 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         }
     }
 
+    public function testInterruptedChildRepairRetriesOnlyRemainingChildren(): void
+    {
+        [$run, , $ids] = $this->seedDeferredRepair(3, true);
+        $container = self::getContainer();
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        $completed = $store->allFor($ids[1]);
+        $bus = $container->get('agent.command.bus');
+        $events = $container->get('event_dispatcher');
+        $stop = static function (RunEventPublishedEvent $published) use ($ids): void {
+            if ($ids[0] === $published->event->runId && 'agent_end' === $published->event->type) {
+                throw new \RuntimeException('Interrupted after first cancellation.');
+            }
+        };
+        $events->addListener(RunEventPublishedEvent::class, $stop);
+        try {
+            $bus->dispatch(new RepairSession($run, true, 'partial'), [new ReceivedStamp('run_control')]);
+            $this->fail('First cancellation should interrupt the manual operation.');
+        } catch (HandlerFailedException $error) {
+            $this->assertStringContainsString('Interrupted after first cancellation.', $error->getMessage());
+        } finally {
+            $events->removeListener(RunEventPublishedEvent::class, $stop);
+        }
+        $first = $store->allFor($ids[0]);
+        $this->assertSame('cancelled', $first[array_key_last($first)]->payload['reason']);
+        $this->assertSame(2, $store->latestSequenceFor($ids[2]));
+        $this->assertNull($store->verifiedPendingTransition($run));
+        $bus->dispatch(new RepairSession($run, true, 'explicit-retry'), [new ReceivedStamp('run_control')]);
+        $this->assertEquals($first, $store->allFor($ids[0]));
+        $this->assertEquals($completed, $store->allFor($ids[1]));
+        $last = $store->allFor($ids[2]);
+        $this->assertSame('cancelled', $last[array_key_last($last)]->payload['reason']);
+        $this->assertCount(3, $container->get('messenger.transport.agent')->getSent());
+        $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
+    }
+
     #[DataProvider('settledChildRepairCases')]
     public function testRepairReconcilesSettledChildWithoutReopeningParent(string $parentReason, bool $childEnded, ?string $contention = null): void
     {
@@ -592,7 +628,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $handled = $bus->dispatch($command->with(new ReceivedStamp('run_control')));
             $result = $handled->last(HandledStamp::class)->getResult();
             $this->assertNull($result->refusalReason);
-            $alreadyReconciled = $childEnded && ('settled-repeat' === $id || null !== $contention);
+            $alreadyReconciled = $childEnded && ('settled-repeat' === $id || 'release' === $contention);
             $this->assertSame($alreadyReconciled ? 0 : 1, $result->activeOperationsRedriven);
             $row = $children->findByChildRunId($child);
             $this->assertSame($childEnded ? 'cancelled' : null, $row->terminalStatus);
@@ -633,7 +669,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         yield 'cancelled parent, terminal child' => ['cancelled', true];
         yield 'idle parent, pending cancellation' => ['completed', false];
         yield 'worker progresses during child lock contention' => ['completed', true, 'release'];
-        yield 'refused child lock retains journaled repair' => ['completed', true, 'refuse'];
+        yield 'refused child lock requires explicit repair retry' => ['completed', true, 'refuse'];
     }
 
     public static function deferredRepairCases(): iterable
@@ -1246,7 +1282,13 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->assertTrue($progressed);
             if ($refuse) {
                 $this->assertNotNull($failure);
-                $this->assertNotNull($store->verifiedPendingTransition($command->getMessage()->runId), 'Refusal must retain the captured repair obligation.');
+                $runId = $command->getMessage()->runId;
+                $this->assertNull($store->verifiedPendingTransition($runId));
+                $replies = array_filter(iterator_to_array($c->get(InMemoryRuntimeEventSink::class)->drain($runId)), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type && 'settled-apply' === $event->payload['commandId']);
+                $this->assertCount(1, $replies);
+                $reply = array_values($replies)[0];
+                $this->assertSame('failed', $reply->payload['status']);
+                $this->assertStringContainsString('Bounded child lock refusal.', $reply->payload['error']);
                 $reject = false;
             } else {
                 $this->assertNull($failure);

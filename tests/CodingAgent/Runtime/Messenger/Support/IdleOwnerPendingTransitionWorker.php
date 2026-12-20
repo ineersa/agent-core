@@ -17,7 +17,8 @@ require dirname(__DIR__, 5).'/vendor/autoload.php';
 use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
@@ -102,11 +103,10 @@ $manager->flush();
 $runs = $setup->get(OwnedRunIdsProvider::class)->forOwner($run);
 $events = $setup->get(PreparedTransitionEventStoreInterface::class);
 foreach ($runs as $ownedRun) {
-    $request = new ExecuteLlmStep($ownedRun, 1, 'idle', 1, 'idle-request-'.$ownedRun, 'tools');
-    $events->appendTransition([], ['run_id' => $ownedRun, 'predecessor_seq' => 0, 'effects' => [$request]]);
+    PreparedEventStoreSeeder::commitBeforePublication($setup, $ownedRun, 0, [RunEvent::forAppend($ownedRun, 0, 'run_started')]);
 }
 $foreign = $sessions->createSession('unrelated pending transition');
-$events->appendTransition([], ['run_id' => $foreign, 'predecessor_seq' => 0, 'effects' => [new ExecuteLlmStep($foreign, 1, 'foreign', 1, 'foreign-request', 'tools')]]);
+$events->appendTransition([RunEvent::forAppend($foreign, 0, 'run_started')], 0);
 $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
 
 $pending = $events->verifiedPendingTransition($run);
@@ -170,6 +170,11 @@ if (!$started) {
 $events = $container->get(PreparedTransitionEventStoreInterface::class);
 if (null !== $events->verifiedPendingTransition($run)) {
     throw new RuntimeException('Pending intent must be finished after actual worker startup.');
+}
+foreach ($runs as $ownedRun) {
+    if (1 !== $events->latestSequenceFor($ownedRun)) {
+        throw new RuntimeException('Committed decision must survive startup.');
+    }
 }
 if (!is_file($path) || is_file($path.'.append.pending.json')) {
     throw new RuntimeException('Committed cut must publish and remove the pending intent files.');

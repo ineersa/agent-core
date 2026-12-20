@@ -8,12 +8,15 @@ use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
 use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Uid\Uuid;
 
 final readonly class RunCommit
 {
@@ -29,9 +32,8 @@ final readonly class RunCommit
     }
 
     /**
-     * Canonical events are authoritative. The projection and process-local
-     * context are replaced only after their append has completed, before any
-     * effect or extension hook can observe the transition.
+     * Stage immutable bytes before the application transaction. The owner lock
+     * covers the decision and publication; only live effects leave after release.
      *
      * @param list<RunEvent> $events
      * @param list<object>   $effects
@@ -54,15 +56,22 @@ final readonly class RunCommit
         $persist = function () use ($state, $nextState, $events, $effects, $afterTurnActions, $dispatchAfterTurnHooks, $postCommitEffects, $postCommitActions, $attributes): RunState {
             /** @var list<RunEvent> $persistedEvents */
             $persistedEvents = [];
-            if ([] !== $events || [] !== $effects || [] !== $postCommitEffects || [] !== $postCommitActions || [] !== $afterTurnActions) {
-                $persistedEvents = $this->probe('commit.append', $attributes, fn () => $this->eventStore->appendTransition($events, ['run_id' => $nextState->runId, 'predecessor_seq' => $state->lastSeq, 'effects' => $effects, 'post_commit_effects' => $postCommitEffects, 'actions' => $postCommitActions, 'after_turn_actions' => $afterTurnActions]));
+            if ([] !== $events) {
+                $persistedEvents = $this->probe('commit.append', $attributes, fn () => $this->eventStore->appendTransition($events, $state->lastSeq));
+                $verifiedSource = $this->probe('commit.verify_pending', $attributes, fn () => $this->eventStore->verifiedPendingTransition($nextState->runId))
+                    ?? throw new \RuntimeException('Staged transition disappeared before commit.');
+                if ($verifiedSource->runId !== $nextState->runId || $verifiedSource->eventSequences !== array_column($persistedEvents, 'seq')) {
+                    throw new \RuntimeException('Prepared transition differs from the staged event batch.');
+                }
+            } else {
+                // SQL-only decisions still have an in-memory batch identity, but
+                // must not replace the last canonical append decision.
+                $verifiedSource = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $nextState->runId, [], $state->lastSeq);
             }
-            $verifiedSource = $this->probe('commit.verify_pending', $attributes, fn () => $this->eventStore->verifiedPendingTransition($nextState->runId));
-            if (null !== $verifiedSource) {
-                $postCommitActions = $verifiedSource->work['actions'] ?? [];
-                $afterTurnActions = $verifiedSource->work['after_turn_actions'] ?? [];
-                foreach ([...$postCommitActions, ...$afterTurnActions] as $action) {
-                    $this->actionValidator->validate($action);
+            $actions = [...$postCommitActions, ...$afterTurnActions];
+            foreach ($actions as $index => $action) {
+                if ($action instanceof CanonicalSequenceBoundActionInterface) {
+                    $actions[$index] = $action->bindCanonicalSequences($verifiedSource->eventSequences);
                 }
             }
 
@@ -75,16 +84,20 @@ final readonly class RunCommit
                 ]);
             }
 
-            $this->probe('commit.publish_context', $attributes, fn () => $this->activeRunContext->replaceCurrent($committedState));
+            try {
+                $this->probe('commit.finalizer', $attributes, fn () => $this->finalizer->complete(
+                    $committedState->runId,
+                    $verifiedSource,
+                    [...$effects, ...$postCommitEffects],
+                    $actions,
+                    fn () => $this->probe('commit.publish_context', $attributes, fn () => $this->activeRunContext->replaceCurrent($committedState)),
+                ));
+            } catch (\Throwable $exception) {
+                // A rollback or failed publication must not leave speculative owner state.
+                $this->activeRunContext->release($committedState->runId);
+                throw $exception;
+            }
             $this->logCommittedEvents($committedState, $persistedEvents);
-
-            $this->probe('commit.finalizer', $attributes, fn () => $this->finalizer->complete(
-                $committedState->runId,
-                $verifiedSource,
-                [...$effects, ...$postCommitEffects],
-                $postCommitActions,
-                $afterTurnActions,
-            ));
 
             // A finished child leaves owner memory after its terminal transition is
             // verified and finalized. Canonical history and the narrow projection

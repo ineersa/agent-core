@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
-use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -89,7 +88,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
                 new AdvanceRun($run, $state->turnNo, $key, 1, $key),
                 $state->with(['currentOperation' => null, 'activeStepId' => null]),
             );
-            $container->get(PreparedTransitionEventStoreInterface::class)->appendTransition($result->events, ['run_id' => $run, 'predecessor_seq' => $state->lastSeq, 'actions' => $result->postCommitActions]);
+            PreparedEventStoreSeeder::commitBeforePublication($container, $state->runId, $state->lastSeq, $result->events, $result->postCommitActions);
             $container->get(PendingTransitionRecovery::class)->recover($run);
             $this->registry()->release($run);
         };
@@ -146,7 +145,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $receive($resume('same-resume'));
         $state = $this->registry()->requireLoaded($run);
         $result = $container->get(AdvanceRunHandler::class)->handle(new AdvanceRun($run, $state->turnNo, 'drain', 1, 'drain'), $state->with(['currentOperation' => null, 'activeStepId' => null]));
-        $container->get(PreparedTransitionEventStoreInterface::class)->appendTransition($result->events, ['run_id' => $run, 'predecessor_seq' => $state->lastSeq, 'actions' => $result->postCommitActions]);
+        PreparedEventStoreSeeder::commitBeforePublication($container, $state->runId, $state->lastSeq, $result->events, $result->postCommitActions);
         $container->get(PendingTransitionRecovery::class)->recover($run);
         $events = $container->get(EventStoreInterface::class);
         if ($terminal) {

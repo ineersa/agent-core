@@ -202,7 +202,7 @@ final class RunCommitAfterTurnCommitPersistedSeqTest extends TestCase
         $this->assertSame(RunStatus::Completed, $activeRunContext->requireLoaded('parent-run-1')->status);
     }
 
-    public function testFailedFinalizationKeepsFinishedChildLoaded(): void
+    public function testFailedFinalizationEvictsUnpublishedChildState(): void
     {
         $activeRunContext = new TestActiveRunContext();
         $previous = new RunState(
@@ -216,12 +216,12 @@ final class RunCommitAfterTurnCommitPersistedSeqTest extends TestCase
         $activeRunContext->loadRecovered($previous);
         $store = $this->createMock(PreparedTransitionEventStoreInterface::class);
         $store->expects($this->atLeastOnce())->method('assertTransitionReady');
-        $store->expects($this->once())->method('appendTransition')->willReturnCallback(static function (array $events, array $work): array {
-            return [new RunEvent($work['run_id'], 1, 1, $events[0]->type, $events[0]->payload)];
+        $store->expects($this->once())->method('appendTransition')->willReturnCallback(static function (array $events, int $predecessorSeq): array {
+            return [new RunEvent($events[0]->runId, 1, 1, $events[0]->type, $events[0]->payload)];
         });
         $store->expects($this->atLeastOnce())->method('verifiedPendingTransition')->willReturn(new VerifiedTransitionDTO(
             'identity',
-            ['run_id' => 'child-run-1', 'predecessor_seq' => 0, 'effects' => [], 'post_commit_effects' => [], 'actions' => [], 'after_turn_actions' => []],
+            'child-run-1',
             [1],
         ));
         $store->expects($this->once())->method('finalizeVerifiedTransition')->willThrowException(new \RuntimeException('finalize failed'));
@@ -250,7 +250,8 @@ final class RunCommitAfterTurnCommitPersistedSeqTest extends TestCase
             $this->assertSame('finalize failed', $exception->getMessage());
         }
 
-        $this->assertSame(RunStatus::Completed, $activeRunContext->requireLoaded('child-run-1')->status);
+        $this->expectException(RunContextNotLoadedException::class);
+        $activeRunContext->requireLoaded('child-run-1');
     }
 
     /**

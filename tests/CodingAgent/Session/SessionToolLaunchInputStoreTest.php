@@ -105,7 +105,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
             $readCall = new ExecuteToolCall($runId, 1, 'step-'.$count, 1, 'read-key', 'read', 'read', ['path' => 'x'], 1);
             $batch = new ToolBatchStateDTO(expectedOrder: [$callId => 0, 'read' => 1], calls: [$callId => $call, 'read' => $readCall], pendingQueue: [$callId], inFlight: [], results: [], finalized: false);
             $register = new RegisterToolBatchDTO($runId, 1, 'step-'.$count, [$call, $readCall], $batch->expectedOrder, $batch->pendingQueue, $batch->inFlight);
-            $verified = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), ['run_id' => $runId, 'actions' => [$register]]);
+            $verified = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId);
             $batchStore->prepareChanges([$register], $verified)();
             $schedule = self::getContainer()->get(Connection::class)->fetchAssociative(
                 'SELECT expected_order_json, pending_queue_json, in_flight_json, awaiting_human_input_json FROM tool_batch WHERE run_id = ? AND turn_no = ? AND step_id = ?',
@@ -124,16 +124,10 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('PRIVATE_LAUNCH_BODY', file_get_contents($payloadPath));
             $original = hash_file('sha256', $payloadPath);
             // Schedule writes keep sealed launch input untouched.
-            $batchStore->prepareChanges([new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), [
-                'run_id' => $runId,
-                'actions' => [new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)],
-            ]))();
+            $batchStore->prepareChanges([new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId))();
             $this->assertSame($original, hash_file('sha256', $payloadPath));
             file_put_contents($payloadPath, 'unreadable-as-input');
-            $batchStore->prepareChanges([new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), [
-                'run_id' => $runId,
-                'actions' => [new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)],
-            ]))();
+            $batchStore->prepareChanges([new FinalizeToolBatchDTO($runId, 1, 'step-'.$count, pendingQueue: [$callId], inFlight: [], awaitingHumanInput: [], finalized: false)], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId))();
             $this->assertSame('unreadable-as-input', file_get_contents($payloadPath));
             $this->assertNotSame($original, hash_file('sha256', $payloadPath));
             $this->assertNotNull($batchStore->load($runId, 1, 'step-'.$count));

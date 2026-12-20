@@ -26,7 +26,7 @@ final class StepDispatcherTest extends TestCase
 {
     public function testCoordinationReceivesTheSameVerifiedDtoThroughMessenger(): void
     {
-        $verified = new VerifiedTransitionDTO('identity', ['run_id' => 'run-1']);
+        $verified = new VerifiedTransitionDTO('identity', 'run-1');
         $action = new AdvanceRun('run-1', 1, 'advance-1', 1, 'advance-key');
         $received = [];
         $bus = new MessageBus([new HandleMessageMiddleware(new HandlersLocator([

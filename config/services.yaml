@@ -1374,7 +1374,3 @@ services:
   Ineersa\CodingAgent\Runtime\Controller\CommandHandler\RepairHandler:
     arguments:
       $commandBus: '@agent.command.bus'
-
-  Ineersa\CodingAgent\Application\Pipeline\SubagentProgressCoordinationHandler:
-    arguments:
-      $commandBus: '@agent.command.bus'

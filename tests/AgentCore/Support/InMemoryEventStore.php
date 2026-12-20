@@ -36,17 +36,17 @@ final class InMemoryEventStore implements PreparedTransitionEventStoreInterface
         $this->highWaterByRun[$event->runId] = max($this->highWaterByRun[$event->runId] ?? 0, $event->seq);
     }
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $runId = $work['run_id'];
+        $runId = $events[0]->runId;
         $this->assertTransitionReady($runId);
         $persisted = [];
         foreach ($events as $event) {
             $persisted[] = $this->persist($event);
         }
         $this->pending[$runId] = new VerifiedTransitionDTO(
-            hash('sha256', serialize([$work, $persisted])),
-            $work,
+            hash('sha256', serialize($persisted)),
+            $runId,
             array_map(static fn (RunEvent $event): int => $event->seq, $persisted),
         );
 
@@ -80,7 +80,7 @@ final class InMemoryEventStore implements PreparedTransitionEventStoreInterface
         return $out;
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         if (($this->pending[$runId]->identity ?? null) !== $verified->identity) {
             throw new \RuntimeException('Fixture transition identity mismatch.');
