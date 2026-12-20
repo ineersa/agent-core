@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.3.12 (2026-12-20)
 
 ### Upgrade notes
 
@@ -13,6 +13,20 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   discarding code-mode jobs, deferred calls and background notifications while
   preserving Bash jobs and session history. Do not share the migrated database
   with older releases. The migration does not stop scripts or delete their files.
+- If you switch PHP installations while compressed model requests are queued,
+  use PHP with `zstd` to resume them. Without it, the worker stops and leaves
+  those requests queued.
+
+### Added
+
+- Schedules accept compact intervals. Tool descriptions now show result formats
+  and numeric limits.
+- Hatfield compresses large queued model requests when `zstd` is available.
+
+### Fixed
+
+- After `/resume`, a parent session can continue its own completed child agents
+  when their saved history confirms the outcome.
 
 ## 0.3.11 (2026-12-17)
 
