@@ -76,16 +76,17 @@ reproduces exactly (`LlmInputDigestCodec`), and then issues an
 history to confirm this; the replay-equivalence tests do, and an input that
 still differs fails closed on the consumer. The digest covers
 its version, the operation identity, `toolsRef` and the ordered typed messages; the
-record carries only the digest, never history. Input that is not provably lossless
-records why it is ineligible and still travels as a full `ExecuteLlmStep`. That
-choice is made once, while preparing the step; a reference is never replaced by a
-full step later.
+record carries only the version, digest and `tools_ref`, never history. Input that
+is not provably lossless records why it is ineligible and still travels as a full
+`ExecuteLlmStep`. That choice is made once, while preparing the step; a reference is
+never replaced by a full step later.
 
 - **Binding.** `JsonlAppendJournal` binds the reference to the staged start record:
   identity, type, digest, sequence and end offset. A reference that matches no
   staged record, or more than one, is refused before the work file is written, and
-  `StepDispatcher` refuses to send an unbound one. Other effects, their order and
-  envelope stamps are unchanged.
+  `StepDispatcher` refuses a batch holding an unbound one: it sends nothing, logs the
+  reason and reports the batch through the failed-send notification. Other effects,
+  their order and envelope stamps are unchanged.
 - **Resolution.** On the `llm` consumer, `CommittedLlmInputResolver` rebuilds the
   input from the archive up to the record's end offset and checks the digest before
   any provider request. A cold replay reads the archive twice:
@@ -95,15 +96,28 @@ full step later.
   rebuilds. A small in-process cache (`LlmInputReplayCache`, 32 MiB, 8 entries,
   16 MiB per entry, provisional) lets the next step of the same run replay only the
   appended suffix when nothing navigated history; the start record is checked on a
-  cache hit too. Replay yields to sibling Fibers every 256 KiB.
+  cache hit too, and must end exactly at the referenced offset. Every pass must read
+  its whole range. Replay yields to sibling Fibers every 256 KiB.
+- **Trust in the cached prefix.** Warm replay checks the archive identity, the cached
+  start record, the suffix and the digest. It does not read earlier records again, so
+  it does not notice a prefix edited in place at the same inode; the input it returns
+  is still the one the owner prepared, as the digest proves. No reliable signal tells
+  such an edit from an ordinary append without reading the prefix. Redelivery at an
+  already cached cut therefore replays cold, at the cost of reading the archive twice.
 - **Failure.** A missing, altered or mismatched archive, or a record replay cannot
   decode or apply, refuses the reference: the worker returns a terminal
   `LlmStepResult` with `llm_input_reference_refused` and the refusal message.
-  A failed archive read or an archive replaced during replay is transient
-  (`CanonicalHistoryReadException`): the delivery is retried, and when retries run
-  out the operation stays interrupted for `/repair`. Records of an incompatible
-  schema major version are skipped, as startup replay skips them. `/repair` redrives the
-  original bound reference, never the latest context.
+  A failed or incomplete archive read, or an archive replaced during replay, is
+  transient (`CanonicalHistoryReadException`): the delivery is retried. When retries
+  run out, `EffectDispatchFailureSubscriber` shows the read error once and points to
+  `/repair`; no result is sent, so the operation stays interrupted.
+  Records of an incompatible schema major version are skipped, as startup replay
+  skips them.
+- **Repair.** `/repair` redrives the original bound reference with its recorded
+  `tools_ref`. It rebuilds full input only for a start record that names its
+  ineligibility, or that predates recorded input: it has no `llm_input` and neither has
+  an earlier start in the session. A damaged input record, a missing or repeated start,
+  or an incomplete read is refused and nothing is sent.
 
 ### LLM envelope compression
 

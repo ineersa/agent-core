@@ -419,7 +419,7 @@ final class LlmInputReplayEquivalenceTest extends PerMethodIsolatedKernelTestCas
     {
         $codec = new LlmInputDigestCodec();
         $recorded = $this->startRecord($live)['payload']['llm_input'] ?? null;
-        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $codec->digest($live)->digest], $recorded);
+        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $codec->digest($live)->digest, 'tools_ref' => $live->toolsRef], $recorded);
         $replayed = new ExecuteLlmStep($live->runId(), $live->turnNo(), $live->stepId(), $live->attempt(), $live->idempotencyKey(), $live->toolsRef, $cold);
         $this->assertSame($recorded['digest'], $codec->digest($replayed)->digest);
     }

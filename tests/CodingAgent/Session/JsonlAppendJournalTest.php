@@ -322,7 +322,7 @@ final class JsonlAppendJournalTest extends TestCase
     private static function startRecord(int $seq, string $key): string
     {
         return json_encode(['run_id' => 'run-1', 'seq' => $seq, 'turn_no' => 5, 'type' => 'turn_advanced', 'payload' => [
-            'turn_no' => 5, 'step_id' => 'step-5', 'operation_attempt' => 1, 'operation_idempotency_key' => $key, 'llm_input' => ['version' => 1, 'digest' => 'abc'],
+            'turn_no' => 5, 'step_id' => 'step-5', 'operation_attempt' => 1, 'operation_idempotency_key' => $key, 'llm_input' => ['version' => 1, 'digest' => 'abc', 'tools_ref' => 'toolset:run:run-1:turn:5'],
         ]], \JSON_THROW_ON_ERROR)."\n";
     }
 }

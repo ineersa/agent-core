@@ -44,8 +44,10 @@ final class ExecuteLlmStepReferenceTest extends TestCase
         foreach (['operation_idempotency_key' => 'other', 'turn_no' => 4, 'step_id' => 'other', 'operation_attempt' => 2] as $field => $value) {
             yield 'other '.$field => [['payload' => [$field => $value] + $record['payload']] + $record];
         }
-        yield 'other digest' => [['payload' => ['llm_input' => ['version' => 1, 'digest' => 'other']] + $record['payload']] + $record];
-        yield 'other digest version' => [['payload' => ['llm_input' => ['version' => 2, 'digest' => 'abc']] + $record['payload']] + $record];
+        yield 'other digest' => [['payload' => ['llm_input' => ['version' => 1, 'digest' => 'other', 'tools_ref' => 'toolset:run:run-1:turn:3']] + $record['payload']] + $record];
+        yield 'other digest version' => [['payload' => ['llm_input' => ['version' => 2, 'digest' => 'abc', 'tools_ref' => 'toolset:run:run-1:turn:3']] + $record['payload']] + $record];
+        yield 'other tools reference' => [['payload' => ['llm_input' => ['version' => 1, 'digest' => 'abc', 'tools_ref' => 'other']] + $record['payload']] + $record];
+        yield 'no tools reference' => [['payload' => ['llm_input' => ['version' => 1, 'digest' => 'abc']] + $record['payload']] + $record];
         yield 'ineligible input' => [['payload' => ['llm_input' => ['version' => 1, 'ineligible' => 'non_array_object']] + $record['payload']] + $record];
         yield 'no recorded input' => [['payload' => array_diff_key($record['payload'], ['llm_input' => true])] + $record];
     }
@@ -59,7 +61,7 @@ final class ExecuteLlmStepReferenceTest extends TestCase
     private static function record(): array
     {
         return ['type' => 'turn_advanced', 'run_id' => 'run-1', 'seq' => 7, 'payload' => [
-            'turn_no' => 3, 'step_id' => 'step-3', 'operation_attempt' => 1, 'operation_idempotency_key' => 'key-3', 'llm_input' => ['version' => 1, 'digest' => 'abc'],
+            'turn_no' => 3, 'step_id' => 'step-3', 'operation_attempt' => 1, 'operation_idempotency_key' => 'key-3', 'llm_input' => ['version' => 1, 'digest' => 'abc', 'tools_ref' => 'toolset:run:run-1:turn:3'],
         ]];
     }
 }

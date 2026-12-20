@@ -84,7 +84,7 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertFalse($effect->isBoundToCanonicalStartRecord());
         $expected = (new LlmInputDigestCodec())->digest(new ExecuteLlmStep('run-advance-handler-1', 12, 'turn-12-step', 1, $effect->idempotencyKey(), $effect->toolsRef, $state->messages));
         $this->assertSame($expected->digest, $effect->digest);
-        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $expected->digest], $result->events[0]->payload['llm_input']);
+        $this->assertSame(['version' => LlmInputDigestCodec::VERSION, 'digest' => $expected->digest, 'tools_ref' => $effect->toolsRef], $result->events[0]->payload['llm_input']);
         $this->assertTrue($effect->isCanonicalStartRecord(['type' => 'turn_advanced', 'run_id' => 'run-advance-handler-1', 'seq' => 12, 'payload' => $result->events[0]->payload]));
         $this->assertFalse($effect->isCanonicalStartRecord(['type' => 'turn_advanced', 'run_id' => 'run-advance-handler-1', 'seq' => 12, 'payload' => ['llm_input' => ['version' => 1, 'digest' => 'other']] + $result->events[0]->payload]));
 

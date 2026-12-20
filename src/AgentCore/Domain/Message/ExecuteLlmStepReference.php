@@ -38,7 +38,7 @@ final readonly class ExecuteLlmStepReference extends AbstractAgentBusMessage imp
         return null !== $this->startSeq && null !== $this->endOffset;
     }
 
-    /** Matches type, run and operation identity and the recorded digest, never position alone. */
+    /** Matches type, run and operation identity and the recorded input, never position alone. */
     public function isCanonicalStartRecord(array $record): bool
     {
         $payload = \is_array($record['payload'] ?? null) ? $record['payload'] : [];
@@ -50,7 +50,7 @@ final readonly class ExecuteLlmStepReference extends AbstractAgentBusMessage imp
             && $this->turnNo() === ($payload['turn_no'] ?? null)
             && $this->stepId() === ($payload['step_id'] ?? null)
             && $this->attempt() === ($payload['operation_attempt'] ?? null)
-            && ['version' => $this->digestVersion, 'digest' => $this->digest] === ($payload['llm_input'] ?? null);
+            && ['version' => $this->digestVersion, 'digest' => $this->digest, 'tools_ref' => $this->toolsRef] === ($payload['llm_input'] ?? null);
     }
 
     public function bindCanonicalStartRecord(int $seq, int $endOffset): self

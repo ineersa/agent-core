@@ -8,6 +8,8 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\LlmInputDigestCodec;
+use Ineersa\AgentCore\Application\Replay\LlmInputIneligibilityEnum;
 use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
@@ -35,6 +37,7 @@ use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
+use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -918,7 +921,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             }
             $effects[] = $request;
         } elseif (null !== $operation && !$standaloneShellOperation) {
-            $llmStep = $this->llmOperationEffect($runId, $operation, $state);
+            $llmStep = $this->llmOperationEffect($runId, $operation, $events, $state);
             if ($llmStep instanceof RepairResult) {
                 return $llmStep;
             }
@@ -955,37 +958,106 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
     /**
      * A referenced step is redriven with its original bound reference, never
-     * with latest context. Only steps whose start record holds no digest (input
-     * that was not provably lossless, or records from before references) are
-     * rebuilt from replayed state as before.
+     * with latest context. Full input is rebuilt from replayed state only when
+     * the start record proves the step was sent that way: it records why its
+     * input was ineligible, or it predates recorded input. Anything else is a
+     * damaged reference and is refused.
+     *
+     * @param list<RunEvent> $events retained events the operation was replayed from
      */
-    private function llmOperationEffect(string $runId, CurrentOperationDTO $operation, RunState $state): ExecuteLlmStep|ExecuteLlmStepReference|RepairResult
+    private function llmOperationEffect(string $runId, CurrentOperationDTO $operation, array $events, RunState $state): ExecuteLlmStep|ExecuteLlmStepReference|RepairResult
     {
-        $toolsRef = \sprintf('toolset:run:%s:turn:%d', $runId, $operation->turnNo);
-        $source = $this->sources->historySource($runId);
-        $starts = [];
-        foreach ($source->log->locatedLines($source->path) as $location) {
-            if (!str_contains($location['line'], $operation->idempotencyKey)) {
+        $start = null;
+        $inputRecordedBefore = false;
+        foreach ($events as $event) {
+            if (RunEventTypeEnum::TurnAdvanced->value !== $event->type) {
                 continue;
             }
-            $record = $source->log->decodeLine($location['line']);
-            $payload = \is_array($record) && \is_array($record['payload'] ?? null) ? $record['payload'] : [];
-            if (RunEventTypeEnum::TurnAdvanced->value === ($record['type'] ?? null) && $operation->idempotencyKey === ($payload['operation_idempotency_key'] ?? null)) {
-                $starts[] = [$record, $location['offset'] + $location['length']];
+            if (!$this->startsOperation($operation, $event)) {
+                $inputRecordedBefore = $inputRecordedBefore || (null === $start && \array_key_exists('llm_input', $event->payload));
+                continue;
             }
+            if (null !== $start) {
+                return $this->llmStartRefusal($runId, 'the current LLM step has more than one start record.');
+            }
+            $start = $event;
         }
-        if (\count($starts) > 1) {
-            return $this->refusalResult($runId, 'Session repair refused: the current LLM step has more than one start record.', SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
-        }
-        [$record, $endOffset] = $starts[0] ?? [[], 0];
-        $llmInput = $record['payload']['llm_input'] ?? null;
-        if (!\is_array($llmInput) || !\is_string($llmInput['digest'] ?? null) || !\is_int($llmInput['version'] ?? null) || !\is_int($record['seq'] ?? null)) {
-            return new ExecuteLlmStep($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, $toolsRef, $state->messages);
+        if (null === $start) {
+            return $this->llmStartRefusal($runId, 'the current LLM step has no start record.');
         }
 
-        // The operation was replayed from this record, so the reference names it exactly.
-        return (new ExecuteLlmStepReference($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, $toolsRef, $llmInput['version'], $llmInput['digest']))
-            ->bindCanonicalStartRecord($record['seq'], $endOffset);
+        $fullStep = new ExecuteLlmStep($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, \sprintf('toolset:run:%s:turn:%d', $runId, $operation->turnNo), $state->messages);
+        // Sessions record input from some turn on, so a later start without it lost it.
+        if (!\array_key_exists('llm_input', $start->payload) && !$inputRecordedBefore) {
+            return $fullStep;
+        }
+        $input = $start->payload['llm_input'] ?? null;
+        $version = \is_array($input) ? ($input['version'] ?? null) : null;
+        $ineligible = \is_array($input) ? ($input['ineligible'] ?? null) : null;
+        if (LlmInputDigestCodec::VERSION === $version && \is_string($ineligible) && null !== LlmInputIneligibilityEnum::tryFrom($ineligible) && 2 === \count($input)) {
+            return $fullStep;
+        }
+        $digest = \is_array($input) ? ($input['digest'] ?? null) : null;
+        $toolsRef = \is_array($input) ? ($input['tools_ref'] ?? null) : null;
+        if (LlmInputDigestCodec::VERSION !== $version || !\is_string($digest) || 1 !== preg_match('/^[a-f0-9]{64}$/D', $digest) || !\is_string($toolsRef) || '' === $toolsRef) {
+            return $this->llmStartRefusal($runId, 'the start record of the current LLM step does not describe its input.');
+        }
+        $reference = new ExecuteLlmStepReference($runId, $operation->turnNo, $operation->stepId, $operation->attempt, $operation->idempotencyKey, $toolsRef, $version, $digest);
+        // Also refuses a start without its own operation identity.
+        if (!$reference->isCanonicalStartRecord(['type' => $start->type, 'run_id' => $start->runId, 'seq' => $start->seq, 'payload' => $start->payload])) {
+            return $this->llmStartRefusal($runId, 'the start record of the current LLM step does not describe its input.');
+        }
+
+        return $this->bindToArchivedStart($reference, $start->seq);
+    }
+
+    /**
+     * The same operation the reducer opens for this payload, including the key
+     * it derives for records from before operation identities.
+     */
+    private function startsOperation(CurrentOperationDTO $operation, RunEvent $event): bool
+    {
+        $key = $event->payload['operation_idempotency_key'] ?? null;
+        if (\is_string($key)) {
+            return $operation->idempotencyKey === $key;
+        }
+        $turnNo = \is_int($event->payload['turn_no'] ?? null) ? $event->payload['turn_no'] : $event->turnNo;
+        $stepId = \is_string($event->payload['step_id'] ?? null) ? $event->payload['step_id'] : $operation->stepId;
+
+        return $operation->idempotencyKey === hash('sha256', \sprintf('%s|llm|%d|%s', $event->runId, $turnNo, $stepId));
+    }
+
+    /** The replayed start's byte position; the archive must be read to its end and still hold that record. */
+    private function bindToArchivedStart(ExecuteLlmStepReference $reference, int $seq): ExecuteLlmStepReference|RepairResult
+    {
+        $runId = $reference->runId();
+        $source = $this->sources->historySource($runId);
+        $observation = new JsonlPhysicalReadObservation();
+        $bound = null;
+        try {
+            foreach ($source->log->locatedLines($source->path, observation: $observation) as $location) {
+                // A record without its newline is not committed and has no end offset to bind to.
+                if (!str_contains($location['line'], $reference->idempotencyKey()) || !str_ends_with($location['line'], "\n")) {
+                    continue;
+                }
+                $record = $source->log->decodeLine($location['line']);
+                if (\is_array($record) && $seq === ($record['seq'] ?? null) && $reference->isCanonicalStartRecord($record)) {
+                    $bound = $reference->bindCanonicalStartRecord($seq, $location['offset'] + $location['length']);
+                }
+            }
+        } catch (\RuntimeException|\JsonException $exception) {
+            return $this->llmStartRefusal($runId, 'the session log cannot be read for the current LLM step: '.$exception->getMessage());
+        }
+        if (!$observation->fullScan()) {
+            return $this->llmStartRefusal($runId, 'the session log could not be read completely.');
+        }
+
+        return $bound ?? $this->llmStartRefusal($runId, 'the session log no longer holds the start record of the current LLM step.');
+    }
+
+    private function llmStartRefusal(string $runId, string $reason): RepairResult
+    {
+        return $this->refusalResult($runId, 'Session repair refused: '.$reason, SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
     }
 
     private function hasOnlyDeferredChildWork(RunState $state): bool
@@ -1135,7 +1207,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
     private function refusalResult(string $runId, string $message, SessionRepairRefusalReasonEnum $reason): RepairResult
     {
-        $this->logRefusal($runId, $reason);
+        $this->logRefusal($runId, $reason, ['error_message' => $message]);
 
         return new RepairResult(
             repairableStaleCancellationDetected: false,

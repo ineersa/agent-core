@@ -318,7 +318,7 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         $digest = $this->tracer->inSpan('llm_input.digest', ['run_id' => $runId, 'turn_no' => $nextTurnNo], fn () => $this->llmInputDigestCodec->digest($effect));
         $llmInput = null === $digest->digest
             ? ['version' => $digest->version, 'ineligible' => $digest->ineligibility?->value]
-            : ['version' => $digest->version, 'digest' => $digest->digest];
+            : ['version' => $digest->version, 'digest' => $digest->digest, 'tools_ref' => $effect->toolsRef];
         // Proven input travels as a reference to its start record; anything else
         // keeps the full ExecuteLlmStep. Decided here, never after delivery.
         if (null !== $digest->digest) {

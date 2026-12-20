@@ -27,6 +27,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStepReference;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -59,8 +60,10 @@ use Ineersa\CodingAgent\Session\Repair\SessionRepairService;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\ScriptedArchiveStream;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -289,6 +292,102 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['accepted_dispatches' => 0, 'failed_dispatches' => 1], $notifications[0]->payload['metadata']);
         $this->assertSame('error', $notifications[0]->payload['severity']);
         $this->assertCount(2, $this->readEvents($runId));
+    }
+
+    /**
+     * Only a start record that proves how its input travelled is redriven. A
+     * damaged one is refused: full input would be the latest, not the original.
+     *
+     * @param array<string, mixed>            $start   the interrupted step's payload on top of its identity
+     * @param class-string|string             $outcome the message sent, or part of the refusal
+     * @param (\Closure(string): string)|null $damage  applied to the archive that is scanned after replay
+     */
+    #[DataProvider('interruptedLlmStarts')]
+    public function testInterruptedLlmStepIsRedrivenOnlyFromItsProvenStart(array $start, string $outcome, ?array $earlier = null, ?\Closure $damage = null, int|false|null $readable = null): void
+    {
+        $runId = 'repair-llm-start';
+        $this->persistRunEvents($runId, (new EventFactory())->eventsFromSpecs($runId, 2, 1, [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['payload' => ['messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Prompt']]]]]]],
+            ...(null === $earlier ? [] : [
+                ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 2, 'step_id' => 'step-1', 'operation_attempt' => 1, 'operation_idempotency_key' => 'key-1'] + $earlier],
+                ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => ['step_id' => 'step-1', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Answer']]]]],
+            ]),
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => $start + ['turn_no' => 2, 'step_id' => 'step-2']],
+        ]));
+        $file = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
+        $bytes = (string) file_get_contents($file);
+        $lastSeq = substr_count($bytes, "\n");
+        $scanned = null;
+        if (null !== $damage || null !== $readable) {
+            $copy = $this->projectDir.'/scanned.jsonl';
+            file_put_contents($copy, null === $damage ? $bytes : $damage($bytes));
+            $scanned = ScriptedArchiveStream::serve($copy, null === $readable ? [] : [1 => $readable]);
+        }
+        $store = new TestActiveRunContext();
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Running, version: 1, turnNo: 2, lastSeq: $lastSeq, activeStepId: 'step-2'));
+        $bus = new TestMessageBus();
+        $command = new TestMessageBus();
+
+        try {
+            $result = $this->createService($store, dispatcherBus: $bus, commandBus: $command, scannedArchive: $scanned)->repair($runId, true, Uuid::v4()->toRfc4122());
+        } finally {
+            ScriptedArchiveStream::stop();
+        }
+
+        $this->assertSame($bytes, file_get_contents($file), 'Repair of a lost step appends nothing.');
+        if (!class_exists($outcome)) {
+            $this->assertSame(SessionRepairRefusalReasonEnum::AmbiguousPendingWork, $result->refusalReason, $result->message);
+            $this->assertStringContainsString($outcome, $result->message);
+            $this->assertSame([[], []], [$bus->messages, $command->messages]);
+
+            return;
+        }
+        $this->assertNull($result->refusalReason, $result->message);
+        $this->assertCount(1, $bus->messages);
+        $sent = $bus->messages[0];
+        $this->assertInstanceOf($outcome, $sent);
+        $this->assertSame([$runId, 2, 'step-2', 1], [$sent->runId(), $sent->turnNo(), $sent->stepId(), $sent->attempt()]);
+        $this->assertSame($start['operation_idempotency_key'] ?? hash('sha256', $runId.'|llm|2|step-2'), $sent->idempotencyKey());
+        if ($sent instanceof ExecuteLlmStepReference) {
+            $this->assertSame([1, str_repeat('a', 64), 'toolset:original', $lastSeq, \strlen($bytes)], [$sent->digestVersion, $sent->digest, $sent->toolsRef, $sent->startSeq, $sent->endOffset]);
+        } else {
+            $this->assertSame('toolset:run:'.$runId.':turn:2', $sent->toolsRef);
+        }
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>, 1: string, 2?: array<string, mixed>|null, 3?: \Closure|null, 4?: int|false|null}> */
+    public static function interruptedLlmStarts(): iterable
+    {
+        $key = ['operation_attempt' => 1, 'operation_idempotency_key' => 'key-2'];
+        $input = ['version' => 1, 'digest' => str_repeat('a', 64), 'tools_ref' => 'toolset:original'];
+        $valid = $key + ['llm_input' => $input];
+        yield 'reference' => [$valid, ExecuteLlmStepReference::class];
+        yield 'reference after a legacy turn' => [$valid, ExecuteLlmStepReference::class, []];
+        yield 'legacy without recorded input' => [$key, ExecuteLlmStep::class, []];
+        yield 'legacy without operation identity' => [[], ExecuteLlmStep::class];
+        yield 'ineligible input' => [$key + ['llm_input' => ['version' => 1, 'ineligible' => 'non_array_object']], ExecuteLlmStep::class, ['llm_input' => $input]];
+        foreach ([
+            'not an object' => 'damaged', 'null' => null, 'empty' => [],
+            'no digest' => array_diff_key($input, ['digest' => 1]),
+            'short digest' => ['digest' => 'abc'] + $input,
+            'no version' => array_diff_key($input, ['version' => 1]),
+            'unsupported version' => ['version' => 2] + $input,
+            'no tools reference' => array_diff_key($input, ['tools_ref' => 1]),
+            'empty tools reference' => ['tools_ref' => ''] + $input,
+            'unknown ineligibility' => ['version' => 1, 'ineligible' => 'other'],
+            'ineligible without version' => ['ineligible' => 'non_array_object'],
+            'digest and ineligibility' => $input + ['ineligible' => 'non_array_object'],
+        ] as $name => $damaged) {
+            yield 'input record: '.$name => [$key + ['llm_input' => $damaged], 'does not describe'];
+        }
+        yield 'input without operation identity' => [['llm_input' => $input], 'does not describe'];
+        yield 'input record missing after earlier ones' => [$key, 'does not describe', ['llm_input' => $input]];
+        yield 'start missing from the archive' => [$valid, 'no longer holds', null, static fn (string $bytes): string => str_replace('"turn_advanced"', '"turn_advancex"', $bytes)];
+        yield 'start changed after replay' => [$valid, 'no longer holds', null, static fn (string $bytes): string => str_replace('"key-2"', '"key-X"', $bytes)];
+        yield 'start without its newline' => [$valid, 'no longer holds', null, static fn (string $bytes): string => rtrim($bytes, "\n")];
+        yield 'start undecodable' => [$valid, 'Syntax error', null, static fn (string $bytes): string => str_replace('"key-2"', '"key-2?', $bytes)];
+        yield 'archive cannot be opened' => [$valid, 'could not be read completely', null, null, false];
+        yield 'archive read stops early' => [$valid, 'could not be read completely', null, null, 10];
     }
 
     public function testConflictingNormalizedCompactionEnvelopeIsRefusedWithoutDispatch(): void
@@ -972,7 +1071,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->persistRunEvents($runId, $factory->eventsFromSpecs($runId, 3, 1, $specs));
     }
 
-    private function createService(?ActiveRunContextInterface $activeRunContext = null, ?TestLogger $logger = null, ?MessageBusInterface $dispatcherBus = null, ?ToolBatchStoreInterface $toolBatchStore = null, ?MessageBusInterface $commandBus = null): SessionRepairService
+    private function createService(?ActiveRunContextInterface $activeRunContext = null, ?TestLogger $logger = null, ?MessageBusInterface $dispatcherBus = null, ?ToolBatchStoreInterface $toolBatchStore = null, ?MessageBusInterface $commandBus = null, ?string $scannedArchive = null): SessionRepairService
     {
         $activeRunContext ??= new TestActiveRunContext();
         $dispatcherBus ??= new TestMessageBus();
@@ -1028,14 +1127,16 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ),
             deferredBatches: self::getContainer()->get(DeferredSubagentBatchRepository::class),
             deferred: self::getContainer()->get(DeferredToolCompletionRepository::class),
-            sources: new class($eventStore) implements RunHistorySourceProviderInterface {
-                public function __construct(private SessionRunEventStore $store)
+            sources: new class($eventStore, $scannedArchive) implements RunHistorySourceProviderInterface {
+                public function __construct(private SessionRunEventStore $store, private ?string $scannedArchive)
                 {
                 }
 
                 public function historySource(string $runId): RunHistorySourceDTO
                 {
-                    return $this->store->historySource($runId);
+                    $source = $this->store->historySource($runId);
+
+                    return null === $this->scannedArchive ? $source : new RunHistorySourceDTO($source->log, $this->scannedArchive);
                 }
             },
         );
