@@ -27,11 +27,15 @@ final class LlmInputReplayCache
     ) {
     }
 
-    /** A private copy of the run's cached cut when it belongs to this archive and does not pass the requested cut. */
+    /**
+     * A private copy of the run's cached cut when it belongs to this archive
+     * and lies before the requested cut. The same cut is never reused: nothing
+     * new would be read, so an archive changed in place would go unnoticed.
+     */
     public function checkout(string $runId, int $device, int $inode, int $endOffset): ?LlmInputReplayCacheEntryDTO
     {
         $entry = $this->entries[$runId] ?? null;
-        if (null === $entry || $entry->device !== $device || $entry->inode !== $inode || $entry->endOffset > $endOffset) {
+        if (null === $entry || $entry->device !== $device || $entry->inode !== $inode || $entry->endOffset >= $endOffset) {
             return null;
         }
         unset($this->entries[$runId]);

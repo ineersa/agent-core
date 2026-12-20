@@ -41,6 +41,11 @@ use Revolt\EventLoop;
  * own error. Like startup replay, records of an incompatible schema major
  * version are skipped.
  *
+ * Warm replay trusts the cached prefix: it checks the archive identity, the
+ * cached start record, the appended suffix and the digest, but does not read
+ * earlier records again. A prefix edited in place is therefore noticed only by
+ * a cold replay, which every delivery at an already cached cut performs.
+ *
  * Replay runs without any lock and, inside a Fiber, yields to the event loop at
  * record and message boundaries every `yieldBytes`. A single record is never
  * split, so the largest record bounds the longest uninterrupted slice.
@@ -122,7 +127,7 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
 
                     return;
                 }
-                $last = [$record, $offset];
+                $last = [$record, $offset, $offset + $length];
                 if (RunEventTypeEnum::TurnAdvanced->value === $event->type) {
                     $tip = (int) ($event->payload['turn_no'] ?? $event->turnNo);
                 }
@@ -196,9 +201,11 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
      */
     private function cold(RunHistorySourceDTO $source, ExecuteLlmStepReference $reference, array $identity): array
     {
+        // One observation per pass: each must prove its own complete read.
+        $planned = new JsonlPhysicalReadObservation();
         $observation = new JsonlPhysicalReadObservation();
-        $events = function () use ($source, $reference, $observation): \Generator {
-            foreach ($this->records($source, $reference->runId(), 0, (int) $reference->endOffset, $observation) as [$event]) {
+        $events = function () use ($source, $reference, $planned): \Generator {
+            foreach ($this->records($source, $reference->runId(), 0, (int) $reference->endOffset, $planned) as [$event]) {
                 yield $event;
             }
         };
@@ -215,8 +222,8 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
         $this->assertSameArchive($source, $identity);
         $last = null;
         $all = function () use ($source, $reference, $observation, &$last): \Generator {
-            foreach ($this->records($source, $reference->runId(), 0, (int) $reference->endOffset, $observation) as [$event, $record, $offset]) {
-                $last = [$record, $offset];
+            foreach ($this->records($source, $reference->runId(), 0, (int) $reference->endOffset, $observation) as [$event, $record, $offset, $length]) {
+                $last = [$record, $offset, $offset + $length];
                 yield $event;
             }
         };
@@ -237,7 +244,7 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
             throw new LlmInputReferenceRefusedException('Replayed LLM input does not match the digest recorded for its start record.');
         }
 
-        return [$step, $this->publish($reference, $identity, $cursor, $last, $bytes), $observation->archiveBytesRead()];
+        return [$step, $this->publish($reference, $identity, $cursor, $last, $bytes), $planned->archiveBytesRead() + $observation->archiveBytesRead()];
     }
 
     /**
@@ -252,6 +259,12 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     {
         $sinceYield = 0;
         foreach ($this->lines($source, $start, $end, $observation) as $location) {
+            if (!str_ends_with($location['line'], "\n")) {
+                if ($location['offset'] + $location['length'] < $end) {
+                    throw $this->incompleteRead($start, $end, $observation);
+                }
+                throw new LlmInputReferenceRefusedException('The referenced end offset is not the end of the LLM input start record.');
+            }
             try {
                 $record = $source->log->decodeLine($location['line']);
             } catch (\JsonException $exception) {
@@ -279,18 +292,35 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     }
 
     /**
-     * The reader's own failures are transient. A consumer's exception is raised
+     * The reader's own failures are transient, and so is a read that ends
+     * before the pinned cut: the reader reports a failed open or a short read
+     * only through its observation. A consumer's exception is raised
      * in the consumer's frame, never inside this generator, so it is not caught.
      *
      * @return \Generator<int, array{offset: int, length: int, line: string}>
      */
     private function lines(RunHistorySourceDTO $source, int $start, int $end, JsonlPhysicalReadObservation $observation): \Generator
     {
+        error_clear_last();
         try {
-            yield from $source->log->locatedLines($source->path, $start, $observation, $end);
-        } catch (\RuntimeException $exception) {
+            foreach ($source->log->locatedLines($source->path, $start, $observation, $end) as $location) {
+                yield $location;
+                // Another Fiber may have failed meanwhile; keep only this read's error.
+                error_clear_last();
+            }
+        } catch (\RuntimeException|\ErrorException $exception) {
             throw new CanonicalHistoryReadException('Canonical history cannot be read for the LLM input: '.$exception->getMessage(), previous: $exception);
         }
+        if (!$observation->fullScan()) {
+            throw $this->incompleteRead($start, $end, $observation);
+        }
+    }
+
+    private function incompleteRead(int $start, int $end, JsonlPhysicalReadObservation $observation): CanonicalHistoryReadException
+    {
+        $error = error_get_last()['message'] ?? null;
+
+        return new CanonicalHistoryReadException(\sprintf('Canonical history cannot be read for the LLM input: read %d of %d bytes from offset %d%s.', $observation->archiveBytesRead(), $end - $start, $start, null === $error ? '' : ' ('.$error.')'));
     }
 
     /** @return array{device: int, inode: int, end_offset: int} */
@@ -303,10 +333,10 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
         }
     }
 
-    /** @param array{array<string, mixed>, int}|null $last */
+    /** @param array{array<string, mixed>, int, int}|null $last the last replayed record, its offset and its end */
     private function assertStartRecord(ExecuteLlmStepReference $reference, ?array $last): void
     {
-        if (null === $last || !$reference->isCanonicalStartRecord($last[0])) {
+        if (null === $last || $last[2] !== $reference->endOffset || !$reference->isCanonicalStartRecord($last[0])) {
             throw new LlmInputReferenceRefusedException('The record at the referenced end offset is not the LLM input start record.');
         }
     }
@@ -336,7 +366,7 @@ final readonly class CommittedLlmInputResolver implements LlmInputReferenceResol
     }
 
     /** @param array{device: int, inode: int, end_offset: int} $identity
-     * @param array{array<string, mixed>, int} $last */
+     * @param array{array<string, mixed>, int, int} $last */
     private function publish(ExecuteLlmStepReference $reference, array $identity, ReplayCursorDTO $cursor, array $last, int $estimatedBytes): bool
     {
         return $this->cache->publish($reference->runId(), new LlmInputReplayCacheEntryDTO($identity['device'], $identity['inode'], (int) $reference->endOffset, $last[1], (int) $reference->startSeq, $cursor, $estimatedBytes));

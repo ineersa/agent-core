@@ -18,12 +18,13 @@ final class LlmInputReplayCacheTest extends TestCase
         $cache = new LlmInputReplayCache(1000, 8, 500);
         $this->assertTrue($cache->publish('run-1', self::entry(100, 10)));
 
-        $copy = $cache->checkout('run-1', 1, 2, 100);
+        $copy = $cache->checkout('run-1', 1, 2, 101);
         $this->assertNotNull($copy);
         $copy->cursor->messages[] = new AgentMessage('user', [['type' => 'text', 'text' => 'mutated']]);
         $this->assertCount(1, $cache->checkout('run-1', 1, 2, 150)?->cursor->messages ?? [], 'Advancing a checkout leaves the published cursor alone.');
 
         $this->assertNull($cache->checkout('run-1', 1, 2, 99), 'A cached cut past the requested one is never used.');
+        $this->assertNull($cache->checkout('run-1', 1, 2, 100), 'The same cut is read again, not trusted.');
         $this->assertNull($cache->checkout('run-1', 1, 3, 150), 'Another archive does not share the cut.');
         $this->assertNull($cache->checkout('run-2', 1, 2, 150));
     }
@@ -49,17 +50,17 @@ final class LlmInputReplayCacheTest extends TestCase
         foreach (['1', '2', '3'] as $run) {
             $this->assertTrue($cache->publish($run, self::entry(10, 30)));
         }
-        $this->assertNotNull($cache->checkout('1', 1, 2, 10), 'Checkout marks the run recently used.');
+        $this->assertNotNull($cache->checkout('1', 1, 2, 11), 'Checkout marks the run recently used.');
         $this->assertTrue($cache->publish('4', self::entry(10, 30)));
-        $this->assertNull($cache->checkout('2', 1, 2, 10), 'Count bound evicts the least recently used run.');
+        $this->assertNull($cache->checkout('2', 1, 2, 11), 'Count bound evicts the least recently used run.');
         $this->assertSame(90, $cache->estimatedBytes());
 
         $this->assertTrue($cache->publish('5', self::entry(10, 50)));
         $this->assertLessThanOrEqual(100, $cache->estimatedBytes());
-        $this->assertNotNull($cache->checkout('5', 1, 2, 10));
-        $this->assertNull($cache->checkout('3', 1, 2, 10));
-        $this->assertNull($cache->checkout('1', 1, 2, 10));
-        $this->assertNotNull($cache->checkout('4', 1, 2, 10));
+        $this->assertNotNull($cache->checkout('5', 1, 2, 11));
+        $this->assertNull($cache->checkout('3', 1, 2, 11));
+        $this->assertNull($cache->checkout('1', 1, 2, 11));
+        $this->assertNotNull($cache->checkout('4', 1, 2, 11));
     }
 
     private static function entry(int $endOffset, int $bytes, int $inode = 2): LlmInputReplayCacheEntryDTO

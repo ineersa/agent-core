@@ -33,6 +33,7 @@ use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
+use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -42,11 +43,15 @@ use Ineersa\CodingAgent\Session\LlmInput\CommittedLlmInputResolver;
 use Ineersa\CodingAgent\Session\LlmInput\DTO\LlmInputReplayCacheEntryDTO;
 use Ineersa\CodingAgent\Session\LlmInput\Exception\CanonicalHistoryReadException;
 use Ineersa\CodingAgent\Session\LlmInput\LlmInputReplayCache;
+use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
+use Ineersa\CodingAgent\Tests\Support\ScriptedArchiveStream;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Revolt\EventLoop;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
@@ -67,6 +72,12 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
 
     /** @var list<AgentMessage>|null */
     private ?array $provided = null;
+
+    protected function tearDown(): void
+    {
+        ScriptedArchiveStream::stop();
+        parent::tearDown();
+    }
 
     /**
      * Legacy archives repeat or reorder turn numbers. An issued reference keeps
@@ -152,10 +163,10 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         foreach ([$first, $second, $second, $third, $first] as $index => [$reference, $live]) {
             $this->assertSame($this->typed($live), $this->typed($resolver->resolve($reference)->messages), 'resolution '.$index);
         }
-        $this->assertSame(['cold', 'warm', 'warm', 'warm', 'cold'], $this->modes($logger));
+        $this->assertSame(['cold', 'warm', 'cold', 'warm', 'cold'], $this->modes($logger));
         $read = array_column(array_column($logger->records, 'context'), 'read_bytes');
-        $startRecord = $second[0]->endOffset - $this->lineStartingBefore($run, $second[0]->endOffset);
-        $this->assertSame($startRecord, $read[2], 'At the cached cut only the start record is read again.');
+        $this->assertSame($second[0]->endOffset - $this->lineStartingBefore($run, $first[0]->endOffset), $read[1], 'Warm replay reads only the appended suffix and the cached start record.');
+        $this->assertSame(2 * $second[0]->endOffset, $read[2], 'Redelivery at the cached cut reads the whole prefix again.');
         $this->assertSame($third[0]->endOffset - $this->lineStartingBefore($run, $second[0]->endOffset), $read[3], 'Warm replay reads from the cached start record to the new cut.');
         $identity = $this->identity($run);
         $this->assertSame($third[0]->endOffset, $cache->checkout($run, $identity['device'], $identity['inode'], \PHP_INT_MAX)?->endOffset, 'A stale cut does not replace a later one.');
@@ -249,7 +260,7 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         $identity = $this->identity($run);
         $primed = new LlmInputReplayCache(1 << 24, 8, 1 << 23);
         $this->resolver(cache: $primed)->resolve($first[0]);
-        $entry = $primed->checkout($run, $identity['device'], $identity['inode'], (int) $first[0]->endOffset);
+        $entry = $primed->checkout($run, $identity['device'], $identity['inode'], \PHP_INT_MAX);
         $this->assertNotNull($entry);
         $extra = clone $entry->cursor;
         $extra->messages[] = new AgentMessage('user', [['type' => 'text', 'text' => 'NOT_IN_HISTORY']]);
@@ -281,6 +292,201 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
             file_put_contents($archive, $original);
         }
         $this->assertContains('invalid_suffix', array_column(array_column($logger->records, 'context'), 'reason'));
+    }
+
+    /**
+     * A read that fails or stops early says nothing about the history: every
+     * pass reports it as transient, and the same reference resolves afterwards.
+     *
+     * @param int<1, max> $open the interrupted open; 1, 3 and 5 only check the archive identity
+     */
+    #[DataProvider('interruptedReads')]
+    public function testInterruptedReadIsRetriedNotRefused(bool $primed, int $open, string $fault): void
+    {
+        [$run, $first, $second] = $this->threeTurns();
+        $archive = $this->archive($run);
+        $boundary = $this->lineStartingBefore($run, (int) $second[0]->endOffset);
+        $readable = match ($fault) {
+            'failed open' => false,
+            'stop between records' => $boundary,
+            'stop inside a record' => $boundary + 20,
+            default => (int) $second[0]->endOffset - 1,
+        };
+        $cache = new LlmInputReplayCache(1 << 24, 8, 1 << 23);
+        if ($primed) {
+            // Primed through the same path the interrupted read uses.
+            $this->resolver(cache: $cache, sources: $this->scripted(ScriptedArchiveStream::serve($archive, []), $run))->resolve($first[0]);
+        }
+        $sources = $this->scripted(ScriptedArchiveStream::serve($archive, [$open => $readable]), $run);
+        $logger = new TestLogger();
+        try {
+            $this->resolver(cache: $cache, logger: $logger, sources: $sources)->resolve($second[0]);
+            $this->fail('An interrupted read cannot rebuild input.');
+        } catch (CanonicalHistoryReadException $exception) {
+            $this->assertStringContainsString(\sprintf('of %d bytes', $second[0]->endOffset - ($primed ? $this->lineStartingBefore($run, (int) $first[0]->endOffset) : 0)), $exception->getMessage());
+            $this->assertStringContainsString('failed open' === $fault ? 'Failed to open stream' : 'read', $exception->getMessage());
+        }
+        $this->assertSame($open, ScriptedArchiveStream::opens(), 'The interrupted pass ends the replay.');
+        $this->assertSame([], $logger->records, 'A failed read is neither resolved nor replayed cold.');
+
+        $retried = $this->resolver(cache: $cache, logger: $logger, sources: $sources)->resolve($second[0]);
+        $this->assertSame($this->typed($second[1]), $this->typed($retried->messages));
+        $this->assertSame([$primed ? 'warm' : 'cold'], $this->modes($logger));
+    }
+
+    /** @return iterable<string, array{bool, int, string}> */
+    public static function interruptedReads(): iterable
+    {
+        foreach (['cold planning pass' => [false, 2], 'cold reducer pass' => [false, 4], 'warm scan' => [true, 2]] as $pass => [$primed, $open]) {
+            foreach (['failed open', 'stop between records', 'stop inside a record', 'stop before the final newline'] as $fault) {
+                yield $pass.', '.$fault => [$primed, $open, $fault];
+            }
+        }
+    }
+
+    /** The reader's own exception keeps its message and stays transient in either cold pass. */
+    public function testReaderExceptionDuringAPassIsRetried(): void
+    {
+        [$run, $first] = $this->threeTurns();
+        foreach ([2, 4] as $open) {
+            $sources = $this->scripted(ScriptedArchiveStream::serve($this->archive($run), [$open => true]), $run);
+            try {
+                $this->resolver(sources: $sources)->resolve($first[0]);
+                $this->fail('An interrupted read cannot rebuild input.');
+            } catch (CanonicalHistoryReadException $exception) {
+                $this->assertStringContainsString('Cannot inspect canonical reader cut.', $exception->getMessage());
+            }
+            $this->assertSame($open, ScriptedArchiveStream::opens());
+            $this->assertSame($this->typed($first[1]), $this->typed($this->resolver(sources: $sources)->resolve($first[0])->messages));
+        }
+    }
+
+    /** The referenced end must be the newline that ends the start record itself. */
+    public function testReferenceMustEndExactlyAfterItsStartRecord(): void
+    {
+        [$run, $first, $second] = $this->threeTurns();
+        $archive = $this->archive($run);
+        $original = (string) file_get_contents($archive);
+        $end = (int) $second[0]->endOffset;
+        $major = explode('.', SchemaVersion::CURRENT, 2)[0];
+        $skipped = '{"schema_version":"'.((int) $major + 1).'.0","seq":999}'."\n";
+        $ends = ['before the newline' => [$end - 1, $original], 'after a skipped record' => [$end + \strlen($skipped), substr($original, 0, $end).$skipped.substr($original, $end)]];
+        foreach ($ends as $name => [$offset, $bytes]) {
+            foreach ([false, true] as $primed) {
+                $cache = new LlmInputReplayCache(1 << 24, 8, 1 << 23);
+                $logger = new TestLogger();
+                $resolver = $this->resolver(cache: $cache, logger: $logger);
+                if ($primed) {
+                    $resolver->resolve($first[0]);
+                }
+                file_put_contents($archive, $bytes);
+                try {
+                    $resolver->resolve(new ExecuteLlmStepReference($run, $second[0]->turnNo(), $second[0]->stepId(), 1, $second[0]->idempotencyKey(), $second[0]->toolsRef, 1, $second[0]->digest, $second[0]->startSeq, $offset));
+                    $this->fail($name.': input was rebuilt.');
+                } catch (LlmInputReferenceRefusedException $exception) {
+                    $this->assertStringContainsString('start record', $exception->getMessage(), $name);
+                } finally {
+                    file_put_contents($archive, $original);
+                }
+                $this->assertSame($primed, \in_array('invalid_suffix', array_column(array_column($logger->records, 'context'), 'reason'), true), $name);
+            }
+        }
+    }
+
+    /**
+     * The archive keeps its inode and size when an earlier prompt is edited in
+     * place. Redelivery at the cached cut reads the prefix again and refuses.
+     * A later cut reads only the appended suffix: the edit stays unnoticed, and
+     * the digest proves the input is still the one the owner prepared.
+     */
+    public function testEditedPrefixIsRefusedAtTheCachedCut(): void
+    {
+        [$run, , $second, $third] = $this->threeTurns();
+        $archive = $this->archive($run);
+        $original = (string) file_get_contents($archive);
+        $before = $this->identity($run);
+        $cache = new LlmInputReplayCache(1 << 24, 8, 1 << 23);
+        $logger = new TestLogger();
+        $resolver = $this->resolver(cache: $cache, logger: $logger);
+        $resolver->resolve($second[0]);
+
+        file_put_contents($archive, str_replace('Q1_PROMPT', 'Q1_PROMPX', $original));
+        $this->assertSame($before, $this->identity($run));
+        try {
+            $resolver->resolve($second[0]);
+            $this->fail('An edited prefix cannot rebuild input.');
+        } catch (LlmInputReferenceRefusedException $exception) {
+            $this->assertStringContainsString('does not match the digest', $exception->getMessage());
+        }
+        $this->assertSame($this->typed($third[1]), $this->typed($resolver->resolve($third[0])->messages));
+        $this->assertSame(['cold', 'warm'], $this->modes($logger));
+
+        file_put_contents($archive, substr($original, 0, (int) $second[0]->endOffset - 1));
+        $this->assertSame($before['inode'], $this->identity($run)['inode']);
+        foreach ([$second[0], $third[0]] as $reference) {
+            try {
+                $resolver->resolve($reference);
+                $this->fail('A truncated archive cannot rebuild input.');
+            } catch (LlmInputReferenceRefusedException $exception) {
+                $this->assertStringContainsString('ends before the referenced start record', $exception->getMessage());
+            }
+        }
+    }
+
+    /**
+     * Messenger owns the retries. Only when they run out does the user learn
+     * the read error, once, and the interrupted step stays open for /repair.
+     */
+    public function testExhaustedRetriesShowTheReadErrorAndLeaveTheStepToRepair(): void
+    {
+        $this->installScriptedPlatform();
+        $container = self::getContainer();
+        $run = $container->get(HatfieldSessionStore::class)->createSession('unreadable history');
+        $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Q1_PROMPT', $run));
+        $this->pump(dropLlm: true);
+        /** @var InMemoryTransport $llm */
+        $llm = $container->get('messenger.transport.llm');
+        $envelope = $llm->getSent()[0];
+        $reference = $envelope->getMessage();
+        $this->assertInstanceOf(ExecuteLlmStepReference::class, $reference);
+        $before = $container->get(EventStoreInterface::class)->allFor($run);
+        $sink = $container->get(InMemoryRuntimeEventSink::class);
+        iterator_to_array($sink->drain($run));
+        $manifest = $this->archive($run).'.append.pending.json';
+        $this->assertStringStartsWith($this->isolatedCwd().'/', $manifest);
+        file_put_contents($manifest, '{}');
+
+        $attempts = 0;
+        do {
+            $llm->reset();
+            ++$attempts;
+            try {
+                $container->get('agent.execution.bus')->dispatch($envelope->with(new ReceivedStamp('llm')));
+                $this->fail('An unreadable archive cannot rebuild input.');
+            } catch (HandlerFailedException $exception) {
+                $container->get('event_dispatcher')->dispatch(new WorkerMessageFailedEvent($exception->getEnvelope(), 'llm', $exception));
+            }
+            $retry = $llm->getSent()[0] ?? null;
+            $notifications = iterator_to_array($sink->drain($run), false);
+            $this->assertCount(null === $retry ? 1 : 0, $notifications, 'attempt '.$attempts);
+            $envelope = $retry ?? $envelope;
+            $this->assertEquals($reference, $envelope->getMessage(), 'The same reference is retried.');
+        } while (null !== $retry);
+        $this->assertSame(4, $attempts);
+        $payload = $notifications[0]->payload;
+        $this->assertSame([RuntimeEventTypeEnum::ModelNotification->value, 0, 'error', 'transcript'], [$notifications[0]->type, $notifications[0]->seq, $payload['severity'], $payload['delivery']]);
+        $this->assertStringContainsString('Canonical history cannot be read for the LLM input: Invalid canonical append manifest.', $payload['text']);
+        $this->assertStringContainsString('/repair', $payload['text']);
+        $this->assertNull($this->provided, 'No provider was called.');
+        $this->assertSame([], iterator_to_array($container->get('messenger.transport.run_control')->get(), false), 'No result ends the step.');
+
+        unlink($manifest);
+        $this->assertEquals($before, $container->get(EventStoreInterface::class)->allFor($run));
+        $container->get(ActiveRunContextInterface::class)->release($run);
+        $bus = $container->get('agent.command.bus');
+        $result = $bus->dispatch($bus->dispatch(new RepairSession($run, true, 'repair-unreadable'))->with(new ReceivedStamp('run_control')))->last(HandledStamp::class)?->getResult();
+        $this->assertSame(1, $result?->activeOperationsRedriven);
+        $this->assertEquals([$reference], array_map(static fn (Envelope $sent): object => $sent->getMessage(), $llm->getSent()));
     }
 
     public function testArchiveReplacedDuringReplayIsRetriedNotRefused(): void
@@ -526,18 +732,28 @@ final class CommittedLlmInputResolverTest extends PerMethodIsolatedKernelTestCas
         return [$run, ...$this->delivered];
     }
 
-    private function resolver(int $yieldBytes = 262144, ?LlmInputReplayCache $cache = null, ?TestLogger $logger = null): CommittedLlmInputResolver
+    private function resolver(int $yieldBytes = 262144, ?LlmInputReplayCache $cache = null, ?TestLogger $logger = null, ?RunHistorySourceProviderInterface $sources = null): CommittedLlmInputResolver
     {
         $container = self::getContainer();
 
         return new CommittedLlmInputResolver(
-            $container->get(RunHistorySourceProviderInterface::class),
+            $sources ?? $container->get(RunHistorySourceProviderInterface::class),
             $container->get(RunStateReducer::class),
             new LlmInputDigestCodec(),
             $cache ?? new LlmInputReplayCache(1 << 24, 8, 1 << 23),
             $logger ?? new TestLogger(),
             $yieldBytes,
         );
+    }
+
+    /** The run's own reader over another path. */
+    private function scripted(string $path, string $run): RunHistorySourceProviderInterface
+    {
+        $source = new RunHistorySourceDTO(self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($run)->log, $path);
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willReturn($source);
+
+        return $sources;
     }
 
     /** @return list<string> */
