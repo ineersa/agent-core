@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -59,7 +60,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
     }
 
     #[DataProvider('reuseModes')]
-    public function testConfiguredPipelineDecodesCapturedWorkOnce(string $mode): void
+    public function testConfiguredPipelineKeepsPreparedInvocationsInMemory(string $mode): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('decode reuse');
@@ -73,22 +74,27 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $effect = new ExecuteLlmStep($run, 1, 'decode-step', 1, 'decode-key', 'tools', [
             new AgentMessage('user', [['type' => 'text', 'text' => 'context']], metadata: ['probe' => new Support\JournalWorkDecodeCounter()]),
         ]);
+        $compaction = new ExecuteCompactionStep($run, 1, 'compact', 1, 'compact-key', 'model', [], $effect->messages, [], 1, 0, 1, 100, 'manual');
+        $llm = $container->get('messenger.transport.llm');
+        $alreadySent = \count($llm->getSent());
         $event = new RunEvent($run, 0, 0, 'run_started', []);
         Support\JournalWorkDecodeCounter::$decodes = 0;
         if ('commit' === $mode) {
             $state = RunState::queued($run);
             $container->get(ActiveRunContextInterface::class)->loadRecovered($state);
             $container->get(RunCommit::class)->commit(
-                $state, $state->with(['status' => RunStatus::Running]), [$event], [$effect], false, postCommitActions: [$action],
+                $state, $state->with(['status' => RunStatus::Running]), [$event], [$effect], false, postCommitEffects: [new Envelope($compaction)], postCommitActions: [$action],
             );
         } else {
             // Appending through the durable inner store simulates loss of the hot stream batch.
             $writer = 'cold-recovery' === $mode ? $container->get(ChildAwareEventStore::class) : $store;
-            $writer->appendTransition([$event], ['run_id' => $run, 'predecessor_seq' => 0, 'effects' => [$effect], 'after_turn_actions' => [$action]]);
+            $writer->appendTransition([$event], ['run_id' => $run, 'predecessor_seq' => 0, 'effects' => [$effect], 'post_commit_effects' => [new Envelope($compaction)], 'after_turn_actions' => [$action]]);
             $this->assertNull($store->latestSequenceFor($run));
             $container->get(PendingTransitionRecovery::class)->recover($run);
         }
-        $this->assertSame(1, Support\JournalWorkDecodeCounter::$decodes);
+        $this->assertSame(0, Support\JournalWorkDecodeCounter::$decodes);
+        $sent = array_map(static fn (Envelope $envelope): object => $envelope->getMessage(), \array_slice($llm->getSent(), $alreadySent));
+        $this->assertSame('commit' === $mode ? [$effect, $compaction] : [], $sent);
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertSame(1, $store->latestSequenceFor($run));
     }
@@ -100,7 +106,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
      * index reads. Phase timings come from the existing latency probes and are
      * written as JSON to the Castor QA report directory, never to test output.
      */
-    public function testCommitCostFollowsCapturedContextNotArchiveSize(): void
+    public function testJournalBytesStayBoundedAcrossContextAndArchiveSizes(): void
     {
         $container = self::getContainer();
         $sessions = $container->get(HatfieldSessionStore::class);
@@ -123,8 +129,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
                     && parent::handle($record);
             }
         };
-        // Synthetic tool output with quotes, backslashes and newlines, so both
-        // serialization layers of the captured work escape realistic bytes.
+        // Keep the same synthetic tool output and transport bytes as the baseline.
         $text = substr(str_repeat("src/Example/Path.php:42: \$value = \"quoted\\\\path\"; // tool output\n", 64), 0, 4096);
         $scenarios = [
             'context 16 KiB, archive 64 KiB' => ['messages' => 4, 'archive_events' => 16],
@@ -230,7 +235,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             return ['median' => $durations[intdiv(\count($durations), 2)], 'min' => $durations[0], 'max' => $durations[array_key_last($durations)]];
         };
         foreach ($report as $name => $measured) {
-            $this->assertSame($repetitions, $measured['decodes'], $name.': captured work is decoded once per commit.');
+            $this->assertSame(0, $measured['decodes'], $name.': invocation never enters journal decoding.');
             $this->assertCount($repetitions, $measured['phases_ms']['latency_probe.finalize.canonical_finalize'] ?? [], $name.': existing probes observed every commit.');
             foreach (['index_boundary_validation', 'index_suffix_catch_up'] as $reason) {
                 $this->assertCount($repetitions, $measured['finalize_marks_ms'][$reason] ?? [], $name.': every commit reported warm-index '.$reason.' reads.');
@@ -244,7 +249,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $context = $report['context 1 MiB, archive 64 KiB'];
         $archive = $report['context 16 KiB, archive 8 MiB'];
         $this->assertGreaterThan(8 * 1024 * 1024, $archive['observed']['archive_bytes']);
-        $this->assertGreaterThan($context['observed']['context_text_bytes'], $context['observed']['work_bytes'], 'Captured work holds the escaped current context.');
+        $this->assertSame($small['observed']['work_bytes'], $context['observed']['work_bytes'], 'Journal excludes the prepared conversation.');
         $this->assertLessThan(64, abs($archive['observed']['work_bytes'] - $small['observed']['work_bytes']), 'Archive size does not enter captured work.');
         $this->assertLessThan(64, abs($context['observed']['staged_bytes'] - $archive['observed']['staged_bytes']), 'The staged event suffix stays fixed.');
         foreach ($report as $name => $measured) {
@@ -477,7 +482,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $this->assertNotFalse($beforeStage);
     }
 
-    public function testSeparateProcessRecoveryDeliversGatedEffectsOnlyAfterFinalization(): void
+    public function testSeparateProcessRecoveryFinishesCoordinationWithoutReissuingLlm(): void
     {
         $container = self::getContainer();
         $sessions = $container->get(HatfieldSessionStore::class);
@@ -552,15 +557,14 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             ),
             $container->get(CoordinationActionValidator::class),
         );
-        // Delivery failures after journal finalization are local degradation: the
-        // pending cut is cleared; a lost continuation requires explicit repair.
+        // Interrupted model dispatch requires explicit repair.
         $recovery->recover($run);
 
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertSame(4, $store->latestSequenceFor($run));
         $this->assertSame([1, 4], array_map(static fn (RunEvent $event): int => $event->seq, iterator_to_array($store->rangeFor($run, 1, \PHP_INT_MAX))));
         $this->assertContains(DeferredAfterTurnCoordinationDTO::class, $order);
-        $this->assertSame(ExecuteLlmStep::class, $order[array_key_last($order)]);
+        $this->assertNotContains(ExecuteLlmStep::class, $order);
         $this->assertTrue($cutVisibleDuringObservation);
 
         $publishedBytes = file_get_contents($path);

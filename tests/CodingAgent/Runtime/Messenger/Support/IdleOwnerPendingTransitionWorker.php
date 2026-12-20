@@ -101,10 +101,8 @@ foreach ([[$run, $deferred], [$fork, $nestedDeferred]] as [$parent, $childRun]) 
 $manager->flush();
 $runs = $setup->get(OwnedRunIdsProvider::class)->forOwner($run);
 $events = $setup->get(PreparedTransitionEventStoreInterface::class);
-$requests = [];
 foreach ($runs as $ownedRun) {
     $request = new ExecuteLlmStep($ownedRun, 1, 'idle', 1, 'idle-request-'.$ownedRun, 'tools');
-    $requests[$ownedRun] = $request;
     $events->appendTransition([], ['run_id' => $ownedRun, 'predecessor_seq' => 0, 'effects' => [$request]]);
 }
 $foreign = $sessions->createSession('unrelated pending transition');
@@ -178,17 +176,8 @@ if (!is_file($path) || is_file($path.'.append.pending.json')) {
 }
 
 $sent = $llm->getSent();
-if ([] === $sent) {
-    throw new RuntimeException('Original continuation must be published on the execution bus.');
-}
-foreach ($sent as $envelope) {
-    $message = $envelope->getMessage();
-    if (!$message instanceof ExecuteLlmStep || $message != ($requests[$message->runId()] ?? null)) {
-        throw new RuntimeException('Recovery must send the captured request unchanged.');
-    }
-}
-if (count($sent) !== count($requests)) {
-    throw new RuntimeException('Startup and idle recovery must deliver each owned request exactly once.');
+if ([] !== $sent) {
+    throw new RuntimeException('Interrupted model dispatch requires explicit repair.');
 }
 if (null === $events->verifiedPendingTransition($foreign)) {
     throw new RuntimeException('Recovery must leave another owner\'s pending transition untouched.');

@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Session;
 
 use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
+use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
@@ -66,6 +68,17 @@ final readonly class JsonlAppendJournal
                     if ($action instanceof CanonicalSequenceBoundActionInterface) {
                         $work[$key][$index] = $action->bindCanonicalSequences($sequences);
                     }
+                }
+            }
+            // RunCommit sends the original prepared requests after publication.
+            // Interrupted model dispatch uses explicit repair, not journal replay.
+            foreach (['effects', 'post_commit_effects'] as $key) {
+                if (isset($work[$key])) {
+                    $work[$key] = array_values(array_filter($work[$key], static function (object $effect): bool {
+                        $message = $effect instanceof Envelope ? $effect->getMessage() : $effect;
+
+                        return !$message instanceof ExecuteLlmStep && !$message instanceof ExecuteCompactionStep;
+                    }));
                 }
             }
             $workBytes = (new PhpSerializer())->encode(new Envelope(new PendingTransitionWorkDTO($work)));

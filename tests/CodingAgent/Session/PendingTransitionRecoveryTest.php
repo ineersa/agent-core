@@ -20,8 +20,8 @@ use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Coordination\MarkCommandAppliedDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
+use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
@@ -86,7 +86,7 @@ final class PendingTransitionRecoveryTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('warm registry invalidation');
-        $request = new ExecuteLlmStep($run, 1, 'execution', 1, 'original-request', 'tools');
+        $request = new AdvanceRun($run, 1, 'execution', 1, 'original-request');
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
         $store->appendTransition([], ['run_id' => $run, 'predecessor_seq' => 0, 'effects' => [$request]]);
         $registry = $container->get(ActiveRunContextInterface::class);
