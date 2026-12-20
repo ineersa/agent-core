@@ -43,30 +43,12 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 return $reference;
             }
             $this->filesystem->mkdir(\dirname($path), 0700);
-            $staging = $this->filesystem->tempnam(\dirname($path), '.staging-');
-            try {
-                $header = compact('runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
-                $this->filesystem->appendToFile($staging, json_encode($header, \JSON_THROW_ON_ERROR)."\n");
-                $bytes = filesize($staging);
-                $sha256 = hash_file('sha256', $staging);
-                if (false === $bytes || false === $sha256) {
-                    throw new \RuntimeException('Cannot seal tool launch input.');
-                }
-                $stream = fopen($staging, 'rb');
-                if (false === $stream) {
-                    throw new \RuntimeException('Cannot open staged tool launch input.');
-                }
-                try {
-                    $this->filesystem->dumpFile($path, $stream);
-                    $this->filesystem->chmod($path, 0600);
-                } finally {
-                    fclose($stream);
-                }
+            $header = compact('runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
+            $line = json_encode($header, \JSON_THROW_ON_ERROR)."\n";
+            $this->filesystem->dumpFile($path, $line);
+            $this->filesystem->chmod($path, 0600);
 
-                return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, $sha256, $bytes);
-            } finally {
-                $this->filesystem->remove($staging);
-            }
+            return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, hash('sha256', $line), \strlen($line));
         } finally {
             $lock->release();
         }
