@@ -994,7 +994,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         TestDirectoryIsolation::ensureDirectory($lockDir);
         $locks = new RunLockManager(new LockFactory(new FlockStore($lockDir)));
         $dispatcherEvents = new EventDispatcher();
-        $notifications = new EffectDispatchFailureSubscriber(self::getContainer()->get(InMemoryRuntimeEventSink::class), self::getContainer()->get(StdoutRuntimeEventSink::class), consumerStdoutEvents: false);
+        $notifications = new EffectDispatchFailureSubscriber(self::getContainer()->get(InMemoryRuntimeEventSink::class), self::getContainer()->get(StdoutRuntimeEventSink::class), new NullLogger(), consumerStdoutEvents: false);
         $dispatcherEvents->addListener(EffectDispatchFailedEvent::class, $notifications->onFailure(...));
 
         $eventStore = new SessionRunEventStore(

@@ -11,6 +11,8 @@ namespace Ineersa\AgentCore\Contract;
  */
 interface CanonicalStartRecordBoundEffectInterface
 {
+    public function runId(): string;
+
     public function isBoundToCanonicalStartRecord(): bool;
 
     /** @param array<string, mixed> $record one staged canonical record as decoded from the archive */

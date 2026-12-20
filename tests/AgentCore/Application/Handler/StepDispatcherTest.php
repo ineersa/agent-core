@@ -92,7 +92,13 @@ final class StepDispatcherTest extends TestCase
     {
         $commandBus = new TestMessageBus();
         $executionBus = new TestMessageBus();
-        $dispatcher = new StepDispatcher($commandBus, $executionBus, new TestLogger(), new EventDispatcher());
+        $logger = new TestLogger();
+        $events = new EventDispatcher();
+        $outcomes = [];
+        $events->addListener(EffectDispatchFailedEvent::class, static function (EffectDispatchFailedEvent $event) use (&$outcomes): void {
+            $outcomes[] = [$event->runId, $event->accepted, $event->failed];
+        });
+        $dispatcher = new StepDispatcher($commandBus, $executionBus, $logger, $events);
         $unbound = new ExecuteLlmStepReference('run-1', 2, 'step-2', 1, 'key-2', 'tools-2', 1, 'abc');
 
         try {
@@ -103,9 +109,13 @@ final class StepDispatcherTest extends TestCase
         }
         $this->assertSame([], $commandBus->messages, 'Effects before the unbound one are not sent either.');
         $this->assertSame([], $executionBus->messages);
+        $this->assertSame([['run-1', 0, 2]], $outcomes, 'The user learns that neither request was sent.');
+        $this->assertSame(['runtime.effects_refused'], array_column($logger->records, 'message'));
+        $this->assertSame([ExecuteLlmStepReference::class, 'Refusing to send an effect that is not bound to its canonical start record.'], [$logger->records[0]['context']['message_type'], $logger->records[0]['context']['error_message']]);
 
         $bound = $unbound->bindCanonicalStartRecord(5, 1024);
         $dispatcher->dispatchEffects([$bound]);
         $this->assertSame([$bound], $executionBus->messages);
+        $this->assertCount(1, $outcomes);
     }
 }

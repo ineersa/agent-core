@@ -45,7 +45,17 @@ final readonly class StepDispatcher
         foreach ($effects as $effect) {
             $message = $effect instanceof Envelope ? $effect->getMessage() : $effect;
             if ($message instanceof CanonicalStartRecordBoundEffectInterface && !$message->isBoundToCanonicalStartRecord()) {
-                throw new \RuntimeException('Refusing to send an effect that is not bound to its canonical start record.');
+                $reason = 'Refusing to send an effect that is not bound to its canonical start record.';
+                $this->logger->warning('runtime.effects_refused', [
+                    'run_id' => $message->runId(),
+                    'session_id' => $message->runId(),
+                    'component' => 'step_dispatcher',
+                    'event_type' => 'runtime.effects_refused',
+                    'message_type' => $message::class,
+                    'error_message' => $reason,
+                ]);
+                $this->notifyFailures([], [$message->runId() => \count($effects)]);
+                throw new \RuntimeException($reason);
             }
         }
         /** @var array<array-key, int> $accepted */
@@ -74,6 +84,15 @@ final readonly class StepDispatcher
                 ]);
             }
         }
+        $this->notifyFailures($accepted, $failed);
+    }
+
+    /**
+     * @param array<array-key, int> $accepted
+     * @param array<array-key, int> $failed
+     */
+    private function notifyFailures(array $accepted, array $failed): void
+    {
         foreach ($failed as $runId => $count) {
             $runId = (string) $runId;
             try {
