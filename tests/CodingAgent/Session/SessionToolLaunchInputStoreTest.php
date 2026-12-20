@@ -8,8 +8,10 @@ use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Handler\ExecuteToolCallWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -19,6 +21,7 @@ use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\FinalizeToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\StartRun;
@@ -165,6 +168,21 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $this->assertFileExists($this->payloadPath($runId, 'subagent-call'));
     }
 
+    public function testRedeliveryReusesSealedLaunchAfterRollbackAndContextRefresh(): void
+    {
+        $c = self::getContainer();
+        $run = $c->get(HatfieldSessionStore::class)->createSession('rollback-launch');
+        $inputs = $c->get(ToolLaunchInputStoreInterface::class);
+        $original = $inputs->publish($run, 1, 'step', 'call', 'model', 'first AGENTS.md');
+        $events = $c->get(PreparedTransitionEventStoreInterface::class);
+        $events->appendTransition([RunEvent::forAppend($run, 1, 'llm_step_completed')], 0);
+        $c->get(PendingTransitionRecovery::class)->recover($run);
+        $this->assertNull($events->latestSequenceFor($run));
+        $retry = $inputs->publish($run, 1, 'step', 'call', 'model', 'refreshed AGENTS.md');
+        $this->assertEquals($original, $retry);
+        $this->assertSame('first AGENTS.md', $inputs->read($retry)->agentsContext);
+    }
+
     public function testImmutableRetryAndIdempotentDeletion(): void
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('immutable-input');
@@ -176,7 +194,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
             $store->publish($runId, 2, 'other-step', 'call', 'model', '');
             $this->fail('Conflicting retry must not overwrite input.');
         } catch (\RuntimeException $exception) {
-            $this->assertSame('Conflicting immutable tool launch input.', $exception->getMessage());
+            $this->assertSame('Tool launch input ownership mismatch.', $exception->getMessage());
         }
         $this->assertSame('original', $store->read($reference)->agentsContext);
         $store->delete($runId, 'call');
@@ -184,6 +202,36 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $this->assertFileDoesNotExist($this->payloadPath($runId, 'call'));
         $this->expectException(\RuntimeException::class);
         $store->read($reference);
+    }
+
+    public function testRetryRefusesWrongInvocationBrokenAndSymlinkInput(): void
+    {
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('invalid retry');
+        $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
+        $store->publish($run, 1, 'step', 'call', 'model', 'original');
+        $path = $this->payloadPath($run, 'call');
+        $bytes = file_get_contents($path);
+        $header = json_decode($bytes, true, flags: \JSON_THROW_ON_ERROR);
+        foreach (['runId' => 'wrong', 'turnNo' => 2, 'stepId' => 'other', 'toolCallId' => 'other', 'model' => 'new', 'agentsContext' => false] as $field => $invalid) {
+            file_put_contents($path, json_encode([$field => $invalid] + $header, \JSON_THROW_ON_ERROR)."\n");
+            try {
+                $store->publish($run, 1, 'step', 'call', 'model', 'refreshed');
+                $this->fail('Invalid '.$field.' must not be reused.');
+            } catch (\RuntimeException $error) {
+                $this->assertSame('Tool launch input ownership mismatch.', $error->getMessage());
+            }
+        }
+        file_put_contents($path, $bytes.'trailing bytes');
+        try {
+            $store->publish($run, 1, 'step', 'call', 'model', 'refreshed');
+            $this->fail('Extra bytes must not be accepted.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Missing or corrupt tool launch input.', $error->getMessage());
+        }
+        rename($path, $path.'.other');
+        symlink($path.'.other', $path);
+        $this->expectExceptionMessage('Tool launch input cannot be a symbolic link.');
+        $store->publish($run, 1, 'step', 'call', 'model', 'refreshed');
     }
 
     public function testInputWrittenWithFormerKindHeaderStillReads(): void
