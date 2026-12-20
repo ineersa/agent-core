@@ -17,6 +17,7 @@ use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\History\HistoryTailDiscardInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
@@ -159,9 +160,6 @@ final class RunMessageProcessorTest extends TestCase
         $active->loadRecovered(RunState::queued('run'));
         $store = $this->createMock(PreparedTransitionEventStoreInterface::class);
         $store->expects($this->once())->method('appendTransition')->willReturnCallback(static function (array $events) use ($failAppend): array {
-            if ([] === $events) {
-                return [];
-            }
             $event = $events[0];
             if ($failAppend) {
                 throw new \RuntimeException('append failed');
@@ -169,6 +167,9 @@ final class RunMessageProcessorTest extends TestCase
 
             return [new RunEvent($event->runId, 7, $event->turnNo, $event->type, $event->payload)];
         });
+        $pending = new VerifiedTransitionDTO('discard', 'run', [7]);
+        $store->expects($failAppend ? $this->never() : $this->once())->method('verifiedPendingTransition')->with('run')->willReturn($pending);
+        $store->expects($failAppend ? $this->never() : $this->once())->method('finalizeVerifiedTransition')->with('run', $pending, true);
         $discard = $this->createMock(HistoryTailDiscardInterface::class);
         $discard->method('isContextMutatingMessage')->willReturn(true);
         $discard->expects($this->once())->method('prepareForwardTailDiscard')->willReturn(RunEvent::forAppend('run', 0, 'history_tail_discarded', ['after_turn_no' => 0]));
