@@ -72,6 +72,8 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
+use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
+use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
@@ -521,6 +523,29 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $this->assertEquals($events, $after, 'Parent and completed sibling histories must remain unchanged.');
             }
         }
+    }
+
+    public function testManualRepairCannotCancelChildReboundBeforeRelease(): void
+    {
+        [$run, $batch, [$child]] = $this->seedDeferredRepair(1);
+        $c = self::getContainer();
+        $store = $c->get(PreparedTransitionEventStoreInterface::class);
+        $before = $store->allFor($child);
+        $next = (new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($run, 'resume');
+        $c->get(RunLockManager::class)->synchronized($run, static function () use ($c, $run, $batch, $child, $next): void {
+            $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+            $cancel = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_CANCEL, $batch, 1, $child);
+            $c->get(RunCommit::class)->commit($state, $state, [], dispatchAfterTurnHooks: false, postCommitActions: [new RepairDeferredChildrenDTO($run, 'stale', [$cancel])]);
+
+            // Resume reuses the run and artifact while the old batch header survives.
+            $row = $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child);
+            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $row->artifactId, 'scout', 'New work.', 'llama_cpp_test/test', 'medium');
+            $batches = $c->get(DeferredSubagentBatchRepository::class);
+            $batches->reserveBatch($next, $run, 2, 'resume', 0, Clock::get()->now()->modify('+1 hour'), $intent);
+            $batches->applyLaunchSuccessState($run, 'resume', $next, Clock::get()->now());
+        });
+        $this->assertSame($next, $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)->batchLifecycleId);
+        $this->assertEquals($before, $store->allFor($child));
     }
 
     public function testInterruptedChildRepairRetriesOnlyRemainingChildren(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session;
 
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
@@ -72,9 +73,14 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         if ('commit' === $mode) {
             $state = RunState::queued($run);
             $container->get(ActiveRunContextInterface::class)->loadRecovered($state);
-            $container->get(RunCommit::class)->commit(
-                $state, $state->with(['status' => RunStatus::Running]), [$event], [$effect], false, postCommitEffects: [new Envelope($compaction)], postCommitActions: [$action],
-            );
+            $container->get(RunLockManager::class)->synchronized($run, function () use ($container, $state, $event, $effect, $compaction, $action, $store, $run, $llm, $alreadySent): void {
+                $container->get(RunCommit::class)->commit(
+                    $state, $state->with(['status' => RunStatus::Running]), [$event], [$effect], false, postCommitEffects: [new Envelope($compaction)], postCommitActions: [$action],
+                );
+                $this->assertNull($store->verifiedPendingTransition($run));
+                $this->assertSame(1, $store->latestSequenceFor($run));
+                $this->assertCount($alreadySent, $llm->getSent());
+            });
         } else {
             // Appending through the durable inner store simulates loss of the hot stream batch.
             $writer = 'cold-recovery' === $mode ? $container->get(ChildAwareEventStore::class) : $store;
@@ -111,9 +117,22 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $transportSerializer = $container->get('messenger.transport.native_php_serializer');
         $logger = $container->get('monolog.logger');
         $records = new class extends TestHandler {
+            public string $path;
+            public ?array $sizes = null;
+
             public function handle(LogRecord $record): bool
             {
                 $span = $record->context['span_name'] ?? '';
+
+                if ('agent_loop.trace.start' === $record->message && 'latency_probe.finalize.canonical_finalize' === $span) {
+                    clearstatcache();
+                    $this->sizes = [
+                        'archive_bytes' => filesize($this->path),
+                        'work_bytes' => is_file($this->path.'.append.work') ? filesize($this->path.'.append.work') : 0,
+                        'staged_bytes' => filesize($this->path.'.append.staged'),
+                        'manifest_bytes' => filesize($this->path.'.append.pending.json'),
+                    ];
+                }
 
                 return ('history_index.physical_read' === $record->message
                     || ('agent_loop.trace.finish' === $record->message && ('persistence.commit' === $span || str_starts_with($span, 'latency_probe.')))
@@ -133,11 +152,10 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $state = [];
         $report = [];
         foreach ($scenarios as $name => $scenario) {
-            // Setup: seed and index the archive, then observe the exact journal
-            // files for the commit shape below. Nothing here is timed.
+            // Seed and index outside the measured commits.
             $run = $sessions->createSession('context measurement');
             $path = $sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl';
-            $seeded = PreparedEventStoreSeeder::appendMany($store, [
+            PreparedEventStoreSeeder::appendMany($store, [
                 new RunEvent($run, 0, 0, 'run_started', []),
                 ...array_map(static fn (int $turn): RunEvent => new RunEvent($run, 0, $turn, 'llm_step_completed', [
                     'step_id' => 'archive-'.$turn,
@@ -148,22 +166,13 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
                 ? new AgentMessage('assistant', [['type' => 'text', 'text' => $text]])
                 : new AgentMessage('tool', [['type' => 'text', 'text' => $text]], toolCallId: 'call-'.$index, toolName: 'bash'), range(1, $scenario['messages']));
             $messages[0] = new AgentMessage('user', [['type' => 'text', 'text' => $text]], metadata: ['probe' => new Support\JournalWorkDecodeCounter()]);
+            // Keep the indexed predecessor short, as in the baseline. Otherwise
+            // the first boundary check reads the last 4 KiB archive message.
             $turn = $scenario['archive_events'] + 1;
-            $store->appendTransition([new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn])], $seeded[array_key_last($seeded)]->seq);
-            clearstatcache();
-            $observed = [
-                'context_text_bytes' => $scenario['messages'] * \strlen($text),
-                'archive_bytes' => filesize($path),
-                'work_bytes' => is_file($path.'.append.work') ? filesize($path.'.append.work') : 0,
-                'staged_bytes' => filesize($path.'.append.staged'),
-                'manifest_bytes' => filesize($path.'.append.pending.json'),
-            ];
-            $pending = $store->verifiedPendingTransition($run);
-            $this->assertNotNull($pending);
-            $store->finalizeVerifiedTransition($run, $pending, true);
+            PreparedEventStoreSeeder::append($store, new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn]));
             $runs->loadRecovered(RunState::queued($run)->with(['lastSeq' => $store->latestSequenceFor($run), 'turnNo' => $turn]));
             $state[$name] = ['run' => $run, 'path' => $path, 'messages' => $messages];
-            $report[$name] = ['observed' => $observed, 'decodes' => 0, 'index_archive_bytes_read' => [], 'phases_ms' => [], 'finalize_marks_ms' => [], 'handoff_ms' => []];
+            $report[$name] = ['observed' => ['context_text_bytes' => $scenario['messages'] * \strlen($text)], 'decodes' => 0, 'index_archive_bytes_read' => [], 'phases_ms' => [], 'finalize_marks_ms' => [], 'handoff_ms' => []];
         }
 
         // The class-scoped kernel keeps earlier methods' messages on this transport.
@@ -178,10 +187,17 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
                     $turn = $previous->turnNo + 1;
                     $effect = new ExecuteLlmStep($run, $turn, 'step-'.$turn, 1, 'key-'.$turn, 'tools', $state[$name]['messages']);
                     $records->clear();
+                    $records->path = $state[$name]['path'];
+                    $records->sizes = null;
                     Support\JournalWorkDecodeCounter::$decodes = 0;
                     $commit->commit($previous, $previous->with(['status' => RunStatus::Running, 'turnNo' => $turn]), [
-                        new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'step-'.$turn, 'turn_no' => $turn]),
+                        new RunEvent($run, 0, $turn, 'turn_advanced', ['step_id' => 'probe', 'turn_no' => $turn]),
                     ], [$effect], false);
+                    $this->assertNotNull($records->sizes);
+                    $this->assertSame(0, $records->sizes['work_bytes']);
+                    $this->assertLessThan(1024, $records->sizes['manifest_bytes']);
+                    $this->assertLessThan(256, $records->sizes['staged_bytes']);
+                    $report[$name]['observed'] += $records->sizes;
                     $report[$name]['decodes'] += Support\JournalWorkDecodeCounter::$decodes;
                     $indexBytes = 0;
                     $finalizeStarted = null;
@@ -235,13 +251,12 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             $report[$name]['handoff_ms'] = $summarize($measured['handoff_ms']);
         }
         $small = $report['context 16 KiB, archive 64 KiB'];
-        $context = $report['context 1 MiB, archive 64 KiB'];
         $archive = $report['context 16 KiB, archive 8 MiB'];
         $this->assertGreaterThan(8 * 1024 * 1024, $archive['observed']['archive_bytes']);
-        $this->assertSame(0, $context['observed']['work_bytes']);
-        $this->assertLessThan(64, abs($archive['observed']['work_bytes'] - $small['observed']['work_bytes']), 'Archive size does not enter captured work.');
-        $this->assertLessThan(64, abs($context['observed']['staged_bytes'] - $archive['observed']['staged_bytes']), 'The staged event suffix stays fixed.');
         foreach ($report as $name => $measured) {
+            foreach (['staged_bytes', 'manifest_bytes'] as $file) {
+                $this->assertLessThan(64, abs($measured['observed'][$file] - $small['observed'][$file]), $name.': only sequence and offset widths can grow.');
+            }
             // Boundary validation plus suffix catch-up: two short records, not the archive.
             $this->assertLessThan(1024, max($measured['index_archive_bytes_read']), $name.': a warm index reads only the commit boundary.');
         }

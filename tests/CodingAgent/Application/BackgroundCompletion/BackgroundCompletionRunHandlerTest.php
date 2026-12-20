@@ -49,7 +49,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
 {
     public function testPendingBashWorkWrittenBeforeCleanupStillDecodes(): void
     {
-        // The mailbox, transition journal and queue store native PHP objects.
+        // The mailbox and queue store native PHP objects.
         // Every Bash delivery through 0.3.11 carried these null properties too.
         $origin = ['kind' => 'bash', 'process_id' => 41];
         $serializer = new PhpSerializer();

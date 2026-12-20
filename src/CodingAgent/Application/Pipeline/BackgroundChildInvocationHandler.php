@@ -80,8 +80,8 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
         ]);
         $result = $this->results->handle($ack, $state);
 
-        // Reuse the canonical result/batch transition and its recoverable actions.
-        // Record wait detachment before normal batch finalization and successors.
+        // Commit wait detachment and batch settlement in the same transaction;
+        // only the lifecycle wakeup and successors wait for lock release.
         return new HandlerResult($result->nextState, $result->events, $result->effects, $result->postCommitEffects, [
             new DispatchLocalMetadataMessageDTO(new MarkChildBackgroundedDTO($batch->lifecycleId, new \DateTimeImmutable())),
             ...$result->postCommitActions,

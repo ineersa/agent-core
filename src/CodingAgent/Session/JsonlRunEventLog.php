@@ -50,7 +50,7 @@ final class JsonlRunEventLog
     }
 
     /**
-     * Allocates a contiguous seq block and appends already-validated events under the run lock.
+     * Allocates a contiguous seq block and stages already-validated events under the run lock.
      *
      * @param list<RunEvent> $events
      *
@@ -84,7 +84,7 @@ final class JsonlRunEventLog
             if ($expectedPredecessor !== $predecessorSeq) {
                 throw new \RuntimeException('Canonical transition predecessor sequence changed.');
             }
-            $seqBlock = [] === $events ? [] : $this->sequenceAllocator->allocateBlock(
+            $seqBlock = $this->sequenceAllocator->allocateBlock(
                 FileRunSequenceAllocator::counterPathForEventsLog($path),
                 \count($events),
                 fn (): int => $this->bootstrapReader->readMaxSeq($path),
