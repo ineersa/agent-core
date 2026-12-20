@@ -64,8 +64,8 @@ final readonly class RunCommit
                     throw new \RuntimeException('Prepared transition differs from the staged event batch.');
                 }
             } else {
-                // SQL-only decisions still have an in-memory batch identity, but
-                // must not replace the last canonical append decision.
+                // Readiness above fences any unpublished append. A SQL-only
+                // commitment advances the same owner revision without staging.
                 $verifiedSource = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $nextState->runId, [], $state->lastSeq);
             }
             $actions = [...$postCommitActions, ...$afterTurnActions];

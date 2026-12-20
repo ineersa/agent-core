@@ -401,7 +401,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $next = new VerifiedTransitionDTO('schedule', $run);
         $coordinator->apply(new TransitionPlan($run, $next, [$complete], [], []), static fn () => null);
         $this->assertNull($events->verifiedPendingTransition($run));
-        $this->assertSame($pending->identity, $container->get(ApplicationDbTransactionInterface::class)->committedTransition($run));
+        $this->assertSame($next->identity, $container->get(ApplicationDbTransactionInterface::class)->committedTransition($run));
         $batch = $batches->load($run, 1, 'tools');
         $this->assertNotNull($batch);
         $this->assertSame([], $batch->pendingQueue);

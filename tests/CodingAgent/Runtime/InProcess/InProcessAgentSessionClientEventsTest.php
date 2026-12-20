@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Runtime\InProcess;
 
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -206,6 +207,7 @@ final class InProcessAgentSessionClientEventsTest extends IsolatedKernelTestCase
             sessionMetaStore: $container->get(HatfieldSessionStore::class),
             modelResolver: $container->get(ModelResolver::class),
             commandBus: $commandBus ?? new TestMessageBus(),
+            transactions: self::getContainer()->get(ApplicationDbTransactionInterface::class),
             backgroundRequests: self::getContainer()->get(BashBackgroundRequestService::class),
             backgroundProcesses: self::getContainer()->get(BackgroundProcessManager::class),
             childBackground: self::getContainer()->get(ChildInvocationBackgroundService::class),

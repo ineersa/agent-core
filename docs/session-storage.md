@@ -175,6 +175,9 @@ or request advancement for an eligible queued message. The normal mailbox
 checks still apply; repair does not start a new turn just because the session
 has finished.
 
+If the session changes before the request runs, Hatfield refuses the stale
+request. Run `/repair` again to check the current session.
+
 If a parent repair stops partway through cancelling deferred children, run
 `/repair` again. It checks which children still need attention, keeps completed
 results and does not launch replacements. Ordinary parent cancellation does not

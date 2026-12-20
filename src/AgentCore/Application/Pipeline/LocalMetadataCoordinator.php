@@ -63,9 +63,7 @@ final readonly class LocalMetadataCoordinator
                     $this->dispatcher->dispatchCoordinationActions([$action->message], $plan->verified);
                 }
             }
-            if ([] !== $transition->eventSequences) {
-                $this->transactions->recordTransition($plan->runId, $transition->identity);
-            }
+            $this->transactions->recordTransition($plan->runId, $transition->identity);
             // The narrow SQL projection joins this same transaction. No task
             // can observe the new process-local state outside the owner lock.
             $publishContext();

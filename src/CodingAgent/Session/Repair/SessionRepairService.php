@@ -215,15 +215,10 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
         $replayed = $this->retainedReplay($runId, $sorted);
 
-        // Manual compaction can start after agent_end without opening a new turn.
-        if (RunStatus::Compacting === $replayed->status) {
-            return $this->currentOperationRedrive($runId, $apply, $sorted, $replayed, $leadingActions) ?? $this->ambiguousRefusal($runId);
-        }
-
-        if ($this->hasTerminalAgentEnd($sorted)) {
+        if ($replayed->status->isTerminal()) {
             // Preview the same eligibility as AdvanceRun, never commit this preview.
             // The ordinary turn/operation guards and mailbox policy run again on receipt.
-            if ($replayed->status->isTerminal() && null === $replayed->currentOperation
+            if (null === $replayed->currentOperation
                 && [] === $replayed->pendingToolCalls && [] === $replayed->pendingShellToolCalls
                 && [] === $replayed->pendingHumanInputRequests && [] === $this->missingToolResultIds($replayed->messages)
                 && $this->mailbox->applyPendingTurnStartCommands($replayed)->hasContinuation()) {
@@ -739,26 +734,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             'type' => RunEventTypeEnum::ToolExecutionEnd->value,
             'payload' => $this->toolExecutionEndPayloadCodec->toEventPayload($syntheticResult),
         ];
-    }
-
-    /**
-     * @param list<RunEvent> $events
-     */
-    private function hasTerminalAgentEnd(array $events): bool
-    {
-        $events = $this->historyReplayFilter->filter($events);
-        foreach (array_reverse($events) as $event) {
-            if (RunEventTypeEnum::TurnAdvanced->value === $event->type) {
-                // A later turn supersedes an earlier terminal lifecycle (for
-                // example a terminal standalone shell child turn).
-                return false;
-            }
-            if (RunEventTypeEnum::AgentEnd->value === $event->type) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

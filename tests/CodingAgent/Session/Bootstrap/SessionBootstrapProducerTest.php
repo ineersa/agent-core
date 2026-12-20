@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
@@ -57,6 +58,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
+            $container->get(ApplicationDbTransactionInterface::class),
         ));
         $sessions = $container->get(HatfieldSessionStore::class);
         $run = $sessions->createSession('bootstrap owner');

@@ -160,7 +160,7 @@ Child launch enqueue leaves its artifact Pending. The owner promotes it to Runni
 
 First-shell controller entry reserves a real parent session before submission when the supplied identity is an opaque process label. It reports the resulting numeric identity in the existing `run.started` event. Registered children and numeric parent identities are not replaced.
 
-Repair checks canonical sequence integrity before owner hydration. Integrity refusals do not admit registry state. Maintenance handlers perform required recovery inside their response boundary, so recovery failures still emit sanitized runtime replies. The middleware holds the owner lock throughout maintenance consumption.
+Repair checks canonical sequence integrity before owner hydration. Integrity refusals do not admit registry state. Maintenance handlers perform required recovery inside their response boundary, so recovery failures still emit sanitized runtime replies. Repair holds the owner lock inside its correlated response boundary.
 
 Repair derives execution state and validates proposed messages through the retained-history filter. Sequence integrity and append watermarks still use the whole canonical archive. Automatic compaction skips Failed state while other after-turn subscribers retain failure cleanup.
 
@@ -168,7 +168,7 @@ Repair derives execution state and validates proposed messages through the retai
 
 `HandlerResult::postCommitActions` contains data descriptors, not callables. `RunCommit` validates and binds them in memory. `AdvanceRunCoordinationFactory` fixes the step ID and idempotency key before commit. No execution plan or separate invocation is staged. Canonical compaction start events still contain `worker_request`.
 
-`LocalMetadataCoordinator` applies batch and pending-mailbox changes, the narrow projection and last staged transition identity in one application transaction. `DispatchLocalMetadataMessageDTO` joins metadata-only handlers to that transaction: no canonical appends or transport sends. Event-free operations do not stage files or replace the last append identity. Payload preparation precedes the transaction.
+`LocalMetadataCoordinator` applies batch and pending-mailbox changes, the narrow projection and last transition identity in one application transaction. `DispatchLocalMetadataMessageDTO` joins metadata-only handlers to that transaction: no canonical appends or transport sends. Event-free commits advance the same revision without staging. The owner readiness check prevents overwriting a pending append decision. Payload preparation precedes the transaction.
 
 The owner lock covers exact append completion and publication. Only then may release callbacks dispatch lifecycle wakeups and live requests. `StepDispatcher` logs failed effect sends and emits `EffectDispatchFailedEvent` with accepted and failed counts. Repair reports requests, not queue acceptance or execution completion.
 
@@ -180,7 +180,7 @@ A failed observation or wakeup still permits execution dispatch after release; t
 
 Mailbox preparation does not enqueue, consume, or reject commands. Prepared events capture exact status decisions, and enqueue descriptors retain the original command payload and idempotency key. A safe-boundary drain captures the existing FIFO cutoff; recovery does not read later commands into that plan. Cancel preserves pending append messages and records rejection of stale follow-up and steer commands.
 
-A pending manual compaction takes precedence over an earlier terminal event during repair. For a clean terminal session, repair previews the ordinary mailbox policy and may schedule one guarded `AdvanceRun`, never consuming the preview. Terminal continuation requires an applied message or an applied explicit continue command. Rejection events and other mailbox bookkeeping do not revive the run. Compact commands remain maintenance and do not authorize a model turn.
+Repair routes by retained replay status, not the presence of an earlier terminal event. For a clean terminal session, repair previews the ordinary mailbox policy and may schedule one guarded `AdvanceRun`, never consuming the preview. Terminal continuation requires an applied message or an applied explicit continue command. Rejection events and other mailbox bookkeeping do not revive the run. Compact commands remain maintenance and do not authorize a model turn.
 Cancellation and human responses bypass the pending-command cap so a full mailbox cannot block resolution of a human wait. CodingAgent defers extension follow-ups while waiting for human input or while any request remains pending.
 
 Deferred-only mailbox drains do not advance even a Running owner; CodingAgent defers background notifications behind a selected history prefix until explicit continuation at the retained tip.

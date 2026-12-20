@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
@@ -385,6 +386,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
+            $container->get(ApplicationDbTransactionInterface::class),
         ));
     }
 

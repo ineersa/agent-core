@@ -87,8 +87,10 @@ the manifest exists. The manifest digest is the transition identity. The
 application transaction commits it in `run_transition` with the corresponding
 mailbox, batch, approval, child and projection changes. This is one last decision
 per run, not an execution ledger. It survives controller startup and is removed
-on permanent deletion. Event-free changes use ordinary SQL transactions without
-staging or replacing the last append decision.
+on permanent deletion. Event-free commits advance the same revision without
+staging, only after the owner has ruled out a pending append. Manual repair checks
+the revision captured at submission under the owner lock so an unacknowledged
+delivery cannot replan work after its own commit or a newer turn.
 
 `PendingTransitionRecovery` checks SQLite under the owner lock. A different or
 absent decision means rollback: discard the stage only if the predecessor is

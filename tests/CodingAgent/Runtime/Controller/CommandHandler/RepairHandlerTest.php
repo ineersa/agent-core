@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\CommandHandler;
 
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\RepairHandler;
@@ -20,7 +21,7 @@ final class RepairHandlerTest extends TestCase
     {
         $bus = new TestMessageBus();
         $events = [];
-        (new RepairHandler($bus))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', 'run', ['apply' => false]), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
+        (new RepairHandler($bus, $this->createStub(ApplicationDbTransactionInterface::class)))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', 'run', ['apply' => false]), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
         $this->assertCount(1, $bus->messages);
         $this->assertInstanceOf(RepairSession::class, $bus->messages[0]);
         $this->assertSame('run', $bus->messages[0]->runId);
@@ -29,23 +30,23 @@ final class RepairHandlerTest extends TestCase
         $this->assertSame([], $events);
     }
 
-    public function testSubmissionFailureEmitsSanitizedCorrelatedFailure(): void
+    public function testSubmissionFailureEmitsOriginalCorrelatedFailure(): void
     {
         $bus = $this->createMock(MessageBusInterface::class);
         $bus->expects($this->once())->method('dispatch')->willThrowException(new \RuntimeException('private detail'));
         $events = [];
-        (new RepairHandler($bus))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', 'run'), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
+        (new RepairHandler($bus, $this->createStub(ApplicationDbTransactionInterface::class)))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', 'run'), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
         $this->assertSame('request', $events[0]->payload['commandId']);
         $this->assertSame('failed', $events[0]->payload['status']);
         $this->assertSame(\RuntimeException::class, $events[0]->payload['exception_class']);
-        $this->assertArrayNotHasKey('exception_message', $events[0]->payload);
+        $this->assertSame('private detail', $events[0]->payload['error']);
     }
 
     public function testMissingRunDoesNotDispatch(): void
     {
         $bus = new TestMessageBus();
         $events = [];
-        (new RepairHandler($bus))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', ''), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
+        (new RepairHandler($bus, $this->createStub(ApplicationDbTransactionInterface::class)))(new ControllerCommandEvent(new RuntimeCommand('request', 'repair', ''), static function (RuntimeEvent $event) use (&$events): void { $events[] = $event; }));
         $this->assertSame([], $bus->messages);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $events[0]->type);
     }

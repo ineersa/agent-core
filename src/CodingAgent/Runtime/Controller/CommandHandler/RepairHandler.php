@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller\CommandHandler;
 
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
@@ -23,6 +24,7 @@ final readonly class RepairHandler
 {
     public function __construct(
         private readonly MessageBusInterface $commandBus,
+        private ApplicationDbTransactionInterface $transactions,
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -56,7 +58,7 @@ final readonly class RepairHandler
         ]);
 
         try {
-            $this->commandBus->dispatch(new RepairSession($runId, $apply, $command->id));
+            $this->commandBus->dispatch(new RepairSession($runId, $apply, $command->id, $this->transactions->committedTransition($runId)));
         } catch (\Throwable $exception) {
             $this->logger->error('session_repair.controller_failed', [
                 'component' => 'RepairHandler',
@@ -65,6 +67,7 @@ final readonly class RepairHandler
                 'command_id' => $command->id,
                 'exception_class' => $exception::class,
                 'exception_code' => $exception->getCode(),
+                'exception_message' => $exception->getMessage(),
             ]);
 
             $event->emit(new RuntimeEvent(
@@ -75,6 +78,7 @@ final readonly class RepairHandler
                     'commandId' => $command->id,
                     'commandType' => $command->type,
                     'status' => 'failed',
+                    'error' => $exception->getMessage(),
                     'exception_class' => $exception::class,
                 ],
             ));
