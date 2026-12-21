@@ -103,7 +103,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
                 'launch_model' => $intent['launchModel'],
                 'launch_reasoning' => $intent['launchReasoning'],
                 'launch_status' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
-                'child_event_cursor' => 0,
+                'child_event_cursor' => $childIntent->resumeAfterSequence ?? 0,
                 'projection_version' => 1,
                 'started_at' => null,
                 'terminal_completed_at' => null,
@@ -131,6 +131,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
                         launchReasoning: $intent['launchReasoning'],
                         conn: $conn,
                         existing: $byChildRun,
+                        resumeAfterSequence: $childIntent->resumeAfterSequence,
                     );
 
                     return;
@@ -165,7 +166,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     /**
      * Rebind an existing child run onto a new resume deferred batch, or insert if absent.
      *
-     * Keeps the event cursor so only post-resume events are observed, clears prior
+     * Starts at the verified terminal cut so only post-resume events are observed, clears prior
      * terminal markers, and resets the lifecycle projection to Running.
      */
     public function rebindExistingChildToResumeBatch(
@@ -179,12 +180,15 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         string $launchReasoning,
         ?Connection $conn = null,
         ?DeferredSubagentChild $existing = null,
+        ?int $resumeAfterSequence = null,
     ): void {
         $now = Clock::get()->now();
         $conn ??= $this->getEntityManager()->getConnection();
         // Cursor/projection must come from committed state before resume rebind.
         $existing ??= $this->findFreshEntityByChildRunId($childRunId);
-        $cursor = null === $existing ? 0 : $existing->childEventCursor;
+        // A settled timeout ignores late observations. Resume admission already
+        // verified the terminal sequence against the actual canonical tail.
+        $cursor = $resumeAfterSequence ?? $existing->childEventCursor ?? 0;
         $previous = null !== $existing ? $this->decodeChildLifecycleProjection($existing->childLifecycleProjection) : null;
         $projection = new DeferredChildRunLifecycleProjectionDTO(
             childStatus: RunStatus::Running,
@@ -214,6 +218,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
                 'launch_model' => $launchModel,
                 'launch_reasoning' => $launchReasoning,
                 'launch_status' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
+                'child_event_cursor' => $cursor,
                 'child_lifecycle_projection' => $projectionJson,
                 'terminal_completed_at' => null,
                 'terminal_status' => null,

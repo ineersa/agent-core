@@ -20,6 +20,7 @@ final readonly class DeferredSubagentBatchChildIntentDTO
         public string $task,
         public string $launchModel,
         public string $launchReasoning,
+        public ?int $resumeAfterSequence = null,
     ) {
     }
 
