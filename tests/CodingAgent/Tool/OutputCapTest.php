@@ -533,7 +533,7 @@ final class OutputCapTest extends TestCase
         yield 'bash remains default' => ['bash', ['command' => 'ls'], false, null];
     }
 
-    public function testBashFieldBudgetAcrossPrimaryAndReplay(): void
+    public function testBashResultBudgetAcrossPrimaryAndReplay(): void
     {
         $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
@@ -543,33 +543,34 @@ final class OutputCapTest extends TestCase
         $call = new ToolCall('bash-cap', 'bash', [], 0, runId: 'test-run');
         $empty = ['state' => 'completed', 'output' => '', 'exit_code' => 0, 'pid' => 123, 'output_truncated' => false, 'output_path' => null];
         $inline = [...$empty, 'output' => str_repeat('x', 30)];
-        foreach ([$empty, ['state' => 'backgrounded', 'pid' => 123], $inline] as $map) {
-            $result = new ToolResult('bash-cap', 'bash', [], structuredContent: $map);
-            $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $map);
+        // The envelope alone is over the 50-character budget: Bash bounds its text and
+        // outcome together, so a current result passes both layers unchanged.
+        foreach ([['(no output)', $empty], ['Running in the background.', ['state' => 'backgrounded', 'pid' => 123]], [$inline['output'], $inline]] as [$text, $map]) {
+            $content = [['type' => 'text', 'text' => $text]];
+            $result = new ToolResult('bash-cap', 'bash', $content, structuredContent: $map);
+            $message = new AgentMessage('tool', $content, toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $map);
             $this->assertSame($result, $processor->process($result, $call));
             $this->assertSame($message, $hook->transformContext([$message], null, 'test-run')[0]);
         }
-        $message = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $inline);
+        // A smaller cap on replay bounds the text and does not cap the notice again.
+        $message = new AgentMessage('tool', [['type' => 'text', 'text' => $inline['output']]], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $inline);
         $replayed = $lower->transformContext([$message], null, 'test-run')[0];
-        $this->assertSame('xxxxx', $replayed->structuredContent['output']);
-        $this->assertTrue($replayed->structuredContent['output_truncated']);
-        $this->assertSame($inline['output'], file_get_contents($replayed->structuredContent['output_path']));
+        $this->assertNull($replayed->structuredContent);
+        $this->assertStringContainsString('Output capped', $replayed->content[0]['text']);
+        $this->assertSame($inline['output'], file_get_contents($replayed->metadata['model_notifications'][0]['metadata']['saved_path']));
         $this->assertSame($replayed, $lower->transformContext([$replayed], null, 'test-run')[0]);
-        $big = [...$empty, 'output' => str_repeat('z', 80)];
         // Bash bounds its own outcome; an unbounded one is an ordinary oversized result.
+        $big = [...$empty, 'output' => str_repeat('z', 80)];
         $processed = $processor->process(new ToolResult('bash-cap', 'bash', [['type' => 'text', 'text' => 'text']], structuredContent: $big), $call);
         $this->assertNull($processed->structuredContent);
         $this->assertSame([['type' => 'text', 'text' => 'bash completed']], $processed->content);
-        $legacy = $cap->capBashOutcome($big, false, 'test-run');
-        $this->assertNotNull($legacy);
-        $this->assertSame(str_repeat('z', 50), $legacy['output']);
-        $reference = $legacy['output_path'];
-        $this->assertSame($big['output'], file_get_contents($reference));
-        $capped = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $legacy);
-        $this->assertSame($capped, $hook->transformContext([$capped], null, 'test-run')[0]);
-        $recapped = $lower->transformContext([$capped], null, 'test-run')[0];
-        $this->assertSame($reference, $recapped->structuredContent['output_path']);
-        $this->assertSame('zzzzz', $recapped->structuredContent['output']);
+        // Sessions of earlier versions recorded Bash results without text: the
+        // structured JSON the model reads falls under the generic budget.
+        $textless = new AgentMessage('tool', [], toolCallId: 'bash-cap', toolName: 'bash', structuredContent: $big);
+        $capped = $hook->transformContext([$textless], null, 'test-run')[0];
+        $this->assertNull($capped->structuredContent);
+        $this->assertStringContainsString('Output capped', $capped->content[0]['text']);
+        $this->assertSame($big, json_decode((string) file_get_contents($capped->metadata['model_notifications'][0]['metadata']['saved_path']), true));
         foreach ([...array_map(static fn ($map) => ['bash', $map], [
             [...$empty, 'extra' => str_repeat('x', 60)],
             [...$empty, 'pid' => '123'],

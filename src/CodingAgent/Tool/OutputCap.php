@@ -132,31 +132,6 @@ final class OutputCap
     }
 
     /**
-     * Apply the default budget to the command output of a recognized native Bash
-     * result without model-facing text, as recorded by earlier versions.
-     * Anything outside the closed, bounded envelope uses the generic result budget.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function capBashOutcome(mixed $map, bool $isError, ?string $runId): ?array
-    {
-        $map = $this->bashOutcome($map, $isError);
-        if (null === $map || 'backgrounded' === $map['state']) {
-            return $map;
-        }
-        $output = $map['output'];
-        if ($this->fitsDefaultOutput($output)) {
-            return $map;
-        }
-        $path = $map['output_path'];
-        if (!$map['output_truncated']) {
-            $path = $this->capIfNeeded($output, $runId)?->savedPath;
-        }
-
-        return [...$map, 'output' => $this->defaultOutputTail($output), 'output_truncated' => true, 'output_path' => $path];
-    }
-
-    /**
      * Retain an already captured stream directly, without staging a second copy.
      *
      * @param resource                                          $stream
