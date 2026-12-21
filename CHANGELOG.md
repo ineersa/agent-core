@@ -3,6 +3,31 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.3.13 (2026-12-20)
+
+### Upgrade notes
+
+- Before upgrading, resume any sessions interrupted during a history write
+  with the previous version, then stop Hatfield. Back up session directories
+  and the matching application database together. Older versions cannot read
+  upgraded session queues; restore the backup to downgrade.
+- Each queue upgrades automatically on first open. Allow temporary disk space
+  for a second copy of its queued payloads.
+
+### Changed
+
+- Hatfield writes less data on each model turn. It no longer saves a temporary
+  copy of the conversation in `events.jsonl.append.work`, and reserving a
+  queued request no longer rewrites its body.
+
+### Fixed
+
+- `/repair` can resume interrupted compaction, advance eligible follow-ups on
+  finished sessions and recover pending shell commands after `/history`.
+  If the session has changed since the repair request, run `/repair` again.
+- Parent cancellation now preserves completed child results. Resumed children
+  no longer inherit a previous invocation’s terminal result.
+
 ## 0.3.12 (2026-12-20)
 
 ### Upgrade notes
