@@ -103,6 +103,7 @@ async function report() {
         const negotiationKey = digest(JSON.stringify([endpoint, context.name, context.secret]));
         if (previous && previous.negotiationKey !== negotiationKey) {
             previous.contextSupported = false;
+            previous.reasoningSupported = false;
             previous.capabilitiesReported = false;
             previous.workerEventsUnsupported = false;
         }

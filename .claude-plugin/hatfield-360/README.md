@@ -23,6 +23,18 @@ parses tokens from transcripts, calls an API, or installs a status-line script.
 This behavior was implemented from the hook documentation and synthetic tests;
 Claude model reporting has not been verified against a live hook payload.
 
+Reasoning effort reporting reads the optional `effort.level` field (1–64 Unicode
+characters) from main-conversation hook inputs only, ignoring hooks with
+`agent_id` as well as `SubagentStart` and `SubagentStop`. It does not read
+`$CLAUDE_EFFORT` or the statusline. Once the app acknowledges
+`snapshot.reasoning` on the capabilities probe, snapshots include `reasoning`
+(`null` until a main-conversation hook carries a valid `effort.level`, retained
+across hooks without the field, and reset to `null` on a new session). Malformed
+`effort` values are treated as absent and never fail a hook or drop a frame.
+Without `snapshot.reasoning`, the `reasoning` field is omitted. Which Claude Code
+version introduced the `effort` hook field is not documented; older versions
+that do not emit it show effort as not reported (`null`).
+
 - `Stop` supplies completion and the assistant reply; `StopFailure` supplies
   failure and its original error. Claude has no reliable cancellation hook: no
   cancelled turn or cancellation actor is inferred. Pending work means known

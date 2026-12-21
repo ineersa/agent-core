@@ -212,10 +212,14 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
 
     public function testContextSnapshotsRequireAnAcceptedCapability(): void
     {
-        foreach (['{"ok":true,"status":"accepted","capabilities":["snapshot.context"]}' => true,
-            '{"ok":true,"status":"duplicate","capabilities":["snapshot.context"]}' => true,
-            '{"ok":true,"status":"accepted"}' => false,
-            '{"ok":false,"error":"invalid","capabilities":["snapshot.context"]}' => false] as $reply => $supported) {
+        foreach ([
+            '{"ok":true,"status":"accepted","capabilities":["snapshot.context"]}' => [true, false],
+            '{"ok":true,"status":"accepted","capabilities":["snapshot.reasoning"]}' => [false, true],
+            '{"ok":true,"status":"accepted","capabilities":["snapshot.context","snapshot.reasoning"]}' => [true, true],
+            '{"ok":true,"status":"duplicate","capabilities":["snapshot.context","snapshot.reasoning"]}' => [true, true],
+            '{"ok":true,"status":"accepted"}' => [false, false],
+            '{"ok":false,"error":"invalid","capabilities":["snapshot.context","snapshot.reasoning"]}' => [false, false],
+        ] as $reply => [$contextSupported, $reasoningSupported]) {
             $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
             $previous = [];
             foreach (['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)] as $key => $value) {
@@ -228,7 +232,7 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 $session = $this->createStub(SessionContextInterface::class);
                 $session->method('getSessionId')->willReturn('42');
                 $session->method('getBackgroundSnapshot')->willReturn(new BackgroundSnapshotDTO('42', 0, 0, []));
-                $usage = new SessionContextUsageDTO('model', 1200, 2000);
+                $usage = new SessionContextUsageDTO('model', 1200, 2000, 'high');
                 $session->method('getContextUsage')->willReturnCallback(static function () use (&$usage): ?SessionContextUsageDTO { return $usage; });
                 (new \ReflectionProperty($extension, 'session'))->setValue($extension, $session);
                 (new \ReflectionProperty($extension, 'client'))->setValue($extension, StatusClient::fromEnvironment());
@@ -237,19 +241,31 @@ final class Hatfield360DeliveryTest extends IsolatedKernelTestCase
                 $first = $this->acceptFrame($server, includeWorker: true);
                 $this->assertArrayNotHasKey('context', $first);
                 $this->assertArrayNotHasKey('model', $first);
+                $this->assertArrayNotHasKey('reasoning', $first);
                 $this->assertSame('worker.capabilities', $this->acceptFrame($server, reply: $reply, includeWorker: true)['kind']);
                 $drain->getValue($extension)?->await(new TimeoutCancellation(2));
                 (new \ReflectionMethod($extension, 'snapshot'))->invoke($extension, deduplicate: true);
                 $this->assertNull($drain->getValue($extension), 'Negotiation alone must not enqueue another snapshot.');
-                foreach ([1, 2] as $turn) {
-                    $extension->onSessionTitleChanged(new SessionTitleChangedEvent('42', 'title-'.$turn));
+                foreach ([
+                    ['title-1', new SessionContextUsageDTO('model', 1200, 2000, 'high'), 'high'],
+                    ['title-2', new SessionContextUsageDTO('model', 1200, 2000, str_repeat('x', 65)), null],
+                    ['title-3', null, null],
+                ] as [$title, $nextUsage, $expectedReasoning]) {
+                    $usage = $nextUsage;
+                    $extension->onSessionTitleChanged(new SessionTitleChangedEvent('42', $title));
                     $frame = $this->acceptFrame($server, includeWorker: true);
-                    if ($supported) {
+                    if ($contextSupported) {
                         $this->assertSame($usage?->model, $frame['model']);
                         $this->assertSame(null === $usage ? null : ['usedTokens' => 1200, 'windowTokens' => 2000], $frame['context']);
                     } else {
                         $this->assertArrayNotHasKey('context', $frame);
                         $this->assertArrayNotHasKey('model', $frame);
+                    }
+                    if ($reasoningSupported) {
+                        $this->assertArrayHasKey('reasoning', $frame);
+                        $this->assertSame($expectedReasoning, $frame['reasoning']);
+                    } else {
+                        $this->assertArrayNotHasKey('reasoning', $frame);
                     }
                     $drain->getValue($extension)?->await(new TimeoutCancellation(2));
                     $usage = null;

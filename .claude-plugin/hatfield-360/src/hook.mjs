@@ -55,6 +55,7 @@ async function report() {
         const negotiationKey = digest(JSON.stringify([endpoint, context.name, context.secret]));
         if (previous && previous.negotiationKey !== negotiationKey) {
             previous.contextSupported = false;
+            previous.reasoningSupported = false;
             previous.capabilitiesReported = false;
             previous.workerEventsUnsupported = false;
         }
@@ -82,7 +83,8 @@ async function report() {
         if (!credential) { diagnostic('hook_reporting_unavailable'); return false; }
         // Authorization can yield while a child announces its pending start.
         const sampledBefore = registrySampled ? performance.timeOrigin : undefined;
-        if (fields.turn?.status === 'completed' && fields.activeSubagents === 0 && await pendingStart(sampledBefore)) fields.activeSubagents = null;
+        const pendingStartHeld = fields.turn?.status === 'completed' && fields.activeSubagents === 0 && await pendingStart(sampledBefore);
+        if (pendingStartHeld) fields.activeSubagents = null;
         for (const report of reports) if (report.kind === 'turn.ended') report.fields.pendingWork = pendingWork(state, hook, fields);
         // A closing epoch cannot accept metadata after session.ended.
         const terminal = kind === 'session.ended' || state.snapshotReported === true && ['completed', 'failed', 'cancelled'].includes(fields.turn?.status);
@@ -94,8 +96,11 @@ async function report() {
             if (report.kind !== kind && (state.workerEventsUnsupported === true || report.kind !== 'worker.capabilities' && state.capabilitiesReported !== true)) continue;
             if (index > 0) ++state.sequence;
             if (!await save(state)) return false;
+            const frameFields = report.kind === 'session.snapshot'
+                ? { ...snapshot(state), ...(pendingStartHeld ? { activeSubagents: null } : {}) }
+                : report.fields;
             let accepted;
-            try { accepted = await send(endpoint, credential, state, report.kind, report.fields, deadline); }
+            try { accepted = await send(endpoint, credential, state, report.kind, frameFields, deadline); }
             catch (error) {
                 if (!(error instanceof WorkerEventsUnsupportedError)) throw error;
                 state.workerEventsUnsupported = true;

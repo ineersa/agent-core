@@ -59,12 +59,15 @@ final class TuiSessionContextDecorator implements SessionContextInterface
         }
 
         $invocation = $state->footerInvocation;
-        $model = null !== $invocation && !$invocation->completed ? $invocation->model : $state->footerModel;
+        $answering = null !== $invocation && !$invocation->completed;
+        $model = $answering ? $invocation->model : $state->footerModel;
+        $reasoning = trim($answering ? $invocation->reasoning : $state->footerReasoning);
 
         return new SessionContextUsageDTO(
             '' === $model ? null : FooterStateInitializer::shortModelName($model),
             $state->usage->latestInputTokens > 0 ? $state->usage->latestInputTokens : null,
             $model === $state->footerModel && $state->contextWindow > 0 ? $state->contextWindow : null,
+            '' === $reasoning ? null : $reasoning,
         );
     }
 }

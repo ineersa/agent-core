@@ -40,7 +40,10 @@ export function request(endpoint, message, deadline) {
 }
 
 export async function send(endpoint, credential, state, kind, fields, deadline) {
-    if (kind === 'worker.capabilities') state.contextSupported = false;
+    if (kind === 'worker.capabilities') {
+        state.contextSupported = false;
+        state.reasoningSupported = false;
+    }
     if (kind === 'worker.capabilities' && (Object.keys(fields).length !== 1 || !Array.isArray(fields.events) || fields.events.length !== capabilities.length || !capabilities.every((event, index) => fields.events[index] === event))) {
         diagnostic('report_failed', new Error('Invalid local worker capabilities'));
         return false;
@@ -52,6 +55,10 @@ export async function send(endpoint, credential, state, kind, fields, deadline) 
     if (kind === 'worker.capabilities' && reply?.ok === false && reply.error === 'invalid') throw new WorkerEventsUnsupportedError(reply.error);
     if (typeof reply?.error === 'string') diagnostic('report_failed', new Error(reply.error));
     const accepted = reply?.ok === true && ['accepted', 'duplicate'].includes(reply.status);
-    if (kind === 'worker.capabilities') state.contextSupported = accepted && Array.isArray(reply.capabilities) && reply.capabilities.includes('snapshot.context');
+    if (kind === 'worker.capabilities') {
+        const validCapabilities = accepted && Array.isArray(reply.capabilities) && reply.capabilities.every(capability => typeof capability === 'string');
+        state.contextSupported = validCapabilities && reply.capabilities.includes('snapshot.context');
+        state.reasoningSupported = validCapabilities && reply.capabilities.includes('snapshot.reasoning');
+    }
     return accepted;
 }

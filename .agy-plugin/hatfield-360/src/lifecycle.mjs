@@ -35,6 +35,7 @@ function selectSession(previous, hook, sequence) {
         context: null,
         capabilitiesReported: previous?.capabilitiesReported ?? false,
         contextSupported: previous?.contextSupported ?? false,
+        reasoningSupported: previous?.reasoningSupported ?? false,
         workerEventsUnsupported: previous?.workerEventsUnsupported ?? false,
         snapshotReported: false,
         negotiationKey: previous?.negotiationKey,
@@ -200,5 +201,6 @@ export function snapshot(state) {
         schedules: null,
         ...(state.contextSupported === true && state.model != null ? { model: state.model } : {}),
         ...(state.contextSupported === true && state.context != null ? { context: state.context } : {}),
+        ...(state.reasoningSupported === true ? { reasoning: null } : {}),
     };
 }

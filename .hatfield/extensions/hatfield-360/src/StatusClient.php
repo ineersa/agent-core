@@ -16,6 +16,7 @@ final class StatusClient
 {
     public const int MAX_FRAME_BYTES = 65_536;
     private bool $contextSupported = false;
+    private bool $reasoningSupported = false;
 
     private function __construct(
         private readonly string $endpoint,
@@ -74,6 +75,7 @@ final class StatusClient
     {
         if ('worker.capabilities' === $kind) {
             $this->contextSupported = false;
+            $this->reasoningSupported = false;
         }
         $reply = $this->sendEvent($kind, $sessionId, $sequence, $sessionEpoch, (string) Uuid::v7(), $fields);
 
@@ -83,6 +85,11 @@ final class StatusClient
     public function supportsContext(): bool
     {
         return $this->contextSupported;
+    }
+
+    public function supportsReasoning(): bool
+    {
+        return $this->reasoningSupported;
     }
 
     /** @param array<array-key, mixed> $fields */
@@ -111,12 +118,13 @@ final class StatusClient
         }
 
         if ('worker.capabilities' === $kind) {
-            $this->contextSupported = true === ($reply['ok'] ?? null)
+            $validCapabilities = true === ($reply['ok'] ?? null)
                 && \in_array($reply['status'] ?? null, ['accepted', 'duplicate'], true)
                 && \is_array($reply['capabilities'] ?? null)
                 && array_is_list($reply['capabilities'])
-                && array_all($reply['capabilities'], static fn (mixed $capability): bool => \is_string($capability))
-                && \in_array('snapshot.context', $reply['capabilities'], true);
+                && array_all($reply['capabilities'], static fn (mixed $capability): bool => \is_string($capability));
+            $this->contextSupported = $validCapabilities && \in_array('snapshot.context', $reply['capabilities'], true);
+            $this->reasoningSupported = $validCapabilities && \in_array('snapshot.reasoning', $reply['capabilities'], true);
         }
 
         return true === ($reply['ok'] ?? null) && \is_string($reply['status'] ?? null) ? $reply['status'] : null;

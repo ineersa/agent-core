@@ -629,6 +629,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $confirm = $polled && null !== $due && $this->clock->now() >= $due;
         if (null !== $session) {
             if ($session->getSessionId() !== $sessionId) {
+                $this->background = null;
                 $this->invalidateCompletion();
 
                 return;
@@ -640,6 +641,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                 return;
             }
             if ($session->getSessionId() !== $sessionId || $this->background->sessionId !== $sessionId) {
+                $this->background = null;
                 $this->invalidateCompletion();
 
                 return;
@@ -697,14 +699,19 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             return;
         }
         // Usage enriches existing deliveries; it must not create a new polling cadence.
-        $fingerprint = hash('sha256', serialize($fields));
+        // Distinguish known-empty schedules ([]) from unknown/overflow (null) so
+        // null -> [] still emits schedules: [] once worker capabilities are confirmed.
+        $fingerprint = hash('sha256', serialize([$fields, [] === $this->schedules]));
         $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
         if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
             return;
         }
         $this->lastSnapshotFingerprint = $fingerprint;
+        if ([] === $this->schedules && $this->capabilitiesConfirmed) {
+            $fields['schedules'] = [];
+        }
+        $usage = $this->client?->supportsContext() || $this->client?->supportsReasoning() ? $session?->getContextUsage() : null;
         if ($this->client?->supportsContext()) {
-            $usage = $session?->getContextUsage();
             $model = $usage?->model;
             $fields['model'] = null !== $model && mb_check_encoding($model, 'UTF-8') && mb_strlen($model, 'UTF-8') <= 200 ? $model : null;
             $tokens = $usage?->contextTokens;
@@ -713,6 +720,10 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
                 'usedTokens' => $tokens,
                 'windowTokens' => null !== $window && EventSchema::sequence($window) ? $window : null,
             ];
+        }
+        if ($this->client?->supportsReasoning()) {
+            $reasoning = $usage?->reasoning;
+            $fields['reasoning'] = null !== $reasoning && '' !== $reasoning && mb_check_encoding($reasoning, 'UTF-8') && mb_strlen($reasoning, 'UTF-8') <= 64 ? $reasoning : null;
         }
         $this->enqueue('session.snapshot', $selection && self::$sequence === $epoch ? $epoch : ++self::$sequence, $fields);
     }

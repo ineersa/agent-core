@@ -32,6 +32,7 @@ test('full AGY lifecycle emits snapshot and worker events including ask_question
     assert.equal(snap1.provider, 'agy');
     assert.equal(snap1.turn, null);
     assert.equal(snap1.attention, null);
+    assert.equal('reasoning' in snap1, false);
 
     const w1 = workerEvents(null, r1.state, startHook, snap1);
     assert.deepEqual(w1.map(e => e.kind), ['worker.capabilities', 'session.transcript']);
@@ -39,6 +40,7 @@ test('full AGY lifecycle emits snapshot and worker events including ask_question
     assert.ok(!capabilities.includes('session.ended'));
     r1.state.capabilitiesReported = true;
     r1.state.contextSupported = true;
+    r1.state.reasoningSupported = true;
     r1.state.transcriptReported = startHook.transcriptPath;
 
     // PreInvocation (invocationNum: 0) starts a turn and emits prompt.submitted.
@@ -57,6 +59,8 @@ test('full AGY lifecycle emits snapshot and worker events including ask_question
     assert.equal(r2.state.turn.status, 'working');
     const snap2 = snapshot(r2.state);
     assert.equal(snap2.model, 'gemini-4-neon-high');
+    assert.equal('reasoning' in snap2, true);
+    assert.equal(snap2.reasoning, null, 'AGY must report null rather than parsing effort from modelName');
     const w2 = workerEvents(r1.state, r2.state, preInv0, snap2, { userPromptSubmitted: r2.userPromptSubmitted });
     assert.deepEqual(w2.map(e => e.kind), ['prompt.submitted']);
     assert.equal(w2[0].fields.origin, 'unknown');

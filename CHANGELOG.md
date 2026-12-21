@@ -3,6 +3,27 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Added
+
+- **Extension API:** `Session\DTO\SessionContextUsageDTO` adds an optional
+  trailing read-only parameter `public ?string $reasoning = null` carrying the
+  answering call's clamped reasoning effort during a live stream or the current
+  clamped selection otherwise (`null` when unknown). Existing three-argument
+  constructor calls remain compatible.
+- **Hatfield 360:** report effective reasoning effort on `session.snapshot`
+  once the desktop app announces `"snapshot.reasoning"` in its
+  `worker.capabilities` reply (Hatfield and Claude Code report known effort;
+  AGY sends `null` as not reported).
+
+### Fixed
+
+- **Hatfield 360:** clear cached background counts on a session mismatch so
+  `turn.ended.pendingWork` does not report stale counts from another session,
+  and emit `schedules: []` on `session.snapshot` once all schedules clear so
+  leads observe background work settling.
+
 ## 0.4.0 (2026-12-21)
 
 ### Breaking changes

@@ -47,17 +47,26 @@ final class TuiSessionContextDecoratorTest extends TestCase
         $this->assertNull($usage->model);
         $this->assertNull($usage->contextTokens);
         $this->assertNull($usage->contextWindow);
+        $this->assertNull($usage->reasoning);
         $state->footerModel = 'model';
+        $state->footerReasoning = 'high';
         $state->usage->latestInputTokens = 1234;
         $usage = $context->getContextUsage();
         $this->assertSame('model', $usage?->model);
         $this->assertSame(1234, $usage?->contextTokens);
         $this->assertNull($usage?->contextWindow);
+        $this->assertSame('high', $usage?->reasoning);
         $state->contextWindow = 200000;
         $this->assertSame(200000, $context->getContextUsage()?->contextWindow);
         $state->footerInvocation = new FooterInvocationDTO('other/answering', 'low', false);
         $this->assertSame('answering', $context->getContextUsage()?->model);
         $this->assertNull($context->getContextUsage()?->contextWindow);
+        $this->assertSame('low', $context->getContextUsage()?->reasoning);
+        $state->footerInvocation = new FooterInvocationDTO('other/answering', '', false);
+        $this->assertNull($context->getContextUsage()?->reasoning, 'Unknown live-stream effort must not fall back to the selected effort.');
+        $state->footerInvocation = new FooterInvocationDTO('other/answering', 'low', true);
+        $this->assertSame('model', $context->getContextUsage()?->model);
+        $this->assertSame('high', $context->getContextUsage()?->reasoning);
         $context->bindState(null);
         $this->assertNull($context->getContextUsage());
     }

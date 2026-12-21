@@ -28,14 +28,17 @@ final class StatusClientTest extends TestCase
             $client = StatusClient::fromEnvironment();
             $this->assertNotNull($client);
             $this->assertFalse($client->supportsContext());
+            $this->assertFalse($client->supportsReasoning());
             foreach ([
-                '{"ok":true,"status":"accepted","capabilities":["snapshot.context"]}' => true,
-                '{"ok":true,"status":"accepted"}' => false,
-                '{"ok":true,"status":"duplicate","capabilities":["snapshot.context"]}' => true,
-                '{"ok":true,"status":"accepted","capabilities":{"unrelated":"snapshot.context"}}' => false,
-                '{"ok":true,"status":"accepted","capabilities":{"0":"snapshot.context"}}' => false,
-                '{"ok":true,"status":"stale","capabilities":["snapshot.context"]}' => false,
-            ] as $reply => $supported) {
+                '{"ok":true,"status":"accepted","capabilities":["snapshot.context"]}' => [true, false],
+                '{"ok":true,"status":"accepted","capabilities":["snapshot.reasoning"]}' => [false, true],
+                '{"ok":true,"status":"accepted","capabilities":["snapshot.context","snapshot.reasoning"]}' => [true, true],
+                '{"ok":true,"status":"accepted"}' => [false, false],
+                '{"ok":true,"status":"duplicate","capabilities":["snapshot.context","snapshot.reasoning"]}' => [true, true],
+                '{"ok":true,"status":"accepted","capabilities":{"unrelated":"snapshot.context"}}' => [false, false],
+                '{"ok":true,"status":"accepted","capabilities":{"0":"snapshot.reasoning"}}' => [false, false],
+                '{"ok":true,"status":"stale","capabilities":["snapshot.context","snapshot.reasoning"]}' => [false, false],
+            ] as $reply => [$contextSupported, $reasoningSupported]) {
                 $deadline = new TimeoutCancellation(2);
                 $peer = async(function () use ($server, $deadline, $reply, $client): void {
                     $socket = $server->accept($deadline);
@@ -46,13 +49,15 @@ final class StatusClientTest extends TestCase
                             $frame .= $socket->read($deadline);
                         }
                         $this->assertFalse($client->supportsContext(), 'Support is cleared before awaiting the probe reply.');
+                        $this->assertFalse($client->supportsReasoning(), 'Reasoning support is cleared before awaiting the probe reply.');
                         $socket->write($reply."\n");
                     } finally {
                         $socket->close();
                     }
                 });
                 $client->send('worker.capabilities', 'session', 2, 1, ['events' => []]);
-                $this->assertSame($supported, $client->supportsContext());
+                $this->assertSame($contextSupported, $client->supportsContext());
+                $this->assertSame($reasoningSupported, $client->supportsReasoning());
                 $peer->await($deadline);
             }
         } finally {

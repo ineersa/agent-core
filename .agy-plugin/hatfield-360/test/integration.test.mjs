@@ -44,7 +44,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             const msg = JSON.parse(line);
             received.push(msg);
             const reply = msg.kind === 'worker.capabilities'
-                ? { ok: true, status: 'accepted', capabilities: ['snapshot.context'] }
+                ? { ok: true, status: 'accepted', capabilities: ['snapshot.context', 'snapshot.reasoning'] }
                 : { ok: true, status: 'accepted' };
             socket.write(JSON.stringify(reply) + '\n');
         });
@@ -154,12 +154,16 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             assert.equal(received[i].launchId, LAUNCH_ID);
             assert.equal(received[i].sessionId, CONV_ID);
         }
+        const firstSnap = received[0];
+        assert.equal('reasoning' in firstSnap, false, 'First snapshot before negotiation must omit reasoning');
         const finalSnap = received[10];
         assert.equal(finalSnap.provider, 'agy');
         assert.equal(finalSnap.turn.status, 'completed');
         assert.equal(finalSnap.turn.response, 'Done!');
         assert.equal(finalSnap.activeSubagents, 0);
         assert.equal(finalSnap.model, 'gemini-4-neon-high');
+        assert.equal('reasoning' in finalSnap, true);
+        assert.equal(finalSnap.reasoning, null);
         assert.deepEqual(finalSnap.context, { usedTokens: 2000, windowTokens: null });
 
         const turnEnded = received[9];
@@ -224,6 +228,15 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
                 }) + '\n');
             } else if (req.type === 'start') {
                 socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9' }) + '\n');
+            } else if (req.type === 'resume') {
+                const reply = req.prompt === 'with-meta'
+                    ? { provider: 'claude', requested: { model: 'opus', reasoning: null } }
+                    : req.prompt === 'unknown-req'
+                        ? { provider: 'hatfield', requested: null }
+                        : req.prompt === 'malformed'
+                            ? { provider: 42, requested: 'bad' }
+                            : {};
+                socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9', ...reply }) + '\n');
             }
         });
     });
@@ -270,10 +283,42 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
             jsonrpc: '2.0',
             id: 3,
             method: 'tools/call',
-            params: { name: 'start_worker', arguments: { provider: 'agy', folder: 'demo', prompt: 'Check tests' } },
+            params: { name: 'start_worker', arguments: { provider: 'agy', folder: 'demo', prompt: 'Check tests', model: 'flash', reasoning: 'low' } },
         });
         assert.equal(started.result.isError, undefined);
-        assert.match(started.result.content[0].text, /Started worker hawk-9/);
+        assert.match(started.result.content[0].text, /Started worker hawk-9 \(provider: agy; requested model: flash; requested effort: low\)\./);
+
+        const resumedLegacy = await sendRpc({
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9' } },
+        });
+        assert.equal(resumedLegacy.result.content[0].text, 'Resumed worker hawk-9.');
+
+        const resumedMeta = await sendRpc({
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'with-meta' } },
+        });
+        assert.equal(resumedMeta.result.content[0].text, 'Resumed worker hawk-9 (provider: claude; requested model: opus; requested effort: none requested).');
+
+        const resumedUnknown = await sendRpc({
+            jsonrpc: '2.0',
+            id: 6,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'unknown-req' } },
+        });
+        assert.equal(resumedUnknown.result.content[0].text, 'Resumed worker hawk-9 (provider: hatfield; requested model/effort: unknown).');
+
+        const resumedMalformed = await sendRpc({
+            jsonrpc: '2.0',
+            id: 7,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'malformed' } },
+        });
+        assert.equal(resumedMalformed.result.content[0].text, 'Resumed worker hawk-9.');
 
         // Push an inbound mail frame from Hatfield 360 and verify agentapi send-message runs.
         assert.ok(mailSocket);

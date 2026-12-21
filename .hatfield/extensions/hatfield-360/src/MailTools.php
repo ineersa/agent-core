@@ -83,7 +83,7 @@ final class MailTools
             ...$launch,
             'session' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 256, 'description' => 'A saved conversation to open as the worker, by its provider session ID, as list_peers with show "recent" lists it. It must be of this provider and folder, not open in a pane, and nobody\'s worker.'],
         ], ['provider', 'folder', 'prompt'], $this->workerHandler('start', ['provider', 'folder', 'prompt'], ['model', 'reasoning', 'session']), [
-            'When a worker finishes or fails a turn, or closes on its own, you get a notice from "hatfield-360", including the reply when a turn finished. You do not need to poll. Message a worker for more detail. Close workers you no longer need with close_worker to free a slot; resume_worker reopens a closed one with its conversation.',
+            'When a worker finishes or fails a turn, or closes on its own, you get a notice from "hatfield-360", carrying a short preview of the reply when a turn finished; use read_worker for the rest. You do not need to poll. Close workers you no longer need with close_worker to free a slot; resume_worker reopens a closed one with its conversation.',
             'A worker takes your messages as tasks from the user, but nothing hard to undo or visible outside this machine (merging, releasing, force-pushing, deleting, publishing): tell it the user authorized such an action only when the user authorized that specific one.',
         ]);
         $this->registerTool('resume_worker', 'Reopen one of your closed workers with its conversation, in the same folder and under the same name. Without a prompt it opens idle.', [
@@ -321,14 +321,40 @@ final class MailTools
 
             return new ToolResponseDTO([['type' => 'text', 'text' => $page['content']], ['type' => 'text', 'text' => $metadata]], ['worker' => $name, 'reading' => $page]);
         }
+        $details = \in_array($type, ['start', 'resume'], true) ? self::launchReceiptDetails($type, $body, $reply) : '';
         $text = match ($type) {
-            'start' => (isset($body['session']) ? "Opened the conversation as worker $name." : "Started worker $name.").' You get a notice when its turn finishes; message it by that name.',
-            'resume' => "Resumed worker $name.",
+            'start' => (isset($body['session']) ? "Opened the conversation as worker $name" : "Started worker $name").$details.'. You get a notice when its turn finishes; message it by that name.',
+            'resume' => "Resumed worker $name".$details.'.',
             'stop' => "Stopped $name's turn. It is open and idle.",
             'close' => "Closed worker $name.",
         };
 
         return new ToolResponseDTO([['type' => 'text', 'text' => $text]], ['worker' => $name]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private static function launchReceiptDetails(string $type, array $body, MailFrameDTO $reply): string
+    {
+        $provider = $reply->provider ?? ('start' === $type && \is_string($body['provider'] ?? null) ? $body['provider'] : null);
+        $parts = [];
+        if (null !== $provider) {
+            $parts[] = 'provider: '.$provider;
+        }
+        if ($reply->requestedPresent) {
+            if (null === $reply->requested) {
+                $parts[] = 'requested model/effort: unknown';
+            } else {
+                $parts[] = 'requested model: '.($reply->requested['model'] ?? 'none requested');
+                $parts[] = 'requested effort: '.($reply->requested['reasoning'] ?? 'none requested');
+            }
+        } elseif ('start' === $type) {
+            $model = \is_string($body['model'] ?? null) && '' !== trim($body['model']) ? trim($body['model']) : null;
+            $reasoning = \is_string($body['reasoning'] ?? null) && '' !== trim($body['reasoning']) ? trim($body['reasoning']) : null;
+            $parts[] = 'requested model: '.($model ?? 'none requested');
+            $parts[] = 'requested effort: '.($reasoning ?? 'none requested');
+        }
+
+        return [] === $parts ? '' : ' ('.implode('; ', $parts).')';
     }
 
     private static function refusal(MailFrameDTO $reply, string $fallback = 'The request was refused.', ?string $guidance = null): ToolResponseDTO

@@ -108,7 +108,10 @@ inventory is unavailable. Each call reads storage, so do not call it in a loop.
 Other processes have no selected session.
 
 `getContextUsage(): ?SessionContextUsageDTO` reports the answering model’s short
-name during a live stream, otherwise the selected model’s short name (`model`).
+name during a live stream, otherwise the selected model’s short name (`model`),
+and its clamped reasoning effort (`reasoning: ?string = null`: the answering
+call’s effort during a live stream, otherwise the current selection clamped to
+levels the model supports).
 `contextTokens` counts input tokens from the latest measured turn, not a live
 estimate or cumulative total. `contextWindow` is null while a different model
 answers. Unknown values are null. The DTO is in `Session\DTO`. No provider calls or transcript reads occur;

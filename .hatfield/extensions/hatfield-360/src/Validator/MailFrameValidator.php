@@ -100,6 +100,33 @@ final readonly class MailFrameValidator
             throw new ValidationFailedException($frame, $violations);
         }
 
+        // Optional start/resume receipt metadata must never fail a successful
+        // worker result: treat malformed values as absent before denormalizing.
+        $rawProvider = $frame['provider'] ?? null;
+        $hasRequested = \array_key_exists('requested', $frame);
+        $rawRequested = $frame['requested'] ?? null;
+        unset($frame['provider'], $frame['requested'], $frame['requestedPresent']);
+        if ('result' === ($frame['type'] ?? null) && true === ($frame['ok'] ?? null)
+            && \array_key_exists('worker', $frame) && !\array_key_exists('reading', $frame)) {
+            if (\is_string($rawProvider) && '' !== trim($rawProvider)) {
+                $frame['provider'] = trim($rawProvider);
+            }
+            if ($hasRequested) {
+                if (null === $rawRequested) {
+                    $frame['requestedPresent'] = true;
+                    $frame['requested'] = null;
+                } elseif (\is_array($rawRequested) && !array_is_list($rawRequested)
+                    && \array_key_exists('model', $rawRequested) && (null === $rawRequested['model'] || (\is_string($rawRequested['model']) && '' !== trim($rawRequested['model'])))
+                    && \array_key_exists('reasoning', $rawRequested) && (null === $rawRequested['reasoning'] || (\is_string($rawRequested['reasoning']) && '' !== trim($rawRequested['reasoning'])))) {
+                    $frame['requestedPresent'] = true;
+                    $frame['requested'] = [
+                        'model' => null === $rawRequested['model'] ? null : trim($rawRequested['model']),
+                        'reasoning' => null === $rawRequested['reasoning'] ? null : trim($rawRequested['reasoning']),
+                    ];
+                }
+            }
+        }
+
         return $this->serializer->denormalize($frame, MailFrameDTO::class);
     }
 }
