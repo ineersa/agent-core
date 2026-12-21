@@ -77,43 +77,16 @@ class SymfonyAiProviderFactory
     }
 
     /**
-     * Create one enabled provider with matching idle and total HTTP budgets.
-     *
-     * Shared provider defaults remain unchanged.
-     */
-    public function createProvider(
-        string $providerId,
-        int $budgetSeconds,
-    ): ProviderInterface {
-        $catalog = $this->appConfig->catalog;
-        if (null === $catalog) {
-            throw new \RuntimeException('No AI providers are enabled. Check your .hatfield/settings.yaml ai section.');
-        }
-
-        $provider = $catalog->getProvider($providerId);
-        if (null === $provider || !$provider->enabled) {
-            throw new \RuntimeException(\sprintf('AI provider "%s" is not enabled or missing from settings.', $providerId));
-        }
-
-        return $this->buildProvider($provider, $budgetSeconds);
-    }
-
-    /**
      * Return a configured HttpClient for outgoing LLM requests.
      *
      * Applies timeout/max-duration options to the injected or default transport.
-     * Optional per-call overrides replace both budgets when supplied.
      * Application {@see LlmRequestRetryExecutor}
      * owns retries; this method does not wrap
      * {@see RetryableHttpClient}.
      */
-    private function getHttpClient(
-        ?int $budgetSeconds = null,
-    ): HttpClientInterface {
-        $options = new LlmHttpClientOptions(
-            timeout: $budgetSeconds,
-            maxDuration: $budgetSeconds,
-        );
+    private function getHttpClient(): HttpClientInterface
+    {
+        $options = new LlmHttpClientOptions();
 
         $client = ($this->httpClient ?? HttpClient::create())->withOptions($options->httpClientOptions());
 
@@ -125,11 +98,9 @@ class SymfonyAiProviderFactory
     /**
      * Build a single provider from Hatfield config.
      */
-    private function buildProvider(
-        AiProviderConfig $provider,
-        ?int $budgetSeconds = null,
-    ): ProviderInterface {
-        $httpClient = $this->getHttpClient($budgetSeconds);
+    private function buildProvider(AiProviderConfig $provider): ProviderInterface
+    {
+        $httpClient = $this->getHttpClient();
 
         foreach ($this->builders as $builder) {
             if ($builder->supports($provider)) {

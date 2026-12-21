@@ -19,25 +19,6 @@ final readonly class AiModelReference
     }
 
     /**
-     * Parse a model reference string like "deepseek/deepseek-v4-pro".
-     *
-     * @throws \InvalidArgumentException if the string is malformed
-     */
-    public static function parse(string $ref): self
-    {
-        $parts = explode('/', $ref, 2);
-
-        if (2 !== \count($parts) || '' === $parts[0] || '' === $parts[1]) {
-            throw new \InvalidArgumentException(\sprintf('Invalid model reference "%s". Expected format: provider/model (e.g. deepseek/deepseek-v4-pro).', $ref));
-        }
-
-        return new self(
-            providerId: $parts[0],
-            modelName: $parts[1],
-        );
-    }
-
-    /**
      * Parse a model reference string, returning null on failure instead of throwing.
      */
     public static function tryParse(string $ref): ?self

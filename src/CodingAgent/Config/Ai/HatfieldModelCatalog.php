@@ -60,23 +60,6 @@ final readonly class HatfieldModelCatalog
     }
 
     /**
-     * Get a model definition, throwing if not found.
-     *
-     * @throws \RuntimeException if the model is not in the catalog
-     */
-    public function requireModel(AiModelReference|string $ref): AiModelDefinition
-    {
-        $model = $this->getModel($ref);
-
-        if (null === $model) {
-            $refStr = \is_string($ref) ? $ref : $ref->toString();
-            throw new \RuntimeException(\sprintf('Model "%s" is not available in the configured AI providers.', $refStr));
-        }
-
-        return $model;
-    }
-
-    /**
      * Check whether a model is available (configured, enabled, and listed).
      */
     public function isAvailable(AiModelReference|string $ref): bool

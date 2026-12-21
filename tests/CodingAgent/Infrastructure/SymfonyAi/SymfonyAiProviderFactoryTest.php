@@ -191,7 +191,7 @@ final class SymfonyAiProviderFactoryTest extends TestCase
                 [new OpenCodeGoSymfonyAiProviderBuilder($eventDispatcher, $this->createStub(LoggerInterface::class))],
                 httpClient: $http,
             );
-            $provider = $factory->createProvider('opencode-go', 10);
+            $provider = $factory->createProviders()['opencode-go'];
 
             $this->assertInstanceOf(CompletionsModel::class, $provider->getModelCatalog()->getModel('opencode-go/deepseek-v4.1-flash'));
             $this->assertInstanceOf(ResponsesModel::class, $provider->getModelCatalog()->getModel('opencode-go/muse-spark-1.3-contributor'));
@@ -259,7 +259,7 @@ final class SymfonyAiProviderFactoryTest extends TestCase
             [new OpenCodeGoSymfonyAiProviderBuilder($dispatcher, $this->createStub(LoggerInterface::class))],
             httpClient: $http,
         );
-        $provider = $factory->createProvider('test', 10);
+        $provider = $factory->createProviders()['test'];
         LlmInvocationCancelScope::enter($this->createStub(CancellationTokenInterface::class), 'usage-test');
         try {
             $result = $provider->invoke('test/model', new MessageBag(Message::ofUser('Hi')), ['stream' => true]);
