@@ -24,7 +24,6 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
-use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -250,9 +249,9 @@ class ModelPickerControllerTest extends TestCase
     }
 
     /**
-     * Create a test TuiTheme with an empty palette (plain-text markers).
+     * Create a test DefaultTheme with an empty palette (plain-text markers).
      */
-    private function createTheme(): TuiTheme
+    private function createTheme(): DefaultTheme
     {
         return new DefaultTheme(new ThemePalette(name: 'test', colors: []));
     }

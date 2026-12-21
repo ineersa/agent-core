@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
-use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Ansi\TextWrapper;
 use Symfony\Component\Tui\Render\RenderContext;
@@ -21,7 +21,7 @@ final class WelcomeTranscriptWidget extends AbstractWidget
     private const string MESSAGE = '  Welcome to Agent Core. Type a message below to start.';
 
     public function __construct(
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
     ) {
     }
 

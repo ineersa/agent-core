@@ -11,8 +11,8 @@ use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\CancelEvent;
@@ -180,7 +180,7 @@ final class ModelPickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildItemsStatic(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiSessionState $state, TuiTheme $theme): array
+    public static function buildItemsStatic(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiSessionState $state, DefaultTheme $theme): array
     {
         $ordered = $modelService->getOrderedModels();
         $favorites = $modelService->getFavoriteModels();

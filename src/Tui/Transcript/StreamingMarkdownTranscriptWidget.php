@@ -6,7 +6,7 @@ namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
-use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 
@@ -32,7 +32,7 @@ final class StreamingMarkdownTranscriptWidget extends ContainerWidget implements
 
     public function __construct(
         private readonly TranscriptBlockWidgetFactory $factory,
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
     ) {
     }
 

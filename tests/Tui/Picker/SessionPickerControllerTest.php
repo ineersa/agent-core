@@ -9,13 +9,12 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
-use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Picker\SessionPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
@@ -32,6 +31,8 @@ use Symfony\Component\Tui\Widget\SelectListWidget;
 #[CoversClass(SessionPickerController::class)]
 final class SessionPickerControllerTest extends IsolatedKernelTestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     public function testLongMultilineSessionItemsOccupyOneRow(): void
     {
         $store = self::getContainer()->get(HatfieldSessionStore::class);
@@ -40,7 +41,7 @@ final class SessionPickerControllerTest extends IsolatedKernelTestCase
         }
         foreach ([40, 80, 200] as $columns) {
             $harness = new VirtualTuiHarness(columns: $columns);
-            $picker = new SessionPickerController($harness->tui(), $harness->screen(), $store, $this->createStub(TuiSessionSwitchServiceInterface::class));
+            $picker = new SessionPickerController($harness->tui(), $harness->screen(), $store, $this->sessionSwitch());
             $picker->open();
             $list = $harness->tui()->getFocus();
             $this->assertInstanceOf(SelectListWidget::class, $list);
@@ -57,29 +58,7 @@ final class SessionPickerControllerTest extends IsolatedKernelTestCase
     #[Test]
     public function testApplySelectEffectCallsSwitchResume(): void
     {
-        $switch = new class implements TuiSessionSwitchServiceInterface {
-            public ?string $resumedSessionId = null;
-
-            public function requestResume(string $sessionId): void
-            {
-                $this->resumedSessionId = $sessionId;
-            }
-
-            public function requestNewDraft(
-                ?StartRunRequest $request = null,
-                bool $temporary = false,
-            ): void {
-            }
-
-            public function selectHistoryTurn(int $targetTurnNo, string $role = 'user'): void
-            {
-                // No-op: this test does not exercise history selection.
-            }
-
-            public function requestReload(string $sessionId): void
-            {
-            }
-        };
+        $switch = $this->sessionSwitch();
 
         $em = $this->createStub(EntityManagerInterface::class);
         $sessionStore = new HatfieldSessionStore(
@@ -90,7 +69,7 @@ final class SessionPickerControllerTest extends IsolatedKernelTestCase
 
         $controller->applySelectEffect('42');
 
-        $this->assertSame('42', $switch->resumedSessionId);
+        $this->assertSame('42', $switch->consumePendingSwitch()?->sessionId);
     }
 
     private function createTheme(): DefaultTheme

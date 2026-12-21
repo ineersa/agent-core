@@ -25,13 +25,13 @@ use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\CompletionListener;
 use Ineersa\Tui\Listener\CompletionMenu;
 use Ineersa\Tui\Listener\FooterStateSegmentProvider;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
@@ -54,6 +54,8 @@ use Symfony\Component\Tui\Tui;
 final class CompletionListenerTest extends TestCase
 {
     use TuiRuntimeContextBuilderTrait;
+
+    use TuiSessionSwitchServiceTrait;
     private PromptEditor $editor;
     private TuiSessionState $state;
     private ChatScreen $screen;
@@ -830,7 +832,7 @@ final class CompletionListenerTest extends TestCase
             screen: $isolatedScreen,
             sessionStore: $sessionStore,
             ticks: new TuiTickDispatcher(),
-            switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+            switch: $this->sessionSwitch(),
             lifecycle: new TuiSessionLifecycleDispatcher(),
             historyProvider: $this->createStub(HistoryProviderInterface::class),
             sessionServices: $this->createSessionServices(),
@@ -1015,7 +1017,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1078,7 +1080,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1137,7 +1139,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1201,7 +1203,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Style;
 
 /**
@@ -22,7 +22,7 @@ final class TranscriptPreviewEllipsis
     {
     }
 
-    public static function style(TuiTheme $theme, string $ellipsis, ThemeColorEnum $color = ThemeColorEnum::Muted): string
+    public static function style(DefaultTheme $theme, string $ellipsis, ThemeColorEnum $color = ThemeColorEnum::Muted): string
     {
         return (new Style(color: $theme->getPalette()->get($color), italic: true))->apply($ellipsis);
     }

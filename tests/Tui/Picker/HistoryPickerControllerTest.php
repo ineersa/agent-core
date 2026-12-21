@@ -10,6 +10,8 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryEntryView;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -17,13 +19,15 @@ use Ineersa\CodingAgent\Session\RunHistoryIndex;
 use Ineersa\CodingAgent\Session\SessionHistoryProvider;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\HistoryCommandHandler;
 use Ineersa\Tui\Picker\HistoryPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\RecordingAgentSessionClient;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
@@ -41,6 +45,8 @@ use Symfony\Component\Tui\Widget\SelectListWidget;
 #[CoversClass(HistoryPickerController::class)]
 final class HistoryPickerControllerTest extends TestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     private Tui $tui;
     private ChatScreen $screen;
     private TuiSessionState $state;
@@ -66,7 +72,7 @@ final class HistoryPickerControllerTest extends TestCase
     public function testIsOpenIsFalseInitially(): void
     {
         $provider = $this->createStub(HistoryProviderInterface::class);
-        $switcher = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switcher = $this->sessionSwitch();
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
 
         $this->assertFalse(self::pickerOpen($controller));
@@ -82,7 +88,7 @@ final class HistoryPickerControllerTest extends TestCase
             ), selectedAnchor: 1);
             $provider = $this->createStub(HistoryProviderInterface::class);
             $provider->method('forSession')->willReturn($history);
-            $picker = new HistoryPickerController($harness->tui(), $harness->screen(), $this->state, $provider, $this->createStub(TuiSessionSwitchServiceInterface::class));
+            $picker = new HistoryPickerController($harness->tui(), $harness->screen(), $this->state, $provider, $this->sessionSwitch());
             $picker->open();
             $list = $harness->tui()->getFocus();
             $this->assertInstanceOf(SelectListWidget::class, $list);
@@ -136,7 +142,7 @@ final class HistoryPickerControllerTest extends TestCase
         $history = $this->createUserPromptHistory();
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($history);
-        $switcher = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switcher = $this->sessionSwitch();
 
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
         $controller->open();
@@ -152,7 +158,7 @@ final class HistoryPickerControllerTest extends TestCase
         $history = new HistoryView(entries: [], selectedAnchor: 0);
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($history);
-        $switcher = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switcher = $this->sessionSwitch();
 
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
         $controller->open();
@@ -167,8 +173,8 @@ final class HistoryPickerControllerTest extends TestCase
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($history);
 
-        $switcher = $this->createMock(TuiSessionSwitchServiceInterface::class);
-        $switcher->expects($this->once())->method('selectHistoryTurn')->with(3);
+        $client = new RecordingAgentSessionClient();
+        $switcher = $this->historySwitch($client);
 
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
         $controller->open();
@@ -181,6 +187,8 @@ final class HistoryPickerControllerTest extends TestCase
         $list->setSelectedIndex(1);
         // Enter confirms selection (select_confirm keybinding).
         $list->handleInput("\n");
+
+        $this->assertSame([3], $this->selectedTurns($client));
     }
 
     /** Provider contract: HistoryView turns are already user prompts only. */
@@ -191,7 +199,7 @@ final class HistoryPickerControllerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: $sessionId);
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($this->sampleHistory());
-        $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->createStub(TuiSessionSwitchServiceInterface::class));
+        $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->sessionSwitch());
 
         (new HistoryCommandHandler($picker))->handle(new SlashCommand('history', '', '/history'));
 
@@ -210,7 +218,7 @@ final class HistoryPickerControllerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: $sessionId);
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($this->sampleHistory());
-        $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->createStub(TuiSessionSwitchServiceInterface::class));
+        $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->sessionSwitch());
 
         (new HistoryCommandHandler($picker))->handle(new SlashCommand('history', '', '/history'));
         $picker->closePicker();
@@ -238,8 +246,8 @@ final class HistoryPickerControllerTest extends TestCase
             $store = HistoryEventStoreFactory::create($sessionStore, $events);
             $provider = new SessionHistoryProvider($store, new RunHistoryIndex(new LockFactory(new FlockStore()), new NullLogger()));
             $harness = new VirtualTuiHarness(sessionId: $sessionId);
-            $switcher = $this->createMock(TuiSessionSwitchServiceInterface::class);
-            $switcher->expects($this->once())->method('selectHistoryTurn')->with(33);
+            $client = new RecordingAgentSessionClient();
+            $switcher = $this->historySwitch($client);
             $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $switcher);
             (new HistoryCommandHandler($picker))->handle(new SlashCommand('history', '', '/history'));
             $this->assertStringContainsString('Prompt number 1', $harness->plainScreenText());
@@ -259,9 +267,32 @@ final class HistoryPickerControllerTest extends TestCase
             $harness->tui()->handleInput("\n");
             $harness->tui()->handleInput("\n");
             $this->assertStringNotContainsString('Session history', $harness->plainScreenText());
+            $this->assertSame([33], $this->selectedTurns($client));
         } finally {
             TestDirectoryIsolation::removeDirectory($directory);
         }
+    }
+
+    /** A switch service whose session has a run, so history selection reaches the client. */
+    private function historySwitch(RecordingAgentSessionClient $client): TuiSessionSwitchService
+    {
+        $state = new TuiSessionState('history-switch-session');
+        $state->handle = new RunHandle('history-switch-session');
+
+        return $this->sessionSwitch($state, client: $client);
+    }
+
+    /** @return list<mixed> turn numbers of the history selections sent to the client */
+    private function selectedTurns(RecordingAgentSessionClient $client): array
+    {
+        $turns = [];
+        foreach ($client->ops as $op) {
+            if ('send' === $op['op'] && UserCommandTypeEnum::SelectHistoryTurn === $op['command']->type) {
+                $turns[] = $op['command']->payload['turn_no'] ?? null;
+            }
+        }
+
+        return $turns;
     }
 
     private function sampleHistory(): HistoryView

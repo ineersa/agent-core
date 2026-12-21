@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -21,7 +21,7 @@ final class ToolArgumentColoredFormatter
      *
      * @return list<string> ANSI-colored lines (no leading indent; caller adds card indent)
      */
-    public function formatColoredLines(array $arguments, TuiTheme $theme): array
+    public function formatColoredLines(array $arguments, DefaultTheme $theme): array
     {
         if ([] === $arguments) {
             return [];
@@ -38,7 +38,7 @@ final class ToolArgumentColoredFormatter
         return $lines;
     }
 
-    private function colorYamlLine(string $line, TuiTheme $theme): string
+    private function colorYamlLine(string $line, DefaultTheme $theme): string
     {
         if (preg_match('/^(\s*)([^:]+):(.*)$/u', $line, $matches)) {
             $indent = $matches[1];

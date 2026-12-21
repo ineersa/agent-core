@@ -34,7 +34,6 @@ use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
-use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\Test;
@@ -76,40 +75,8 @@ class ChatScreenTest extends TestCase
 
         $this->tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
 
-        $theme = new readonly class implements TuiTheme {
-            public function color(ThemeColorEnum $color, string $text): string
-            {
-                return $text;
-            }
-
-            public function muted(string $text): string
-            {
-                return $text;
-            }
-
-            public function success(string $text): string
-            {
-                return $text;
-            }
-
-            public function warning(string $text): string
-            {
-                return $text;
-            }
-
-            public function error(string $text): string
-            {
-                return $text;
-            }
-
-            public function getPalette(): ThemePalette
-            {
-                return new ThemePalette(
-                    name: 'test',
-                    colors: [],
-                );
-            }
-        };
+        // An empty palette leaves every color token unstyled.
+        $theme = new DefaultTheme(new ThemePalette(name: 'test', colors: []));
 
         $this->screen = new ChatScreen(
             theme: $theme,

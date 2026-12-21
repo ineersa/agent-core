@@ -7,7 +7,8 @@ namespace Ineersa\Tui\Theme;
 use Symfony\Component\Tui\Style\Style;
 
 /**
- * Default theme implementation backed by Symfony TUI styling primitives.
+ * Terminal UI theme backed by Symfony TUI styling primitives: applies
+ * semantic {@see ThemeColorEnum} styling tokens to text with ANSI escape codes.
  *
  * Builds a per-color Style cache on first use for efficient lookup.
  * Falls back to unstyled text when a color token has no palette entry.
@@ -16,7 +17,7 @@ use Symfony\Component\Tui\Style\Style;
  * which maps {@see ThemeColorEnum} enum values to CSS-ish color specs.
  * This class translates those specs to ANSI via {@see Style::apply()}.
  */
-final class DefaultTheme implements TuiTheme
+final class DefaultTheme
 {
     /** @var array<string, Style> Cache of built Style objects keyed by ThemeColorEnum->value */
     private array $styleCache = [];
@@ -26,6 +27,14 @@ final class DefaultTheme implements TuiTheme
     ) {
     }
 
+    /**
+     * Apply a semantic color to the given text.
+     *
+     * Returns ANSI-wrapped text ready for terminal display.
+     * If no style is defined for the color, returns the text unmodified.
+     *
+     * @return string ANSI-styled text
+     */
     public function color(ThemeColorEnum $color, string $text): string
     {
         return $this->buildStyleFor($color)->apply($text);
@@ -54,7 +63,10 @@ final class DefaultTheme implements TuiTheme
     }
 
     /**
-     * Get the underlying palette for introspection.
+     * Get the underlying palette for introspection and direct color resolution.
+     *
+     * Used by callers that need a raw color spec (e.g. for constructing
+     * Symfony TUI Style objects) rather than ANSI-wrapped text.
      */
     public function getPalette(): ThemePalette
     {

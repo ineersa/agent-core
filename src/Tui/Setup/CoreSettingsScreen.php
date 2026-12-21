@@ -11,8 +11,8 @@ use Ineersa\CodingAgent\Config\SettingsValueDTO;
 use Ineersa\CodingAgent\Config\SetupSettingsService;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
-use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\MultiSelectEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
@@ -36,7 +36,7 @@ final class CoreSettingsScreen
     ) {
     }
 
-    public function mount(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, ProvidersSetupFlow $providers, \Closure $back, \Closure $heading, TuiTheme $theme, \Closure $removeHint): void
+    public function mount(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, ProvidersSetupFlow $providers, \Closure $back, \Closure $heading, DefaultTheme $theme, \Closure $removeHint): void
     {
         $groups = $this->settings->inventory();
         $menu = function () use ($tui, $pane, $layer, $groups, $back, $heading, $providers, $theme, $removeHint, &$menu): void {
@@ -54,7 +54,7 @@ final class CoreSettingsScreen
     }
 
     /** @param array<string, array{sample: mixed, help: string}> $fields */
-    private function section(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, string $group, array $fields, \Closure $menu, \Closure $heading, ProvidersSetupFlow $providers, TuiTheme $theme, \Closure $removeHint): void
+    private function section(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, string $group, array $fields, \Closure $menu, \Closure $heading, ProvidersSetupFlow $providers, DefaultTheme $theme, \Closure $removeHint): void
     {
         $snapshot = $this->settings->load();
         $items = [];

@@ -21,7 +21,7 @@ use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\SubagentLiveMainReturn;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Symfony\Component\Tui\Event\CancelEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
@@ -239,7 +239,7 @@ final class SubagentLivePickerController
         $this->overlay->mount($tui, $screen, $listWidget, $header);
     }
 
-    private function buildPickerHeaderText(TuiTheme $theme): string
+    private function buildPickerHeaderText(DefaultTheme $theme): string
     {
         $base = 'Agents live — Enter live view, e export, d dismisses finished, Ctrl+\ main, Esc cancel';
         $feedback = $this->state->subagentLiveView->pickerFeedbackMessage;

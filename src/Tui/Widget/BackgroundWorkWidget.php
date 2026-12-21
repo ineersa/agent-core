@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Widget;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
@@ -23,7 +23,7 @@ final class BackgroundWorkWidget extends AbstractWidget
     /** @var list<int> */
     private array $reservedRevisions = [];
 
-    public function __construct(private readonly TuiTheme $theme, private readonly AbstractWidget $editor, private readonly AbstractWidget $footer)
+    public function __construct(private readonly DefaultTheme $theme, private readonly AbstractWidget $editor, private readonly AbstractWidget $footer)
     {
     }
 

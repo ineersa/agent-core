@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\CompactHeader;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -26,7 +26,7 @@ final class CompactHeaderWidget extends AbstractWidget
     private ?CompactHeaderSnapshot $snapshot = null;
 
     public function __construct(
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
     ) {
     }
 
@@ -88,7 +88,7 @@ final class CompactHeaderWidget extends AbstractWidget
         return $lines;
     }
 
-    private function mcpIconStyled(TuiTheme $theme, McpServerHeaderEntry $server): string
+    private function mcpIconStyled(DefaultTheme $theme, McpServerHeaderEntry $server): string
     {
         if ($server->needsAuth) {
             return $theme->muted('!').' ';
@@ -110,7 +110,7 @@ final class CompactHeaderWidget extends AbstractWidget
      *
      * @return list<string>
      */
-    private function wrapLabel(string $label, array $items, int $width, TuiTheme $theme): array
+    private function wrapLabel(string $label, array $items, int $width, DefaultTheme $theme): array
     {
         if ([] === $items) {
             return [];
@@ -151,7 +151,7 @@ final class CompactHeaderWidget extends AbstractWidget
         return $lines;
     }
 
-    private function padLabel(string $label, TuiTheme $theme): string
+    private function padLabel(string $label, DefaultTheme $theme): string
     {
         $pad = max(0, self::LABEL_WIDTH - AnsiUtils::visibleWidth($label));
 

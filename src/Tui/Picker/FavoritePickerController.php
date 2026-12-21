@@ -8,8 +8,8 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\CancelEvent;
@@ -164,7 +164,7 @@ final class FavoritePickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiTheme $theme): array
+    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, DefaultTheme $theme): array
     {
         $all = $modelResolver->getAvailableModels();
         $favorites = $modelService->getFavoriteModels();

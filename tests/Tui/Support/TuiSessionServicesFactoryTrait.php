@@ -47,7 +47,6 @@ use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
@@ -79,15 +78,15 @@ use Symfony\Component\Tui\Tui;
 trait TuiSessionServicesFactoryTrait
 {
     /**
-     * @param TuiSessionSwitchServiceInterface|null $switch optional override;
-     *                                                      defaults to a real per-iteration switch service
+     * @param TuiSessionSwitchService|null $switch optional override;
+     *                                             defaults to a real per-iteration switch service
      */
     public function createSessionServices(
         ?Tui $tui = null,
         ?ChatScreen $screen = null,
         ?TuiSessionState $state = null,
         ?AgentSessionClient $client = null,
-        ?TuiSessionSwitchServiceInterface $switch = null,
+        ?TuiSessionSwitchService $switch = null,
         ?SlashCommandCatalog $catalog = null,
         ?TranscriptProjectorInterface $parentProjector = null,
         ?TranscriptProjectorInterface $childProjector = null,

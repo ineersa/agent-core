@@ -6,13 +6,13 @@ namespace Ineersa\Tui\Tests\Scenario;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveCatalog;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Tests\Support\SubagentLiveScenarioHarness;
 use Ineersa\Tui\Tests\Support\TuiSessionServicesFactoryTrait;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -22,6 +22,8 @@ use PHPUnit\Framework\TestCase;
 final class SubagentLiveHitlScenarioTest extends TestCase
 {
     use TuiSessionServicesFactoryTrait;
+
+    use TuiSessionSwitchServiceTrait;
 
     private const PARENT_RUN = 'parent-run-1';
     private const CHILD_RUN = 'child-run-scenario';
@@ -287,7 +289,7 @@ final class SubagentLiveHitlScenarioTest extends TestCase
             $this,
             parentRunId: self::PARENT_RUN,
             entityManager: $this->createStub(EntityManagerInterface::class),
-            switchService: $this->createStub(TuiSessionSwitchServiceInterface::class),
+            switchService: $this->sessionSwitch(),
         );
     }
 

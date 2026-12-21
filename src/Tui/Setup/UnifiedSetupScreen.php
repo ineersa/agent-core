@@ -6,8 +6,8 @@ namespace Ineersa\Tui\Setup;
 
 use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Event\FocusEvent;
 use Symfony\Component\Tui\Event\InputEvent;
 use Symfony\Component\Tui\Input\Key;
@@ -23,7 +23,7 @@ use Symfony\Component\Tui\Widget\TextWidget;
 
 final readonly class UnifiedSetupScreen
 {
-    public function __construct(private TuiTheme $theme)
+    public function __construct(private DefaultTheme $theme)
     {
     }
 

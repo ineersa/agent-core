@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\SlashCommand;
@@ -41,7 +42,6 @@ use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveAttention;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
@@ -107,7 +107,7 @@ final class SubagentLiveScenarioHarness
         string $parentSessionId = 'parent-session',
         string $parentRunId = 'parent-run-1',
         ?EntityManagerInterface $entityManager = null,
-        ?TuiSessionSwitchServiceInterface $switchService = null,
+        ?TuiSessionSwitchService $switchService = null,
         ?HistoryProviderInterface $historyProvider = null,
     ): self {
         $state = new TuiSessionState($parentSessionId);

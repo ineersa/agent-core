@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Status;
 
-use Ineersa\Tui\Theme\TuiTheme;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Symfony\Component\Tui\Ansi\TextWrapper;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -28,7 +28,7 @@ final class StatusPanelWidget extends AbstractWidget
      * @param array<string, string> $entries
      */
     public function __construct(
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
         array $entries = [],
     ) {
         $this->entries = $entries;

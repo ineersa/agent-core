@@ -8,7 +8,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Application\TuiSessionServices;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Screen\ChatScreen;
 use Symfony\Component\Tui\Tui;
 
@@ -18,8 +18,8 @@ use Symfony\Component\Tui\Tui;
  * Carries all the services and state a listener registrar needs
  * to attach closures or event listeners to the TUI instance.
  *
- * {@see $switch} is the per-iteration {@see TuiSessionSwitchServiceInterface}
- * implementation and enables slash commands to request session switches.
+ * {@see $switch} is the per-iteration {@see TuiSessionSwitchService}; it
+ * lets slash commands request session switches.
  *
  * {@see $sessionServices} holds the fresh per-session service scope
  * (question/history state, picker controllers, command registry,
@@ -41,7 +41,7 @@ final readonly class TuiRuntimeContext
         public ChatScreen $screen,
         public HatfieldSessionStore $sessionStore,
         public TuiTickDispatcher $ticks,
-        public TuiSessionSwitchServiceInterface $switch,
+        public TuiSessionSwitchService $switch,
         public TuiSessionLifecycleDispatcher $lifecycle,
         public HistoryProviderInterface $historyProvider,
         public TuiSessionServices $sessionServices,

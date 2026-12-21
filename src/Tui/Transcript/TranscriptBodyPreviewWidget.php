@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Ansi\TextWrapper;
 use Symfony\Component\Tui\Render\RenderContext;
@@ -22,7 +22,7 @@ final class TranscriptBodyPreviewWidget extends AbstractWidget implements Parent
         private readonly string|AbstractWidget $body,
         private readonly TranscriptDisplayState $displayState,
         private readonly TranscriptLinePreviewService $linePreviewService,
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
         private readonly int $lineLimit = 6,
         private readonly bool $fromEnd = false,
         private readonly bool $prependBlankLine = false,

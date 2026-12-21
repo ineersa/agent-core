@@ -21,11 +21,12 @@ use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\Tui\Application\TuiSessionServices;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Listener\BuiltInSlashCommandBinder;
 use Ineersa\Tui\Listener\SettingsShowCommandHandler;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
+use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Utility\Clipboard;
 use PHPUnit\Framework\TestCase;
@@ -35,6 +36,8 @@ use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\Tui\Terminal\VirtualTerminal;
+use Symfony\Component\Tui\Tui;
 
 /**
  * Trait that provides {@see TuiRuntimeContext} construction with sensible
@@ -71,7 +74,7 @@ trait TuiRuntimeContextBuilderTrait
         $builder = new TuiRuntimeContextBuilder($this);
         $builder->client = $this->createStub(AgentSessionClient::class);
         $builder->sessionStore = self::createSessionStore($this);
-        $builder->switchService = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $builder->switchService = new TuiSessionSwitchService(new Tui(terminal: new VirtualTerminal()), $builder->client, new TuiSessionState('runtime-context-test'), new NullLogger());
         $builder->ticks = new TuiTickDispatcher();
         $builder->lifecycle = new TuiSessionLifecycleDispatcher();
         $builder->historyProvider = $this->createStub(HistoryProviderInterface::class);

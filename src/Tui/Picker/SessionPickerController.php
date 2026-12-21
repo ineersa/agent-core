@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Picker;
 
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Widget\SelectListKeybindings;
@@ -69,7 +69,7 @@ final class SessionPickerController
         private readonly Tui $tui,
         private readonly ChatScreen $screen,
         private readonly HatfieldSessionStore $sessionStore,
-        private readonly TuiSessionSwitchServiceInterface $switch,
+        private readonly TuiSessionSwitchService $switch,
     ) {
     }
 
@@ -180,7 +180,7 @@ final class SessionPickerController
     /**
      * Execute session resume via the switch service.
      *
-     * Calls {@see TuiSessionSwitchServiceInterface::requestResume()}
+     * Calls {@see TuiSessionSwitchService::requestResume()}
      * which cancels the current run, resets stateful singletons,
      * records the pending target, and stops the TUI event loop so
      * InteractiveMode rebuilds with the target session.

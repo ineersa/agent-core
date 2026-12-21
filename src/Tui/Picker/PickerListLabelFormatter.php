@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Picker;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 
 /**
@@ -56,7 +56,7 @@ final class PickerListLabelFormatter
         return trim($text);
     }
 
-    public static function formatRolePrefix(TuiTheme $theme, string $displayRole): string
+    public static function formatRolePrefix(DefaultTheme $theme, string $displayRole): string
     {
         return match ($displayRole) {
             'user' => $theme->color(ThemeColorEnum::UserMessage, 'user:'),

@@ -12,9 +12,9 @@ use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\HistoryCommandHandler;
 use Ineersa\Tui\Picker\HistoryPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -25,6 +25,8 @@ use Symfony\Component\Tui\Tui;
 #[CoversClass(HistoryCommandHandler::class)]
 final class HistoryCommandHandlerTest extends TestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     #[Test]
     public function testHandleReturnsNoOp(): void
     {
@@ -61,7 +63,7 @@ final class HistoryCommandHandlerTest extends TestCase
         $provider = $this->createStub(HistoryProviderInterface::class);
         $provider->method('forSession')->willReturn($history);
 
-        $switcher = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switcher = $this->sessionSwitch();
         $tui = new Tui();
         $screen = new ChatScreen(
             new DefaultTheme(new ThemePalette('test')),

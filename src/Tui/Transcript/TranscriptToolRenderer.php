@@ -17,8 +17,8 @@ use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\ReadFileTool;
 use Ineersa\CodingAgent\Tool\ViewImageTool;
 use Ineersa\CodingAgent\Tool\WriteFileTool;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Padding;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -76,7 +76,7 @@ final readonly class TranscriptToolRenderer
         return !\is_string($result) || '' === $result;
     }
 
-    public function buildToolCallWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
+    public function buildToolCallWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
     {
         if ($this->usesCompactLifecycleCard($block)) {
             return $this->buildCompactLifecycleWidget($block, null, $theme);
@@ -115,7 +115,7 @@ final readonly class TranscriptToolRenderer
         return $container;
     }
 
-    public function buildToolResultWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
+    public function buildToolResultWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
     {
         if ($this->usesCompactLifecycleCard($block)) {
             return $this->buildCompactLifecycleWidget($block, $block, $theme);
@@ -142,7 +142,7 @@ final readonly class TranscriptToolRenderer
         return $container;
     }
 
-    public function buildToolExchangeWidget(TranscriptBlock $callBlock, TranscriptBlock $resultBlock, TuiTheme $theme): AbstractWidget
+    public function buildToolExchangeWidget(TranscriptBlock $callBlock, TranscriptBlock $resultBlock, DefaultTheme $theme): AbstractWidget
     {
         if ($this->usesCompactLifecycleCard($callBlock) || true === ($resultBlock->meta['backgrounded'] ?? false)) {
             return $this->buildCompactLifecycleWidget($callBlock, $resultBlock, $theme);
@@ -182,7 +182,7 @@ final readonly class TranscriptToolRenderer
                 && \in_array($block->meta['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true));
     }
 
-    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
+    public function compactToolLine(TranscriptBlock $block, DefaultTheme $theme, string $prefix, string $suffix = ''): string
     {
         $arguments = $block->meta['arguments'] ?? [];
         $arguments = \is_array($arguments) ? $arguments : [];
@@ -203,7 +203,7 @@ final readonly class TranscriptToolRenderer
         return \in_array($block->meta['tool_name'] ?? null, [AgentSteerTool::NAME, NotifyParentTool::NAME], true);
     }
 
-    private function buildCompactLifecycleWidget(TranscriptBlock $call, ?TranscriptBlock $result, TuiTheme $theme): AbstractWidget
+    private function buildCompactLifecycleWidget(TranscriptBlock $call, ?TranscriptBlock $result, DefaultTheme $theme): AbstractWidget
     {
         $name = (string) ($call->meta['tool_name'] ?? 'tool');
         $arguments = $call->meta['arguments'] ?? [];
@@ -293,7 +293,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function buildSkillReadToolCallWidget(TranscriptBlock $block, TuiTheme $theme, array $arguments): TextWidget
+    private function buildSkillReadToolCallWidget(TranscriptBlock $block, DefaultTheme $theme, array $arguments): TextWidget
     {
         $suffix = $block->streaming ? TranscriptGlyphs::STREAMING_SUFFIX : '';
         $headerLine = $this->skillReadHeaderLabel($block, $arguments).$suffix;
@@ -307,7 +307,7 @@ final readonly class TranscriptToolRenderer
     private function buildSkillReadToolExchangeWidget(
         TranscriptBlock $callBlock,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         array $arguments,
     ): AbstractWidget {
         $headerLine = $this->skillReadHeaderLabel($callBlock, $arguments);
@@ -379,7 +379,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function buildEditToolCallWidget(TranscriptBlock $block, TuiTheme $theme, string $headerLine, array $arguments): ContainerWidget
+    private function buildEditToolCallWidget(TranscriptBlock $block, DefaultTheme $theme, string $headerLine, array $arguments): ContainerWidget
     {
         $container = new ContainerWidget();
         $container->add(new TextWidget($theme->color(ThemeColorEnum::ToolTitle, $headerLine)));
@@ -392,7 +392,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function buildWriteToolCallWidget(TranscriptBlock $block, TuiTheme $theme, string $headerLine, array $arguments): ContainerWidget
+    private function buildWriteToolCallWidget(TranscriptBlock $block, DefaultTheme $theme, string $headerLine, array $arguments): ContainerWidget
     {
         $container = new ContainerWidget();
         $container->add(new TextWidget($theme->color(ThemeColorEnum::ToolTitle, $headerLine)));
@@ -479,7 +479,7 @@ final readonly class TranscriptToolRenderer
     private function buildGenericToolExchangeWidget(
         TranscriptBlock $callBlock,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         array $arguments,
     ): AbstractWidget {
         $headerLine = $this->toolCallHeaderLine($callBlock);
@@ -510,7 +510,7 @@ final readonly class TranscriptToolRenderer
     private function buildEditToolExchangeWidget(
         TranscriptBlock $callBlock,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         array $arguments,
     ): ContainerWidget {
         $headerLine = $this->toolCallHeaderLine($callBlock);
@@ -531,7 +531,7 @@ final readonly class TranscriptToolRenderer
     private function buildWriteToolExchangeWidget(
         TranscriptBlock $callBlock,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         array $arguments,
     ): ContainerWidget {
         $headerLine = $this->toolCallHeaderLine($callBlock);
@@ -549,7 +549,7 @@ final readonly class TranscriptToolRenderer
     private function buildViewImageToolExchangeWidget(
         TranscriptBlock $callBlock,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
     ): AbstractWidget {
         $headerLine = $this->toolCallHeaderLine($callBlock);
         $container = new ContainerWidget();
@@ -572,7 +572,7 @@ final readonly class TranscriptToolRenderer
     private function appendStyledToolExchangeResultBodyWidgets(
         ContainerWidget $container,
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
     ): void {
         $bodyWidget = $this->buildToolResultBodyWidget(
             $resultBlock,
@@ -587,7 +587,7 @@ final readonly class TranscriptToolRenderer
 
     private function buildToolResultBodyWidget(
         TranscriptBlock $resultBlock,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         ThemeColorEnum $color,
         bool $prependBlankLine,
     ): ?TranscriptBodyPreviewWidget {
@@ -669,7 +669,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function appendEditBody(ContainerWidget $container, TuiTheme $theme, array $arguments): void
+    private function appendEditBody(ContainerWidget $container, DefaultTheme $theme, array $arguments): void
     {
         $path = $arguments['path'] ?? null;
         if (\is_string($path) && '' !== $path) {
@@ -688,7 +688,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function appendWriteBody(ContainerWidget $container, TuiTheme $theme, array $arguments): void
+    private function appendWriteBody(ContainerWidget $container, DefaultTheme $theme, array $arguments): void
     {
         $path = $arguments['path'] ?? '';
         if (!\is_string($path)) {
@@ -708,7 +708,7 @@ final readonly class TranscriptToolRenderer
         }
     }
 
-    private function coloredArgumentPathLine(TuiTheme $theme, string $path): string
+    private function coloredArgumentPathLine(DefaultTheme $theme, string $path): string
     {
         return '    '
             .$theme->color(ThemeColorEnum::ToolArgumentKey, 'path')
@@ -719,7 +719,7 @@ final readonly class TranscriptToolRenderer
     /**
      * @param array<string, mixed> $arguments
      */
-    private function buildViewImageToolCallWidget(TranscriptBlock $block, TuiTheme $theme, string $headerLine, array $arguments): TextWidget
+    private function buildViewImageToolCallWidget(TranscriptBlock $block, DefaultTheme $theme, string $headerLine, array $arguments): TextWidget
     {
         // $headerLine already includes the streaming suffix from buildToolCallWidget().
         $lines = [$theme->color(ThemeColorEnum::ToolTitle, $headerLine)];
@@ -735,7 +735,7 @@ final readonly class TranscriptToolRenderer
     private function buildToolArgumentsWidget(
         mixed $toolName,
         array $arguments,
-        TuiTheme $theme,
+        DefaultTheme $theme,
     ): ?TextWidget {
         if ([] === $arguments) {
             return null;
@@ -765,7 +765,7 @@ final readonly class TranscriptToolRenderer
         return $widget;
     }
 
-    private function formatBashCommandLine(string $command, TuiTheme $theme): string
+    private function formatBashCommandLine(string $command, DefaultTheme $theme): string
     {
         $display = str_replace("\n", ' ⏎ ', $command);
 

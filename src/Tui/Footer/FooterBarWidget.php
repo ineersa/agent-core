@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Footer;
 
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -38,7 +38,7 @@ final class FooterBarWidget extends AbstractWidget
     private ?\Closure $segments = null;
 
     public function __construct(
-        private readonly TuiTheme $theme,
+        private readonly DefaultTheme $theme,
     ) {
     }
 

@@ -53,7 +53,6 @@ use Ineersa\Tui\Listener\TickPollListener;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
 use Ineersa\Tui\Question\QuestionRequest;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
@@ -62,6 +61,7 @@ use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -77,6 +77,8 @@ use Symfony\Component\Tui\Event\TickEvent;
 final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
 {
     use TuiRuntimeContextBuilderTrait;
+
+    use TuiSessionSwitchServiceTrait;
 
     private TestLogger $logger;
 
@@ -388,13 +390,14 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $this->assertSame([], $state->queuedFollowUps);
         $this->assertNull($state->pendingEditorRestoreText);
         $this->assertSame('Unsent intent', $harness->screen()->editorText());
-        $switch = $this->createMock(TuiSessionSwitchServiceInterface::class);
-        $switch->expects($this->once())->method('requestReload')->with('42');
+        $switch = $this->sessionSwitch();
         $reload = new ReloadCommandHandler($switch, $state, $harness->screen(), $context->sessionServices->questionCoordinator);
         $command = new SlashCommand('reload', '', '/reload');
         $this->assertInstanceOf(TranscriptMessage::class, $reload->handle($command));
+        $this->assertNull($switch->consumePendingReload());
         $harness->screen()->promptEditor()->replaceText('');
         $this->assertInstanceOf(NoOp::class, $reload->handle($command));
+        $this->assertSame('42', $switch->consumePendingReload()?->sessionId);
     }
 
     #[DataProvider('restartAfterAttachReturn')]

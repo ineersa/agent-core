@@ -28,11 +28,11 @@ use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Listener\HistoryCommandHandler;
 use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Picker\HistoryPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\Test;
@@ -49,6 +49,8 @@ use Symfony\Component\Tui\Tui;
 final class SubmitListenerReasoningNoticeClearTest extends TestCase
 {
     use TuiRuntimeContextBuilderTrait;
+
+    use TuiSessionSwitchServiceTrait;
 
     #[Test]
     public function testNextSubmitClearsCommandNoticeAndKeepsPersistentStatus(): void
@@ -84,7 +86,7 @@ final class SubmitListenerReasoningNoticeClearTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: $state->sessionId);
         $screen = $harness->screen();
         $tui = $harness->tui();
-        $picker = new HistoryPickerController($tui, $screen, $state, $provider, $this->createStub(TuiSessionSwitchServiceInterface::class));
+        $picker = new HistoryPickerController($tui, $screen, $state, $provider, $this->sessionSwitch());
         $screen->setTransientStatus('fixture', 'Previous command notice.');
         $catalog = new SlashCommandCatalog();
         $registry = new SlashCommandRegistry($catalog);

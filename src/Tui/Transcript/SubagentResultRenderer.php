@@ -8,8 +8,8 @@ use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
-use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Direction;
 use Symfony\Component\Tui\Style\Padding;
 use Symfony\Component\Tui\Style\Style;
@@ -51,7 +51,7 @@ final readonly class SubagentResultRenderer
             || ($block->meta['subagent_progress'] ?? null) instanceof SubagentProgressSnapshotDTO;
     }
 
-    public function buildWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
+    public function buildWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
     {
         $progress = $block->meta['subagent_progress'] ?? null;
         $resultText = $this->resolveResultText($block);
@@ -83,7 +83,7 @@ final readonly class SubagentResultRenderer
 
     private function buildProgressWidget(
         TranscriptBlock $block,
-        TuiTheme $theme,
+        DefaultTheme $theme,
         SubagentProgressSnapshotDTO $progress,
         string $resultText,
     ): AbstractWidget {
@@ -111,7 +111,7 @@ final readonly class SubagentResultRenderer
         return $container;
     }
 
-    private function buildFallbackWidget(TranscriptBlock $block, string $resultText, TuiTheme $theme, ThemeColorEnum $resultColor): ContainerWidget
+    private function buildFallbackWidget(TranscriptBlock $block, string $resultText, DefaultTheme $theme, ThemeColorEnum $resultColor): ContainerWidget
     {
         $lines = explode("\n", trim($resultText));
         $body = [];
@@ -127,7 +127,7 @@ final readonly class SubagentResultRenderer
         return $container;
     }
 
-    private function buildResultTextWidget(string $resultText, TuiTheme $theme, ThemeColorEnum $resultColor): TextWidget
+    private function buildResultTextWidget(string $resultText, DefaultTheme $theme, ThemeColorEnum $resultColor): TextWidget
     {
         $widget = new TextWidget($theme->color($resultColor, trim($resultText)));
         $widget->setStyle(new Style(padding: Padding::from([0, 0, 0, 2])));
@@ -142,7 +142,7 @@ final readonly class SubagentResultRenderer
             : ThemeColorEnum::ToolOutput;
     }
 
-    private function buildHandoffMarkdownWidget(string $handoffMarkdown, TuiTheme $theme): AbstractWidget
+    private function buildHandoffMarkdownWidget(string $handoffMarkdown, DefaultTheme $theme): AbstractWidget
     {
         $lines = explode("\n", $handoffMarkdown);
         $preview = $this->linePreviewService->apply(
