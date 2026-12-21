@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
 use Ineersa\CodingAgent\Acp\DTO\AcpSessionStateEnum;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
@@ -33,6 +32,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
 
@@ -166,7 +166,7 @@ final class AcpSession
         private readonly AcpEventUpdateMapper $mapper,
         private readonly AcpQuestionMapper $questionMapper,
         private readonly AcpHistoryReplayer $replayer,
-        private readonly SessionTranscriptProviderInterface $transcripts,
+        private readonly SessionTranscriptProvider $transcripts,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly LoggerInterface $logger,
         array $clientMcpServers = [],

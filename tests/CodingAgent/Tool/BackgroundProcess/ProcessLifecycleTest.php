@@ -418,9 +418,26 @@ PHP);
             $this->assertTrue(mb_check_encoding($result->content, 'UTF-8'));
             $this->assertTrue($result->truncated);
             $this->assertSame(\strlen($text), $result->totalBytes);
+            $this->assertSame(0, $result->withheldTrailingBytes);
             $this->assertLessThanOrEqual($budget, \strlen($result->content));
             $this->assertSame(str_repeat($box, intdiv($budget - 3, 3)).'END', $result->content);
         }
+    }
+
+    #[Test]
+    public function liveLogTailReportsWithheldTrailingIncompleteUtf8Bytes(): void
+    {
+        $log = $this->tmpDir.'/live-unicode.log';
+        $payload = str_repeat('A', 1488).'XY'.str_repeat('B', 510)."\xE7\x95";
+        file_put_contents($log, $payload);
+
+        $result = $this->lifecycle->readLogTail($log, 1500, final: false);
+
+        $this->assertTrue($result->truncated);
+        $this->assertSame(\strlen($payload), $result->totalBytes);
+        $this->assertSame(2, $result->withheldTrailingBytes);
+        $this->assertSame(1498, \strlen($result->content));
+        $this->assertStringEndsWith('XY'.str_repeat('B', 510), $result->content);
     }
 
     /** @return iterable<string, array{bool}> */

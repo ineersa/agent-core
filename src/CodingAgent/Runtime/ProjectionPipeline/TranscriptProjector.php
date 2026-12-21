@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
@@ -18,7 +17,7 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
  * {@see TranscriptProjectionEvent}, and dispatches through Symfony's
  * EventDispatcher to family-grouped subscriber classes.
  */
-final readonly class TranscriptProjector implements TranscriptProjectorInterface
+final readonly class TranscriptProjector
 {
     public function __construct(
         private EventDispatcherInterface $eventDispatcher,
@@ -47,6 +46,12 @@ final readonly class TranscriptProjector implements TranscriptProjectorInterface
         return $this->state->blocks();
     }
 
+    /**
+     * Drain ordinary dirty changes since the previous drain without re-materializing
+     * finalized history. Always incremental: live TUI state merges these deltas
+     * into an existing snapshot (resume/history-position). Callers that need a full ordered
+     * list use {@see blocks()} and build {@see TranscriptChangeSet::full()} themselves.
+     */
     public function drainChanges(): TranscriptChangeSet
     {
         return $this->state->drainChanges();
@@ -66,6 +71,12 @@ final readonly class TranscriptProjector implements TranscriptProjectorInterface
     }
 
     /**
+     * Replace projected transcript blocks without replaying runtime events.
+     *
+     * Used after history-position wholesale rebuild so the live projector matches
+     * the isolated snapshot and subsequent compaction.completed can find prior
+     * retention markers. Does not mutate usage/activity; clears dirty tracking.
+     *
      * @param list<TranscriptBlock> $blocks
      */
     public function replaceProjectedBlocks(array $blocks, ?int $activeSince = null): void

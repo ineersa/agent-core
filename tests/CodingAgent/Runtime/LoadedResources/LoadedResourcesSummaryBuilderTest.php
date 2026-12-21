@@ -31,10 +31,8 @@ use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
-use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
-use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -100,11 +98,10 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $skillDiscovery,
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
         );
 
-        $summary = $builder->build();
+        $summary = $builder->build([], []);
         $skills = $this->sectionByLabel($summary, 'Skills');
 
         $this->assertCount(1, $skills->conflicts);
@@ -144,11 +141,10 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($cwd),
             promptTemplateLoader: $promptLoader,
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistryForCwd($cwd),
             extensionManager: $this->emptyExtensionManagerForCwd($cwd),
         );
 
-        $summary = $builder->build();
+        $summary = $builder->build([], []);
         $prompts = $this->sectionByLabel($summary, 'Prompts');
 
         $this->assertCount(1, $prompts->conflicts);
@@ -174,12 +170,11 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
             aiCatalog: new AiCatalog($catalogPath, $home),
         );
 
-        $summary = $builder->build();
+        $summary = $builder->build([], []);
         $section = $this->sectionByLabel($summary, 'AI Catalog');
 
         $this->assertSame('AI Catalog', $section->label);
@@ -210,12 +205,11 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
             appConfig: $appConfig,
         );
 
-        $summary = $builder->build();
+        $summary = $builder->build([], []);
         $section = $this->sectionByLabel($summary, 'Default model');
 
         $this->assertSame('Default model', $section->label);
@@ -239,12 +233,11 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
             appConfig: $appConfig,
         );
 
-        foreach ($builder->build()->sections as $section) {
+        foreach ($builder->build([], [])->sections as $section) {
             $this->assertNotSame('Default model', $section->label);
         }
     }
@@ -260,11 +253,10 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
         );
 
-        foreach ($withoutCatalog->build()->sections as $section) {
+        foreach ($withoutCatalog->build([], [])->sections as $section) {
             $this->assertNotSame('AI Catalog', $section->label);
         }
 
@@ -282,12 +274,11 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
             promptTemplateLoader: $this->emptyPromptLoader(),
             agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
-            themeLoadedResourcesProvider: $this->emptyThemeRegistry(),
             extensionManager: $this->emptyExtensionManager(),
             aiCatalog: new AiCatalog($catalogPath, $home),
         );
 
-        foreach ($equal->build()->sections as $section) {
+        foreach ($equal->build([], [])->sections as $section) {
             $this->assertNotSame('AI Catalog', $section->label);
         }
     }
@@ -323,11 +314,10 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             skillDiscovery: $this->emptySkillDiscovery($cwd),
             promptTemplateLoader: $this->emptyPromptLoaderForCwd($cwd),
             agentDefinitionDiscovery: $agentDiscovery,
-            themeLoadedResourcesProvider: $this->emptyThemeRegistryForCwd($cwd),
             extensionManager: $this->emptyExtensionManagerForCwd($cwd),
         );
 
-        $summary = $builder->build();
+        $summary = $builder->build([], []);
         $agents = $this->sectionByLabel($summary, 'Agents');
 
         $this->assertCount(1, $agents->conflicts);
@@ -381,14 +371,6 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             parser: new AgentDefinitionParser(new AgentFrontmatterParser(new MarkdownFrontmatterExtractor()), $this->createStub(DenormalizerInterface::class), $this->createStub(ValidatorInterface::class)),
             cwd: $this->tmpDir,
         );
-    }
-
-    private function emptyThemeRegistry(): ThemeRegistry
-    {
-        $appConfig = $this->appConfig($this->tmpDir);
-        $resources = new AppResourceLocator(ProjectDir::get());
-
-        return new ThemeRegistry($appConfig, $resources, new NullLogger());
     }
 
     private function emptySkillDiscovery(string $cwd): SkillDiscovery
@@ -445,14 +427,6 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
             frontmatterParser: new PromptTemplateFrontmatterParser(new MarkdownFrontmatterExtractor()),
             logger: new NullLogger(),
         );
-    }
-
-    private function emptyThemeRegistryForCwd(string $cwd): ThemeRegistry
-    {
-        $appConfig = $this->appConfig($cwd);
-        $resources = new AppResourceLocator(ProjectDir::get());
-
-        return new ThemeRegistry($appConfig, $resources, new NullLogger());
     }
 
     private function emptyExtensionManagerForCwd(string $cwd): ExtensionManager

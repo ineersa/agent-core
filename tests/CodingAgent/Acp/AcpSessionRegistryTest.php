@@ -13,8 +13,8 @@ use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -82,7 +82,7 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
             mapper: new AcpEventUpdateMapper(),
             questionMapper: new AcpQuestionMapper(),
             replayer: new AcpHistoryReplayer(),
-            transcripts: $this->createStub(SessionTranscriptProviderInterface::class),
+            transcripts: self::getContainer()->get(SessionTranscriptProvider::class),
             sessionStore: self::getContainer()->get(HatfieldSessionStore::class),
             logger: new NullLogger(),
         );

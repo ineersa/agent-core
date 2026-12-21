@@ -85,8 +85,7 @@ directory when `/settings-show` completion is requested.
 
 `Tui\Command\ModelCommandHandler` handles `/model` and `/model-favourites`;
 `ModelControlListener` registers both commands. The child-run picker uses the
-same `SessionAgentArtifactPathResolver` as artifact storage, through its narrow
-`ChildAgentEventsPathResolverInterface`.
+same `SessionAgentArtifactPathResolver` as artifact storage.
 
 ## Event channels
 

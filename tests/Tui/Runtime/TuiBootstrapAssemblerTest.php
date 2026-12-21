@@ -19,9 +19,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
@@ -29,13 +27,16 @@ use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
 use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
@@ -988,7 +989,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $this->assertNotSame($returnedId, $restoring->payload['command_id']);
     }
 
-    private function tickContext(TuiSessionState $state, VirtualTuiHarness $harness, RuntimeEventPoller $poller, AgentSessionClient $client, ?TranscriptProjectorInterface $childProjector = null): TuiRuntimeContext
+    private function tickContext(TuiSessionState $state, VirtualTuiHarness $harness, RuntimeEventPoller $poller, AgentSessionClient $client, ?TranscriptProjector $childProjector = null): TuiRuntimeContext
     {
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childProjector: $childProjector ?? static::getContainer()->get('tui.session.child_transcript_projector'));
@@ -1008,12 +1009,12 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $harness = new VirtualTuiHarness(sessionId: $runId);
         $state->replaceTranscript([new TranscriptBlock('previous', TranscriptBlockKindEnum::System, $runId, 0, 'Previous mounted view')]);
         $harness->screen()->setTranscriptBlocks($state->transcript);
-        /** @var TranscriptProjectorInterface $projector */
+        /** @var TranscriptProjector $projector */
         $projector = static::getContainer()->get('tui.session.parent_transcript_projector');
         $logger = new TestLogger();
         $this->logger = $logger;
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier($projector, static::getContainer()->get('serializer'), null), $logger,
-            static::getContainer()->get(RuntimeExceptionBoundary::class), $this->createStub(SessionTranscriptProviderInterface::class));
+            static::getContainer()->get(RuntimeExceptionBoundary::class), SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
 
         return [$state, $harness, $poller];
     }

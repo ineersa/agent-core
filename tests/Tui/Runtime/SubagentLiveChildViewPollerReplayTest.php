@@ -7,7 +7,6 @@ namespace Ineersa\Tui\Tests\Runtime;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeEventPerRunCompactBuffer;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -319,15 +318,14 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
     #[Test]
     public function pollRetainsFailedSuffixUntilItApplies(): void
     {
-        $projector = $this->createMock(TranscriptProjectorInterface::class);
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-        $projector->method('replaceProjectedBlocks');
-        $projector->expects($this->exactly(2))->method('accept')->willReturnOnConsecutiveCalls(
-            $this->throwException(new \RuntimeException('projection failed')),
-            null,
-        );
+        $attempts = 0;
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(RuntimeEventTypeEnum::AssistantTextDelta->value, static function () use (&$attempts): void {
+            if (1 === ++$attempts) {
+                throw new \RuntimeException('projection failed');
+            }
+        });
+        $projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
         $poller = new SubagentLiveChildViewPoller($projector, new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
         $live = $this->liveState();
         $event = new RuntimeEvent(
@@ -349,18 +347,14 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
         $live->childLastPoll = 0.0;
         $poller->poll($live, $client);
 
+        $this->assertSame(2, $attempts);
         $this->assertSame(2, $live->childLastSeq);
     }
 
     #[Test]
-    public function mountedLongChildHistoryAppliesContentAndToolPatchesWithoutMaterializingBlocks(): void
+    public function mountedLongChildHistoryAppliesContentAndToolPatchesIncrementally(): void
     {
-        $inner = $this->childLiveProjector();
-        $projector = $this->createMock(TranscriptProjectorInterface::class);
-        $projector->method('reset')->willReturnCallback($inner->reset(...));
-        $projector->method('accept')->willReturnCallback($inner->accept(...));
-        $projector->method('drainChanges')->willReturnCallback($inner->drainChanges(...));
-        $projector->expects($this->once())->method('blocks')->willReturnCallback($inner->blocks(...));
+        $projector = $this->childLiveProjector();
         $poller = new SubagentLiveChildViewPoller($projector, new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
         $live = $this->liveState();
         $events = [];
@@ -380,15 +374,19 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
         $historyWrapper = $mounted->all()[0];
         $card = $mounted->all()[201];
         $native = $card->all()[0];
-        $this->pollMounted($poller, $live, $harness, [
+        $changes = $this->pollMounted($poller, $live, $harness, [
             new RuntimeEvent('assistant.text_delta', self::CHILD_RUN_ID, 0, ['block_id' => 'live-text', 'text' => 'fresh suffix']),
             new RuntimeEvent('tool_call.arguments_delta', self::CHILD_RUN_ID, 0, ['tool_call_id' => 'call', 'partial_json' => 'hidden partial argument']),
         ]);
+        $this->assertFalse($changes->isFull());
+        $this->assertSame(['live-text', 'tool_call_call'], array_column($changes->upserts, 'id'), 'A live delta must not carry the mounted history.');
         $this->assertStringContainsString('Live prefix fresh suffix', $harness->plainScreenText());
         $this->assertSame($historyWrapper, $mounted->all()[0]);
         $this->assertSame($card, $mounted->all()[201]);
         $this->assertSame($native, $card->all()[0]);
-        $this->pollMounted($poller, $live, $harness, [new RuntimeEvent('tool_execution.completed', self::CHILD_RUN_ID, 2, ['tool_call_id' => 'call', 'result' => 'Child tool done'])]);
+        $changes = $this->pollMounted($poller, $live, $harness, [new RuntimeEvent('tool_execution.completed', self::CHILD_RUN_ID, 2, ['tool_call_id' => 'call', 'result' => 'Child tool done'])]);
+        $this->assertFalse($changes->isFull());
+        $this->assertSame(['tool_result_call'], array_column($changes->upserts, 'id'), 'A tool result must not carry the mounted history.');
         $this->assertStringContainsString('Child tool done', $harness->plainScreenText());
         $this->assertFalse($live->childTranscript()[202]->streaming);
         $client = $this->createStub(AgentSessionClient::class);
@@ -537,17 +535,20 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
         $harness = new VirtualTuiHarness();
         $harness->screen()->setWorkingVisible(false);
         $harness->screen()->setTranscriptBlocks($live->childTranscript());
-        $blocks = [
-            new TranscriptBlock('second-id', TranscriptBlockKindEnum::AssistantMessage, self::CHILD_RUN_ID, 2, 'FIRST_VISIBLE'),
-            new TranscriptBlock('first-id', TranscriptBlockKindEnum::AssistantMessage, self::CHILD_RUN_ID, 1, 'SECOND_VISIBLE'),
-        ];
-        $projector = $this->createMock(TranscriptProjectorInterface::class);
-        $projector->expects($this->never())->method('blocks');
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::full($blocks));
+        $projector = $this->childLiveProjector();
         $poller = new SubagentLiveChildViewPoller($projector, new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
-        $changes = $this->pollMounted($poller, $live, $harness, [new RuntimeEvent('status.updated', self::CHILD_RUN_ID, 1)]);
+        $changes = $this->pollMounted($poller, $live, $harness, [
+            new RuntimeEvent('run.history_position_changed', self::CHILD_RUN_ID, 1),
+            new RuntimeEvent('assistant.text_started', self::CHILD_RUN_ID, 0, ['message_id' => 'm', 'block_id' => 'first-id', 'output_index' => 1]),
+            new RuntimeEvent('assistant.message_completed', self::CHILD_RUN_ID, 2, ['message_id' => 'm', 'content' => [
+                ['type' => 'text', 'block_id' => 'second-id', 'text' => 'FIRST_VISIBLE', 'output_index' => 0],
+                ['type' => 'text', 'block_id' => 'first-id', 'text' => 'SECOND_VISIBLE', 'output_index' => 1],
+            ]]),
+        ]);
         $this->assertTrue($changes->isFull());
-        $this->assertSame($blocks, $live->childTranscript());
+        $this->assertSame(['second-id', 'first-id'], array_column($live->childTranscript(), 'id'));
+        $this->assertGreaterThan($live->childTranscript()[1]->seq, $live->childTranscript()[0]->seq, 'The fixture order must differ from sequence order.');
+        $this->assertSame($projector->blocks(), $live->childTranscript());
         $text = $harness->plainScreenText();
         $this->assertStringNotContainsString('Loading live view', $text);
         $this->assertLessThan(strpos($text, 'SECOND_VISIBLE'), strpos($text, 'FIRST_VISIBLE'));

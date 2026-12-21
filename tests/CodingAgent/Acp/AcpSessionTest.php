@@ -13,8 +13,11 @@ use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
 use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
@@ -23,21 +26,20 @@ use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpSessionObservation;
 use Ineersa\CodingAgent\Tests\Acp\Support\HumanInputPayloads;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -63,7 +65,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
     private HatfieldSessionStore $store;
     private AgentSessionClient&MockObject $client;
-    private SessionTranscriptProviderInterface&MockObject $transcripts;
+    private SessionTranscriptProvider $transcripts;
     private RecordingAcpTransport $transport;
     private AgentConnection $connection;
     private TestLogger $logger;
@@ -127,7 +129,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
             return array_shift($this->reads) ?? [];
         });
-        $this->transcripts = $this->createMock(SessionTranscriptProviderInterface::class);
+        $this->transcripts = self::getContainer()->get(SessionTranscriptProvider::class);
         $this->transport = new RecordingAcpTransport();
         $this->connection = new AgentConnection(
             static fn (): Agent => new UncalledAcpAgent(),
@@ -297,7 +299,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
             return new RunHandle($sessionId);
         });
-        $this->transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
 
         // The load attached and waits for the view the runtime offers, which nothing reported yet: it is loading.
         $load = async(static fn () => $session->load(new NullCancellation()));
@@ -2152,12 +2153,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
         $this->client->expects($this->once())->method('attach')->with($sessionId)->willReturn(new RunHandle($sessionId));
         $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($descriptor->toArray());
-        $this->transcripts->expects($this->once())->method('transcriptAtPosition')->with($sessionId, null)->willReturn(
-            new SessionTranscriptSnapshotDTO([
-                new TranscriptBlock('b1', TranscriptBlockKindEnum::UserMessage, $sessionId, 2, 'Read notes.txt'),
-                new TranscriptBlock('b2', TranscriptBlockKindEnum::AssistantMessage, $sessionId, 5, 'The note says hello.'),
-            ]),
-        );
+        $this->recordExchanges($sessionId);
 
         // The view the runtime offers is acknowledged before it reports the session attached.
         $this->report($sessionId, RuntimeEventTypeEnum::BootstrapAvailable, $descriptor->toArray());
@@ -2172,6 +2168,8 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             [
                 ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'user_message_chunk', 'content' => ['type' => 'text', 'text' => 'Read notes.txt']]],
                 ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => 'The note says hello.']]],
+                ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'user_message_chunk', 'content' => ['type' => 'text', 'text' => 'Thank it']]],
+                ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'agent_message_chunk', 'content' => ['type' => 'text', 'text' => 'Thanked.']]],
             ],
             $this->transport->sessionUpdates(),
         );
@@ -2187,7 +2185,8 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         });
         // The view a restarted controller offers is acknowledged whatever became of the session.
         $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($this->descriptor($sessionId)->toArray());
-        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
+        // A replay would report this history to the client.
+        $this->recordExchanges($sessionId);
         $this->report($sessionId, RuntimeEventTypeEnum::HumanInputRequested, HumanInputPayloads::approval());
         $failed = null;
         $turn = async(static fn () => $session->prompt('Remove it', new NullCancellation()))->catch(
@@ -2227,6 +2226,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             return $stopped;
         }, 'The runtime of the failed session kept running.');
         self::assertError($this->promptError($session, 'Remove it again'), self::RUNTIME_RESTARTED);
+        $this->assertStringNotContainsString('The note says hello.', json_encode($this->transport->sent, \JSON_THROW_ON_ERROR));
     }
 
     public function testAFollowUpTheControllerRefusesToEndsThePromptWithTheReasonOfTheController(): void
@@ -2382,7 +2382,8 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $sessionId = $this->store->createSession('First');
         $session = $this->session($sessionId);
         $this->client->expects($this->once())->method('acknowledgeBootstrap')->with($this->descriptor($sessionId)->toArray());
-        $this->transcripts->expects($this->never())->method('transcriptAtPosition');
+        // A replay would report this history to the client.
+        $this->recordExchanges($sessionId);
 
         // Between two turns nothing is lost: the view is acknowledged as the handshake demands, and no history
         // is replayed to a client that was already told everything the session reported.
@@ -2758,10 +2759,12 @@ final class AcpSessionTest extends IsolatedKernelTestCase
 
     public function testAHistoryThatCannotBeReadFailsTheLoadWithTheOriginalError(): void
     {
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willThrowException(new \RuntimeException('History unreadable.'));
+        $this->transcripts = SessionProviderTestFactory::transcripts($sources);
         $sessionId = $this->store->createSession('Read notes.txt');
         $session = $this->session($sessionId);
         $this->client->method('attach')->willReturn(new RunHandle($sessionId));
-        $this->transcripts->method('transcriptAtPosition')->willThrowException(new \RuntimeException('History unreadable.'));
         $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
 
         try {
@@ -2829,7 +2832,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $sessionId = $this->store->createSession('Read notes.txt');
         $session = $this->session($sessionId);
         $this->client->method('attach')->willReturn(new RunHandle($sessionId));
-        $this->transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
         $this->report($sessionId, RuntimeEventTypeEnum::ProtocolError, ['error' => 'JSONL decode error.'], runId: '');
 
         $load = async(static fn () => $session->load(new NullCancellation()));
@@ -2859,6 +2861,19 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             self::assertError($e, 'Controller startup timed out.');
         }
         self::assertError($this->promptError($session, 'Start it'), 'Controller startup timed out.');
+    }
+
+    /** Records two exchanges as the history of the session, so that the current history differs from the one at its first turn. */
+    private function recordExchanges(string $sessionId): void
+    {
+        $events = [];
+        foreach ([1 => ['Read notes.txt', 'The note says hello.'], 2 => ['Thank it', 'Thanked.']] as $turn => [$prompt, $answer]) {
+            $events[] = RunEvent::forAppend($sessionId, $turn, 'agent_command_applied', ['kind' => 'follow_up', 'text' => $prompt]);
+            $events[] = RunEvent::forAppend($sessionId, $turn, 'turn_advanced', ['turn_no' => $turn]);
+            $events[] = RunEvent::forAppend($sessionId, $turn, 'llm_step_completed', ['step_id' => 'step-'.$turn, 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $answer]]]]);
+            $events[] = RunEvent::forAppend($sessionId, $turn, 'agent_end', ['reason' => 'completed']);
+        }
+        PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), $events);
     }
 
     /** @param AcpClientCapabilities|null $capabilities What the client can show; by default forms, but no notices */

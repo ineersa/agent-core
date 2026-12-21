@@ -14,6 +14,7 @@ final readonly class LogTailResult
         public string $content,
         public bool $truncated,
         public int $totalBytes,
+        public int $withheldTrailingBytes = 0,
     ) {
     }
 }

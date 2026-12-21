@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceConflictDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ThemeLoadedResourcesProviderInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Tui\Exception\InvalidArgumentException;
@@ -29,7 +28,7 @@ use Symfony\Component\Yaml\Yaml;
  * ({@see config/hatfield.defaults.yaml}) — this registry itself carries
  * no opinion about which theme is "default".
  */
-final class ThemeRegistry implements ThemeLoadedResourcesProviderInterface
+final class ThemeRegistry
 {
     /** @var array<string, ThemePalette> */
     private array $themes = [];
@@ -77,6 +76,9 @@ final class ThemeRegistry implements ThemeLoadedResourcesProviderInterface
         return $this->themeCollisions;
     }
 
+    /**
+     * @return list<LoadedResourceItemDTO>
+     */
     public function getLoadedThemeResourceItems(): array
     {
         $items = [];
@@ -90,6 +92,9 @@ final class ThemeRegistry implements ThemeLoadedResourcesProviderInterface
         return $items;
     }
 
+    /**
+     * @return list<LoadedResourceConflictDTO>
+     */
     public function getThemeResourceConflicts(): array
     {
         $conflicts = [];

@@ -13,7 +13,7 @@ use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolSummaryDTO;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Tests\Extension\InMemoryExtensionApiBridge;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\HatfieldExt\ObservationalMemory\DTO\LibrarianResponseDTO;
@@ -55,7 +55,7 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
         yield 'other implementor method' => [BridgeTuiExtensionContext::class, 'requestRender', false];
         yield 'internal warning method' => [ChatScreen::class, 'setExtensionWarning', false];
         yield 'internal role formatter' => [PickerListLabelFormatter::class, 'formatRolePrefix', false];
-        yield 'internal history interface' => [HistoryProviderInterface::class, 'forSession', false];
+        yield 'internal history interface' => [RunHistorySourceProviderInterface::class, 'historySource', false];
     }
 
     /** @param class-string $class */

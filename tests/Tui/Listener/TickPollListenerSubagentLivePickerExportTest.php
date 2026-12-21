@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
@@ -121,8 +124,8 @@ final class TickPollListenerSubagentLivePickerExportTest extends TestCase
             $state,
             $this->createStub(AgentSessionClient::class),
             new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer()),
-            $this->createStub(ChildRunTranscriptSnapshotProviderInterface::class),
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            new SessionAgentArtifactPathResolver(ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp')),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,
@@ -142,7 +145,7 @@ final class TickPollListenerSubagentLivePickerExportTest extends TestCase
             new TuiRuntimeEventApplier(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $services = $this->createSessionServices(

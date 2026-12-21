@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
@@ -12,11 +13,11 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SlashCommandRegistry;
@@ -81,8 +82,7 @@ final class SubmitListenerReasoningNoticeClearTest extends TestCase
     public function testCommandReplacesPreviousNoticeButTypingAndEmptySubmitDoNot(): void
     {
         $state = new TuiSessionState('transient-repost-session');
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn(new HistoryView(entries: [], selectedAnchor: 0));
+        $provider = SessionProviderTestFactory::history(ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'));
         $harness = new VirtualTuiHarness(sessionId: $state->sessionId);
         $screen = $harness->screen();
         $tui = $harness->tui();

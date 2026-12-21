@@ -16,11 +16,11 @@ use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\SessionClientLocator;
 use Ineersa\CodingAgent\Tests\Acp\Support\UncalledAcpAgent;
@@ -141,7 +141,7 @@ final class AcpSessionFactoryTest extends IsolatedKernelTestCase
             new AcpEventUpdateMapper(),
             new AcpQuestionMapper(),
             new AcpHistoryReplayer(),
-            $this->createMock(SessionTranscriptProviderInterface::class),
+            self::getContainer()->get(SessionTranscriptProvider::class),
             new NullLogger(),
             self::getContainer()->get(ModelResolver::class),
         );
