@@ -953,45 +953,6 @@ class ChatScreenTest extends TestCase
         return array_values($root->all());
     }
 
-    /**
-     * Return a real ChatScreen-compatible theme for constructing
-     * additional screens without leaking the setUp instance.
-     */
-    private function getTestTheme(): TuiTheme
-    {
-        return new readonly class implements TuiTheme {
-            public function color(ThemeColorEnum $color, string $text): string
-            {
-                return $text;
-            }
-
-            public function muted(string $text): string
-            {
-                return $text;
-            }
-
-            public function success(string $text): string
-            {
-                return $text;
-            }
-
-            public function warning(string $text): string
-            {
-                return $text;
-            }
-
-            public function error(string $text): string
-            {
-                return $text;
-            }
-
-            public function getPalette(): ThemePalette
-            {
-                return new ThemePalette(name: 'test', colors: []);
-            }
-        };
-    }
-
     private function renderedFrame(VirtualTuiHarness $harness): string
     {
         $harness->terminal()->clearOutput();
