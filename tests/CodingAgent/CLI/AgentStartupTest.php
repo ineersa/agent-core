@@ -57,7 +57,8 @@ final class AgentStartupTest extends TestCase
         $promptTemplates = new PromptTemplatesRuntimeConfig();
         $toolFilter = new ToolFilterRuntimeConfig();
         $registry = new ToolRegistry();
-        foreach (['read', 'write', 'bash', 'edit'] as $name) {
+        // grep is in neither list: only the allowlist hides it.
+        foreach (['read', 'write', 'bash', 'edit', 'grep'] as $name) {
             $registry->registerTool($name, $name, new class {}, $name);
         }
         $startup = new AgentStartup($skills, $promptTemplates, $toolFilter, new ProjectGitignoreInitializer(), $registry);
@@ -86,10 +87,10 @@ final class AgentStartupTest extends TestCase
             $this->assertSame(['templates/path'], $promptTemplates->promptTemplatePaths);
             $this->assertSame('read,write', $toolFilter->tools);
             $this->assertSame('bash,edit', $toolFilter->toolsExcluded);
-            $this->assertSame(['read', 'write'], $registry->activeToolNames());
+            $this->assertSame(['read', 'write'], $registry->activeToolNames(), 'The allowlist did not reach the registry.');
             // With the allowlist cleared, only the excluded tools stay hidden.
             $registry->setAllowedToolNames([]);
-            $this->assertSame(['read', 'write'], $registry->activeToolNames(), 'The excluded tools did not reach the registry.');
+            $this->assertSame(['read', 'write', 'grep'], $registry->activeToolNames(), 'The excluded tools did not reach the registry.');
         } finally {
             TestDirectoryIsolation::removeDirectory($project);
         }
