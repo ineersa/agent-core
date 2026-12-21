@@ -141,9 +141,9 @@ interface ExtensionApiInterface
      * Register a hook invoked after AgentCore commits a turn.
      *
      * The context includes the already-committed hot event batch (seq, type,
-     * payload, turnNo when available). This is the best-effort acceleration
-     * path for post-commit observers such as observational memory. Delivery is
-     * best effort: a worker failure or crash can drop a batch.
+     * payload, turnNo when available), for post-commit observers. Delivery is
+     * best effort: a worker failure or crash can drop a batch, and there is no
+     * API to read it again.
      */
     public function registerAfterTurnCommitHook(AfterTurnCommitHookInterface $hook): void;
 

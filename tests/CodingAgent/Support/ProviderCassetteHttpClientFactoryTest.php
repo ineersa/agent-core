@@ -25,7 +25,8 @@ final class ProviderCassetteHttpClientFactoryTest extends TestCase
     public function testMismatchedRequestDoesNotReceiveRecordedResponse(): void
     {
         $this->expectException(RuntimeException::class);
-        ProviderCassetteHttpClientFactory::offline('extension-agent-tool-drain')->request(
+        $this->expectExceptionMessageMatches('~^Outgoing request #1 does not match the recorded request signature in cassette ".*/reasoning-tool-call\.json" \(body differs\)~');
+        ProviderCassetteHttpClientFactory::offline('reasoning-tool-call')->request(
             'POST',
             'https://llama-cassette.invalid/v1/chat/completions',
             ['json' => ['model' => 'flash', 'messages' => [['role' => 'user', 'content' => 'Unexpected prompt']]]],
