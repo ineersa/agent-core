@@ -189,13 +189,14 @@ final class PromptTemplateLoaderTest extends TestCase
     {
         $dir = $this->tmpDir.'/prompts';
         $this->writeFile($dir.'/valid.md', "Valid.\n");
+        $this->writeFile($dir.'/.hidden.md', "Hidden.\n");
+        $this->writeFile($dir.'/upper.MD', "Upper.\n");
         $this->writeFile($dir.'/not-md.txt', "Not MD.\n");
         $this->writeFile($dir.'/noextension', "No ext.\n");
         $loader = $this->createLoader(new PromptsConfig([$dir]));
         $result = $loader->load();
 
-        $this->assertCount(1, $result->templates);
-        $this->assertSame('valid', $result->templates[0]->name);
+        $this->assertSame(['.hidden', 'valid'], array_map(static fn ($template): string => $template->name, $result->templates));
     }
 
     // ─── Missing dirs/paths ───

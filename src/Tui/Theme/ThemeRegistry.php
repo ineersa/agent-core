@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceConflictDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
 use Ineersa\CodingAgent\Runtime\Contract\ThemeLoadedResourcesProviderInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Finder\Finder;
 use Symfony\Component\Tui\Exception\InvalidArgumentException;
 use Symfony\Component\Tui\Style\Color;
 use Symfony\Component\Yaml\Yaml;
@@ -139,28 +140,15 @@ final class ThemeRegistry implements ThemeLoadedResourcesProviderInterface
 
     private function ingestDirectory(string $dir): void
     {
-        if (!is_dir($dir)) {
+        if (!is_dir($dir) || !is_readable($dir)) {
             return;
         }
 
-        $entries = scandir($dir);
-        if (false === $entries) {
-            return;
-        }
-
-        foreach ($entries as $entry) {
-            if ('.' === $entry || '..' === $entry) {
-                continue;
-            }
-            if (!str_ends_with($entry, '.yaml') && !str_ends_with($entry, '.yml')) {
-                continue;
-            }
-
-            $file = $dir.'/'.$entry;
-            if (!is_file($file)) {
-                continue;
-            }
-
+        // Exact suffixes, hidden files included, registered in lexical order.
+        $files = Finder::create()->files()->in($dir)->depth(0)->ignoreDotFiles(false)->name('/\.ya?ml$/')
+            ->sort(static fn (\SplFileInfo $a, \SplFileInfo $b): int => strcmp($a->getFilename(), $b->getFilename()));
+        foreach ($files as $fileInfo) {
+            $file = $fileInfo->getPathname();
             try {
                 $palette = $this->loadFile($file);
             } catch (\RuntimeException $e) {
