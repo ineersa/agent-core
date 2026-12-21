@@ -304,7 +304,7 @@ final class TranscriptVisualProjector
                 && $previous->seq === $block->seq
                 && ($previous->meta['tool_call_id'] ?? null) === ($block->meta['tool_call_id'] ?? null)
                 && ($previous->meta['tool_name'] ?? null) === ($block->meta['tool_name'] ?? null)
-                && $this->factory->isTranscriptWidgetSuppressed($previous) === $this->factory->isTranscriptWidgetSuppressed($block)
+                && $this->factory->toolPresentationPolicy()->isTranscriptWidgetSuppressed($previous) === $this->factory->toolPresentationPolicy()->isTranscriptWidgetSuppressed($block)
                 && $this->factory->subagentRenderer()->supports($previous) === $this->factory->subagentRenderer()->supports($block)
                 && (TranscriptBlockKindEnum::ToolResult !== $block->kind
                     || \count($this->toolResultIdsByCallId[$this->toolCallIdMeta($block) ?? ''] ?? []) <= 1);
@@ -503,7 +503,7 @@ final class TranscriptVisualProjector
         $removals = [];
         // An upsert may have filled the formerly empty tail placeholder.
         $previousTail = null === $previousTail ? null : $this->blocksById[$previousTail->id];
-        if (null !== $previousTail && isset($this->nodesByKey[$previousTail->id]) && $this->factory->shouldSuppressEmptyAssistantPlaceholder($previousTail, $firstNew)) {
+        if (null !== $previousTail && isset($this->nodesByKey[$previousTail->id]) && $this->factory->toolPresentationPolicy()->shouldSuppressEmptyAssistantPlaceholder($previousTail, $firstNew)) {
             $removals[] = $previousTail->id;
         }
         $visible = \count($this->nodesByKey) - (int) isset($this->nodesByKey[self::WELCOME_KEY]) - \count($removals) > 0;
@@ -525,8 +525,8 @@ final class TranscriptVisualProjector
                 return null;
             }
             $nextId = $this->blockOrder[$this->blockIndex[$block->id] + 1] ?? null;
-            $suppressed = $this->factory->isTranscriptWidgetSuppressed($block)
-                || $this->factory->shouldSuppressEmptyAssistantPlaceholder($block, null === $nextId ? null : $this->blocksById[$nextId]);
+            $suppressed = $this->factory->toolPresentationPolicy()->isTranscriptWidgetSuppressed($block)
+                || $this->factory->toolPresentationPolicy()->shouldSuppressEmptyAssistantPlaceholder($block, null === $nextId ? null : $this->blocksById[$nextId]);
             if (TranscriptBlockKindEnum::AssistantMessage === $block->kind && ($inPlaceIds[$block->id] ?? false)) {
                 $visibleBefore = isset($this->nodesByKey[$key]) && !\in_array($key, $removals, true);
                 if ($visibleBefore === $suppressed) {
@@ -541,14 +541,14 @@ final class TranscriptVisualProjector
                 $callNode = $planned[$callKey] ?? $this->nodesByKey[$callKey] ?? null;
                 if (null !== $callNode && TranscriptBlockKindEnum::ToolCall === $callNode->primary?->kind) {
                     $call = $callNode->primary;
-                    $match = $this->factory->findCombinableToolResultForCall($call, [$callId => [$block]], [], []);
+                    $match = $this->factory->toolPresentationPolicy()->findCombinableToolResultForCall($call, [$callId => [$block]], [], []);
                     if (null !== $match) {
                         $planned[$callKey] = new TranscriptVisualNode($callKey, TranscriptVisualNode::KIND_TOOL_EXCHANGE, $call, $match, $revision);
                         $mapping[$block->id] = $callKey;
-                        $this->factory->markToolResultConsumedForExchange($match, $consumedResults, $consumedCalls);
+                        $this->factory->toolPresentationPolicy()->markToolResultConsumedForExchange($match, $consumedResults, $consumedCalls);
                     }
                 }
-                if ($this->factory->shouldSkipStandaloneToolResultInList($block, $consumedCalls)) {
+                if ($this->factory->toolPresentationPolicy()->shouldSkipStandaloneToolResultInList($block, $consumedCalls)) {
                     continue;
                 }
             }
@@ -559,13 +559,13 @@ final class TranscriptVisualProjector
             $match = null;
             if (TranscriptBlockKindEnum::ToolCall === $block->kind) {
                 $results = array_map(fn (string $id): TranscriptBlock => $this->blocksById[$id], $this->toolResultIdsByCallId[$callId ?? ''] ?? []);
-                $match = $this->factory->findCombinableToolResultForCall($block, [$callId ?? '' => $results], $consumedResults, $consumedCalls);
+                $match = $this->factory->toolPresentationPolicy()->findCombinableToolResultForCall($block, [$callId ?? '' => $results], $consumedResults, $consumedCalls);
             }
             $planned[$key] = new TranscriptVisualNode($key, null !== $match ? TranscriptVisualNode::KIND_TOOL_EXCHANGE : $this->classifyStandalone($block), $block, $match, $revision);
             $mapping[$block->id] = $key;
             if (null !== $match) {
                 $mapping[$match->id] = $key;
-                $this->factory->markToolResultConsumedForExchange($match, $consumedResults, $consumedCalls);
+                $this->factory->toolPresentationPolicy()->markToolResultConsumedForExchange($match, $consumedResults, $consumedCalls);
             }
             $visible = true;
         }
@@ -704,14 +704,14 @@ final class TranscriptVisualProjector
                 $nextBlock = $this->blocksById[$this->blockOrder[$index + 1]];
             }
 
-            if ($this->factory->isTranscriptWidgetSuppressed($block)) {
+            if ($this->factory->toolPresentationPolicy()->isTranscriptWidgetSuppressed($block)) {
                 continue;
             }
-            if ($this->factory->shouldSuppressEmptyAssistantPlaceholder($block, $nextBlock)) {
+            if ($this->factory->toolPresentationPolicy()->shouldSuppressEmptyAssistantPlaceholder($block, $nextBlock)) {
                 continue;
             }
             if (TranscriptBlockKindEnum::ToolResult === $block->kind
-                && $this->factory->shouldSkipStandaloneToolResultInList($block, $consumedToolCallIds)) {
+                && $this->factory->toolPresentationPolicy()->shouldSkipStandaloneToolResultInList($block, $consumedToolCallIds)) {
                 continue;
             }
 
@@ -728,7 +728,7 @@ final class TranscriptVisualProjector
 
             $matchedToolResult = null;
             if (TranscriptBlockKindEnum::ToolCall === $block->kind) {
-                $matchedToolResult = $this->factory->findCombinableToolResultForCall(
+                $matchedToolResult = $this->factory->toolPresentationPolicy()->findCombinableToolResultForCall(
                     $block,
                     $toolResultsByCallId,
                     $consumedToolResultIds,
@@ -737,7 +737,7 @@ final class TranscriptVisualProjector
             }
 
             if (null !== $matchedToolResult) {
-                $this->factory->markToolResultConsumedForExchange(
+                $this->factory->toolPresentationPolicy()->markToolResultConsumedForExchange(
                     $matchedToolResult,
                     $consumedToolResultIds,
                     $consumedToolCallIds,
@@ -952,7 +952,7 @@ final class TranscriptVisualProjector
                 return $this->fullReproject();
             }
 
-            if ($this->factory->isTranscriptWidgetSuppressed($block)) {
+            if ($this->factory->toolPresentationPolicy()->isTranscriptWidgetSuppressed($block)) {
                 continue;
             }
 

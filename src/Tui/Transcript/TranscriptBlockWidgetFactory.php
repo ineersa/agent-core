@@ -90,11 +90,6 @@ final readonly class TranscriptBlockWidgetFactory
             && \is_string($callId) && '' !== $callId;
     }
 
-    public function compactToolLine(TranscriptBlock $block, TuiTheme $theme, string $prefix, string $suffix = ''): string
-    {
-        return $this->toolRenderer->compactToolLine($block, $theme, $prefix, $suffix);
-    }
-
     public function displayState(): TranscriptDisplayState
     {
         return $this->displayState;
@@ -110,14 +105,14 @@ final readonly class TranscriptBlockWidgetFactory
         return $this->subagentRenderer;
     }
 
-    public function toolTextCanAffectPresentation(TranscriptBlock $block): bool
+    public function toolPresentationPolicy(): TranscriptToolPresentationPolicy
     {
-        return $this->toolRenderer->toolTextCanAffectPresentation($block);
+        return $this->toolPresentationPolicy;
     }
 
-    public function isTranscriptWidgetSuppressed(TranscriptBlock $block): bool
+    public function toolRenderer(): TranscriptToolRenderer
     {
-        return $this->toolPresentationPolicy->isTranscriptWidgetSuppressed($block);
+        return $this->toolRenderer;
     }
 
     /**
@@ -131,7 +126,7 @@ final readonly class TranscriptBlockWidgetFactory
         }
 
         // ask_human HITL: Question block is authoritative; suppress duplicate tool cards (single-block render path).
-        if ($this->isTranscriptWidgetSuppressed($block)) {
+        if ($this->toolPresentationPolicy->isTranscriptWidgetSuppressed($block)) {
             return new TextWidget('');
         }
 
@@ -163,58 +158,5 @@ final readonly class TranscriptBlockWidgetFactory
         }
 
         return $this->toolRenderer->buildToolExchangeWidget($callBlock, $resultBlock, $theme);
-    }
-
-    /**
-     * @param array<string, list<TranscriptBlock>> $toolResultsByCallId
-     * @param array<string, true>                  $consumedToolResultIds
-     * @param array<string, true>                  $consumedToolCallIds
-     */
-    public function findCombinableToolResultForCall(
-        TranscriptBlock $callBlock,
-        array $toolResultsByCallId,
-        array $consumedToolResultIds,
-        array $consumedToolCallIds,
-    ): ?TranscriptBlock {
-        return $this->toolPresentationPolicy->findCombinableToolResultForCall(
-            $callBlock,
-            $toolResultsByCallId,
-            $consumedToolResultIds,
-            $consumedToolCallIds,
-        );
-    }
-
-    /**
-     * @param array<string, true> $consumedToolCallIds
-     */
-    public function shouldSkipStandaloneToolResultInList(
-        TranscriptBlock $block,
-        array $consumedToolCallIds,
-    ): bool {
-        return $this->toolPresentationPolicy->shouldSkipStandaloneToolResultInList($block, $consumedToolCallIds);
-    }
-
-    /**
-     * @param array<string, true> $consumedToolResultIds
-     * @param array<string, true> $consumedToolCallIds
-     */
-    public function markToolResultConsumedForExchange(
-        TranscriptBlock $resultBlock,
-        array &$consumedToolResultIds,
-        array &$consumedToolCallIds,
-    ): void {
-        $this->toolPresentationPolicy->markToolResultConsumedForExchange(
-            $resultBlock,
-            $consumedToolResultIds,
-            $consumedToolCallIds,
-        );
-    }
-
-    /**
-     * ask_human often leaves an empty assistant markdown placeholder immediately before the Question block.
-     */
-    public function shouldSuppressEmptyAssistantPlaceholder(TranscriptBlock $block, ?TranscriptBlock $nextBlock): bool
-    {
-        return $this->toolPresentationPolicy->shouldSuppressEmptyAssistantPlaceholder($block, $nextBlock);
     }
 }

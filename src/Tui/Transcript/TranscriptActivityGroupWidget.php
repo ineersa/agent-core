@@ -159,7 +159,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         if (\count($tools) > 1) {
             // A single call is its own header line and gets no repeat under it.
             foreach (\array_slice($active, 0, self::MAX_RUNNING_LINES) as [$block, $isPreparing]) {
-                $this->addDetail($this->factory->compactToolLine($block, $this->theme, '⎿ ', $isPreparing ? ' (preparing…)' : ''));
+                $this->addDetail($this->factory->toolRenderer()->compactToolLine($block, $this->theme, '⎿ ', $isPreparing ? ' (preparing…)' : ''));
             }
             if (\count($active) > self::MAX_RUNNING_LINES) {
                 $this->addDetail('+'.(\count($active) - self::MAX_RUNNING_LINES).' more');
@@ -233,7 +233,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
         if (null !== $this->bashStart && $context->getColumns() >= 48) {
             $suffix .= $this->theme->color(ThemeColorEnum::Dim, ' · '.ActivityTimeFormatter::local($this->bashStart));
         }
-        $label = null === $this->singleTool ? $this->label.$suffix : $this->factory->compactToolLine($this->singleTool, $this->theme, '', $suffix);
+        $label = null === $this->singleTool ? $this->label.$suffix : $this->factory->toolRenderer()->compactToolLine($this->singleTool, $this->theme, '', $suffix);
 
         return $this->theme->color($this->running ? ThemeColorEnum::Working : ThemeColorEnum::Success, $indicator).' '.$label;
     }
