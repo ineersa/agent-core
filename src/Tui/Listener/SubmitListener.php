@@ -18,7 +18,6 @@ use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\DispatchShellCommand;
 use Ineersa\Tui\Command\ExitApplication;
-use Ineersa\Tui\Command\Hotkey\HotkeyTableData;
 use Ineersa\Tui\Command\StatusUpdate;
 use Ineersa\Tui\Command\SubagentLiveInputPolicy;
 use Ineersa\Tui\Command\TranscriptMessage;
@@ -303,25 +302,6 @@ final class SubmitListener implements TuiListenerRegistrar
         if ($result instanceof StatusUpdate) {
             // ── Set a keyed status entry ──
             $screen->setStatus($result->key, $result->value);
-
-            return;
-        }
-
-        if ($result instanceof HotkeyTableData) {
-            // Structured hotkey metadata only — HotkeyTableWidget renders at display time.
-            // This local transcript block is not a canonical event.
-            $seq = \count($state->transcript) + 1;
-            $block = $blockFactory->system(
-                runId: $state->sessionId,
-                text: '',
-                seq: $seq,
-                style: 'hotkey-table',
-            );
-            $state->appendTranscriptBlock($block->with(meta: array_merge($block->meta, [
-                'hotkey_groups' => $result->groups,
-                'empty_message' => $result->emptyMessage,
-            ])));
-            $screen->setTranscriptBlocks($state->transcript);
 
             return;
         }

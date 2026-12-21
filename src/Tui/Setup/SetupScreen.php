@@ -25,10 +25,10 @@ use Symfony\Component\Tui\Widget\SettingsListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
- * Standalone setup TUI — not coupled to ChatScreen / InteractiveMode.
+ * Providers pane of the setup TUI — not coupled to ChatScreen / InteractiveMode.
  *
- * Mounted by the unified setup application
- * against a {@see ProvidersSetupFlowInterface} implementation.
+ * Mounted by the unified setup application into its pane, with the closure that
+ * leaves setup, against a {@see ProvidersSetupFlowInterface} implementation.
  */
 final class SetupScreen
 {
@@ -39,7 +39,6 @@ final class SetupScreen
     private const PHASE_CHOICE = 'choice';
     private const PHASE_INPUT = 'input';
     private const PHASE_CUSTOM = 'custom';
-    private const PHASE_SUMMARY = 'summary';
 
     private const array CUSTOM_SECTIONS = [
         'connection' => 'Connection',
@@ -75,7 +74,7 @@ final class SetupScreen
     private string $actionReturn = self::PHASE_PICKER;
     private ?string $error = null;
 
-    private ?\Closure $back = null;
+    private \Closure $back;
 
     private string $customSection = 'connection';
 
@@ -108,7 +107,7 @@ final class SetupScreen
         $this->panelWidget->add($this->errorWidget);
     }
 
-    public function mount(Tui $tui, ?ContainerWidget $container = null, ?\Closure $back = null): void
+    public function mount(Tui $tui, ContainerWidget $container, \Closure $back): void
     {
         if ($this->mounted) {
             return;
@@ -117,10 +116,9 @@ final class SetupScreen
         $this->tui = $tui;
 
         $this->back = $back;
-        $root = $container ?? $tui;
-        $root->add($this->titleWidget);
-        $root->add($this->panelWidget);
-        $root->add($this->footerWidget);
+        $container->add($this->titleWidget);
+        $container->add($this->panelWidget);
+        $container->add($this->footerWidget);
 
         $this->showPicker();
     }
@@ -144,7 +142,7 @@ final class SetupScreen
             $this->attempt(fn () => $this->onListSelect($value));
         });
         $this->listWidget->onCancel(function (CancelEvent $_): void {
-            if (\in_array($this->phase, [self::PHASE_PICKER, self::PHASE_SUMMARY], true)) {
+            if (self::PHASE_PICKER === $this->phase) {
                 $this->finishSuccess();
             } elseif (self::PHASE_SERVERS === $this->phase) {
                 $this->showPicker();
@@ -1013,24 +1011,9 @@ final class SetupScreen
             $lines[] = 'Nothing changed.';
         }
 
-        if (null !== $this->back) {
-            $this->showPicker();
-            $this->hintWidget->setText(implode("\n", $lines));
-            ($this->back)();
-
-            return;
-        }
-
-        $this->phase = self::PHASE_SUMMARY;
-        $this->formKind = '';
-        $this->formState = [];
+        $this->showPicker();
         $this->hintWidget->setText(implode("\n", $lines));
-        $this->showList([
-            ['value' => 'ok', 'label' => 'Done'],
-        ]);
-        if ($this->tui->isRunning()) {
-            $this->tui->stop();
-        }
+        ($this->back)();
     }
 
     private function showPicker(): void
@@ -1258,7 +1241,6 @@ final class SetupScreen
             self::PHASE_PICKER => '↑/↓ select · Enter confirm · Esc exit',
             self::PHASE_INPUT => 'Enter submit · Esc back',
             self::PHASE_CUSTOM => '↑/↓ select · Enter edit/toggle · Esc back',
-            self::PHASE_SUMMARY => 'Esc exit',
             default => '↑/↓ select · Enter confirm · Esc back',
         };
         $this->footerWidget->setText((new Style(dim: true))->apply($plain));

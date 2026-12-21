@@ -5,27 +5,23 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Screen;
 
 use Ineersa\Tui\Command\CommandParser;
-use Ineersa\Tui\Command\DispatchRuntime;
+use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\DispatchShellCommand;
-use Ineersa\Tui\Command\Hotkey\HotkeyRegistry;
-use Ineersa\Tui\Command\Hotkey\HotkeyTableData;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SlashCommandRegistry;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
-use Ineersa\Tui\Listener\AppHotkeyRegistrar;
-use Ineersa\Tui\Listener\EditorHotkeyRegistrar;
+use Ineersa\Tui\Listener\HotkeysCommandHandler;
 use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Transcript\HotkeyTableWidget;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
-use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
+use Symfony\Component\Tui\Input\Keybindings;
 
 /**
  * Deterministic keyboard input and local command-route proofs without tmux.
@@ -120,86 +116,61 @@ final class TuiVirtualInputTest extends TestCase
     #[Test]
     public function testHotkeysSlashCommandRoutesLocallyAndRendersKeyboardShortcutsTable(): void
     {
-        $hotkeyRegistry = new HotkeyRegistry();
         // Tall virtual screen so the full hotkeys catalog and reserved status row stay in the viewport.
-        $harness = new VirtualTuiHarness(columns: 120, rows: self::HOTKEYS_VIEWPORT_ROWS, sessionId: self::SESSION_ID);
+        $harness = new VirtualTuiHarness(columns: 160, rows: self::HOTKEYS_VIEWPORT_ROWS, sessionId: self::SESSION_ID);
         $state = new TuiSessionState(self::SESSION_ID);
 
-        $context = $this->buildTuiContext()
-            ->withTui($harness->tui())
-            ->withState($state)
-            ->withScreen($harness->screen())
-            ->build();
+        $result = $this->routeHotkeys($harness);
 
-        (new AppHotkeyRegistrar($hotkeyRegistry))->register($context);
-        (new EditorHotkeyRegistrar($harness->screen()->promptEditor(), $hotkeyRegistry))->register($context);
-
-        $router = new SubmissionRouter(new CommandParser(), new SlashCommandRegistry(new SlashCommandCatalog($hotkeyRegistry)));
-        $result = $router->route('/hotkeys');
-
-        $this->assertInstanceOf(HotkeyTableData::class, $result);
-        $this->assertNotInstanceOf(DispatchRuntime::class, $result);
-        $this->assertNotSame([], $result->groups);
-
-        $this->applyHotkeyTableToScreen($result, $state, $harness);
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertSame('markdown', $result->style);
+        $this->applyHotkeysToScreen($result, $state, $harness);
 
         $screen = $harness->plainScreenText();
         $this->assertStringContainsString('Keyboard shortcuts', $screen);
-
-        foreach (['┌', '├', '└', '│', '┐', '┤', '┘'] as $boxChar) {
-            $this->assertStringContainsString(
-                $boxChar,
-                $screen,
-                \sprintf('/hotkeys output should contain box-drawing char "%s"', $boxChar),
-            );
-        }
-
-        foreach (['Ctrl+B', 'Background tool', 'Ctrl+C', 'Ctrl+D', 'Ctrl+G', 'Toggle compact transcript', 'Ctrl+O', 'Shift+Enter', 'Insert newline', 'Submit prompt', 'Enter', 'Tab'] as $entry) {
+        foreach (['Ctrl+B', 'Background tool', 'Ctrl+C', 'Ctrl+D', 'Ctrl+G', 'Toggle compact transcript', 'Ctrl+O', 'Ctrl+\\', 'Shift+Enter', 'Insert newline', 'Submit prompt', 'Enter', 'Tab', '[Image #N]'] as $entry) {
             $this->assertStringContainsString(
                 $entry,
                 $screen,
                 \sprintf('/hotkeys output should contain "%s"', $entry),
             );
         }
-
-        $last = $state->transcript[array_key_last($state->transcript)] ?? null;
-        $this->assertNotNull($last);
-        $this->assertInstanceOf(
-            HotkeyTableWidget::class,
-            (new TranscriptBlockWidgetFactory())->buildWidget($last, $harness->screen()->theme()),
-            'Structured hotkey-table meta must produce HotkeyTableWidget via production factory',
-        );
         // Mounted ChatScreen stylesheet applies theme tokens (ANSI) on the live path.
         $this->assertMatchesRegularExpression('/\e\[[0-9;]*m/', $harness->ansiOutput());
     }
 
     #[Test]
+    public function testHotkeysListsEditorKeysFromTheLiveKeymap(): void
+    {
+        $harness = new VirtualTuiHarness(columns: 160, rows: self::HOTKEYS_VIEWPORT_ROWS, sessionId: self::SESSION_ID);
+        $editor = $harness->screen()->promptEditor()->getWidget();
+        $bindings = $editor->getKeybindings()->all();
+        $bindings['new_line'] = ['alt+n'];
+        $bindings['delete_line'] = [];
+        $editor->setKeybindings(new Keybindings($bindings));
+
+        $result = $this->routeHotkeys($harness);
+
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertStringContainsString('| Alt+N | Insert newline |', $result->text);
+        $this->assertStringNotContainsString('Delete line', $result->text);
+    }
+
+    #[Test]
     public function testHotkeysTableReflowsAfterVirtualResize(): void
     {
-        $hotkeyRegistry = new HotkeyRegistry();
-        $harness = new VirtualTuiHarness(columns: 120, rows: self::HOTKEYS_VIEWPORT_ROWS, sessionId: self::SESSION_ID);
+        $harness = new VirtualTuiHarness(columns: 160, rows: self::HOTKEYS_VIEWPORT_ROWS, sessionId: self::SESSION_ID);
         $state = new TuiSessionState(self::SESSION_ID);
+        $result = $this->routeHotkeys($harness);
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
 
-        $context = $this->buildTuiContext()
-            ->withTui($harness->tui())
-            ->withState($state)
-            ->withScreen($harness->screen())
-            ->build();
-
-        (new AppHotkeyRegistrar($hotkeyRegistry))->register($context);
-        (new EditorHotkeyRegistrar($harness->screen()->promptEditor(), $hotkeyRegistry))->register($context);
-
-        $router = new SubmissionRouter(new CommandParser(), new SlashCommandRegistry(new SlashCommandCatalog($hotkeyRegistry)));
-        $result = $router->route('/hotkeys');
-        $this->assertInstanceOf(HotkeyTableData::class, $result);
-
-        $this->applyHotkeyTableToScreen($result, $state, $harness);
+        $this->applyHotkeysToScreen($result, $state, $harness);
         $wide = $harness->plainScreenText();
         $this->assertStringContainsString('Keyboard shortcuts', $wide);
 
         $harness->startInputLoop();
         try {
-            // Keep the full catalog and reserved status row in view; only width reflows.
+            // Only the width reflows; the height keeps the reserved status row in view.
             $harness->terminal()->simulateResize(40, self::HOTKEYS_VIEWPORT_ROWS);
             $harness->render();
             $narrow = $harness->plainScreenText();
@@ -207,14 +178,7 @@ final class TuiVirtualInputTest extends TestCase
             $harness->stopInputLoop();
         }
 
-        $this->assertStringContainsString('Keyboard shortcuts', $narrow);
-        $this->assertStringContainsString('Ctrl+C', $narrow);
         $this->assertNotSame($wide, $narrow, 'Resize must reflow the mounted hotkey table');
-        $this->assertTrue(
-            str_contains($narrow, '…') || str_contains($narrow, 'Ct…') || \strlen($narrow) < \strlen($wide),
-            'Narrow reflow should truncate keys/descriptions or produce shorter output',
-        );
-
         foreach (explode("\n", $narrow) as $i => $line) {
             $this->assertLessThanOrEqual(
                 40,
@@ -224,25 +188,20 @@ final class TuiVirtualInputTest extends TestCase
         }
     }
 
+    private function routeHotkeys(VirtualTuiHarness $harness): CommandResult
+    {
+        $registry = new SlashCommandRegistry(new SlashCommandCatalog());
+        $registry->bind('hotkeys', new HotkeysCommandHandler($harness->screen()->promptEditor()));
+
+        return (new SubmissionRouter(new CommandParser(), $registry))->route('/hotkeys');
+    }
+
     /**
-     * Mirror {@see SubmitListener} structured hotkey-table application.
+     * Append the result as {@see SubmitListener} appends a system transcript message.
      */
-    private function applyHotkeyTableToScreen(
-        HotkeyTableData $result,
-        TuiSessionState $state,
-        VirtualTuiHarness $harness,
-    ): void {
-        $factory = new TranscriptBlockFactory();
-        $block = $factory->system(
-            runId: $state->sessionId,
-            text: '',
-            seq: \count($state->transcript) + 1,
-            style: 'hotkey-table',
-        );
-        $state->transcript[] = $block->with(meta: array_merge($block->meta, [
-            'hotkey_groups' => $result->groups,
-            'empty_message' => $result->emptyMessage,
-        ]));
+    private function applyHotkeysToScreen(TranscriptMessage $result, TuiSessionState $state, VirtualTuiHarness $harness): void
+    {
+        $state->transcript[] = (new TranscriptBlockFactory())->system($state->sessionId, $result->text, \count($state->transcript) + 1, $result->style);
         $harness->screen()->setTranscriptBlocks($state->transcript);
     }
 }

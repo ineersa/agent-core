@@ -19,9 +19,6 @@ use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
-use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
-use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
@@ -38,12 +35,10 @@ use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolverInterface;
 use Symfony\AI\Platform\Platform;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
-use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -269,17 +264,9 @@ final class ConfiguredModelAgentRunnerThinkingLevelTest extends IsolatedKernelTe
             appConfig: $appConfig,
             entityManager: $this->entityManager,
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $pathResolver = new SettingsPathResolver($this->tempDir, $this->homeDir);
-        $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
-        $selectionService = new ModelSelectionService(
-            $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
-            $homeWriter,
-            $sessionStore,
-        );
         $catalog = $appConfig->catalog ?? new HatfieldModelCatalog(new AiConfig(defaultModel: '', defaultReasoning: 'medium', providers: []));
 
-        return new SessionAwareModelResolver($selectionService, $catalog, $sessionStore, static::getContainer()->get(DeferredSubagentChildRepository::class));
+        return new SessionAwareModelResolver(new ModelResolver($appConfig, $sessionStore, new NullLogger()), $catalog, $sessionStore, static::getContainer()->get(DeferredSubagentChildRepository::class));
     }
 
     /**

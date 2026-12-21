@@ -47,12 +47,13 @@ use Ineersa\AcpSdk\Schema\SetSessionConfigOptionResponse;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Schema\UnstructuredCommandInput;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientSystemPromptDTO;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
-use Ineersa\CodingAgent\Mcp\Client\McpConnectionManager;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -102,6 +103,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly AcpPromptRequestMapper $promptRequestMapper,
         private readonly AcpConfigOptionMapper $configOptions,
         private readonly ModelSelectionService $modelSelection,
+        private readonly ModelResolver $modelResolver,
         private readonly LoggerInterface $logger,
         private readonly McpConfigLoader $mcpConfigLoader,
         private readonly PromptTemplateService $promptTemplates,
@@ -364,7 +366,7 @@ final class HatfieldAcpAgent extends Agent
 
         // A model switch clamps the effort to the model's levels; an effort set does not: what the option
         // offers is what it takes.
-        $offered = $this->modelSelection->getOfferedReasoningLevels($sessionId);
+        $offered = $this->modelResolver->getSettableReasoningLevels($sessionId);
         if (!\in_array($value, $offered, true)) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Value "%s" is not one the option "%s" offers for the model of session "%s": %s.', $value, AcpConfigOptionMapper::EFFORT, $sessionId, implode(', ', $offered))));
         }
@@ -426,7 +428,7 @@ final class HatfieldAcpAgent extends Agent
                     'server_name' => $name,
                     'error_class' => $e::class,
                     // The reasons name fields, never values: an env value or a header may be a secret.
-                    'error_message' => McpConnectionManager::sanitizeLogMessage($e->getMessage()),
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
                 $refusals[] = new Notice(
                     NoticeSeverity::Warning,
@@ -456,7 +458,7 @@ final class HatfieldAcpAgent extends Agent
                 'event_type' => 'acp.client_mcp_servers_config_unreadable',
                 ...$this->correlationOf($sessionId),
                 'error_class' => $e::class,
-                'error_message' => McpConnectionManager::sanitizeLogMessage($e->getMessage()),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
 
             return [];

@@ -12,7 +12,6 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
-use Ineersa\CodingAgent\EventListener\RuntimeExceptionPolicySubscriber;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
@@ -206,12 +205,7 @@ final class SubagentLiveScenarioHarness
         );
         $submitListener->register($context);
 
-        $eventDispatcher = new EventDispatcher();
-        $eventDispatcher->addSubscriber(new RuntimeExceptionPolicySubscriber(
-            new RuntimeErrorCaptureConfig(captureErrors: false),
-            new NullLogger(),
-        ));
-        $boundary = new RuntimeExceptionBoundary($eventDispatcher);
+        $boundary = new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(captureErrors: false), new NullLogger());
 
         $cancelListener = new CancelListener(
             new NullLogger(),

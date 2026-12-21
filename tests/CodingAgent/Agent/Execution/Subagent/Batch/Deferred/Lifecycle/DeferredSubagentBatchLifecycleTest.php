@@ -90,8 +90,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
-use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
 use Ineersa\CodingAgent\Application\Message\ConsumeSubagentProgressDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
@@ -1536,8 +1534,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
     private function createSnapshotFactory(): DeferredSubagentBatchProgressSnapshotFactory
     {
         return new DeferredSubagentBatchProgressSnapshotFactory(
-            self::getContainer()->get(SubagentChildProgressSummaryBuilder::class),
-            self::getContainer()->get(SubagentProgressSnapshotBuilder::class),
             self::getContainer()->get(AgentArtifactRegistry::class),
             new TestLogger(),
         );

@@ -13,7 +13,6 @@ declare(strict_types=1);
 use Castor\Attribute\AsTask;
 use Ineersa\CodingAgent\Kernel;
 
-use function CastorTasks\build_idea_run_config_xml;
 use function CastorTasks\project_root_dir;
 use function CastorTasks\qa_test_home_shell_prefix;
 
@@ -214,27 +213,6 @@ function diagnostic(): void
     echo \PHP_EOL;
 }
 
-#[AsTask(name: 'diagnostic:full', namespace: 'diag', description: 'Show full Hatfield diagnostics')]
-function diagnostic_full(): void
-{
-    diagnostic();
-    $root = (false !== ($_rp = realpath(__DIR__.'/..')) ? $_rp : __DIR__.'/..');
-
-    echo "Hatfield tree:\n";
-    $entries = [
-        $root.'/config',
-        $root.'/.hatfield',
-        $root.'/.hatfield/settings.yaml',
-        $root.'/.hatfield/sessions',
-        $root.'/.hatfield/cache',
-        $root.'/.hatfield/logs',
-    ];
-    foreach ($entries as $entry) {
-        $status = is_dir($entry) ? 'dir' : (is_file($entry) ? 'file' : 'missing');
-        echo '  '.project_relative_path($entry).': '.$status.\PHP_EOL;
-    }
-}
-
 // ─── Datadog tasks ──────────────────────────────────────────────
 
 #[AsTask(name: 'datadog:smoke', description: 'Show Datadog smoke diagnostic')]
@@ -310,12 +288,4 @@ function datadog_smoke_log(): void
 
     echo 'Wrote smoke log line to '.project_relative_path($path).\PHP_EOL;
     echo 'Search Datadog Logs Explorer for: "'.$message.'"'.\PHP_EOL;
-}
-
-// ─── IDE helpers ──────────────────────────────────────────────────
-
-#[AsTask(name: 'ide:config', description: 'Generate IDE run configuration XML')]
-function ide_config(): void
-{
-    echo build_idea_run_config_xml('ide:config', 'Generate IDE run configuration XML');
 }

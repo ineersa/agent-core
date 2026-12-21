@@ -38,10 +38,7 @@ use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\SessionsConfig;
-use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
-use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
@@ -58,12 +55,10 @@ use Symfony\AI\Platform\Bridge\OpenAIChatGPT\Auth\AuthStorageInterface;
 use Symfony\AI\Platform\Platform;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
-use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Uid\UuidV7;
 
@@ -621,14 +616,10 @@ final class SessionAwareModelResolverTest extends IsolatedKernelTestCase
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $sessionMetaStore = $hatfieldSessionStore;
 
-        $pathResolver = new SettingsPathResolver($this->tempDir, $this->homeDir);
-        $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
         $appConfig = $this->makeAppConfig($aiData);
-        $selectionService = new ModelSelectionService($appConfig, new ModelResolver($appConfig, $sessionMetaStore, new NullLogger()), $homeWriter, $sessionMetaStore);
-
         $catalog = $appConfig->catalog ?? new HatfieldModelCatalog(new AiConfig(defaultModel: '', defaultReasoning: 'medium', providers: []));
 
-        return new SessionAwareModelResolver($selectionService, $catalog, $sessionMetaStore, static::getContainer()->get(DeferredSubagentChildRepository::class), $childMetadataReader);
+        return new SessionAwareModelResolver(new ModelResolver($appConfig, $sessionMetaStore, new NullLogger()), $catalog, $sessionMetaStore, static::getContainer()->get(DeferredSubagentChildRepository::class), $childMetadataReader);
     }
 
     private function makeAppConfig(array $aiData): AppConfig
@@ -767,12 +758,9 @@ final class SessionAwareModelResolverTest extends IsolatedKernelTestCase
         if (!$explicit) {
             $this->sessions->updateMetadata($this->sessionId, ['reasoning' => $effort]);
         }
-        $paths = new SettingsPathResolver($this->tempDir, $this->tempDir.'/home');
-        $writer = new SettingsOverrideWriter($paths, PropertyAccess::createPropertyAccessor(), new Filesystem());
-        $selection = new ModelSelectionService($this->config, new ModelResolver($this->config, $this->sessions, new NullLogger()), $writer, $this->sessions);
         $catalog = $this->config->catalog;
         $this->assertNotNull($catalog);
-        $resolver = new SessionAwareModelResolver($selection, $catalog, $this->sessions, static::getContainer()->get(DeferredSubagentChildRepository::class));
+        $resolver = new SessionAwareModelResolver(new ModelResolver($this->config, $this->sessions, new NullLogger()), $catalog, $this->sessions, static::getContainer()->get(DeferredSubagentChildRepository::class));
         $http = new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
             $this->bodies[] = HttpRequestBodyDecoder::decode($options);
 

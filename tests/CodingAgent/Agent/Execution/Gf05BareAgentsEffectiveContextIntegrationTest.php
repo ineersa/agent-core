@@ -27,7 +27,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -201,7 +200,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             'contextAccessor' => self::getContainer()->get(StackToolExecutionContextAccessor::class),
             'logger' => self::getContainer()->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),
-            'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => self::getContainer()->get(AppConfig::class),
             'modelResolver' => self::getContainer()->get(ModelResolver::class),
             'mcpContext' => self::getContainer()->get(McpContextBuilder::class),
@@ -222,7 +220,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             version: 1,
             turnNo: 0,
             lastSeq: 1,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: null,
             messages: $messages,

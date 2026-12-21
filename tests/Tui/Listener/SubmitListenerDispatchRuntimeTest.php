@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -68,8 +69,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
+use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
@@ -327,7 +328,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
         $poller->poll($this->state, $this->client);
@@ -367,7 +368,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
         $poller->poll($this->state, $this->client);

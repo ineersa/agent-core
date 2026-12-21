@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Extension\ExtensionRegistrationContext;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -481,6 +482,39 @@ XML;
 
         $this->assertStringContainsString('Static rules from project.', $result);
         $this->assertStringContainsString('Dynamic rules from extension.', $result);
+    }
+
+    public function testChildAppendsFilterExtensionContributorsAndNeverGetParentCoordination(): void
+    {
+        file_put_contents($this->tmpDir.'/.hatfield/APPEND_SYSTEM.md', 'Static rules. [{background_coordination}]');
+
+        $provider = new ExtensionHookRegistry();
+        $provider->addPromptContributor(new class implements PromptContributorInterface {
+            public function contribute(): string
+            {
+                return 'Process rules.';
+            }
+        });
+        ExtensionRegistrationContext::withOwner('Vendor\\SelectedExtension', static fn () => $provider->addPromptContributor(new class implements PromptContributorInterface {
+            public function contribute(): string
+            {
+                return 'Selected extension rules.';
+            }
+        }));
+        ExtensionRegistrationContext::withOwner('Vendor\\OtherExtension', static fn () => $provider->addPromptContributor(new class implements PromptContributorInterface {
+            public function contribute(): string
+            {
+                return 'Other extension rules.';
+            }
+        }));
+        $builder = $this->createBuilder(promptContributorProvider: $provider);
+
+        $unrestricted = $builder->buildChildAppendsFragment([]);
+        $selected = $builder->buildChildAppendsFragment([], ['Vendor\\SelectedExtension']);
+
+        $this->assertSame('Static rules. [{background_coordination}]'."\n\n".'Process rules.'."\n\n".'Selected extension rules.'."\n\n".'Other extension rules.', $unrestricted);
+        $this->assertSame('Static rules. [{background_coordination}]'."\n\n".'Process rules.'."\n\n".'Selected extension rules.', $selected);
+        $this->assertStringContainsString('Static rules. [After starting background work', $builder->build([]));
     }
 
     /* ───────── Placeholder substitution ───────── */

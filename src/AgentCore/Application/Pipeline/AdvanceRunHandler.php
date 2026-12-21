@@ -101,7 +101,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
                 'status' => RunStatus::Cancelled,
                 'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
-                'isStreaming' => false,
                 'pendingToolCalls' => [],
                 'pendingShellToolCalls' => [],
                 'activeStepId' => null,
@@ -339,7 +338,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             'version' => $state->version + 1,
             'turnNo' => $nextTurnNo,
             'lastSeq' => $state->lastSeq + \count($events),
-            'isStreaming' => false,
             'activeStepId' => $nextStepId,
             'currentOperation' => new CurrentOperationDTO(
                 $nextTurnNo,

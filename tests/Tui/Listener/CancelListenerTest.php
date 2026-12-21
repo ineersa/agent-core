@@ -8,7 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\EventListener\RuntimeExceptionPolicySubscriber;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
@@ -601,12 +600,7 @@ class CancelListenerTest extends TestCase
             entityManager: $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
 
-        $eventDispatcher = new EventDispatcher();
-        $eventDispatcher->addSubscriber(new RuntimeExceptionPolicySubscriber(
-            new RuntimeErrorCaptureConfig(captureErrors: '0' !== $captureErrorEnv),
-            new NullLogger(),
-        ));
-        $boundary = new RuntimeExceptionBoundary($eventDispatcher);
+        $boundary = new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(captureErrors: '0' !== $captureErrorEnv), new NullLogger());
 
         $questionCoordinator ??= new QuestionCoordinator();
         $questionController ??= new QuestionController($questionCoordinator, $screen);

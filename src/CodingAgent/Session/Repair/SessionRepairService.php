@@ -202,17 +202,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         }
 
         $storedState = $this->activeRunContext->requireLoaded($runId);
-        if ($storedState->isStreaming) {
-            $this->logRefusal($runId, SessionRepairRefusalReasonEnum::ActiveStreaming);
-
-            return new RepairResult(
-                repairableStaleCancellationDetected: false,
-                staleCancellationRepaired: false,
-                message: 'Session repair refused: active streaming detected.',
-                refusalReason: SessionRepairRefusalReasonEnum::ActiveStreaming,
-            );
-        }
-
         $replayed = $this->retainedReplay($runId, $sorted);
 
         // A standalone shell on the first prompt has no new conversational turn.
@@ -586,7 +575,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
         $persisted = $hypotheticalReplay->with([
             'version' => $storedState->version,
-            'isStreaming' => false,
         ]);
 
         return new SessionRepairPlan(

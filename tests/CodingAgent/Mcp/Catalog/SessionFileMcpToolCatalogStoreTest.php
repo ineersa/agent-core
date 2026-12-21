@@ -105,11 +105,8 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         ];
 
         $catalog = new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: $runId,
-            generatedAt: '2026-06-18T12:00:00Z',
             generation: 1,
-            configHash: 'abc123',
             servers: $servers,
         );
 
@@ -118,11 +115,8 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         $read = $this->store->read($runId);
 
         $this->assertNotNull($read, 'Catalog should exist after write');
-        $this->assertSame(1, $read->schemaVersion);
         $this->assertSame($runId, $read->runId);
-        $this->assertSame('2026-06-18T12:00:00Z', $read->generatedAt);
         $this->assertSame(1, $read->generation);
-        $this->assertSame('abc123', $read->configHash);
 
         // Verify connected server
         $this->assertArrayHasKey('filesystem', $read->servers);
@@ -171,18 +165,41 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         $this->assertArrayNotHasKey('outputSchema', $absent->toArray());
     }
 
+    public function testCatalogWrittenWithDroppedMetadataStillLoads(): void
+    {
+        $runId = 'test-run-legacy';
+        $sessionDir = $this->projectDir.'/.hatfield/sessions/'.$runId;
+        mkdir($sessionDir, 0o755, true);
+        file_put_contents($sessionDir.'/mcp-tools.json', json_encode([
+            'schemaVersion' => 1,
+            'runId' => $runId,
+            'generatedAt' => '2026-06-18T12:00:00Z',
+            'generation' => 3,
+            'configHash' => 'abc123',
+            'servers' => ['echo' => ['serverName' => 'echo', 'transport' => 'stdio', 'status' => 'connected', 'tools' => [
+                ['hatfieldName' => 'echo_hello', 'serverName' => 'echo', 'mcpName' => 'hello', 'description' => '', 'inputSchema' => []],
+            ]]],
+        ], \JSON_THROW_ON_ERROR));
+
+        $read = $this->store->read($runId);
+
+        $this->assertNotNull($read);
+        $this->assertSame(3, $read->generation);
+        $this->assertSame('echo_hello', $read->servers['echo']->tools[0]->hatfieldName);
+        $this->assertSame(['runId', 'generation', 'servers'], array_keys($read->toArray()));
+    }
+
     public function testWriteReplacesPreviousCatalog(): void
     {
         $runId = 'test-run-replace';
 
         // Write first catalog with tools
-        $catalog1 = McpToolCatalogDTO::empty($runId, 1, 'hash-v1');
+        $catalog1 = McpToolCatalogDTO::empty($runId, 1);
         $this->store->write($runId, $catalog1);
         $read1 = $this->store->read($runId);
         $this->assertSame(1, $read1->generation);
-        $this->assertSame('hash-v1', $read1->configHash);
 
-        // Write second catalog with different config hash — replaces first
+        // Write a second catalog — it replaces the first
         $tools = [
             new McpToolDefinitionDTO(
                 hatfieldName: 'echo_hello',
@@ -201,11 +218,8 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
             ),
         ];
         $catalog2 = new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: $runId,
-            generatedAt: '2026-06-18T13:00:00Z',
             generation: 2,
-            configHash: 'hash-v2',
             servers: $servers,
         );
         $this->store->write($runId, $catalog2);
@@ -213,7 +227,6 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         // Read back — should be the new catalog, not the old one
         $read2 = $this->store->read($runId);
         $this->assertSame(2, $read2->generation);
-        $this->assertSame('hash-v2', $read2->configHash);
         $this->assertCount(1, $read2->servers);
         $this->assertArrayHasKey('echo', $read2->servers);
         $this->assertCount(1, $read2->servers['echo']->tools);
@@ -242,22 +255,18 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
             ),
         ];
         $catalog1 = new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: $runId,
-            generatedAt: '2026-06-18T12:00:00Z',
             generation: 1,
-            configHash: 'old',
             servers: $servers,
         );
         $this->store->write($runId, $catalog1);
 
         // Now overwrite with empty catalog — stale tools should be gone
-        $catalog2 = McpToolCatalogDTO::empty($runId, 2, 'new');
+        $catalog2 = McpToolCatalogDTO::empty($runId, 2);
         $this->store->write($runId, $catalog2);
 
         $read = $this->store->read($runId);
         $this->assertSame(2, $read->generation);
-        $this->assertSame('new', $read->configHash);
         $this->assertCount(0, $read->servers, 'Stale tools must not survive empty refresh');
     }
 
@@ -301,7 +310,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
 
         $decoded = json_decode($content, true);
         $this->assertIsArray($decoded);
-        $this->assertArrayHasKey('schemaVersion', $decoded);
+        $this->assertArrayHasKey('generation', $decoded);
         $this->assertArrayHasKey('runId', $decoded);
         $this->assertArrayHasKey('servers', $decoded);
     }
@@ -329,9 +338,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
             ),
         ];
         $catalog1 = new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: $run1,
-            generatedAt: '2026-06-18T12:00:00Z',
             generation: 1,
             servers: $servers1,
         );

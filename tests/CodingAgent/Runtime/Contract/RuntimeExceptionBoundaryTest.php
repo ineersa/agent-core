@@ -4,21 +4,20 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Contract;
 
-use Ineersa\CodingAgent\EventListener\RuntimeExceptionPolicySubscriber;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionEvent;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
-use Symfony\Component\EventDispatcher\EventDispatcher;
+use Psr\Log\LoggerInterface;
 
 class RuntimeExceptionBoundaryTest extends TestCase
 {
     #[Test]
-    public function captureDisabledRethrowsOriginalExceptionThroughPolicySubscriber(): void
+    public function captureDisabledRethrowsOriginalExceptionWithoutLogging(): void
     {
-        $boundary = $this->createBoundary(captureErrors: false);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->never())->method('error');
+        $boundary = new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(captureErrors: false), $logger);
 
         $original = new \RuntimeException('test error');
 
@@ -31,57 +30,32 @@ class RuntimeExceptionBoundaryTest extends TestCase
     }
 
     #[Test]
-    public function captureEnabledDispatchesEvent(): void
+    public function captureEnabledLogsStructuredErrorWithRunIdFromContext(): void
     {
-        $dispatched = [];
-        $dispatcher = $this->createDispatcher(captureErrors: true);
-        $dispatcher->addListener(RuntimeExceptionEvent::class, static function (RuntimeExceptionEvent $event) use (&$dispatched): void {
-            $dispatched[] = $event;
-        });
+        $exception = new \RuntimeException('test error message');
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with('Runtime exception at boundary', [
+                'operation' => 'test.operation',
+                'exception' => $exception,
+                'run_id' => 'run-abc',
+                'context' => ['run_id' => 'run-abc', 'extra' => 'data'],
+            ]);
+        $boundary = new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(captureErrors: true), $logger);
 
-        $boundary = new RuntimeExceptionBoundary($dispatcher);
-
-        $exception = new \RuntimeException('dispatch test');
-        $boundary->catch($exception, 'test.operation', ['key' => 'value']);
-
-        $this->assertCount(1, $dispatched);
-        $this->assertSame($exception, $dispatched[0]->exception);
-        $this->assertSame('test.operation', $dispatched[0]->operation);
-        $this->assertNull($dispatched[0]->runId);
-        $this->assertSame(['key' => 'value'], $dispatched[0]->context);
+        $boundary->catch($exception, 'test.operation', ['run_id' => 'run-abc', 'extra' => 'data']);
     }
 
     #[Test]
-    public function captureEnabledExtractsRunIdFromContext(): void
+    public function captureEnabledLogsNullRunIdWhenContextHasNone(): void
     {
-        $dispatched = [];
-        $dispatcher = $this->createDispatcher(captureErrors: true);
-        $dispatcher->addListener(RuntimeExceptionEvent::class, static function (RuntimeExceptionEvent $event) use (&$dispatched): void {
-            $dispatched[] = $event;
-        });
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with('Runtime exception at boundary', $this->callback(static fn (array $context): bool => null === $context['run_id']));
+        $boundary = new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(captureErrors: true), $logger);
 
-        $boundary = new RuntimeExceptionBoundary($dispatcher);
-
-        $boundary->catch(new \RuntimeException('run error'), 'test.run_failed', ['run_id' => 'run-123']);
-
-        $this->assertCount(1, $dispatched);
-        $this->assertSame('run-123', $dispatched[0]->runId);
-    }
-
-    private function createBoundary(bool $captureErrors): RuntimeExceptionBoundary
-    {
-        return new RuntimeExceptionBoundary($this->createDispatcher($captureErrors));
-    }
-
-    private function createDispatcher(bool $captureErrors): EventDispatcher
-    {
-        $dispatcher = new EventDispatcher();
-        $subscriber = new RuntimeExceptionPolicySubscriber(
-            new RuntimeErrorCaptureConfig(captureErrors: $captureErrors),
-            new NullLogger(),
-        );
-        $dispatcher->addSubscriber($subscriber);
-
-        return $dispatcher;
+        $boundary->catch(new \RuntimeException('no run'), 'test.operation', ['key' => 'value']);
     }
 }

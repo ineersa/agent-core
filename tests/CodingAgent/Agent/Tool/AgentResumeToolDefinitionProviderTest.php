@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 
 #[CoversClass(AgentResumeToolDefinitionProvider::class)]
 final class AgentResumeToolDefinitionProviderTest extends TestCase
@@ -19,7 +18,7 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
     public function testDefinitionMentionsSubagentResumeWithoutWorkflowRequirements(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), new ServiceLocator([]));
+        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
         $definition = (new AgentResumeToolDefinitionProvider($handler))->definition();
 
         $this->assertSame(AgentResumeToolHandler::NAME, $definition->name);
@@ -32,7 +31,7 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
     public function testResumeOffersNoModelOrReasoningChoice(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), new ServiceLocator([]));
+        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
 
         $properties = NativeToolSchemaProbe::for(new AgentResumeToolDefinitionProvider($handler))['properties'];
 

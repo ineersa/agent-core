@@ -19,11 +19,10 @@ namespace Ineersa\CodingAgent\Runtime\Contract;
  * with a default of true in container parameters). The object never reads
  * $_SERVER/$_ENV directly — that is the container's responsibility.
  *
- * Usage: inject this config at the few top-level callback boundaries
- * (HeadlessController Revolt callbacks, CancelListener, RuntimeEventPoller).
- * Most code should NOT inject this — it should throw or return typed results,
- * and let the Symfony ConsoleEvents::ERROR subscriber or the top-level
- * callback wrapper decide capture vs crash.
+ * Usage: only RuntimeExceptionBoundary (used by top-level callback
+ * boundaries) and ConsoleErrorSubscriber inject this config. Other code
+ * should throw or return typed results and let one of those decide capture
+ * vs crash.
  */
 final class RuntimeErrorCaptureConfig
 {

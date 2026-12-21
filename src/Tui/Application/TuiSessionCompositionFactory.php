@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Application;
 
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
@@ -73,6 +74,7 @@ final class TuiSessionCompositionFactory
         private readonly RuntimeExceptionBoundary $boundary,
         private readonly SessionTranscriptProviderInterface $sessionTranscriptProvider,
         private readonly ModelSelectionService $modelService,
+        private readonly ModelResolver $modelResolver,
         private readonly AppConfig $appConfig,
         private readonly LoggerInterface $logger,
         private readonly HatfieldSessionStore $sessionStore,
@@ -105,7 +107,7 @@ final class TuiSessionCompositionFactory
         /** @var TranscriptProjectorInterface $childProjector */
         $childProjector = $this->projectors->get('child');
 
-        $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer, $this->modelService);
+        $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer, $this->modelResolver);
         $parentPoller = new RuntimeEventPoller(
             $parentEventApplier,
             $this->logger,
@@ -140,6 +142,7 @@ final class TuiSessionCompositionFactory
             $screen,
             $state,
             $this->modelService,
+            $this->modelResolver,
             $this->appConfig,
             $this->logger,
         );
@@ -147,6 +150,7 @@ final class TuiSessionCompositionFactory
             $tui,
             $screen,
             $this->modelService,
+            $this->modelResolver,
             $this->logger,
         );
         $sessionPicker = new SessionPickerController(

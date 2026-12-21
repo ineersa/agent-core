@@ -52,6 +52,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
     private string $projectDir;
     private string $homeDir;
     private HatfieldSessionStore $sessionStore;
+    private ModelResolver $modelResolver;
 
     protected function setUp(): void
     {
@@ -123,7 +124,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
             ))
             ->build();
 
-        $listener = new ModelControlListener($modelService, $appConfig, new NullLogger());
+        $listener = new ModelControlListener($modelService, $this->modelResolver, $appConfig, new NullLogger());
         $listener->register($context);
 
         $harness->startInputLoop();
@@ -159,7 +160,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
             ))
             ->build();
 
-        $listener = new ModelControlListener($modelService, $appConfig, new NullLogger());
+        $listener = new ModelControlListener($modelService, $this->modelResolver, $appConfig, new NullLogger());
         $listener->register($context);
 
         $harness->startInputLoop();
@@ -173,7 +174,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $harness->stopInputLoop();
 
         // A resolved effort is not a usable thinking level on this provider.
-        $applier = new TuiRuntimeEventApplier($this->createStub(TranscriptProjectorInterface::class), SubagentProgressSerializerTestSupport::denormalizer(), $modelService);
+        $applier = new TuiRuntimeEventApplier($this->createStub(TranscriptProjectorInterface::class), SubagentProgressSerializerTestSupport::denormalizer(), $this->modelResolver);
         $footer = new FooterStateSegmentProvider($state);
         foreach (['assistant.message_started', 'assistant.message_completed'] as $seq => $type) {
             $applier->apply($state, new RuntimeEvent($type, $id, $seq, ['model' => 'llama_cpp/flash', 'reasoning' => 'medium']));
@@ -210,7 +211,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
             ))
             ->build();
 
-        $listener = new ModelControlListener($modelService, $appConfig, new NullLogger());
+        $listener = new ModelControlListener($modelService, $this->modelResolver, $appConfig, new NullLogger());
         $listener->register($context);
 
         $harness->startInputLoop();
@@ -251,7 +252,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
             ))
             ->build();
 
-        $listener = new ModelControlListener($modelService, $appConfig, new NullLogger());
+        $listener = new ModelControlListener($modelService, $this->modelResolver, $appConfig, new NullLogger());
         $listener->register($context);
         $harness->startInputLoop();
         try {
@@ -272,7 +273,9 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $pathResolver = new SettingsPathResolver($this->projectDir, $this->homeDir);
         $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
 
-        return new ModelSelectionService($appConfig, new ModelResolver($appConfig, $this->sessionStore, new NullLogger()), $homeWriter, $this->sessionStore);
+        $this->modelResolver = new ModelResolver($appConfig, $this->sessionStore, new NullLogger());
+
+        return new ModelSelectionService($appConfig, $this->modelResolver, $homeWriter, $this->sessionStore);
     }
 
     /**

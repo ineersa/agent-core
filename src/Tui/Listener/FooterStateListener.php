@@ -28,7 +28,7 @@ final readonly class FooterStateListener implements TuiListenerRegistrar
         $this->initializer->initialize($context->state);
 
         $footerProvider = new FooterStateSegmentProvider($context->state);
-        $context->screen->addFooterProvider($footerProvider);
+        $context->screen->setFooterSegments($footerProvider->getSegments(...));
 
         $screen = $context->screen;
         $tui = $context->tui;

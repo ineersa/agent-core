@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\ImagePaste;
 
 use Ineersa\Tui\ImagePaste\ClipboardImageReaderInterface;
-use Ineersa\Tui\ImagePaste\ClipboardImageReadPollResultDTO;
 use Ineersa\Tui\ImagePaste\ClipboardImageReadResultDTO;
-use Ineersa\Tui\ImagePaste\ClipboardImageReadStartResultDTO;
 
 /** Defers terminal result until pollCount reaches delayPolls (simulates slow clipboard). */
 final class DelayedFakeClipboardImageReader implements ClipboardImageReaderInterface
@@ -26,34 +24,32 @@ final class DelayedFakeClipboardImageReader implements ClipboardImageReaderInter
         return $this->reading;
     }
 
-    public function startRead(): ClipboardImageReadStartResultDTO
+    public function startRead(): ?ClipboardImageReadResultDTO
     {
         if ($this->reading) {
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::failed('A clipboard image read is already in progress.'),
-            );
+            return ClipboardImageReadResultDTO::failed('A clipboard image read is already in progress.');
         }
 
         $this->reading = true;
         $this->polls = 0;
 
-        return ClipboardImageReadStartResultDTO::started();
+        return null;
     }
 
-    public function poll(): ClipboardImageReadPollResultDTO
+    public function poll(): ?ClipboardImageReadResultDTO
     {
         if (!$this->reading) {
-            return ClipboardImageReadPollResultDTO::pending();
+            return null;
         }
 
         ++$this->polls;
         if ($this->polls < $this->delayPolls) {
-            return ClipboardImageReadPollResultDTO::pending();
+            return null;
         }
 
         $this->reading = false;
 
-        return ClipboardImageReadPollResultDTO::terminal($this->terminal);
+        return $this->terminal;
     }
 
     public function cancel(): void

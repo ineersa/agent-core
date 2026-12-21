@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Application;
 
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -32,15 +33,16 @@ final readonly class SessionInitializer
         private HatfieldSessionStore $sessionStore,
         private TranscriptBlockFactory $blockFactory,
         private ModelSelectionService $modelSelection,
+        private ModelResolver $modelResolver,
     ) {
     }
 
     public function initializeDraft(?StartRunRequest $request = null, bool $temporary = false): TuiSessionState
     {
         $model = $this->modelSelection->validateExplicitSelection($request?->model, $request?->reasoning)
-            ?? $this->modelSelection->resolveInitialModel();
-        $reasoning = $this->modelSelection->effectiveDisplayReasoning(
-            $this->modelSelection->resolveInitialReasoning($request?->reasoning),
+            ?? $this->modelResolver->resolveInitialModel();
+        $reasoning = $this->modelResolver->effectiveDisplayReasoning(
+            $this->modelResolver->resolveInitialReasoning($request?->reasoning),
             $model,
         );
 

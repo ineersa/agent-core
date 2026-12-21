@@ -6,14 +6,14 @@ namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Utility\GitBranchDetector;
 
 /**
  * Initialises TuiSessionState fields needed by the footer.
  *
- * Seeds model/reasoning/context window through ModelSelectionService
+ * Seeds model/reasoning/context window through ModelResolver
  * resolution tiers (same as runtime), including unavailable-default
  * fallback. Detects cwd (short: last 2 path segments) and git branch.
  * Sets session start time on first call.
@@ -22,7 +22,7 @@ final readonly class FooterStateInitializer
 {
     public function __construct(
         private AppConfig $appConfig,
-        private ModelSelectionService $modelSelectionService,
+        private ModelResolver $modelResolver,
     ) {
     }
 
@@ -33,19 +33,19 @@ final readonly class FooterStateInitializer
         $explicitModel = null !== $state->request ? $state->request->model : null;
         $explicitReasoning = null !== $state->request ? $state->request->reasoning : null;
 
-        $resolvedModel = $this->modelSelectionService->resolveInitialModel(
+        $resolvedModel = $this->modelResolver->resolveInitialModel(
             $explicitModel,
             $state->sessionId,
         );
         $fullModel = null !== $resolvedModel ? $resolvedModel->toString() : '';
 
         if (null !== $resolvedModel) {
-            $rawReasoning = $this->modelSelectionService->resolveInitialReasoning(
+            $rawReasoning = $this->modelResolver->resolveInitialReasoning(
                 $explicitReasoning,
                 $state->sessionId,
             );
             $state->footerModel = $fullModel;
-            $state->footerReasoning = $this->modelSelectionService->effectiveDisplayReasoning(
+            $state->footerReasoning = $this->modelResolver->effectiveDisplayReasoning(
                 $rawReasoning,
                 $resolvedModel,
             );
@@ -78,11 +78,11 @@ final readonly class FooterStateInitializer
     public static function applyModelSelection(
         TuiSessionState $state,
         AiModelReference $ref,
-        ModelSelectionService $modelService,
+        ModelResolver $modelResolver,
         AppConfig $appConfig,
     ): void {
         $state->footerModel = $ref->toString();
-        $state->footerReasoning = $modelService->getDisplayReasoning($state->sessionId);
+        $state->footerReasoning = $modelResolver->getDisplayReasoning($state->sessionId);
         $state->contextWindow = self::resolveContextWindowForRef($appConfig, $ref);
     }
 

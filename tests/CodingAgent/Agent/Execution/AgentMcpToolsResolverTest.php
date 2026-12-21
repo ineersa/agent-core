@@ -206,8 +206,6 @@ final class AgentMcpToolsResolverTest extends TestCase
 
         $catalog = new McpToolCatalogDTO(
             runId: $runId,
-            generatedAt: '2026-01-01T00:00:00Z',
-            configHash: 'hash',
             servers: $servers,
         );
 

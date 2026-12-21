@@ -30,6 +30,7 @@ final class TuiStartupVirtualRenderTest extends TestCase
     public function testStartupLayoutRendersStableElements(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
+        $harness->screen()->setFooterSegments((new FooterStateSegmentProvider(new TuiSessionState(self::SESSION_ID)))->getSegments(...));
         $factory = new TranscriptBlockFactory();
         $welcome = $factory->system(
             runId: self::SESSION_ID,
@@ -52,7 +53,8 @@ final class TuiStartupVirtualRenderTest extends TestCase
     #[Test]
     public function testTemporarySessionIsMarkedInTheFooterInsteadOfItsId(): void
     {
-        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID, temporary: true);
+        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
+        $harness->screen()->setFooterSegments((new FooterStateSegmentProvider(new TuiSessionState(self::SESSION_ID, temporary: true)))->getSegments(...));
 
         $screen = $harness->plainScreenText();
 
@@ -67,7 +69,7 @@ final class TuiStartupVirtualRenderTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $state = new TuiSessionState(self::SESSION_ID);
         $state->sessionStartTime = microtime(true) - 125.0;
-        $harness->screen()->addFooterProvider(new FooterStateSegmentProvider($state));
+        $harness->screen()->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
 
         $screen = $harness->plainScreenText();
 

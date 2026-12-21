@@ -26,9 +26,11 @@ final class PastedImageValidationService
     }
 
     /**
+     * @return string the file extension for the detected image type
+     *
      * @throws \RuntimeException when validation fails
      */
-    public function validateFile(string $path): PastedImageValidatedDTO
+    public function validateFile(string $path): string
     {
         if (!is_file($path) || !is_readable($path)) {
             throw new \RuntimeException('Pasted image file is not readable.');
@@ -75,7 +77,7 @@ final class PastedImageValidationService
             throw new \RuntimeException(\sprintf('Pasted image dimensions (%dx%d) exceed maximum allowed (%dx%d).', $width, $height, $this->imageConfig->maxWidth, $this->imageConfig->maxHeight));
         }
 
-        return new PastedImageValidatedDTO(self::extensionForMime($mediaType));
+        return self::extensionForMime($mediaType);
     }
 
     public function isSupportedImageFile(string $path): bool

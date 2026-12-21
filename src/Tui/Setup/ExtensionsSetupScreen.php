@@ -33,7 +33,7 @@ final class ExtensionsSetupScreen
     private ContainerWidget $panel;
     private TextWidget $notice;
 
-    private ?\Closure $back = null;
+    private \Closure $back;
 
     public function __construct(private readonly ExtensionsSetupFlow $flow, private readonly TuiTheme $theme, private readonly LoggerInterface $logger)
     {
@@ -52,11 +52,7 @@ final class ExtensionsSetupScreen
 
     private function leave(): void
     {
-        if (null !== $this->back) {
-            ($this->back)();
-        } else {
-            $this->tui->stop();
-        }
+        ($this->back)();
     }
 
     private function show(SelectListWidget|SettingsListWidget $widget): void

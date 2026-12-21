@@ -23,10 +23,6 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
-use Ineersa\CodingAgent\Compaction\BeforeCompactionHookInterface;
-use Ineersa\CodingAgent\Compaction\CompactionHookContextDTO;
-use Ineersa\CodingAgent\Compaction\CompactionHookDispatcher;
-use Ineersa\CodingAgent\Compaction\CompactionHookResultDTO;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CompactionConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -35,6 +31,7 @@ use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
+use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -77,7 +74,6 @@ final class CompactRunHandlerTest extends TestCase
             $service,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(isChild: true),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -109,7 +105,6 @@ final class CompactRunHandlerTest extends TestCase
             $service,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -153,7 +148,6 @@ final class CompactRunHandlerTest extends TestCase
             $service,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(runId: 'run-pre-llm-compact'),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -188,18 +182,17 @@ final class CompactRunHandlerTest extends TestCase
         $hook = new class implements BeforeCompactionHookInterface {
             public int $calls = 0;
 
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
                 ++$this->calls;
 
-                return new CompactionHookResultDTO();
+                return new BeforeCompactionHookResultDTO();
             }
         };
         $handler = new CompactRunHandler(
             $service,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([$hook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -265,7 +258,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $appConfig,
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -354,7 +346,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $appConfig,
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -398,7 +389,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $appConfig,
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -460,7 +450,6 @@ final class CompactRunHandlerTest extends TestCase
                 $fakeService,
                 $appConfig,
                 new EventFactory(),
-                $this->hooks([]),
                 $this->extensionHooks([]),
                 $this->metadataReader(),
                 AttributeSerializerValidatorTestFactory::create()[0],
@@ -512,9 +501,9 @@ final class CompactRunHandlerTest extends TestCase
         );
 
         $cancelHook = new class implements BeforeCompactionHookInterface {
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
+                return new BeforeCompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
             }
         };
 
@@ -522,7 +511,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$cancelHook]),
             $this->extensionHooks([$cancelHook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -595,9 +583,9 @@ final class CompactRunHandlerTest extends TestCase
             {
             }
 
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(replacementSummary: $this->text);
+                return new BeforeCompactionHookResultDTO(replacementSummary: $this->text);
             }
         };
 
@@ -605,7 +593,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$replaceHook]),
             $this->extensionHooks([$replaceHook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -695,9 +682,9 @@ final class CompactRunHandlerTest extends TestCase
         };
 
         $hook = new class implements BeforeCompactionHookInterface {
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(
+                return new BeforeCompactionHookResultDTO(
                     additionalInstructions: 'Hook instruction: focus on database decisions.',
                 );
             }
@@ -707,7 +694,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$hook]),
             $this->extensionHooks([$hook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -750,9 +736,9 @@ final class CompactRunHandlerTest extends TestCase
         );
 
         $hook = new class implements BeforeCompactionHookInterface {
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(
+                return new BeforeCompactionHookResultDTO(
                     metadata: ['hook_name' => 'test-hook', 'hook_version' => 2],
                 );
             }
@@ -762,7 +748,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$hook]),
             $this->extensionHooks([$hook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -803,7 +788,7 @@ final class CompactRunHandlerTest extends TestCase
         );
 
         // Include both safe and unsafe metadata values so the test proves
-        // sanitiseMetadata() strips objects/Closures while keeping scalars.
+        // the dispatcher strips objects/Closures while keeping scalars.
         $unsafeObject = new \stdClass();
         $unsafeObject->key = 'should-be-dropped';
         $unsafeClosure = static fn () => 'also-unsafe';
@@ -815,17 +800,17 @@ final class CompactRunHandlerTest extends TestCase
             ) {
             }
 
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(
+                $result = new BeforeCompactionHookResultDTO(
                     cancelReason: 'rate-limited',
-                    metadata: [
-                        'limit_type' => 'daily',
-                        'reset_at' => 86400,
-                        'unsafe_object' => $this->unsafeObject,
-                        'unsafe_closure' => $this->unsafeClosure,
-                    ],
+                    metadata: ['limit_type' => 'daily', 'reset_at' => 86400],
                 );
+                // The constructor validates metadata, but the property stays mutable.
+                $result->metadata['unsafe_object'] = $this->unsafeObject;
+                $result->metadata['unsafe_closure'] = $this->unsafeClosure;
+
+                return $result;
             }
         };
 
@@ -833,7 +818,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$cancelHook]),
             $this->extensionHooks([$cancelHook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -858,7 +842,7 @@ final class CompactRunHandlerTest extends TestCase
         $this->assertSame('daily', $payload['hook_metadata']['limit_type'] ?? null);
         $this->assertSame(86400, $payload['hook_metadata']['reset_at'] ?? null);
 
-        // Unsafe values (object, Closure) are stripped by sanitiseMetadata().
+        // Unsafe values (object, Closure) are stripped by the dispatcher.
         $this->assertArrayNotHasKey('unsafe_object', $payload['hook_metadata'],
             'Object metadata must be dropped from cancel payload.');
         $this->assertArrayNotHasKey('unsafe_closure', $payload['hook_metadata'],
@@ -896,7 +880,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -943,7 +926,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $appConfig,
             new EventFactory(),
-            $this->hooks([]),
             $this->extensionHooks([]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -1011,9 +993,9 @@ final class CompactRunHandlerTest extends TestCase
         );
 
         $cancelHook = new class implements BeforeCompactionHookInterface {
-            public function beforeCompaction(CompactionHookContextDTO $context): CompactionHookResultDTO
+            public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new CompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
+                return new BeforeCompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
             }
         };
 
@@ -1021,7 +1003,6 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([$cancelHook]),
             $this->extensionHooks([$cancelHook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
@@ -1107,7 +1088,7 @@ final class CompactRunHandlerTest extends TestCase
         );
 
         $captured = null;
-        $publicHook = new class($captured, $replacementText) implements \Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface {
+        $publicHook = new class($captured, $replacementText) implements BeforeCompactionHookInterface {
             public function __construct(
                 private mixed &$captured,
                 private string $replacementText,
@@ -1126,8 +1107,7 @@ final class CompactRunHandlerTest extends TestCase
             $fakeService,
             $this->createAppConfig(),
             new EventFactory(),
-            $this->hooks([]),
-            $this->extensionHooks([], [$publicHook]),
+            $this->extensionHooks([$publicHook]),
             $this->metadataReader(),
             AttributeSerializerValidatorTestFactory::create()[0],
         );
@@ -1326,11 +1306,6 @@ final class CompactRunHandlerTest extends TestCase
         return new AgentMessage('assistant', [['type' => 'text', 'text' => $text]]);
     }
 
-    private function hooks(array $hooks = []): CompactionHookDispatcher
-    {
-        return new CompactionHookDispatcher($hooks);
-    }
-
     private function metadataReader(bool $isChild = false, string $runId = 'child-run'): StubRunRelationshipReader
     {
         if ($isChild) {
@@ -1341,20 +1316,15 @@ final class CompactRunHandlerTest extends TestCase
     }
 
     /**
-     * @param list<BeforeCompactionHookInterface>                                           $internalHooks
-     * @param list<\Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface> $publicHooks
+     * @param list<BeforeCompactionHookInterface> $hooks
      */
-    private function extensionHooks(array $internalHooks = [], array $publicHooks = []): ExtensionCompactionHookDispatcher
+    private function extensionHooks(array $hooks = []): ExtensionCompactionHookDispatcher
     {
         $registry = new ExtensionHookRegistry();
-        foreach ($publicHooks as $hook) {
+        foreach ($hooks as $hook) {
             $registry->addBeforeCompactionHook($hook);
         }
 
-        return new ExtensionCompactionHookDispatcher(
-            $registry,
-            new CompactionHookDispatcher($internalHooks),
-            new NullLogger(),
-        );
+        return new ExtensionCompactionHookDispatcher($registry, new NullLogger());
     }
 }

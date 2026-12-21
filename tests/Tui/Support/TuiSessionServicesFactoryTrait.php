@@ -20,6 +20,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -125,9 +126,10 @@ trait TuiSessionServicesFactoryTrait
             $appConfig,
             $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $modelResolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
         $modelService = new ModelSelectionService(
             $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
+            $modelResolver,
             new SettingsOverrideWriter(
                 new SettingsPathResolver('/tmp'),
                 PropertyAccess::createPropertyAccessor(),
@@ -146,7 +148,7 @@ trait TuiSessionServicesFactoryTrait
         $parentPoller ??= new RuntimeEventPoller(
             $parentApplier,
             new NullLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
         $childPoller ??= new SubagentLiveChildViewPoller($childProjector, new NullLogger(), $denormalizer);
@@ -156,8 +158,8 @@ trait TuiSessionServicesFactoryTrait
         $promptHistory ??= new PromptHistory();
         $promptHistory->seedFrom($state->transcript);
 
-        $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $appConfig, new NullLogger());
-        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, new NullLogger());
+        $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $modelResolver, $appConfig, new NullLogger());
+        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, $modelResolver, new NullLogger());
         $sessionPicker = new SessionPickerController($tui, $screen, $sessionStore, $switch);
         $historyPicker = new HistoryPickerController(
             $tui,

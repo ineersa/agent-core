@@ -15,8 +15,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Tests the catalog-construction policy moved out of
  * McpInitializeSessionHandler: ordering, sanitization, field fallbacks,
- * failed-server entries, exclude filters, cross-server collisions, and
- * config-hash determinism — without lifecycle behavior.
+ * failed-server entries, exclude filters and cross-server collisions —
+ * without lifecycle behavior.
  */
 final class McpToolCatalogBuilderTest extends TestCase
 {
@@ -29,12 +29,10 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->builder = new McpToolCatalogBuilder($this->logger);
     }
 
-    public function testNeedsAuthenticationAndOauthHash(): void
+    public function testNeedsAuthentication(): void
     {
-        $config = static fn (string $secret): McpConfigDTO => new McpConfigDTO(['remote' => new McpServerDefinitionDTO('remote', url: 'https://example.test', oauth: new McpOAuthConfigDTO(clientSecret: $secret))]);
-        $hash = $this->builder->computeConfigHash($config('first-secret'));
-        $this->assertNotSame($hash, $this->builder->computeConfigHash($config('second-secret')));
-        $catalog = $this->builder->build($config('first-secret'), 'run', $hash, ['remote' => ['status' => 'needs_auth', 'transport' => 'http', 'tools' => [], 'errorMessage' => 'Login required']]);
+        $config = new McpConfigDTO(['remote' => new McpServerDefinitionDTO('remote', url: 'https://example.test', oauth: new McpOAuthConfigDTO(clientSecret: 'secret'))]);
+        $catalog = $this->builder->build($config, 'run', ['remote' => ['status' => 'needs_auth', 'transport' => 'http', 'tools' => [], 'errorMessage' => 'Login required']]);
         $this->assertSame(McpServerCatalogStatusEnum::NEEDS_AUTH, $catalog->servers['remote']->status);
         $this->assertSame('Login required', $catalog->servers['remote']->errorMessage);
         $this->assertSame([], $catalog->servers['remote']->tools);
@@ -47,7 +45,7 @@ final class McpToolCatalogBuilderTest extends TestCase
             'a_b' => new McpServerDefinitionDTO(name: 'a_b', description: 'Configured collision'),
         ]);
 
-        $catalog = $this->builder->build($config, 'run-1', 'hash', [
+        $catalog = $this->builder->build($config, 'run-1', [
             'a.b' => self::connected('stdio', [
                 ['name' => 'secret', 'description' => '', 'inputSchema' => []],
                 ['name' => 'tool', 'description' => 'From a.b', 'inputSchema' => []],
@@ -72,52 +70,14 @@ final class McpToolCatalogBuilderTest extends TestCase
         $this->assertSame('a_b_tool', $this->logger->records[1]['context']['hatfield_name']);
     }
 
-    public function testConfiguredDescriptionAndHashIgnoreProtocolDescription(): void
+    public function testConfiguredDescriptionIgnoresProtocolDescription(): void
     {
         $results = ['fixture' => self::connected('stdio', [['name' => 'read']]) + ['description' => ' Protocol summary ']];
-        $hashes = [];
         foreach ([[null, null], [" \t", null], [' Configured summary ', 'Configured summary']] as [$description, $expected]) {
             $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', description: $description)]);
-            $hash = $this->builder->computeConfigHash($config);
-            $hashes[] = $hash;
-            $catalog = $this->builder->build($config, 'test', $hash, $results);
+            $catalog = $this->builder->build($config, 'test', $results);
             $this->assertSame($expected, $catalog->servers['fixture']->description);
         }
-        $this->assertSame($hashes[0], $hashes[1]);
-        $this->assertNotSame($hashes[0], $hashes[2]);
-    }
-
-    public function testComputeConfigHashIsDeterministicOrderIndependentAndChangeSensitive(): void
-    {
-        $a = new McpServerDefinitionDTO(name: 'a', command: 'cmd-a');
-        $b = new McpServerDefinitionDTO(name: 'b', command: 'cmd-b');
-
-        $hash = $this->builder->computeConfigHash(new McpConfigDTO(['a' => $a, 'b' => $b]));
-
-        $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['a' => $a, 'b' => $b])));
-        $this->assertSame($hash, $this->builder->computeConfigHash(new McpConfigDTO(['b' => $b, 'a' => $a])));
-        $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
-            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', excludeTools: ['x']),
-            'b' => $b,
-        ])));
-        $this->assertNotSame($hash, $this->builder->computeConfigHash(new McpConfigDTO([
-            'a' => new McpServerDefinitionDTO(name: 'a', command: 'cmd-a', env: ['K' => 'v']),
-            'b' => $b,
-        ])));
-    }
-
-    public function testComputeConfigHashPropagatesJsonException(): void
-    {
-        $config = new McpConfigDTO([
-            'broken' => new McpServerDefinitionDTO(
-                name: 'broken',
-                command: 'cmd',
-                env: ['K' => "\xB1\x31"],
-            ),
-        ]);
-
-        $this->expectException(\JsonException::class);
-        $this->builder->computeConfigHash($config);
     }
 
     public function testBuildProducesFullCatalogShape(): void
@@ -129,7 +89,7 @@ final class McpToolCatalogBuilderTest extends TestCase
         ]);
 
         $outputSchema = ['type' => 'object', 'properties' => ['value' => ['type' => 'string']]];
-        $catalog = $this->builder->build($config, 'run-1', 'cfg-hash', [
+        $catalog = $this->builder->build($config, 'run-1', [
             'first' => self::connected('stdio', [
                 ['name' => 'get$data', 'description' => 'A', 'inputSchema' => ['type' => 'object'], 'outputSchema' => $outputSchema],
                 ['name' => '___'],
@@ -150,13 +110,11 @@ final class McpToolCatalogBuilderTest extends TestCase
 
         // Root keys, metadata, and server ordering.
         $this->assertSame(
-            ['schemaVersion', 'runId', 'generatedAt', 'generation', 'configHash', 'servers'],
+            ['runId', 'generation', 'servers'],
             array_keys($array),
         );
-        $this->assertSame(1, $array['schemaVersion']);
         $this->assertSame('run-1', $array['runId']);
         $this->assertSame(1, $array['generation']);
-        $this->assertSame('cfg-hash', $array['configHash']);
         $this->assertSame(['first', 'my server!', 'broken'], array_keys($array['servers']));
 
         // Sanitized mapping, field fallbacks, empty-name skip.

@@ -94,7 +94,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', description: 'Configured summary')]);
-        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'scope', 'hash', ['fixture' => [
+        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'scope', ['fixture' => [
             'status' => 'connected', 'transport' => 'stdio', 'description' => 'Protocol summary',
             'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'private', 'inputSchema' => []]],
         ]]);
@@ -115,7 +115,7 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $config = new McpConfigDTO(['fixture' => new McpServerDefinitionDTO(name: 'fixture', excludeTools: ['secret'])]);
-        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'filtered', 'hash', ['fixture' => [
+        $catalog = $container->get(McpToolCatalogBuilder::class)->build($config, 'filtered', ['fixture' => [
             'status' => 'connected', 'transport' => 'stdio', 'description' => 'Provides secret capability',
             'tools' => [['name' => 'public', 'inputSchema' => []], ['name' => 'secret', 'inputSchema' => []]],
         ]]);

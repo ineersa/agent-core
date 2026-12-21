@@ -50,11 +50,8 @@ final readonly class McpClientServerCatalogPruner
 
         // A new generation, so readers see the change; the initialize that follows counts on from it.
         $this->catalogStore->write($runId, new McpToolCatalogDTO(
-            schemaVersion: $catalog->schemaVersion,
             runId: $catalog->runId,
-            generatedAt: $catalog->generatedAt,
             generation: $catalog->generation + 1,
-            configHash: $catalog->configHash,
             servers: $servers,
         ));
 

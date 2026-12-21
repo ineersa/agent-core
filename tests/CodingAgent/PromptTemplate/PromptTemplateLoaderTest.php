@@ -189,13 +189,39 @@ final class PromptTemplateLoaderTest extends TestCase
     {
         $dir = $this->tmpDir.'/prompts';
         $this->writeFile($dir.'/valid.md', "Valid.\n");
+        $this->writeFile($dir.'/.hidden.md', "Hidden.\n");
+        $this->writeFile($dir.'/upper.MD', "Upper.\n");
         $this->writeFile($dir.'/not-md.txt', "Not MD.\n");
         $this->writeFile($dir.'/noextension', "No ext.\n");
         $loader = $this->createLoader(new PromptsConfig([$dir]));
         $result = $loader->load();
 
-        $this->assertCount(1, $result->templates);
-        $this->assertSame('valid', $result->templates[0]->name);
+        $this->assertSame(['.hidden', 'valid'], array_map(static fn ($template): string => $template->name, $result->templates));
+    }
+
+    public function testDirectoryScanSkipsSpecialFilesWithAMatchingSuffix(): void
+    {
+        // A FIFO would block the read; a socket stands in for it because reading one fails at once.
+        $dir = $this->tmpDir.'/prompts';
+        $this->writeFile($dir.'/valid.md', "Valid.\n");
+        // Bind relative to the directory: the absolute test path can exceed the 107-byte socket path limit.
+        $previousCwd = (string) getcwd();
+        chdir($dir);
+        try {
+            $socket = stream_socket_server('unix://socket.md');
+        } finally {
+            chdir($previousCwd);
+        }
+        $this->assertNotFalse($socket);
+
+        try {
+            $result = $this->createLoader(new PromptsConfig([$dir]))->load();
+        } finally {
+            fclose($socket);
+        }
+
+        $this->assertSame(['valid'], array_map(static fn ($template): string => $template->name, $result->templates));
+        $this->assertSame([], $result->diagnostics);
     }
 
     // ─── Missing dirs/paths ───

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Handler;
 
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
@@ -92,7 +93,6 @@ final class McpInitializeSessionHandler
             $clientServers = $this->clientServersOf($message, $config);
             $config = new McpConfigDTO(servers: [...$config->servers, ...$clientServers]);
             $enabledCount = \count($config->servers);
-            $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
             $nextGeneration = (null !== $previous ? $previous->generation : 0) + 1;
 
@@ -101,7 +101,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration, $clientServers);
+            $catalog = $this->discoverCatalog($message->runId, $config, $nextGeneration, $clientServers);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -129,7 +129,7 @@ final class McpInitializeSessionHandler
             $this->logger->warning('MCP initialize failed — config or discovery error, continuing without MCP', [
                 ...$logContext,
                 'error_class' => $e::class,
-                'error_message' => $this->sanitizeErrorMsg($e),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
     }
@@ -176,12 +176,11 @@ final class McpInitializeSessionHandler
                 throw McpRefreshRefusedException::unknownServer($serverName);
             }
 
-            $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
             $nextGeneration = ($previous->generation ?? 0) + 1;
             $catalog = null !== $serverName && null !== $previous
-                ? $this->discoverTarget($message->runId, $config, $configHash, $nextGeneration, $previous, $serverName)
-                : $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
+                ? $this->discoverTarget($message->runId, $config, $nextGeneration, $previous, $serverName)
+                : $this->discoverCatalog($message->runId, $config, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -212,13 +211,13 @@ final class McpInitializeSessionHandler
             $this->logger->warning('MCP catalog refresh failed — catalog invalidated', [
                 ...$logContext,
                 'error_class' => $e::class,
-                'error_message' => $this->sanitizeErrorMsg($e),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             $this->notifyRefreshFailure($message, $e, 'mcp_refresh_failed');
         }
     }
 
-    private function discoverTarget(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
+    private function discoverTarget(string $runId, McpConfigDTO $config, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
     {
         $servers = $previous->servers;
         $otherServers = $servers;
@@ -231,7 +230,6 @@ final class McpInitializeSessionHandler
         $entry = $this->catalogBuilder->build(
             $config,
             $runId,
-            $configHash,
             [$serverName => $result],
             $nextGeneration,
             $otherServers,
@@ -241,11 +239,8 @@ final class McpInitializeSessionHandler
         $servers[$serverName] = $entry->servers[$serverName];
 
         return new McpToolCatalogDTO(
-            schemaVersion: $previous->schemaVersion,
             runId: $runId,
-            generatedAt: $entry->generatedAt,
             generation: $nextGeneration,
-            configHash: $previous->configHash,
             servers: $servers,
         );
     }
@@ -253,17 +248,17 @@ final class McpInitializeSessionHandler
     /**
      * @param array<string, McpServerDefinitionDTO> $clientServers The servers the client of the session gave, connected after the configured ones
      */
-    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
+    private function discoverCatalog(string $runId, McpConfigDTO $config, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
     {
         if ([] === $config->servers) {
-            return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
+            return McpToolCatalogDTO::empty($runId, $nextGeneration);
         }
 
         // Every write marks the client's servers, partial ones too: which servers are the client's is known only here.
         $clientServerNames = array_map(strval(...), array_keys($clientServers));
         // Publish each partial catalog so successes are visible before slow/failing servers finish.
-        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration, $clientServerNames): void {
-            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $nextGeneration, $clientServerNames): void {
+            $partial = $this->catalogBuilder->build($config, $runId, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
             $this->catalogStore->write($runId, $partial);
 
             $this->logger->debug('MCP partial catalog written', [
@@ -279,7 +274,7 @@ final class McpInitializeSessionHandler
         };
         $results = $this->connectionManager->discover($runId, $onServerDiscovered, $clientServers);
 
-        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration, clientServers: $clientServerNames);
+        return $this->catalogBuilder->build($config, $runId, $results, $nextGeneration, clientServers: $clientServerNames);
     }
 
     /**
@@ -310,7 +305,7 @@ final class McpInitializeSessionHandler
                     'session_id' => $message->runId,
                     'server_name' => $name,
                     'error_class' => $e::class,
-                    'error_message' => $this->sanitizeErrorMsg($e),
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
         }
@@ -325,7 +320,7 @@ final class McpInitializeSessionHandler
             ...$logContext,
             'event_type' => $kind,
             'error_class' => $error::class,
-            'error_message' => $this->sanitizeErrorMsg($error),
+            'error_message' => DiagnosticMessageSanitizer::sanitize($error->getMessage()),
         ]);
         $this->notifyRefreshFailure($message, $error, $kind);
     }
@@ -377,20 +372,8 @@ final class McpInitializeSessionHandler
                 'run_id' => $runId,
                 'session_id' => $runId,
                 'error_class' => $inner::class,
-                'error_message' => $this->sanitizeErrorMsg($inner),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($inner->getMessage()),
             ]);
         }
-    }
-
-    /**
-     * Produce a diagnostic-safe error message for log contexts.
-     *
-     * Delegates to {@see McpConnectionManager::sanitizeLogMessage()}
-     * for consistent redaction. This is a thin pass-through to keep the
-     * dependency direction clear (handler → connection manager static method).
-     */
-    private function sanitizeErrorMsg(\Throwable $e): string
-    {
-        return McpConnectionManager::sanitizeLogMessage($e->getMessage());
     }
 }

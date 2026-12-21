@@ -6,6 +6,7 @@ namespace Ineersa\Tests\Tui\Runtime;
 
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
@@ -34,8 +35,8 @@ use PHPUnit\Framework\Constraint\Callback;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Integration-style tests for RuntimeEventPoller with mocked dependencies.
@@ -77,9 +78,7 @@ final class RuntimeEventPollerTest extends TestCase
         $this->poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
-            new RuntimeExceptionBoundary(
-                $this->createStub(EventDispatcherInterface::class),
-            ),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->sessionTranscriptProvider,
         );
     }
@@ -893,9 +892,7 @@ final class RuntimeEventPollerTest extends TestCase
         $poller = new RuntimeEventPoller(
             $eventApplier,
             $this->logger,
-            new RuntimeExceptionBoundary(
-                $this->createStub(EventDispatcherInterface::class),
-            ),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $sessionTranscriptProvider,
         );
 
@@ -974,9 +971,7 @@ final class RuntimeEventPollerTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $logger,
-            new RuntimeExceptionBoundary(
-                $this->createStub(EventDispatcherInterface::class),
-            ),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $sessionTranscriptProvider,
         );
 
@@ -1035,9 +1030,7 @@ final class RuntimeEventPollerTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $logger,
-            new RuntimeExceptionBoundary(
-                $this->createStub(EventDispatcherInterface::class),
-            ),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->sessionTranscriptProvider,
         );
 
@@ -1165,9 +1158,7 @@ final class RuntimeEventPollerTest extends TestCase
         $poller = new RuntimeEventPoller(
             $eventApplier,
             $this->logger,
-            new RuntimeExceptionBoundary(
-                $this->createStub(EventDispatcherInterface::class),
-            ),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $sessionTranscriptProvider,
         );
 
@@ -1372,7 +1363,7 @@ final class RuntimeEventPollerTest extends TestCase
         return [new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->sessionTranscriptProvider,
         ), $projector];
     }

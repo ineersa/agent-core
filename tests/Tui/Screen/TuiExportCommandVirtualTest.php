@@ -16,9 +16,7 @@ use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
-use Ineersa\Tui\Listener\ExportCommandRegistrar;
 use Ineersa\Tui\Runtime\TuiSessionState;
-use Ineersa\Tui\Tests\Support\SessionEventsExportServiceFactory;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -77,7 +75,7 @@ final class TuiExportCommandVirtualTest extends TestCase
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
 
-        (new ExportCommandRegistrar(SessionEventsExportServiceFactory::create()))->register($context);
+        $this->builtInSlashCommandBinder()->register($context);
 
         $router = new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry);
         $result = $router->route('/export');

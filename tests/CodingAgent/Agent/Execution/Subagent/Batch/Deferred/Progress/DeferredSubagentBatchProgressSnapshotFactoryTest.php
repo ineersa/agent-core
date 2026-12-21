@@ -14,8 +14,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
-use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
@@ -91,6 +89,105 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         $this->assertStringContainsString('Corrupt registry.json', $warnings[0]['context']['error']);
     }
 
+    /**
+     * Every field of normal, timeout and cancelled snapshots, with and without a lifecycle
+     * projection: cache ratios are clamped, and zero cost, unknown windows and empty text are null.
+     */
+    #[DataProvider('snapshotCases')]
+    public function testSnapshotFieldsForNormalTimeoutAndCancelledPayloads(?DeferredChildRunLifecycleProjectionDTO $projection, ?DeferredSubagentInterruptionKindEnum $interruption, SubagentProgressSnapshotDTO $expected): void
+    {
+        $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
+        $batch = $this->singleBatch(child: $this->child(1, 'child-1', 'agent_1', $started, null, $projection), startedAt: $started);
+        $factory = $this->factory(new MockClock(new \DateTimeImmutable('2026-01-01T00:00:42Z')));
+
+        $snapshot = null === $interruption ? $factory->buildNormalPayload($batch) : $factory->buildSingleForcedPayload($batch, $interruption);
+
+        $this->assertEquals($expected, $snapshot);
+    }
+
+    public static function snapshotCases(): iterable
+    {
+        $full = new DeferredChildRunLifecycleProjectionDTO(
+            childStatus: RunStatus::Running,
+            childTurnNo: 3,
+            lastCommittedSeq: 9,
+            model: 'deepseek/deepseek-v4-flash',
+            reasoning: 'high',
+            assistantExcerpt: 'Found the rendering path',
+            toolCount: 2,
+            llmStepCount: 4,
+            inputTokens: 35000,
+            latestInputTokens: 25000,
+            contextWindow: 128000,
+            outputTokens: 14000,
+            reasoningTokens: 5000,
+            totalTokens: 54000,
+            cost: 0.0104,
+            recentTools: ['read: path="a.php"'],
+            activeToolLine: 'bash: command="ls"',
+            cacheReadTokens: 30,
+            cacheInputTokens: 120,
+        );
+        $sparse = new DeferredChildRunLifecycleProjectionDTO(
+            childStatus: RunStatus::WaitingHuman,
+            childTurnNo: 1,
+            lastCommittedSeq: 2,
+            model: 'test/model',
+            reasoning: 'low',
+            assistantExcerpt: '',
+            cost: 0.0,
+            activeToolLine: '',
+            cacheReadTokens: 5,
+            cacheInputTokens: 0,
+        );
+        $overfull = new DeferredChildRunLifecycleProjectionDTO(
+            childStatus: RunStatus::Completed,
+            childTurnNo: 2,
+            lastCommittedSeq: 5,
+            model: 'test/model',
+            reasoning: 'medium',
+            cacheReadTokens: 150,
+            cacheInputTokens: 100,
+        );
+        $expected = static fn (string $status, string $model, string $reasoning, int $turnNo, array $fields = []): SubagentProgressSnapshotDTO => new SubagentProgressSnapshotDTO(...[
+            'status' => $status,
+            'agentName' => 'scout',
+            'artifactId' => 'agent_1',
+            'agentRunId' => 'child-1',
+            'taskSummary' => 'task scout',
+            'model' => $model,
+            'reasoning' => $reasoning,
+            'elapsedMs' => 42000,
+            'turnNo' => $turnNo,
+            'artifactPath' => 'artifacts/agents/agent_1',
+            ...$fields,
+        ]);
+        $fullFields = [
+            'toolCount' => 2,
+            'llmStepCount' => 4,
+            'inputTokens' => 35000,
+            'latestInputTokens' => 25000,
+            'outputTokens' => 14000,
+            'reasoningTokens' => 5000,
+            'totalTokens' => 54000,
+            'recentTools' => ['read: path="a.php"'],
+            'cost' => 0.0104,
+            'contextWindow' => 128000,
+            'assistantExcerpt' => 'Found the rendering path',
+            'activeTool' => 'bash: command="ls"',
+            'cacheReadHitPercentage' => 25.0,
+        ];
+
+        yield 'normal with lifecycle' => [$full, null, $expected('running', 'deepseek/deepseek-v4-flash', 'high', 3, $fullFields)];
+        yield 'normal with empty values' => [$sparse, null, $expected('waiting_human', 'test/model', 'low', 1)];
+        yield 'normal clamps cache ratio' => [$overfull, null, $expected('completed', 'test/model', 'medium', 2, ['cacheReadHitPercentage' => 100.0])];
+        yield 'normal before lifecycle' => [null, null, $expected('running', 'test/model', 'medium', 0)];
+        yield 'timeout with lifecycle' => [$full, DeferredSubagentInterruptionKindEnum::Timeout, $expected('failed', 'deepseek/deepseek-v4-flash', 'high', 3, $fullFields)];
+        yield 'timeout before lifecycle' => [null, DeferredSubagentInterruptionKindEnum::Timeout, $expected('failed', 'test/model', 'medium', 0)];
+        yield 'cancelled with lifecycle' => [$full, DeferredSubagentInterruptionKindEnum::ParentCancelled, $expected('cancelled', 'deepseek/deepseek-v4-flash', 'high', 3, $fullFields)];
+        yield 'cancelled before lifecycle' => [null, DeferredSubagentInterruptionKindEnum::ParentCancelled, $expected('cancelled', 'test/model', 'medium', 0)];
+    }
+
     #[DataProvider('terminalStatuses')]
     public function testSingleTerminalElapsedFreezesFromChildTimestamps(RunStatus $status): void
     {
@@ -130,8 +227,6 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
     private function factory(MockClock $clock, ?TestLogger $logger = null): DeferredSubagentBatchProgressSnapshotFactory
     {
         return new DeferredSubagentBatchProgressSnapshotFactory(
-            new SubagentChildProgressSummaryBuilder(),
-            new SubagentProgressSnapshotBuilder(),
             self::getContainer()->get(AgentArtifactRegistry::class),
             $logger ?? new TestLogger(),
             $clock,

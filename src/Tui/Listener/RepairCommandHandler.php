@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface;
  * Routes through {@see AgentSessionClient} so repair executes in the owning
  * runtime (controller process in production), not the TUI parent.
  *
- * @internal Registered by RepairCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class RepairCommandHandler implements SlashCommandHandler
 {
@@ -93,7 +93,6 @@ final class RepairCommandHandler implements SlashCommandHandler
         if (null !== $result->refusalReason) {
             return match ($result->refusalReason) {
                 SessionRepairRefusalReasonEnum::DuplicateSequences => 'Session repair refused: duplicate event sequences.',
-                SessionRepairRefusalReasonEnum::ActiveStreaming => 'Session repair refused: the session is actively streaming.',
                 SessionRepairRefusalReasonEnum::AmbiguousPendingWork => 'Session repair refused: pending tool work is ambiguous.',
                 SessionRepairRefusalReasonEnum::NoEvents => 'Session repair refused: no canonical events were found.',
                 SessionRepairRefusalReasonEnum::ReplayValidationFailed => 'Session repair refused: replay validation failed.',

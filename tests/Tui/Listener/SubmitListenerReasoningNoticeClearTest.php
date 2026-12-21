@@ -124,7 +124,7 @@ final class SubmitListenerReasoningNoticeClearTest extends TestCase
 
         $harness = new VirtualTuiHarness(sessionId: $state->sessionId);
         $screen = $harness->screen();
-        $screen->addFooterProvider(new FooterStateSegmentProvider($state));
+        $screen->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
 
         // Mirror ModelControlListener: panel-only reasoning entry (not footer status map).
         $screen->setStatus('reasoning', 'minimal');

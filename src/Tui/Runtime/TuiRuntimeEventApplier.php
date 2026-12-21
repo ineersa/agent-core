@@ -6,7 +6,7 @@ namespace Ineersa\Tui\Runtime;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -36,7 +36,7 @@ final readonly class TuiRuntimeEventApplier
         private TranscriptProjectorInterface $projector,
         private DenormalizerInterface $denormalizer,
         // Only the main view projects the session footer; live children have their own model display.
-        private ?ModelSelectionService $modelSelection,
+        private ?ModelResolver $modelResolver,
     ) {
         $this->bootstrap = new TuiBootstrapAssembler($denormalizer);
     }
@@ -260,7 +260,7 @@ final readonly class TuiRuntimeEventApplier
                 $level = \is_string($reasoning) ? $reasoning : '';
                 $state->footerInvocation = new FooterInvocationDTO(
                     $model,
-                    $this->modelSelection?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
+                    $this->modelResolver?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
                     $completed,
                 );
             }

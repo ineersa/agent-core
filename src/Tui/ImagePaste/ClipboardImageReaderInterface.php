@@ -17,13 +17,18 @@ interface ClipboardImageReaderInterface
 
     /**
      * Begin reading image bytes when a backend is available.
+     *
+     * Returns null once a read is in flight: poll() then owns it until it returns
+     * a result or cancel() runs. A result means the read ended without starting.
      */
-    public function startRead(): ClipboardImageReadStartResultDTO;
+    public function startRead(): ?ClipboardImageReadResultDTO;
 
     /**
      * Advance an in-flight read by one step. No-op when idle.
+     *
+     * Returns null while the read is still pending, or when there is no read.
      */
-    public function poll(): ClipboardImageReadPollResultDTO;
+    public function poll(): ?ClipboardImageReadResultDTO;
 
     /**
      * Stop an in-flight read and delete any partial temp file.

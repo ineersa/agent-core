@@ -23,6 +23,16 @@ final class DiagnosticMessageSanitizerTest extends TestCase
         }
     }
 
+    public function testTruncationKeepsValidUtf8(): void
+    {
+        $box = "\u{2500}";
+        $sanitized = DiagnosticMessageSanitizer::sanitize(str_repeat($box, 600));
+
+        $this->assertTrue(mb_check_encoding($sanitized, 'UTF-8'));
+        $this->assertStringEndsWith('...', $sanitized);
+        $this->assertStringContainsString($box, $sanitized);
+    }
+
     public static function messages(): iterable
     {
         yield 'credentials in diagnostic formats' => [
@@ -39,6 +49,16 @@ final class DiagnosticMessageSanitizerTest extends TestCase
             'HTTP 401: Bearer sk-abc123xyz-secret-token not authorized',
             ['bearer <redacted>'],
             ['sk-abc123xyz-secret-token'],
+        ];
+        yield 'authorization header redacted' => [
+            'Failed with Authorization: Bearer gh_token_1234 and other info',
+            ['<redacted>'],
+            ['gh_token_1234'],
+        ];
+        yield 'api_key in url redacted' => [
+            'Request to http://host?api_key=abcdef123456 failed',
+            ['<redacted>'],
+            ['abcdef123456'],
         ];
         yield 'truncates long unicode-safe text' => [
             str_repeat("\u{2500}", 600),

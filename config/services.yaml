@@ -81,9 +81,6 @@ services:
     Ineersa\AgentCore\Contract\Hook\TransformContextHookInterface:
       tags: ['agent_core.transform_context_hook']
 
-    Ineersa\CodingAgent\Compaction\BeforeCompactionHookInterface:
-      tags: ['coding_agent.before_compaction_hook']
-
     # Built-in tool providers are auto-collected by ToolRegistry
     # for permanent registration during registry construction.
     Ineersa\CodingAgent\Tool\HatfieldToolProviderInterface:
@@ -909,13 +906,11 @@ services:
   # Subagent tool: definition provider is tagged; handler resolves execution at invoke time only.
   Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler:
     arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService'
+      $executionService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService'
 
   Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler:
     arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
+      $executionService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
 
   Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService:
     arguments:
@@ -1149,10 +1144,6 @@ services:
     arguments:
       $subscribers: !tagged_iterator agent_core.hook_subscriber
 
-  Ineersa\CodingAgent\Compaction\CompactionHookDispatcher:
-    arguments:
-      $hooks: !tagged_iterator coding_agent.before_compaction_hook
-
   Symfony\Component\Clock\MonotonicClock: ~
 
   Ineersa\CodingAgent\Tool\Edit\PatchApplier:
@@ -1311,7 +1302,6 @@ services:
     arguments:
       $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface'
       $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
-      $handlerFactory: '@Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory'
 
   # McpToolHandler is a value object with string constructor args (serverName,
   # mcpName) plus a service dependency (invoker) — not an autowireable service.

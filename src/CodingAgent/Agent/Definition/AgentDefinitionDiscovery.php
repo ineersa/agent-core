@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Agent\Definition;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Finder\Finder;
 
 /**
  * Discovers agent definitions from all configured locations.
@@ -156,31 +157,17 @@ final class AgentDefinitionDiscovery
             return;
         }
 
-        $entries = scandir($dir);
-        if (false === $entries) {
+        if (!is_readable($dir)) {
             return;
         }
 
-        // Sort lexically for deterministic output.
-        sort($entries);
-
-        foreach ($entries as $entry) {
-            if ('.' === $entry || '..' === $entry) {
-                continue;
-            }
-
-            $filePath = rtrim($dir, '/').'/'.$entry;
-
-            if (!is_file($filePath)) {
-                continue;
-            }
-
-            // Only exact .md suffix, case-sensitive.
-            if (!str_ends_with($entry, '.md')) {
-                continue;
-            }
-
-            $this->loadFile($filePath, $definitionsByName, $diagnostics, custom: !$isAutoDiscovery);
+        // Exact .md suffix, case-sensitive, hidden files included; sorted lexically for deterministic output.
+        $files = Finder::create()->files()->in($dir)->depth(0)->ignoreDotFiles(false)->name('/\.md$/')
+            // files() still yields FIFOs, sockets and devices; reading one would block.
+            ->filter(static fn (\SplFileInfo $file): bool => $file->isFile())
+            ->sort(static fn (\SplFileInfo $a, \SplFileInfo $b): int => strcmp($a->getFilename(), $b->getFilename()));
+        foreach ($files as $file) {
+            $this->loadFile($file->getPathname(), $definitionsByName, $diagnostics, custom: !$isAutoDiscovery);
         }
     }
 

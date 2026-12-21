@@ -22,7 +22,7 @@ use Symfony\Component\Tui\Tui;
  * Probes configured provider quotas and formats current-session totals from
  * {@see TuiSessionState::$usage}.
  *
- * @internal Registered by UsageCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class UsageCommandHandler implements SlashCommandHandler
 {

@@ -230,14 +230,6 @@ final readonly class SessionMaintenanceHandler
                 $childCommand = new RepairSession($child->childRunId, $command->apply, $command->commandId, null);
                 $this->initialization->initializeForOwner($child->childRunId, $childCommand);
                 $state = $this->registry->requireLoaded($child->childRunId);
-                if ($state->isStreaming) {
-                    return new RepairResult(
-                        repairableStaleCancellationDetected: false,
-                        staleCancellationRepaired: false,
-                        message: 'Session repair refused: active streaming detected.',
-                        refusalReason: SessionRepairRefusalReasonEnum::ActiveStreaming,
-                    );
-                }
                 if ($state->status->isTerminal()) {
                     continue;
                 }

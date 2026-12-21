@@ -24,9 +24,11 @@ use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\Completion\CompletionState;
 use Ineersa\Tui\Completion\CompletionSuggestion;
 use Ineersa\Tui\Editor\PromptEditor;
-use Ineersa\Tui\Footer\FooterDataProvider;
+use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Listener\CompletionMenu;
+use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
+use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\DefaultTheme;
@@ -547,6 +549,7 @@ class ChatScreenTest extends TestCase
         $theme = new DefaultTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'SHORT_SESSION_FOOTER', new PromptEditor());
         $screen->mount($tui);
+        $screen->setFooterSegments(static fn (): array => [new FooterSegment(text: 'session SHORT_SESSION_FOOTER', priority: 110)]);
         $screen->setTranscriptBlocks([new TranscriptBlock('short', TranscriptBlockKindEnum::System, 'short', 1, 'SHORT_TRANSCRIPT')]);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $render = static function () use ($tui, $output, $buffer): void {
@@ -679,6 +682,21 @@ class ChatScreenTest extends TestCase
         $this->assertStringNotContainsString('fork [', $text);
         $screen->setBackgroundRows([]);
         $this->assertStringNotContainsString('needs input', $harness->plainScreenText());
+    }
+
+    public function testQueuedMessagesNormalizePastedTabsAndWrapToTheTerminal(): void
+    {
+        $harness = new VirtualTuiHarness(columns: 40, rows: 40);
+        $harness->screen()->syncQueuedUserMessages([
+            'key' => "PHPUnit tests\tpass\t1m32s\thttps://github.com/symfony/symfony/actions/runs/19999999999",
+        ]);
+
+        $text = $harness->plainScreenText();
+
+        $this->assertStringContainsString('⏳ PHPUnit tests   pass   1m32s', $text);
+        $this->assertStringNotContainsString("\t", $text);
+        $harness->screen()->syncQueuedUserMessages([]);
+        $this->assertStringNotContainsString('PHPUnit tests', $harness->plainScreenText());
     }
 
     public function testRealQuestionKeepsPriorityOverBackgroundRowsOnShortTerminal(): void
@@ -910,24 +928,12 @@ class ChatScreenTest extends TestCase
     #[Test]
     public function testDraftFooterHasNoSessionSegment(): void
     {
-        $draftScreen = new ChatScreen(
-            theme: $this->getTestTheme(),
-            sessionId: '',
-            promptEditor: new PromptEditor());
-
-        $draftScreen->mount($this->tui);
-
-        // Reflect into the draft screen's footer data provider.
-        $screenRef = new \ReflectionClass($draftScreen);
-        $fdProp = $screenRef->getProperty('footerDataProvider');
-        /** @var FooterDataProvider $fd */
-        $fd = $fdProp->getValue($draftScreen);
-
-        $segments = $fd->getSegments();
-        $this->assertEmpty(
-            $segments,
-            'Draft session with empty ID must produce zero default footer segments.',
+        $texts = array_map(
+            static fn (FooterSegment $segment): string => $segment->text,
+            (new FooterStateSegmentProvider(new TuiSessionState('')))->getSegments(),
         );
+
+        $this->assertSame([], preg_grep('/^(session |temporary$)/', $texts), 'A draft session has no ID to show.');
     }
 
     // ── Helpers ──
@@ -945,45 +951,6 @@ class ChatScreenTest extends TestCase
         $root = $rootProp->getValue($this->tui);
 
         return array_values($root->all());
-    }
-
-    /**
-     * Return a real ChatScreen-compatible theme for constructing
-     * additional screens without leaking the setUp instance.
-     */
-    private function getTestTheme(): TuiTheme
-    {
-        return new readonly class implements TuiTheme {
-            public function color(ThemeColorEnum $color, string $text): string
-            {
-                return $text;
-            }
-
-            public function muted(string $text): string
-            {
-                return $text;
-            }
-
-            public function success(string $text): string
-            {
-                return $text;
-            }
-
-            public function warning(string $text): string
-            {
-                return $text;
-            }
-
-            public function error(string $text): string
-            {
-                return $text;
-            }
-
-            public function getPalette(): ThemePalette
-            {
-                return new ThemePalette(name: 'test', colors: []);
-            }
-        };
     }
 
     private function renderedFrame(VirtualTuiHarness $harness): string

@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -67,7 +68,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -147,7 +148,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -229,7 +230,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 

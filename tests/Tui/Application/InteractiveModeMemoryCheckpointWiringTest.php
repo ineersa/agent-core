@@ -25,6 +25,7 @@ use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInter
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -592,9 +593,10 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $historyProvider = $this->createStub(HistoryProviderInterface::class);
+        $modelResolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
         $modelService = new ModelSelectionService(
             $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
+            $modelResolver,
             new SettingsOverrideWriter(
                 new SettingsPathResolver($cwd),
                 PropertyAccess::createPropertyAccessor(),
@@ -602,7 +604,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             ),
             $sessionStore,
         );
-        $sessionInit = new SessionInitializer($sessionStore, new TranscriptBlockFactory(), $modelService);
+        $sessionInit = new SessionInitializer($sessionStore, new TranscriptBlockFactory(), $modelService, $modelResolver);
         $composition = new TuiSessionCompositionFactory(
             projectors: new ServiceLocator([
                 'parent' => static fn (): TranscriptProjector => new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),
@@ -610,9 +612,10 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             ]),
             commandCatalog: new SlashCommandCatalog(),
             denormalizer: SubagentProgressSerializerTestSupport::denormalizer(),
-            boundary: new RuntimeExceptionBoundary(new EventDispatcher()),
+            boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             sessionTranscriptProvider: $this->createStub(SessionTranscriptProviderInterface::class),
             modelService: $modelService,
+            modelResolver: $modelResolver,
             appConfig: $appConfig,
             logger: new NullLogger(),
             sessionStore: $sessionStore,

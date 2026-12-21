@@ -17,7 +17,6 @@ use Ineersa\CodingAgent\Mcp\Tool\McpCatalogRegisteringToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpDiscoveryService;
 use Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -47,7 +46,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         $store = $this->createStub(McpToolCatalogStoreInterface::class);
         $store->method('read')->willReturnOnConsecutiveCalls($a, $b, $b, $b);
         $logger = new TestLogger();
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), $logger);
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), $logger);
         $relationship = $this->metadataReader($run);
         $base = new CodingAgentToolSetResolver($registry);
         $parent = new McpParentAvailabilityToolSetResolver($base, $relationship, $registrar,
@@ -118,7 +117,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         );
 
         $store = $this->makeStore(['run-xyz' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), new TestLogger());
         $result = $wrapper->resolve('toolset:run:run-xyz:turn:1', turnNo: 1, runId: 'run-xyz');
 
@@ -159,7 +158,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         };
 
         $store = $this->makeStore([]);
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('unused'), new TestLogger());
         // null runId — registration should be skipped
         $result = $wrapper->resolve('toolset:run:unknown:turn:1');
@@ -188,7 +187,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         // Store has no catalog — read returns null
         $store = $this->makeStore([]);
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('no-catalog'), new TestLogger());
         $result = $wrapper->resolve('toolset:run:no-catalog:turn:1', turnNo: 1, runId: 'no-catalog');
 
@@ -245,7 +244,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         };
 
         $logger = new TestLogger();
-        $registrar = new McpToolRegistrar($failingStore, $registry, $this->makeHandlerFactory(), $logger);
+        $registrar = new McpToolRegistrar($failingStore, $registry, $this->makeInvoker(), $logger);
         $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-fail'), $logger);
 
         // Must not throw — returns inner resolver result
@@ -290,7 +289,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
             'child-run' => $parentCatalog['child'],
         ]);
 
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver(
             $inner,
             $registrar,
@@ -323,7 +322,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $pair = $this->makeChildParentCatalogPair('srv_parent_only', 'srv_child_only');
         $store = $this->makeStore(['parent-run' => $pair['parent']]);
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver(
             $inner,
             $registrar,
@@ -378,7 +377,7 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         );
 
         $store = $this->makeStore(['run-xyz' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $registry, $this->makeHandlerFactory(), new TestLogger());
+        $registrar = new McpToolRegistrar($store, $registry, $this->makeInvoker(), new TestLogger());
         $wrapper = new McpCatalogRegisteringToolSetResolver($inner, $registrar, $this->metadataReader('run-xyz'), new TestLogger());
 
         // Two LLM steps with an unchanged catalog: the resolver must not
@@ -428,13 +427,11 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         return StubRunRelationshipReader::child($childRunId, $parentRunId);
     }
 
-    private function makeHandlerFactory(): McpToolHandlerFactory
+    private function makeInvoker(): McpToolInvoker
     {
         // McpToolInvoker is final and has autowired deps — Reflection is simplest
         // for registrar-only tests that never invoke the handler.
-        $invoker = (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
-
-        return new McpToolHandlerFactory($invoker);
+        return (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
     }
 
     private function metadataReader(string $runId): RunRelationshipReaderInterface

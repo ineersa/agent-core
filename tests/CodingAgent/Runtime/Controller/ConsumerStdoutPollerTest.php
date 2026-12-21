@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerStdoutPoller;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerStdoutSourceInterface;
@@ -13,7 +14,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\EventDispatcher\EventDispatcher;
+use Psr\Log\NullLogger;
 
 /**
  * @covers \Ineersa\CodingAgent\Runtime\Controller\ConsumerStdoutPoller
@@ -35,7 +36,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         $poller = new ConsumerStdoutPoller(
             $source,
             $emitter,
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(LoggerInterface::class),
         );
 
@@ -65,7 +66,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         $poller = new ConsumerStdoutPoller(
             $source,
             $emitter,
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(LoggerInterface::class),
         );
 
@@ -106,7 +107,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         $poller = new ConsumerStdoutPoller(
             $source,
             $emitter,
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(LoggerInterface::class),
         );
 
@@ -138,7 +139,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         $poller = new ConsumerStdoutPoller(
             $source,
             $emitter,
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(LoggerInterface::class),
         );
 
@@ -179,7 +180,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         $poller = new ConsumerStdoutPoller(
             $source,
             $emitter,
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(LoggerInterface::class),
         );
 

@@ -58,7 +58,7 @@ final class PastedImageSubmissionService
         $sessionRelativeBase = $this->projectRelativeAttachmentsBase($state->sessionId);
 
         $referenced = [];
-        /** @var list<array{index: int, placeholder: string, pending: PastedImagePendingDTO, validated: PastedImageValidatedDTO, destination: string, filename: string}> $plans */
+        /** @var list<array{index: int, placeholder: string, pending: PastedImagePendingDTO, destination: string, filename: string}> $plans */
         $plans = [];
 
         if (preg_match_all(PastedImagePlaceholderFormatter::PLACEHOLDER_PATTERN, $text, $matches, \PREG_SET_ORDER)) {
@@ -75,7 +75,7 @@ final class PastedImageSubmissionService
                 }
 
                 try {
-                    $validated = $this->validationService->validateFile($pending->stagedPath);
+                    $extension = $this->validationService->validateFile($pending->stagedPath);
                 } catch (\Throwable $e) {
                     $this->validationService->logValidationFailure('paste_promotion_validation_failed', $e);
                     $this->surfaceError($state, $screen, $e->getMessage());
@@ -83,7 +83,7 @@ final class PastedImageSubmissionService
                     return null;
                 }
 
-                $filename = \sprintf('pasted-image-%d.%s', $index, $validated->extension);
+                $filename = \sprintf('pasted-image-%d.%s', $index, $extension);
                 $destination = $attachmentsDir.'/'.$filename;
 
                 if (file_exists($destination)) {
@@ -96,7 +96,6 @@ final class PastedImageSubmissionService
                     'index' => $index,
                     'placeholder' => $placeholder,
                     'pending' => $pending,
-                    'validated' => $validated,
                     'destination' => $destination,
                     'filename' => $filename,
                 ];

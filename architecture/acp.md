@@ -346,10 +346,10 @@ a second `session/load` attaches a new session to the stored one.
 
 `session/new` and `session/load` answer the session's `configOptions` from
 `AcpConfigOptionMapper`: one select for the model, one for the reasoning effort.
-Both are read for the session each time through `ModelSelectionService`. The models
-are those of the TUI's picker (`getOrderedModels()`, favorites first). The efforts are
-those a client can set (`ModelResolver::getSettableReasoningLevels()`, through
-`getOfferedReasoningLevels()`): the levels that the runtime's clamp
+Both are read for the session each time: the models through `ModelSelectionService`,
+the rest through `ModelResolver`. The models are those of the TUI's picker
+(`getOrderedModels()`, favorites first). The efforts are those a client can set
+(`ModelResolver::getSettableReasoningLevels()`): the levels that the runtime's clamp
 (`clampReasoningLevel()`, which every model request passes the stored level through)
 leaves unchanged for the session's model, so the level set is the level the request is
 resolved from; a model that does not run with thinking levels has `off` alone. The

@@ -37,22 +37,6 @@ final class ThemeStyleSheetFactory
         return new StyleSheet($rules);
     }
 
-    public function createHotkeyTable(ThemePalette $palette): StyleSheet
-    {
-        $rules = [];
-
-        $this->addRule($rules, HotkeyTableWidget::class.'::heading', $palette, ThemeColorEnum::Accent);
-        $this->addRule($rules, HotkeyTableWidget::class.'::context', $palette, ThemeColorEnum::Accent);
-        $this->addRule($rules, HotkeyTableWidget::class.'::border', $palette, ThemeColorEnum::Muted);
-        $this->addRule($rules, HotkeyTableWidget::class.'::header', $palette, ThemeColorEnum::Accent);
-        $this->addRule($rules, HotkeyTableWidget::class.'::key', $palette, ThemeColorEnum::Success);
-        $this->addRule($rules, HotkeyTableWidget::class.'::description', $palette, ThemeColorEnum::Muted);
-        $this->addRule($rules, HotkeyTableWidget::class.'::footer', $palette, ThemeColorEnum::Muted);
-        $this->addRule($rules, HotkeyTableWidget::class.'::empty', $palette, ThemeColorEnum::Muted);
-
-        return new StyleSheet($rules);
-    }
-
     public function createSubagentProgressCard(ThemePalette $palette): StyleSheet
     {
         $rules = [];

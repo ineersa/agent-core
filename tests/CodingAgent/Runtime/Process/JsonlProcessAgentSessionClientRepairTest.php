@@ -160,7 +160,7 @@ fwrite(STDOUT, json_encode([
         'repairable_stale_cancellation_detected' => true,
         'stale_cancellation_repaired' => false,
         'message' => 'internal',
-        'refusal_reason' => 'active_streaming',
+        'refusal_reason' => 'ambiguous_pending_work',
         'active_operations_redriven' => 0,
         'tail_repair' => null,
     ],
@@ -173,7 +173,7 @@ PHP);
         $client = $this->createClient($script);
         $result = $client->repair('session-repair-refuse', true);
 
-        $this->assertSame(SessionRepairRefusalReasonEnum::ActiveStreaming, $result->refusalReason);
+        $this->assertSame(SessionRepairRefusalReasonEnum::AmbiguousPendingWork, $result->refusalReason);
         $this->assertTrue($result->repairableStaleCancellationDetected);
     }
 

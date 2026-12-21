@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension;
 
-use Ineersa\CodingAgent\Compaction\CompactionHookContextDTO;
-use Ineersa\CodingAgent\Compaction\CompactionHookDispatcher;
 use Ineersa\CodingAgent\Compaction\CompactionHookResultDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
@@ -14,59 +12,47 @@ use Psr\Log\LoggerInterface;
 /**
  * Aggregates public ExtensionApi before-compaction hooks for CompactRun.
  *
- * Internal tagged hooks stay on {@see CompactionHookDispatcher} and continue
- * best-effort isolation. Public extension hooks fail closed: an exception is
- * converted to an actionable cancel so CompactRun never silently falls
- * through to summary-mode LLM compaction after an extension failure.
+ * Aggregation rules:
+ *  - cancel: first hook that cancels wins; remaining hooks are skipped.
+ *  - replacement summary: first non-empty replacement summary wins. Metadata
+ *    and additional instructions from later hooks still merge.
+ *  - additional instructions: each hook's instructions are appended in order.
+ *  - metadata: shallow-merged in order (later keys overwrite earlier), then
+ *    sanitised to JSON-safe values before it reaches event payloads.
+ *
+ * Hooks fail closed: an exception is converted to an actionable cancel so
+ * CompactRun never silently falls through to summary-mode LLM compaction
+ * after an extension failure.
  */
 final readonly class ExtensionCompactionHookDispatcher
 {
     public function __construct(
         private ExtensionHookRegistry $hookRegistry,
-        private CompactionHookDispatcher $internalHookDispatcher,
         private LoggerInterface $logger,
         private ?ChildRunExtensionAllowlistReaderInterface $extensionAllowlistReader = null,
     ) {
     }
 
     /**
-     * Dispatch internal tagged hooks, then public CompactRun extension hooks.
-     *
-     * Aggregation rules match CompactionHookDispatcher:
-     * cancel first wins; first non-empty replacement wins; instructions append;
-     * metadata shallow-merges. Extension exceptions cancel the run path.
+     * Dispatch the run's allowed extension hooks and return the merged result
+     * with JSON-safe metadata.
      */
-    public function dispatchForCompactRun(
-        CompactionHookContextDTO $internalContext,
-        int $requiredStartSeq,
-        int $requiredEndSeq,
-    ): CompactionHookResultDTO {
-        $merged = $this->internalHookDispatcher->dispatch($internalContext);
-        if ($merged->cancels()) {
-            return $merged;
-        }
+    public function dispatchForCompactRun(BeforeCompactionHookContextDTO $context): CompactionHookResultDTO
+    {
+        $merged = $this->dispatchHooks($context);
+        $merged->metadata = $this->sanitiseMetadata($merged->metadata);
 
-        $publicContext = new BeforeCompactionHookContextDTO(
-            runId: $internalContext->runId,
-            turnNo: $internalContext->turnNo,
-            trigger: $internalContext->trigger,
-            requiredStartSeq: $requiredStartSeq,
-            requiredEndSeq: $requiredEndSeq,
-            tokenEstimateBefore: $internalContext->tokenEstimateBefore,
-            messagesCompacted: $internalContext->messagesCompacted,
-            messagesRetained: $internalContext->messagesRetained,
-            firstRetainedIndex: $internalContext->firstRetainedIndex,
-            priorSummaryPresent: $internalContext->priorSummaryPresent,
-            customInstructions: $internalContext->customInstructions,
-            resolvedModel: $internalContext->resolvedModel,
-            thinkingLevel: $internalContext->thinkingLevel,
-        );
+        return $merged;
+    }
 
-        $allowed = $this->extensionAllowlistReader?->readAllowedExtensions($internalContext->runId);
+    private function dispatchHooks(BeforeCompactionHookContextDTO $context): CompactionHookResultDTO
+    {
+        $merged = new CompactionHookResultDTO();
+        $allowed = $this->extensionAllowlistReader?->readAllowedExtensions($context->runId);
 
         foreach ($this->hookRegistry->beforeCompactionHooks($allowed) as $hook) {
             try {
-                $result = $hook->beforeCompaction($publicContext);
+                $result = $hook->beforeCompaction($context);
                 $this->mergePublicResult($merged, $result);
                 if ($merged->cancels()) {
                     return $merged;
@@ -75,8 +61,8 @@ final readonly class ExtensionCompactionHookDispatcher
                 $this->logger->warning('Public before-compaction extension hook failed closed.', [
                     'component' => 'compaction',
                     'event_type' => 'compaction.extension_hook.error',
-                    'run_id' => $internalContext->runId,
-                    'turn_no' => $internalContext->turnNo,
+                    'run_id' => $context->runId,
+                    'turn_no' => $context->turnNo,
                     'hook_class' => $hook::class,
                     'exception_class' => $e::class,
                 ]);
@@ -115,5 +101,50 @@ final readonly class ExtensionCompactionHookDispatcher
         }
 
         $merged->metadata = [...$merged->metadata, ...$result->metadata];
+    }
+
+    /**
+     * Keep only JSON-safe metadata: null, scalars and arrays of them, recursing
+     * into nested arrays. Objects, resources and closures are dropped, as are
+     * non-string top-level keys, since event payloads expect string-keyed maps.
+     * Hook results expose metadata as a mutable property, so constructor
+     * validation alone does not guarantee this.
+     *
+     * @param array<array-key, mixed> $metadata
+     *
+     * @return array<string, mixed>
+     */
+    private function sanitiseMetadata(array $metadata): array
+    {
+        $safe = [];
+        foreach ($metadata as $key => $value) {
+            if (\is_string($key) && $this->isJsonSafe($value)) {
+                $safe[$key] = \is_array($value) ? $this->sanitiseMetadataArray($value) : $value;
+            }
+        }
+
+        return $safe;
+    }
+
+    /**
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
+    private function sanitiseMetadataArray(array $value): array
+    {
+        $safe = [];
+        foreach ($value as $key => $item) {
+            if ($this->isJsonSafe($item)) {
+                $safe[$key] = \is_array($item) ? $this->sanitiseMetadataArray($item) : $item;
+            }
+        }
+
+        return $safe;
+    }
+
+    private function isJsonSafe(mixed $value): bool
+    {
+        return null === $value || \is_scalar($value) || \is_array($value);
     }
 }

@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Acp;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -30,7 +30,7 @@ final class AcpSessionFactory
         private readonly AcpHistoryReplayer $replayer,
         private readonly SessionTranscriptProviderInterface $transcripts,
         private readonly LoggerInterface $logger,
-        private readonly ModelSelectionService $modelSelection,
+        private readonly ModelResolver $modelResolver,
     ) {
     }
 
@@ -47,9 +47,9 @@ final class AcpSessionFactory
     public function draft(AgentConnection $connection, AcpClientCapabilities $client, ?AcpProcessOptions $options = null, array $clientMcpServers = [], bool $isolated = false): AcpSession
     {
         $options ??= new AcpProcessOptions();
-        $model = $options->model ?? $this->modelSelection->resolveInitialModel();
-        $reasoning = $this->modelSelection->effectiveDisplayReasoning(
-            $this->modelSelection->resolveInitialReasoning($options->reasoning),
+        $model = $options->model ?? $this->modelResolver->resolveInitialModel();
+        $reasoning = $this->modelResolver->effectiveDisplayReasoning(
+            $this->modelResolver->resolveInitialReasoning($options->reasoning),
             $model,
         );
 

@@ -11,17 +11,15 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\Tui\CompactHeader\CompactHeaderWidget;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterBarWidget;
-use Ineersa\Tui\Footer\FooterDataProvider;
 use Ineersa\Tui\Footer\FooterSegment;
-use Ineersa\Tui\Footer\FooterSegmentProvider;
-use Ineersa\Tui\Header\HeaderWidget;
+use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Startup\LoadedResourcesWidget;
 use Ineersa\Tui\Status\StatusPanelWidget;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
-use Ineersa\Tui\Transcript\PendingMessagesWidget;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
+use Ineersa\Tui\Transcript\TranscriptGlyphs;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use Ineersa\Tui\Widget\BackgroundWorkWidget;
 use Ineersa\Tui\Widget\LiveTextWidget;
@@ -35,6 +33,7 @@ use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\EditorWidget;
 use Symfony\Component\Tui\Widget\LoaderWidget;
+use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
  * Production screen bridge between the TUI layout/widget system and Symfony TUI.
@@ -71,20 +70,30 @@ final class ChatScreen
     /** Number of blank lines rendered before the header logo. */
     private const int TOP_MARGIN_LINES = 4;
 
+    private const string HATFIELD_LOGO = <<<'ASCII'
+██╗ ██╗      ██╗  ██╗ █████╗ ████████╗███████╗██╗███████╗██╗     ██████╗     ██╗██╗██╗
+╚██╗╚██╗     ██║  ██║██╔══██╗╚══██╔══╝██╔════╝██║██╔════╝██║     ██╔══██╗    ██║██║██║
+ ╚██╗╚██╗    ███████║███████║   ██║   █████╗  ██║█████╗  ██║     ██║  ██║    ██║██║██║
+ ██╔╝██╔╝    ██╔══██║██╔══██║   ██║   ██╔══╝  ██║██╔══╝  ██║     ██║  ██║    ╚═╝╚═╝╚═╝
+██╔╝██╔╝     ██║  ██║██║  ██║   ██║   ██║     ██║███████╗███████╗██████╔╝    ██╗██╗██╗
+╚═╝ ╚═╝      ╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   ╚═╝     ╚═╝╚══════╝╚══════╝╚═════╝     ╚═╝╚═╝╚═╝
+ASCII;
+
     /* ── Chrome widgets (directly mounted in the Symfony widget tree) ── */
     private readonly LiveTextWidget $topMarginWidget;
-    private readonly HeaderWidget $headerWidget;
+    private readonly TextWidget $headerWidget;
     private readonly LiveTextWidget $headerSepWidget;
     private readonly LoadedResourcesWidget $loadedResourcesWidget;
     private readonly TranscriptMountedWidget $transcriptWidget;
-    private readonly PendingMessagesWidget $pendingWidget;
+    private readonly TextWidget $pendingWidget;
+    /** @var list<string> Queued messages the pending widget shows, kept to skip unchanged syncs. */
+    private array $pendingMessages = [];
     private readonly LoaderWidget $workingWidget;
     private readonly StatusPanelWidget $statusPanelWidget;
     private readonly CompactHeaderWidget $compactHeaderWidget;
     private readonly LiveTextWidget $editorSepWidget;
     private readonly FooterBarWidget $footerWidget;
     private readonly LiveTextWidget $footerSepWidget;
-    private readonly FooterDataProvider $footerDataProvider;
     private readonly BackgroundWorkWidget $backgroundRowsWidget;
 
     /* ── Status/working state (sole owner/writer; synced to native widgets) ── */
@@ -110,20 +119,21 @@ final class ChatScreen
         private readonly PromptEditor $promptEditor,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
         TranscriptDisplayState $displayState = new TranscriptDisplayState(),
-        private readonly bool $temporary = false,
     ) {
         // ── Instantiate directly mounted native chrome widgets ──
-        $this->headerWidget = new HeaderWidget($theme);
+        // Native TextWidget wraps the logo to the live columns, so narrow terminals reflow it.
+        $this->headerWidget = new TextWidget(implode("\n", array_map(
+            static fn (string $line): string => $theme->color(ThemeColorEnum::Header, '  '.rtrim($line)),
+            explode("\n", self::HATFIELD_LOGO),
+        )));
         $this->transcriptWidget = new TranscriptMountedWidget(
             theme: $theme,
             displayConfig: $displayConfig,
             displayState: $displayState,
         );
-        $this->pendingWidget = new PendingMessagesWidget($theme);
+        $this->pendingWidget = new TextWidget('');
         $this->statusPanelWidget = new StatusPanelWidget($theme);
-        $this->footerDataProvider = new FooterDataProvider();
-        $this->footerDataProvider->setProvider('_default', $this->createDefaultFooterProvider());
-        $this->footerWidget = new FooterBarWidget($theme, $this->footerDataProvider);
+        $this->footerWidget = new FooterBarWidget($theme);
         $this->loadedResourcesWidget = new LoadedResourcesWidget($theme);
         $this->compactHeaderWidget = new CompactHeaderWidget($theme);
         $this->backgroundRowsWidget = new BackgroundWorkWidget($theme, $this->promptEditor->getWidget(), $this->footerWidget);
@@ -143,15 +153,7 @@ final class ChatScreen
         //  there is no native scrollback/separator primitive that is exact.
         // ═══════════════════════════════════════════════════
 
-        // ── Separator (used for all separator rows) ──
-        $this->headerSepWidget = new LiveTextWidget(
-            function (RenderContext $symfonyCtx): string {
-                return $this->theme->color(
-                    ThemeColorEnum::Separator,
-                    str_repeat('─', $symfonyCtx->getColumns()),
-                );
-            },
-        );
+        $this->headerSepWidget = $this->separatorWidget();
 
         // Transcript is mounted as a first-class Symfony widget subtree
         // (constructed above). Markdown children receive live WidgetContext.
@@ -162,28 +164,12 @@ final class ChatScreen
         $this->workingWidget = (new LoaderWidget(''))->setSpinner('circle');
         $this->syncWorkingSlot();
 
-        // ── Editor separator ──
-        $this->editorSepWidget = new LiveTextWidget(
-            function (RenderContext $symfonyCtx): string {
-                return $this->theme->color(
-                    ThemeColorEnum::Separator,
-                    str_repeat('─', $symfonyCtx->getColumns()),
-                );
-            },
-        );
+        $this->editorSepWidget = $this->separatorWidget();
 
         // ── Interactive editor (via PromptEditor facade over Symfony EditorWidget) ──
         $this->promptEditor->setMinVisibleLines(1)->setMaxVisibleLines(10);
 
-        // ── Footer separator ──
-        $this->footerSepWidget = new LiveTextWidget(
-            function (RenderContext $symfonyCtx): string {
-                return $this->theme->color(
-                    ThemeColorEnum::Separator,
-                    str_repeat('─', $symfonyCtx->getColumns()),
-                );
-            },
-        );
+        $this->footerSepWidget = $this->separatorWidget();
     }
 
     /* ────────── Mounting ────────── */
@@ -210,7 +196,6 @@ final class ChatScreen
         // Install themed widget stylesheets before mounting transcript children so
         // attached widgets resolve Hatfield theme tokens.
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($this->theme->getPalette()));
-        $tui->addStyleSheet((new ThemeStyleSheetFactory())->createHotkeyTable($this->theme->getPalette()));
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createSubagentProgressCard($this->theme->getPalette()));
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createQuestionChoiceList($this->theme->getPalette()));
 
@@ -375,11 +360,15 @@ final class ChatScreen
     public function syncQueuedUserMessages(array $queuedMessages): void
     {
         $next = array_values($queuedMessages);
-        if ($next === $this->pendingWidget->messages()) {
+        if ($next === $this->pendingMessages) {
             return;
         }
 
-        $this->pendingWidget->setMessages($next);
+        $this->pendingMessages = $next;
+        $this->pendingWidget->setText(implode("\n", array_map(
+            fn (string $message): string => $this->theme->muted(TranscriptGlyphs::GLYPH_PROGRESS.' '.$message),
+            $next,
+        )));
     }
 
     public function setWorkingMessage(?string $message): void
@@ -413,7 +402,7 @@ final class ChatScreen
         }
 
         // Panel-only: keyed statuses never fan out into the footer bar.
-        // Footer content comes from explicit FooterSegmentProvider APIs.
+        // Footer content comes from the session footer provider.
         // Push the full entry map so StatusPanelWidget repaints.
         if (null === $text) {
             unset($this->statusEntries[$key]);
@@ -499,15 +488,13 @@ final class ChatScreen
     }
 
     /**
-     * Register an additional footer segment provider.
+     * Set the session's footer segments, read on every render: {@see FooterStateSegmentProvider::getSegments()}.
      *
-     * Providers are invoked on every footer render. Use this to add
-     * live data segments such as model, token usage, or elapsed time.
+     * @param \Closure(): list<FooterSegment> $segments
      */
-    public function addFooterProvider(FooterSegmentProvider $provider): void
+    public function setFooterSegments(\Closure $segments): void
     {
-        $this->footerDataProvider->addProvider($provider);
-        $this->footerWidget->invalidate();
+        $this->footerWidget->setSegmentSource($segments);
     }
 
     /**
@@ -699,6 +686,14 @@ final class ChatScreen
         return $this->sessionId;
     }
 
+    /** One full-width separator row (header, editor and footer each mount their own). */
+    private function separatorWidget(): LiveTextWidget
+    {
+        return new LiveTextWidget(
+            fn (RenderContext $context): string => $this->theme->color(ThemeColorEnum::Separator, str_repeat('─', $context->getColumns())),
+        );
+    }
+
     /** @return list<string>|null */
     private function committedResourceRows(): ?array
     {
@@ -745,46 +740,5 @@ final class ChatScreen
         if (!$this->workingWidget->isRunning()) {
             $this->workingWidget->start();
         }
-    }
-
-    /* ────────── Helpers ────────── */
-
-    private function createDefaultFooterProvider(): FooterSegmentProvider
-    {
-        $sessionId = $this->sessionId;
-        $temporary = $this->temporary;
-
-        // A temporary session shows no ID: it can never be resumed by it.
-        return new readonly class($sessionId, $temporary) implements FooterSegmentProvider {
-            public function __construct(
-                private string $sessionId,
-                private bool $temporary,
-            ) {
-            }
-
-            /** @return list<FooterSegment> */
-            public function getSegments(): array
-            {
-                if ('' === $this->sessionId) {
-                    return [];
-                }
-
-                if ($this->temporary) {
-                    return [
-                        new FooterSegment(
-                            text: 'temporary',
-                            priority: 110,
-                        ),
-                    ];
-                }
-
-                return [
-                    new FooterSegment(
-                        text: 'session '.$this->sessionId,
-                        priority: 110,
-                    ),
-                ];
-            }
-        };
     }
 }

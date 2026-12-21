@@ -132,7 +132,6 @@ final readonly class WorkerFailedEventSubscriber implements EventSubscriberInter
 
                 $failedState = $current->with([
                     'status' => RunStatus::Failed,
-                    'isStreaming' => false,
                     'pendingToolCalls' => [],
                     'errorMessage' => $errorMessage,
                 ]);

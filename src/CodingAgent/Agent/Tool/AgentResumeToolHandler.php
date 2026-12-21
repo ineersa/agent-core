@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
-use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
 /**
@@ -22,13 +21,11 @@ final class AgentResumeToolHandler
 
     public const string DESCRIPTION_TEMPLATE = 'Resume a completed, failed or cancelled child with retained context. Requires the child\'s agent_id. Only the current parent\'s own children are eligible, including those launched before a parent /resume.';
 
-    private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
-
     public function __construct(
         private readonly StackToolExecutionContextAccessor $contextAccessor,
         private readonly ToolRuntime $toolRuntime,
-        /** @var ContainerInterface AgentResumeExecutionService is resolved only on invoke. */
-        private readonly ContainerInterface $executionServiceLocator,
+        /** @var \Closure(): AgentResumeExecutionService resolved only on invoke */
+        private readonly \Closure $executionService,
     ) {
     }
 
@@ -47,21 +44,7 @@ final class AgentResumeToolHandler
                 throw new ToolCallException('agent_resume requires a valid parent run ID.', retryable: false);
             }
 
-            return $this->executionService()->resume($parentRunId, $arguments);
+            return ($this->executionService)()->resume($parentRunId, $arguments);
         });
-    }
-
-    private function executionService(): AgentResumeExecutionService
-    {
-        if (!$this->executionServiceLocator->has(self::EXECUTION_SERVICE_LOCATOR_KEY)) {
-            throw new \LogicException('agent_resume execution service is not registered in the tool locator.');
-        }
-
-        $service = $this->executionServiceLocator->get(self::EXECUTION_SERVICE_LOCATOR_KEY);
-        if (!$service instanceof AgentResumeExecutionService) {
-            throw new \LogicException(\sprintf('agent_resume tool locator entry must be AgentResumeExecutionService, got %s.', get_debug_type($service)));
-        }
-
-        return $service;
     }
 }

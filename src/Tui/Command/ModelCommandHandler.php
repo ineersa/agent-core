@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Command;
 
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Picker\FavoritePickerController;
@@ -30,6 +31,7 @@ final class ModelCommandHandler implements SlashCommandHandler
 {
     public function __construct(
         private readonly ModelSelectionService $modelService,
+        private readonly ModelResolver $modelResolver,
         private readonly AppConfig $appConfig,
         private readonly TuiSessionState $state,
         private readonly ModelPickerController $pickerController,
@@ -112,7 +114,7 @@ final class ModelCommandHandler implements SlashCommandHandler
             return new TranscriptMessage($e->getMessage(), 'system', 'muted');
         }
 
-        FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelService, $this->appConfig);
+        FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelResolver, $this->appConfig);
 
         // Apply editor border colour matching the new reasoning level.
         $this->screen?->applyEditorBorderColor($this->state->footerReasoning);
@@ -198,7 +200,7 @@ final class ModelCommandHandler implements SlashCommandHandler
 
         $favorites = $this->modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
-        $currentModel = $this->modelService->getCurrentModel($this->state->sessionId);
+        $currentModel = $this->modelResolver->getCurrentModel($this->state->sessionId);
         $currentStr = null !== $currentModel ? $currentModel->toString() : null;
 
         $lines = ['Available models:', ''];
@@ -235,7 +237,7 @@ final class ModelCommandHandler implements SlashCommandHandler
      */
     private function buildFavoritesListMessage(): TranscriptMessage
     {
-        $all = $this->modelService->getAvailableModels();
+        $all = $this->modelResolver->getAvailableModels();
         $favorites = $this->modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
 

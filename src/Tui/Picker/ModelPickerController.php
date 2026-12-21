@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Picker;
 
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -40,6 +41,7 @@ final class ModelPickerController
         private readonly ChatScreen $screen,
         private readonly TuiSessionState $state,
         private readonly ModelSelectionService $modelService,
+        private readonly ModelResolver $modelResolver,
         private readonly AppConfig $appConfig,
         private readonly LoggerInterface $logger,
     ) {
@@ -85,10 +87,11 @@ final class ModelPickerController
 
         // ── Ctrl+F favorite toggle ──
         $modelService = $this->modelService;
+        $modelResolver = $this->modelResolver;
         $logger = $this->logger;
 
         $listWidget->onInput(static function (string $data) use (
-            $screen, $state, $modelService, $listWidget, $logger, $tui,
+            $screen, $state, $modelService, $modelResolver, $listWidget, $logger, $tui,
         ): bool {
             if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite')) {
                 return false;
@@ -119,7 +122,7 @@ final class ModelPickerController
             }
 
             // Rebuild items with updated favorite markers
-            $newItems = ModelPickerController::buildItemsStatic($modelService, $state, $screen->theme());
+            $newItems = ModelPickerController::buildItemsStatic($modelService, $modelResolver, $state, $screen->theme());
             $newItems = PickerListLabelFormatter::formatItems($newItems, $tui->getTerminal()->getColumns());
             $listWidget->setItems($newItems);
 
@@ -177,12 +180,12 @@ final class ModelPickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildItemsStatic(ModelSelectionService $modelService, TuiSessionState $state, TuiTheme $theme): array
+    public static function buildItemsStatic(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiSessionState $state, TuiTheme $theme): array
     {
         $ordered = $modelService->getOrderedModels();
         $favorites = $modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
-        $currentModel = $modelService->getCurrentModel($state->sessionId);
+        $currentModel = $modelResolver->getCurrentModel($state->sessionId);
         $currentStr = null !== $currentModel ? $currentModel->toString() : null;
 
         $items = [];
@@ -259,7 +262,7 @@ final class ModelPickerController
         }
 
         // Update footer state — reset reasoning to off when model doesn't support thinking
-        FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelService, $this->appConfig);
+        FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelResolver, $this->appConfig);
 
         // Apply editor border colour matching the new reasoning level.
         $this->screen->applyEditorBorderColor($this->state->footerReasoning);
@@ -288,6 +291,6 @@ final class ModelPickerController
      */
     private function buildItems(): array
     {
-        return self::buildItemsStatic($this->modelService, $this->state, $this->screen->theme());
+        return self::buildItemsStatic($this->modelService, $this->modelResolver, $this->state, $this->screen->theme());
     }
 }

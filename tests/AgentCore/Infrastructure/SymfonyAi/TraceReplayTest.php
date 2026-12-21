@@ -68,7 +68,7 @@ final class TraceReplayTest extends IsolatedKernelTestCase
             'model' => 'llama_cpp/flash',
             'reasoning' => 'off',
         ]);
-        $selectionService = $this->createSelectionService([
+        [, $resolver] = $this->createSelectionService([
             'default_model' => 'deepseek/deepseek-v4-pro',
             'default_reasoning' => 'medium',
             'providers' => [
@@ -83,16 +83,16 @@ final class TraceReplayTest extends IsolatedKernelTestCase
             ],
         ]);
 
-        $resolvedModel = $selectionService->resolveInitialModel(null, $sessionId);
+        $resolvedModel = $resolver->resolveInitialModel(null, $sessionId);
         $this->assertNotNull($resolvedModel);
         $this->assertSame('llama_cpp', $resolvedModel->providerId);
         $this->assertSame('flash', $resolvedModel->modelName);
-        $this->assertSame('off', $selectionService->resolveInitialReasoning(null, $sessionId));
+        $this->assertSame('off', $resolver->resolveInitialReasoning(null, $sessionId));
     }
 
     public function testModelAndReasoningChangesPersistAcrossResume(): void
     {
-        $selectionService = $this->createSelectionService($this->standardAiData());
+        [$selectionService, $resolver] = $this->createSelectionService($this->standardAiData());
         $sessionId = $this->writeSessionMetadata([]);
 
         $session = $this->sessionMetaStore->findSession($sessionId);
@@ -110,15 +110,17 @@ final class TraceReplayTest extends IsolatedKernelTestCase
         $this->assertSame('deepseek-v4-flash', $session->modelName);
         $this->assertSame('low', $session->reasoning);
         $this->assertInstanceOf(\DateTimeImmutable::class, $session->updatedAt);
-        $this->assertSame('deepseek/deepseek-v4-flash', $selectionService->resolveInitialModel(null, $sessionId)?->toString());
+        $this->assertSame('deepseek/deepseek-v4-flash', $resolver->resolveInitialModel(null, $sessionId)?->toString());
     }
 
-    private function createSelectionService(array $aiData): ModelSelectionService
+    /** @return array{0: ModelSelectionService, 1: ModelResolver} */
+    private function createSelectionService(array $aiData): array
     {
         $config = $this->makeAppConfig($aiData);
         $writer = new SettingsOverrideWriter(new SettingsPathResolver($this->settingsDirectory, $this->settingsDirectory.'/home'), PropertyAccess::createPropertyAccessor(), new Filesystem());
+        $resolver = new ModelResolver($config, $this->sessionMetaStore, new NullLogger());
 
-        return new ModelSelectionService($config, new ModelResolver($config, $this->sessionMetaStore, new NullLogger()), $writer, $this->sessionMetaStore);
+        return [new ModelSelectionService($config, $resolver, $writer, $this->sessionMetaStore), $resolver];
     }
 
     /** @param array<string, mixed> $aiData */

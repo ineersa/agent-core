@@ -73,7 +73,6 @@ final class RunStateTest extends TestCase
             version: 3,
             turnNo: 2,
             lastSeq: 9,
-            isStreaming: true,
             pendingToolCalls: ['call-1' => false],
             pendingShellToolCalls: ['sh_x' => true],
             currentToolCalls: [new CurrentToolCallDTO('batch', 'call-1', 0, RunOperationalToolCallStatusEnum::Running, 1)],

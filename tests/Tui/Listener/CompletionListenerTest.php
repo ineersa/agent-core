@@ -448,7 +448,7 @@ final class CompletionListenerTest extends TestCase
         $state->contextWindow = 1_050_000;
         $state->cwd = 'projects/agent-core';
         $state->branch = 'main';
-        $screen->addFooterProvider(new FooterStateSegmentProvider($state));
+        $screen->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
 
         (new CompletionListener(new SlashCommandCompletionProvider($catalog)))->register(
             $this->buildTuiContext()

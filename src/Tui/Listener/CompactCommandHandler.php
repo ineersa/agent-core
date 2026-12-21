@@ -19,7 +19,7 @@ use Ineersa\Tui\Runtime\TuiSessionState;
  * Custom instructions (everything after /compact on the line) are
  * passed through exactly to the summarization model.
  *
- * @internal Registered by CompactCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class CompactCommandHandler implements SlashCommandHandler
 {

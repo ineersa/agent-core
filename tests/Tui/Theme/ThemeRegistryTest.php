@@ -178,6 +178,53 @@ final class ThemeRegistryTest extends TestCase
         $this->assertSame($loserFile, $collisions[0]['loserPath']);
     }
 
+    public function testDirectoryScanLoadsHiddenExactYamlFilesInLexicalOrder(): void
+    {
+        $dir = $this->tempDir.'/themes';
+        mkdir($dir);
+        file_put_contents($dir.'/b.yml', "name: clash\naccent: '#222222'\n");
+        file_put_contents($dir.'/a.yaml', "name: clash\naccent: '#111111'\n");
+        file_put_contents($dir.'/.hidden.yaml', "name: hidden\n");
+        file_put_contents($dir.'/upper.YAML', "name: upper\n");
+        file_put_contents($dir.'/broken.yaml', "name: [unclosed\n");
+
+        $appConfig = new AppConfig(tui: new TuiConfig('cyberpunk', [$dir]), logging: new LoggingConfig());
+        $registry = new ThemeRegistry($appConfig, new AppResourceLocator($this->tempDir), new NullLogger());
+
+        $this->assertSame(['clash', 'hidden'], $registry->getNames());
+        $collisions = $registry->getThemeCollisions();
+        $this->assertCount(1, $collisions);
+        $this->assertSame($dir.'/a.yaml', $collisions[0]['winnerPath']);
+        $this->assertSame($dir.'/b.yml', $collisions[0]['loserPath']);
+    }
+
+    public function testDirectoryScanSkipsSpecialFilesWithAMatchingSuffix(): void
+    {
+        // A FIFO would block the read; a socket stands in for it because reading one fails at once.
+        $dir = $this->tempDir.'/themes';
+        mkdir($dir);
+        file_put_contents($dir.'/real.yaml', "name: real\n");
+        // Bind relative to the directory: the absolute test path can exceed the 107-byte socket path limit.
+        $previousCwd = (string) getcwd();
+        chdir($dir);
+        try {
+            $socket = stream_socket_server('unix://socket.yaml');
+        } finally {
+            chdir($previousCwd);
+        }
+        $this->assertNotFalse($socket);
+        $logger = new TestLogger();
+
+        try {
+            $registry = new ThemeRegistry(new AppConfig(tui: new TuiConfig('cyberpunk', [$dir]), logging: new LoggingConfig()), new AppResourceLocator($this->tempDir), $logger);
+        } finally {
+            fclose($socket);
+        }
+
+        $this->assertContains('real', $registry->getNames());
+        $this->assertSame([], $logger->records);
+    }
+
     public function testInvalidColorSpecsAreLoggedAndDroppedAtLoad(): void
     {
         file_put_contents($this->tempDir.'/broken.yaml', <<<'YAML'

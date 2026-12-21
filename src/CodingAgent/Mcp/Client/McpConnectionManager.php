@@ -16,7 +16,7 @@ use Psr\Log\LoggerInterface;
 /**
  * Broker-owned MCP connection manager.
  *
- * Maintains one {@see McpClientInterface} per (runId, serverName) in the
+ * Maintains one {@see McpSdkClientAdapter} per (runId, serverName) in the
  * MCP broker process. STDIO servers are session-scoped keep-alive and
  * must never be duplicated across tool workers.
  *
@@ -29,7 +29,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
     /**
      * Active clients keyed by "runId:serverName".
      *
-     * @var array<string, McpClientInterface>
+     * @var array<string, McpSdkClientAdapter>
      */
     private array $clients = [];
 
@@ -61,7 +61,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                 'run_id' => $runId,
                 'session_id' => $runId,
                 'error_class' => $e::class,
-                'error_message' => self::sanitizeLogMessage($e->getMessage()),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
 
             return $results;
@@ -88,7 +88,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                         'session_id' => $runId,
                         'server_name' => $serverName,
                         'error_class' => $cbError::class,
-                        'error_message' => self::sanitizeLogMessage($cbError->getMessage()),
+                        'error_message' => DiagnosticMessageSanitizer::sanitize($cbError->getMessage()),
                     ]);
                 }
             }
@@ -153,7 +153,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
             // Record discovery failure without exposing raw config or env values.
             $sanitize = 'http' === $transport && !McpAuthenticatorFactory::hasAuthorizationHeader($server)
                 ? static fn (string $message): string => McpOAuthDiagnostic::sanitize($message, $server)
-                : self::sanitizeLogMessage(...);
+                : DiagnosticMessageSanitizer::sanitize(...);
             $message = $e instanceof McpInteractionRequiredException ? $e->getMessage() : $sanitize($e->getMessage());
             unset($this->clients[$clientKey]);
             if (null !== $client) {
@@ -223,24 +223,12 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                     'session_id' => $runId,
                     'server_name' => $serverName,
                     'error_class' => $e::class,
-                    'error_message' => self::sanitizeLogMessage($e->getMessage()),
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
 
             unset($this->clients[$key]);
         }
-    }
-
-    /**
-     * Produce a diagnostic-safe error message for log/catalog use.
-     *
-     * Applies truncation and redacts common secret-bearing substrings
-     * (bearer tokens, authorization headers, api_key, token, password, secret).
-     * Never includes raw command args, env values, headers, or tokens.
-     */
-    public static function sanitizeLogMessage(string $message): string
-    {
-        return DiagnosticMessageSanitizer::sanitize($message);
     }
 
     /**
@@ -279,7 +267,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         }
     }
 
-    private function getClient(string $runId, string $serverName): ?McpClientInterface
+    private function getClient(string $runId, string $serverName): ?McpSdkClientAdapter
     {
         return $this->clients[$this->clientKey($runId, $serverName)] ?? null;
     }
@@ -308,7 +296,7 @@ final class McpConnectionManager implements McpConnectionManagerInterface
                     'session_id' => $runId,
                     'server_name' => $serverName,
                     'error_class' => $e::class,
-                    'error_message' => self::sanitizeLogMessage($e->getMessage()),
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
 

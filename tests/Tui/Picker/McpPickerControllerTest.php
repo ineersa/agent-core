@@ -22,7 +22,6 @@ use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Listener\McpCommandHandler;
-use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Picker\McpPickerController;
@@ -353,7 +352,7 @@ final class McpPickerControllerTest extends TestCase
                 } elseif ('session cleanup' === $outcome) {
                     $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state, client: $client, mcpPicker: $picker);
                     $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())->withState($state)->withSessionServices($services)->build();
-                    new McpCommandRegistrar()->register($context);
+                    $this->builtInSlashCommandBinder()->register($context);
                     $context->lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionEnded);
                     $this->assertNull(new \ReflectionProperty(McpAuthProcess::class, 'child')->getValue($process));
                     $this->assertStringNotContainsString('Authenticating MCP server', $harness->plainScreenText());

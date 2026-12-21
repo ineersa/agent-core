@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\PromptTemplate;
 use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Finder\Finder;
 
 /**
  * Loads prompt templates from all configured sources in deterministic order.
@@ -109,33 +110,19 @@ final class PromptTemplateLoader
             return;
         }
 
-        $entries = scandir($dir);
-        if (false === $entries) {
+        if (!is_readable($dir)) {
             return;
         }
 
-        // Sort lexically for deterministic tests.
-        sort($entries);
-
-        foreach ($entries as $entry) {
-            if ('.' === $entry || '..' === $entry) {
-                continue;
-            }
-
-            $filePath = rtrim($dir, '/').'/'.$entry;
-
-            if (!is_file($filePath)) {
-                continue;
-            }
-
-            // Only exact .md suffix, case-sensitive.
-            if (!str_ends_with($entry, '.md')) {
-                continue;
-            }
-
-            // Hidden .md files (leading dot) are loaded like any other .md file.
-            // Pi loads any .md file regardless of leading dot.
-            $this->loadFile($filePath, $loadedByName, $diagnostics);
+        // Exact .md suffix, case-sensitive; sorted lexically for deterministic tests.
+        // Hidden .md files (leading dot) are loaded like any other .md file.
+        // Pi loads any .md file regardless of leading dot.
+        $files = Finder::create()->files()->in($dir)->depth(0)->ignoreDotFiles(false)->name('/\.md$/')
+            // files() still yields FIFOs, sockets and devices; reading one would block.
+            ->filter(static fn (\SplFileInfo $file): bool => $file->isFile())
+            ->sort(static fn (\SplFileInfo $a, \SplFileInfo $b): int => strcmp($a->getFilename(), $b->getFilename()));
+        foreach ($files as $file) {
+            $this->loadFile($file->getPathname(), $loadedByName, $diagnostics);
         }
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E;
 
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -38,7 +39,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
             ($container->get(StartupDatabaseMigrator::class))();
             $state = $container->get(SessionInitializer::class)->initializeDraft(new StartRunRequest('', model: 'selected_provider/chosen', reasoning: 'high'));
             $store = $container->get(HatfieldSessionStore::class);
-            $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $state, new DefaultTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
+            $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $container->get(ModelResolver::class), $state, new DefaultTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
             $container->get(FooterStateInitializer::class)->initialize($state);
             $reasoning = $store->findSession($state->sessionId)?->reasoning;
             $store->promoteDraft($state->sessionId, 'Check selection.');

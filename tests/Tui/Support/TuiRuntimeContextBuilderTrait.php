@@ -6,21 +6,35 @@ namespace Ineersa\Tui\Tests\Support;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\AppConfigLoader;
+use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
+use Ineersa\CodingAgent\Config\SettingsDescriptions;
+use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Config\SettingsValueResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
+use Ineersa\CodingAgent\Infrastructure\ProviderQuota\ProviderQuotaProbeService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\Tui\Application\TuiSessionServices;
+use Ineersa\Tui\Listener\BuiltInSlashCommandBinder;
+use Ineersa\Tui\Listener\SettingsShowCommandHandler;
 use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
+use Ineersa\Tui\Utility\Clipboard;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
+use Symfony\Component\PropertyAccess\PropertyAccess;
 
 /**
  * Trait that provides {@see TuiRuntimeContext} construction with sensible
@@ -64,6 +78,33 @@ trait TuiRuntimeContextBuilderTrait
         $builder->sessionServices = $this->createSessionServices();
 
         return $builder;
+    }
+
+    /**
+     * The production built-in command binder with inert collaborators: a quota probe without HTTP and a
+     * /settings-show handler whose settings home does not exist. Pass a real one where a test runs that command.
+     */
+    private function builtInSlashCommandBinder(
+        ?ProviderQuotaProbeService $quotaProbe = null,
+        ?SettingsShowCommandHandler $settingsShow = null,
+    ): BuiltInSlashCommandBinder {
+        $projectDir = ProjectDir::get();
+        $config = new AppConfig(new TuiConfig('default'), new LoggingConfig());
+
+        return new BuiltInSlashCommandBinder(
+            new Clipboard(),
+            SessionEventsExportServiceFactory::create(),
+            new ExtensionSessionEventPublisher(new EventDispatcher(), new NullLogger()),
+            $settingsShow ?? new SettingsShowCommandHandler(
+                new AppConfigLoader(new SettingsPathResolver($projectDir, $projectDir.'/var/nonexistent-home')),
+                new AppResourceLocator($projectDir),
+                $config,
+                new SettingsValueResolver(PropertyAccess::createPropertyAccessor()),
+                new SettingsDescriptions(),
+            ),
+            $quotaProbe ?? new ProviderQuotaProbeService($config, new MockHttpClient(), new NullLogger()),
+            new NullLogger(),
+        );
     }
 
     private static function createSessionStore(TestCase $testCase): HatfieldSessionStore

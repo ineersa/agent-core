@@ -199,7 +199,6 @@ final readonly class InteractiveMode
                 $this->promptEditor,
                 $displayConfig,
                 $state->transcriptDisplayState,
-                temporary: $state->temporary,
             );
             $screen->mount($tui);
 

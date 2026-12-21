@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -127,7 +126,6 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'contextAccessor' => $container->get(StackToolExecutionContextAccessor::class),
             'logger' => $container->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),
-            'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => $container->get(AppConfig::class),
             'modelResolver' => $container->get(ModelResolver::class),
             'mcpContext' => new McpContextBuilder($loader, $container->get('logger'), $filters, $registry),
@@ -192,7 +190,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     {
         $rebuilder = $this->createStub(RunStateRebuilderInterface::class);
         $rebuilder->method('rebuildIfStale')->willReturn(RunStateReplayResult::rebuilt(new RunState(
-            runId: self::PARENT, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0, isStreaming: false,
+            runId: self::PARENT, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0,
             pendingToolCalls: [], errorMessage: null, messages: [], activeStepId: 'parent-step', model: 'test-model',
         )));
 

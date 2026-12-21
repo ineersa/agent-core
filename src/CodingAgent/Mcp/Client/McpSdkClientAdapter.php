@@ -25,14 +25,12 @@ use Mcp\Schema\JsonRpc\Error as SdkError;
 /**
  * Hatfield adapter wrapping the official PHP MCP SDK client.
  *
- * Translates the vendor client API to the Hatfield {@see McpClientInterface}
- * contract. Output-schema validation separately reuses the SDK validator
- * in Hatfield's MCP result mapper.
- *
- * All return types are Hatfield-owned or PHP-native arrays,
- * ensuring no vendor types leak to callers.
+ * Translates the vendor client API to Hatfield-owned or PHP-native types, so no
+ * `Mcp\*` vendor type leaks to callers and SDK churn stays inside this class.
+ * Output-schema validation separately reuses the SDK validator in Hatfield's
+ * MCP result mapper.
  */
-final class McpSdkClientAdapter implements McpClientInterface
+final class McpSdkClientAdapter
 {
     /**
      * @param SdkClient          $client    Pre-built SDK client (from McpSdkClientFactory)
@@ -46,6 +44,11 @@ final class McpSdkClientAdapter implements McpClientInterface
     ) {
     }
 
+    /**
+     * Connect to the configured MCP server transport.
+     *
+     * @throws McpClientConnectionException if connection or initialization fails
+     */
     public function connect(): void
     {
         try {
@@ -79,6 +82,8 @@ final class McpSdkClientAdapter implements McpClientInterface
     }
 
     /**
+     * List the tools of the connected server.
+     *
      * @return list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>
      */
     public function listTools(): array
@@ -124,6 +129,10 @@ final class McpSdkClientAdapter implements McpClientInterface
     }
 
     /**
+     * Call a tool on the connected MCP server.
+     *
+     * @param array<string, mixed> $arguments Tool arguments
+     *
      * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}
      */
     public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array

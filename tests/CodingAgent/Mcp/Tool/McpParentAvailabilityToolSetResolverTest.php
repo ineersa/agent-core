@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver;
 use Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
@@ -106,8 +105,6 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
 
         $catalog = new McpToolCatalogDTO(
             runId: $parentRunId,
-            generatedAt: 't',
-            configHash: 'h',
             servers: [
                 'context7' => new McpServerCatalogEntryDTO('context7', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('context7_resolve', 'context7', 'resolve', 'd', ['type' => 'object']),
@@ -125,7 +122,7 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
         });
 
         $invoker = (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
-        $registrar = new McpToolRegistrar($catalogStore, new ToolRegistry(), new McpToolHandlerFactory($invoker), new NullLogger());
+        $registrar = new McpToolRegistrar($catalogStore, new ToolRegistry(), $invoker, new NullLogger());
         $registrar->registerUsingCatalogFrom($parentRunId, $parentRunId);
 
         return new McpParentAvailabilityToolSetResolver(

@@ -22,7 +22,6 @@ use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\McpServerCompletionProvider;
 use Ineersa\Tui\Listener\CompletionListener;
-use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -87,9 +86,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
 
         $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
         $store->write('mcp-virtual', new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: 'mcp-virtual',
-            generatedAt: '2026-08-18T00:00:00Z',
             generation: 1,
             servers: [
                 'browser' => new McpServerCatalogEntryDTO(
@@ -128,7 +125,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: 'mcp-virtual');
         $clock = new MockClock();
         Clock::set($clock);
-        $registrar = new McpCommandRegistrar();
+        $registrar = $this->builtInSlashCommandBinder();
         $client = $this->createMock(AgentSessionClient::class);
         $requests = new \ArrayObject();
         $client->expects($this->exactly(3))->method('refreshMcpCatalog')->willReturnCallback(

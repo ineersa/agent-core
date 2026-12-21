@@ -62,7 +62,7 @@ final class TuiModelInteractionVirtualTest extends TestCase
 
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $harness->screen()->setTranscriptBlocks($blocks);
-        $harness->screen()->addFooterProvider(new FooterStateSegmentProvider($state));
+        $harness->screen()->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
         $harness->screen()->setWorkingVisible(false);
         $harness->screen()->setWorkingMessage(null);
 
@@ -83,7 +83,7 @@ final class TuiModelInteractionVirtualTest extends TestCase
         $applier = new TuiRuntimeEventApplier($this->createTranscriptProjector(), AttributeSerializerValidatorTestFactory::denormalizer(), null);
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $footer = new FooterStateSegmentProvider($state);
-        $harness->screen()->addFooterProvider($footer);
+        $harness->screen()->setFooterSegments($footer->getSegments(...));
         $first = ['model' => 'one/sol', 'reasoning' => 'high'];
         $applier->apply($state, new RuntimeEvent('assistant.message_started', self::SESSION_ID, 0, $first));
         $state->footerModel = 'two/astra';

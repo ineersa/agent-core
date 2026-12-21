@@ -351,6 +351,45 @@ Body
         $this->assertNotNull($catalog->get('beta'));
     }
 
+    public function testDirectoryScanLoadsHiddenExactMdFilesInLexicalOrder(): void
+    {
+        // Same name in one directory: the lexically later file wins.
+        $this->createValidDefinition($this->cwd.'/.agents/b.md', 'dupe', ['description' => 'From b']);
+        $this->createValidDefinition($this->cwd.'/.agents/a.md', 'dupe', ['description' => 'From a']);
+        $this->createValidDefinition($this->cwd.'/.agents/.hidden.md', 'hidden');
+        $this->createValidDefinition($this->cwd.'/.agents/upper.MD', 'upper');
+
+        $catalog = $this->createDiscovery()->discover();
+
+        $this->assertSame('From b', $catalog->get('dupe')?->description);
+        $this->assertNotNull($catalog->get('hidden'));
+        $this->assertNull($catalog->get('upper'));
+    }
+
+    public function testDirectoryScanSkipsSpecialFilesWithAMatchingSuffix(): void
+    {
+        // A FIFO would block the read; a socket stands in for it because reading one fails at once.
+        $this->createValidDefinition($this->cwd.'/.agents/real.md', 'real');
+        // Bind relative to the directory: the absolute test path can exceed the 107-byte socket path limit.
+        $previousCwd = (string) getcwd();
+        chdir($this->cwd.'/.agents');
+        try {
+            $socket = stream_socket_server('unix://socket.md');
+        } finally {
+            chdir($previousCwd);
+        }
+        $this->assertNotFalse($socket);
+
+        try {
+            $catalog = $this->createDiscovery()->discover();
+        } finally {
+            fclose($socket);
+        }
+
+        $this->assertNotNull($catalog->get('real'));
+        $this->assertSame([], $catalog->diagnostics());
+    }
+
     /**
      * @param array<string, mixed> $data
      */
