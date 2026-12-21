@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
 use Symfony\Component\Tui\Tui;
+use Symfony\Component\Tui\Widget\ContainerWidget;
 
 /**
  * Thesis: SetupScreen renders the picker dashboard with live status and
@@ -59,7 +60,7 @@ final class SetupScreenVirtualRenderTest extends TestCase
     }
 
     #[Test]
-    public function footerCopyMatchesPhaseForActionInputAndSummary(): void
+    public function footerCopyMatchesPhaseAndDoneLeaves(): void
     {
         $flow = new FakeProvidersSetupFlow(enabled: ['zai' => true]);
         [$screen, $terminal] = $this->mount($flow);
@@ -76,12 +77,10 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $this->assertSame('input', $this->phase($screen));
         $this->assertStringContainsString('Enter submit · Esc back', $this->plain($terminal));
 
-        [$screen, $terminal] = $this->mount(new FakeProvidersSetupFlow());
+        [$screen, , $tui] = $this->mount(new FakeProvidersSetupFlow());
         $this->selectValue($screen, 'done');
-        $this->assertSame('summary', $this->phase($screen));
-        $text = $this->plain($terminal);
-        $this->assertStringContainsString('Esc exit', $text);
-        $this->assertStringNotContainsString('Enter close', $text);
+        $this->assertSame('picker', $this->phase($screen));
+        $this->assertFalse($tui->isRunning());
     }
 
     #[Test]
@@ -664,7 +663,6 @@ final class SetupScreenVirtualRenderTest extends TestCase
 
         $this->selectValue($screen, 'zai/glm-5.3');
         $this->assertSame('picker', $this->phase($screen));
-        $this->assertNotSame('summary', $this->phase($screen));
         $this->assertSame('zai/glm-5.3', $flow->currentDefaultModel());
         $text = $this->plain($terminal);
         $this->assertStringContainsString('Set default model', $text);
@@ -672,33 +670,31 @@ final class SetupScreenVirtualRenderTest extends TestCase
     }
 
     #[Test]
-    public function continueNoExitsStraightToSummaryWithoutDefaultModelAsk(): void
+    public function continueNoLeavesSetupWithoutDefaultModelAsk(): void
     {
         $flow = new FakeProvidersSetupFlow();
-        [$screen, $terminal] = $this->mount($flow);
+        [$screen, $terminal, $tui] = $this->mount($flow);
 
         $this->selectValue($screen, 'grok-cli');
         $this->selectValue($screen, 'yes'); // Enable?
         $this->selectValue($screen, 'no'); // Exit
 
-        $this->assertSame('summary', $this->phase($screen));
+        $this->assertFalse($tui->isRunning());
         $text = $this->plain($terminal);
         $this->assertStringNotContainsString('Set as your default model?', $text);
         $this->assertStringNotContainsString('Add another?', $text);
     }
 
     #[Test]
-    public function nothingChangedSummaryWhenDoneImmediately(): void
+    public function doneImmediatelyReportsNothingChangedAndLeaves(): void
     {
         $flow = new FakeProvidersSetupFlow();
-        [$screen, $terminal] = $this->mount($flow);
+        [$screen, , $tui] = $this->mount($flow);
 
         $this->selectValue($screen, 'done');
 
-        $this->assertSame('summary', $this->phase($screen));
-        $collapsed = str_replace(["\n", ' '], '', $this->plain($terminal));
-        $this->assertStringContainsString(str_replace(' ', '', 'Nothing changed.'), $collapsed);
-        $this->assertStringNotContainsString(str_replace(' ', '', 'Saved to'), $collapsed);
+        $this->assertFalse($tui->isRunning());
+        $this->assertSame('Nothing changed.', $this->hintText($screen));
     }
 
     /**
@@ -709,7 +705,10 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $terminal = new VirtualTerminal(columns: $columns, rows: 40);
         $tui = new Tui(terminal: $terminal);
         $screen = new SetupScreen($flow);
-        $screen->mount($tui);
+        $pane = new ContainerWidget();
+        $tui->add($pane);
+        // As in the setup TUI: leaving the providers pane stops the application.
+        $screen->mount($tui, $pane, $tui->stop(...));
         $tui->start();
         $tui->requestRender(force: true);
         $tui->processRender();
@@ -755,6 +754,11 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $tui = (new \ReflectionProperty(SetupScreen::class, 'tui'))->getValue($screen);
         $tui->requestRender(force: true);
         $tui->processRender();
+    }
+
+    private function hintText(SetupScreen $screen): string
+    {
+        return (new \ReflectionProperty(SetupScreen::class, 'hintWidget'))->getValue($screen)->getText();
     }
 
     private function errorText(SetupScreen $screen): string
