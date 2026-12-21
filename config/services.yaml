@@ -876,22 +876,16 @@ services:
     arguments:
       $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
 
-  # Parent/main runs hide MCP tools from availability=specific servers.
-  Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver:
-    arguments:
-      $inner: '@Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver'
-      $relationshipReader: '@Ineersa\CodingAgent\Repository\RunRelationshipReader'
-      $registrar: '@Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar'
-      $configLoader: '@Ineersa\CodingAgent\Mcp\Config\McpConfigLoader'
-      $availability: '@Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability'
-
   # MCP-aware wrapper: calls registrar before delegate so LLM-visible
-  # tool schemas and execution allowlists include catalog-backed MCP tools.
+  # tool schemas and execution allowlists include catalog-backed MCP tools,
+  # then hides MCP tools of availability=specific servers from parent runs.
   Ineersa\CodingAgent\Mcp\Tool\McpCatalogRegisteringToolSetResolver:
     arguments:
-      $inner: '@Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver'
+      $inner: '@Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver'
       $mcpToolRegistrar: '@Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar'
       $relationshipReader: '@Ineersa\CodingAgent\Repository\RunRelationshipReader'
+      $configLoader: '@Ineersa\CodingAgent\Mcp\Config\McpConfigLoader'
+      $availability: '@Ineersa\CodingAgent\Mcp\Tool\McpServerToolAvailability'
       $logger: '@logger'
 
   # Subagent tool-set decorator: wraps the MCP-registering resolver and
