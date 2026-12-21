@@ -12,6 +12,7 @@ final readonly class MailFrameDTO
      * @param list<string>|null                                                                                                 $folders
      * @param list<array{session: string, provider: string, folder: string, title: ?string, lastActivity: string}>|null         $recent
      * @param array{view: string, content: string, nextCursor: ?string, totalLength: ?int, incomplete: bool}|null               $reading
+     * @param array{model: ?string, reasoning: ?string}|null                                                                    $requested
      */
     public function __construct(
         public string $type,
@@ -28,6 +29,9 @@ final readonly class MailFrameDTO
         public ?array $folders = null,
         public ?array $recent = null,
         public ?array $reading = null,
+        public ?string $provider = null,
+        public ?array $requested = null,
+        public bool $requestedPresent = false,
     ) {
     }
 }

@@ -34,6 +34,26 @@ final class MailFrameValidatorTest extends TestCase
         $this->assertNull($validator->decode('{"type":"result","id":1,"ok":true,"agents":[]}')->recent);
     }
 
+    public function testWorkerLaunchReceiptFieldsTolerateMalformedValues(): void
+    {
+        $validator = new MailFrameValidator();
+        $full = $validator->decode('{"type":"result","id":1,"ok":true,"worker":"heron","provider":"hatfield","requested":{"model":"gpt-5","reasoning":null}}');
+        $this->assertSame('hatfield', $full->provider);
+        $this->assertTrue($full->requestedPresent);
+        $this->assertSame(['model' => 'gpt-5', 'reasoning' => null], $full->requested);
+
+        $unknown = $validator->decode('{"type":"result","id":1,"ok":true,"worker":"heron","provider":"claude","requested":null}');
+        $this->assertSame('claude', $unknown->provider);
+        $this->assertTrue($unknown->requestedPresent);
+        $this->assertNull($unknown->requested);
+
+        $malformed = $validator->decode('{"type":"result","id":1,"ok":true,"worker":"heron","provider":42,"requested":["bad"],"requestedPresent":true}');
+        $this->assertSame('heron', $malformed->worker);
+        $this->assertNull($malformed->provider);
+        $this->assertFalse($malformed->requestedPresent);
+        $this->assertNull($malformed->requested);
+    }
+
     public function testAgyProviderIsAcceptedInAgentsClosedAndRecent(): void
     {
         $validator = new MailFrameValidator();

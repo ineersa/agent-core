@@ -64,7 +64,7 @@ const PEER_TOOLS = [
 const LEAD_TOOLS = [
     {
         name: 'start_worker',
-        description: 'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn. Returns its name. You are told when its turn finishes, with its reply.',
+        description: 'Start a worker: a new assistant in its own Hatfield 360 pane, in a project folder of the open workspace, with your prompt as its first turn. With session, the worker opens that saved conversation instead, with its history, and your prompt is its next turn. Returns its name. You are told when its turn finishes, with a short preview of its reply; use read_worker for the rest.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -376,16 +376,56 @@ function wakeDaemonHint() {
     return `\n\nIdle wake-ups: start the Hatfield 360 wake daemon once for this session via run_command (IsDaemon: true, WaitMsBeforeAsync: 500): node ${wakeDaemonPath}`;
 }
 
+function launchReceiptDetails(body, result) {
+    const provider = typeof result.provider === 'string' && result.provider.trim() !== ''
+        ? result.provider.trim()
+        : (body.type === 'start' && typeof body.provider === 'string' && body.provider.trim() !== '' ? body.provider.trim() : null);
+    const parts = [];
+    if (provider !== null) parts.push(`provider: ${provider}`);
+
+    let requestedState = 'absent';
+    let requested = null;
+    if (Object.hasOwn(result, 'requested')) {
+        const raw = result.requested;
+        if (raw === null) {
+            requestedState = 'unknown';
+        } else if (object(raw) &&
+            Object.hasOwn(raw, 'model') && (raw.model === null || (typeof raw.model === 'string' && raw.model.trim() !== '')) &&
+            Object.hasOwn(raw, 'reasoning') && (raw.reasoning === null || (typeof raw.reasoning === 'string' && raw.reasoning.trim() !== ''))) {
+            requestedState = 'known';
+            requested = {
+                model: raw.model === null ? null : raw.model.trim(),
+                reasoning: raw.reasoning === null ? null : raw.reasoning.trim(),
+            };
+        }
+    }
+
+    if (requestedState === 'unknown') {
+        parts.push('requested model/effort: unknown');
+    } else if (requestedState === 'known') {
+        parts.push(`requested model: ${requested.model ?? 'provider default'}`);
+        parts.push(`requested effort: ${requested.reasoning ?? 'provider default'}`);
+    } else if (body.type === 'start') {
+        const model = typeof body.model === 'string' && body.model.trim() !== '' ? body.model.trim() : null;
+        const reasoning = typeof body.reasoning === 'string' && body.reasoning.trim() !== '' ? body.reasoning.trim() : null;
+        parts.push(`requested model: ${model ?? 'provider default'}`);
+        parts.push(`requested effort: ${reasoning ?? 'provider default'}`);
+    }
+
+    return parts.length === 0 ? '' : ` (${parts.join('; ')})`;
+}
+
 async function workerTool(body) {
     if (!mailClient) return UNAVAILABLE;
     const result = await mailClient.request(body);
     if (!result) return UNAVAILABLE;
     if (!result.ok || typeof result.worker !== 'string') return refusal(result);
+    const details = body.type === 'start' || body.type === 'resume' ? launchReceiptDetails(body, result) : '';
     switch (body.type) {
         case 'start':
-            return mcpText(`${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}. You get a notice when its turn finishes; message it by that name.${wakeDaemonHint()}`);
+            return mcpText(`${body.session === undefined ? 'Started worker' : 'Opened the conversation as worker'} ${result.worker}${details}. You get a notice when its turn finishes; message it by that name.${wakeDaemonHint()}`);
         case 'resume':
-            return mcpText(`Resumed worker ${result.worker}.${wakeDaemonHint()}`);
+            return mcpText(`Resumed worker ${result.worker}${details}.${wakeDaemonHint()}`);
         case 'stop':
             return mcpText(`Stopped ${result.worker}'s turn. It is open and idle.`);
         default:

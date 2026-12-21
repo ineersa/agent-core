@@ -224,6 +224,15 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
                 }) + '\n');
             } else if (req.type === 'start') {
                 socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9' }) + '\n');
+            } else if (req.type === 'resume') {
+                const reply = req.prompt === 'with-meta'
+                    ? { provider: 'claude', requested: { model: 'opus', reasoning: null } }
+                    : req.prompt === 'unknown-req'
+                        ? { provider: 'hatfield', requested: null }
+                        : req.prompt === 'malformed'
+                            ? { provider: 42, requested: 'bad' }
+                            : {};
+                socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9', ...reply }) + '\n');
             }
         });
     });
@@ -270,10 +279,42 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
             jsonrpc: '2.0',
             id: 3,
             method: 'tools/call',
-            params: { name: 'start_worker', arguments: { provider: 'agy', folder: 'demo', prompt: 'Check tests' } },
+            params: { name: 'start_worker', arguments: { provider: 'agy', folder: 'demo', prompt: 'Check tests', model: 'flash', reasoning: 'low' } },
         });
         assert.equal(started.result.isError, undefined);
-        assert.match(started.result.content[0].text, /Started worker hawk-9/);
+        assert.match(started.result.content[0].text, /Started worker hawk-9 \(provider: agy; requested model: flash; requested effort: low\)\./);
+
+        const resumedLegacy = await sendRpc({
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9' } },
+        });
+        assert.equal(resumedLegacy.result.content[0].text, 'Resumed worker hawk-9.');
+
+        const resumedMeta = await sendRpc({
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'with-meta' } },
+        });
+        assert.equal(resumedMeta.result.content[0].text, 'Resumed worker hawk-9 (provider: claude; requested model: opus; requested effort: provider default).');
+
+        const resumedUnknown = await sendRpc({
+            jsonrpc: '2.0',
+            id: 6,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'unknown-req' } },
+        });
+        assert.equal(resumedUnknown.result.content[0].text, 'Resumed worker hawk-9 (provider: hatfield; requested model/effort: unknown).');
+
+        const resumedMalformed = await sendRpc({
+            jsonrpc: '2.0',
+            id: 7,
+            method: 'tools/call',
+            params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'malformed' } },
+        });
+        assert.equal(resumedMalformed.result.content[0].text, 'Resumed worker hawk-9.');
 
         // Push an inbound mail frame from Hatfield 360 and verify agentapi send-message runs.
         assert.ok(mailSocket);
@@ -340,6 +381,15 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
                 socket.write(JSON.stringify({ type: 'hello', ok: true, name: 'lead-1', worker: false }) + '\n');
             } else if (req.type === 'start') {
                 socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9' }) + '\n');
+            } else if (req.type === 'resume') {
+                const reply = req.prompt === 'with-meta'
+                    ? { provider: 'claude', requested: { model: 'opus', reasoning: null } }
+                    : req.prompt === 'unknown-req'
+                        ? { provider: 'hatfield', requested: null }
+                        : req.prompt === 'malformed'
+                            ? { provider: 42, requested: 'bad' }
+                            : {};
+                socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9', ...reply }) + '\n');
             }
         });
     });

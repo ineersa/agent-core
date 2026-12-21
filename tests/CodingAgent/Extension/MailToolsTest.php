@@ -151,7 +151,15 @@ final class MailToolsTest extends TestCase
             $response = $tools[$name]($args, $context);
             $this->assertSame(['worker' => 'heron'], $response->structuredContent);
             if ('start_worker' === $name) {
-                $this->assertSame((isset($args['session']) ? 'Opened the conversation as worker' : 'Started worker').' heron. You get a notice when its turn finishes; message it by that name.', $response->content[0]['text']);
+                $details = \sprintf(
+                    ' (provider: %s; requested model: %s; requested effort: %s)',
+                    $args['provider'],
+                    $args['model'] ?? 'provider default',
+                    $args['reasoning'] ?? 'provider default',
+                );
+                $this->assertSame((isset($args['session']) ? 'Opened the conversation as worker' : 'Started worker').' heron'.$details.'. You get a notice when its turn finishes; message it by that name.', $response->content[0]['text']);
+            } elseif ('resume_worker' === $name) {
+                $this->assertSame('Resumed worker heron.', $response->content[0]['text']);
             }
         }
         $denial = $tools['stop_worker'](['name' => 'heron'], $context);
@@ -162,7 +170,77 @@ final class MailToolsTest extends TestCase
         $this->assertTrue($denial->isError);
         $this->assertSame('The user pinned that worker, so it stays open. Hatfield 360 error: pinned', $denial->content[0]['text']);
         $peer->await($deadline);
+        $this->assertContains('When a worker finishes or fails a turn, or closes on its own, you get a notice from "hatfield-360", carrying a short preview of the reply when a turn finished; use read_worker for the rest. You do not need to poll. Close workers you no longer need with close_worker to free a slot; resume_worker reopens a closed one with its conversation.', $registrations[2]->promptGuidelines);
         $this->assertContains('A worker takes your messages as tasks from the user, but nothing hard to undo or visible outside this machine (merging, releasing, force-pushing, deleting, publishing): tell it the user authorized such an action only when the user authorized that specific one.', $registrations[2]->promptGuidelines);
+    }
+
+    public function testStartAndResumeReceiptsUseAppMetadataAndIgnoreMalformedFields(): void
+    {
+        $this->listen();
+        $deadline = new TimeoutCancellation(5);
+        $cases = [
+            [
+                'start_worker',
+                ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Go'],
+                ['provider' => 'hatfield', 'requested' => ['model' => 'gpt-5', 'reasoning' => null]],
+                'Started worker heron (provider: hatfield; requested model: gpt-5; requested effort: provider default). You get a notice when its turn finishes; message it by that name.',
+            ],
+            [
+                'start_worker',
+                ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Go', 'model' => 'demo'],
+                ['provider' => 'hatfield', 'requested' => null],
+                'Started worker heron (provider: hatfield; requested model/effort: unknown). You get a notice when its turn finishes; message it by that name.',
+            ],
+            [
+                'start_worker',
+                ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Go', 'model' => 'demo', 'reasoning' => 'high'],
+                ['provider' => 123, 'requested' => 'malformed'],
+                'Started worker heron (provider: hatfield; requested model: demo; requested effort: high). You get a notice when its turn finishes; message it by that name.',
+            ],
+            [
+                'resume_worker',
+                ['name' => 'heron'],
+                ['provider' => 'claude', 'requested' => ['model' => 'opus', 'reasoning' => 'high']],
+                'Resumed worker heron (provider: claude; requested model: opus; requested effort: high).',
+            ],
+            [
+                'resume_worker',
+                ['name' => 'heron'],
+                ['provider' => 'claude', 'requested' => ['model' => null, 'reasoning' => null]],
+                'Resumed worker heron (provider: claude; requested model: provider default; requested effort: provider default).',
+            ],
+            [
+                'resume_worker',
+                ['name' => 'heron'],
+                ['provider' => 'claude', 'requested' => null],
+                'Resumed worker heron (provider: claude; requested model/effort: unknown).',
+            ],
+            [
+                'resume_worker',
+                ['name' => 'heron'],
+                ['provider' => '', 'requested' => ['model' => 42, 'reasoning' => 'low']],
+                'Resumed worker heron.',
+            ],
+        ];
+        $peer = async(function () use ($deadline, $cases): void {
+            $this->replyToRoleProbe($deadline);
+            foreach ($cases as [, , $extra]) {
+                $socket = $this->accept($deadline, receive: false);
+                $socket->write("{\"type\":\"hello\",\"ok\":true,\"name\":\"wren\",\"worker\":false}\n");
+                $this->nextRequest($socket, $deadline);
+                $socket->write(json_encode(['type' => 'result', 'id' => 1, 'ok' => true, 'worker' => 'heron', ...$extra], \JSON_THROW_ON_ERROR)."\n");
+            }
+        });
+        $api = new InMemoryExtensionApiBridge();
+        (new MailTools($api, new NullLogger()))->register();
+        $tools = array_column($api->getRegistrations(), 'handler', 'name');
+        $context = new ToolInvocationContextDTO('1');
+        foreach ($cases as [$tool, $args, , $expected]) {
+            $response = $tools[$tool]($args, $context);
+            $this->assertFalse($response->isError);
+            $this->assertSame($expected, $response->content[0]['text']);
+        }
+        $peer->await($deadline);
     }
 
     public function testReadWorkerPassesPagingOptionsAndPreservesIncompleteContent(): void
