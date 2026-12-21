@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Tests\Command;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
+use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -25,6 +26,7 @@ use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
@@ -36,6 +38,8 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\Tui\Tui;
+use Symfony\Component\Tui\Widget\SelectListWidget;
+use Symfony\Component\Yaml\Yaml;
 
 class ModelCommandHandlerTest extends TestCase
 {
@@ -45,6 +49,7 @@ class ModelCommandHandlerTest extends TestCase
     private ModelResolver $modelResolver;
     private HatfieldSessionStore $sessionMetaStore;
     private TuiSessionState $state;
+    private ?VirtualTuiHarness $harness = null;
 
     protected function setUp(): void
     {
@@ -152,16 +157,41 @@ class ModelCommandHandlerTest extends TestCase
     // ──────────────────────────────────────────────
 
     #[Test]
-    public function testFavouritesWithoutArgsOpensPickerAndReturnsNoOp(): void
+    public function testFavouritesPickerSpaceTogglesAndEnterClosesWithoutChangingTheModel(): void
     {
-        $appConfig = $this->makeAppConfig($this->standardAiData());
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
-        $handler = new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, new NullLogger(), isFavourites: true);
+        [$handler, $picker] = $this->virtualHandler(isFavourites: true);
+        $before = $this->state->footerModel;
 
-        $result = $handler->handle($this->slash('model-favourites'));
+        $this->assertInstanceOf(NoOp::class, $handler->handle($this->slash('model-favourites')));
+        $list = $this->focusedList();
+        $list->setSelectedIndex($this->itemIndex(true, 'zai/glm-5.1'));
+        $list->handleInput(' ');
 
-        $this->assertInstanceOf(NoOp::class, $result);
-        $this->assertTrue($pickerController->isOpen());
+        $this->assertTrue($this->modelService->isFavorite(new AiModelReference('zai', 'glm-5.1')));
+        $this->assertTrue($picker->isOpen(), 'Space must toggle without closing the picker.');
+
+        $list->handleInput("\r");
+
+        $this->assertFalse($picker->isOpen());
+        $this->assertSame($before, $this->state->footerModel);
+        $saved = $this->savedSettings();
+        $this->assertSame(['zai/glm-5.1'], $saved['ai']['favorite_models'] ?? null);
+        $this->assertArrayNotHasKey('default_model', $saved['ai']);
+    }
+
+    #[Test]
+    public function testModelPickerEnterChangesTheModel(): void
+    {
+        [$handler, $picker] = $this->virtualHandler();
+
+        $this->assertInstanceOf(NoOp::class, $handler->handle($this->slash('model')));
+        $list = $this->focusedList();
+        $list->setSelectedIndex($this->itemIndex(false, 'zai/glm-5.1'));
+        $list->handleInput("\r");
+
+        $this->assertFalse($picker->isOpen());
+        $this->assertSame('zai/glm-5.1', $this->state->footerModel);
+        $this->assertSame('zai/glm-5.1', $this->savedSettings()['ai']['default_model'] ?? null);
     }
 
     #[Test]
@@ -383,6 +413,52 @@ class ModelCommandHandlerTest extends TestCase
         $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
 
         return new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, new NullLogger(), isFavourites: true);
+    }
+
+    /**
+     * A handler whose picker is mounted on a virtual TUI, so keys reach the real list widget.
+     *
+     * @return array{0: ModelCommandHandler, 1: ModelPickerController}
+     */
+    private function virtualHandler(bool $isFavourites = false): array
+    {
+        $this->harness = new VirtualTuiHarness(sessionId: $this->state->sessionId);
+        $appConfig = $this->makeAppConfig($this->standardAiData());
+        $picker = new ModelPickerController($this->harness->tui(), $this->harness->screen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+
+        return [new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $picker, new NullLogger(), $this->harness->screen(), $isFavourites), $picker];
+    }
+
+    private function focusedList(): SelectListWidget
+    {
+        $list = $this->harness?->tui()->getFocus();
+        $this->assertInstanceOf(SelectListWidget::class, $list);
+
+        return $list;
+    }
+
+    private function itemIndex(bool $isFavourites, string $model): int
+    {
+        $theme = $this->harness?->screen()->theme();
+        $this->assertNotNull($theme);
+        $items = $isFavourites
+            ? ModelPickerController::buildFavoritesItems($this->modelService, $this->modelResolver, $theme)
+            : ModelPickerController::buildItemsStatic($this->modelService, $this->modelResolver, $this->state, $theme);
+        $index = ModelPickerController::findItemIndex($items, $model);
+        $this->assertNotNull($index, \sprintf('Model "%s" is not in the picker.', $model));
+
+        return $index;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function savedSettings(): array
+    {
+        $saved = Yaml::parseFile($this->homeDir.'/.hatfield/settings.yaml');
+        $this->assertIsArray($saved);
+
+        return $saved;
     }
 
     private function pickerTui(): Tui
