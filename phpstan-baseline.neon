@@ -313,12 +313,6 @@ parameters:
 			path: src/CodingAgent/Runtime/InProcess/InProcessAgentSessionClient.php
 
 		-
-			message: '#^Constructor parameter \$transientSink of Ineersa\\CodingAgent\\Runtime\\InProcess\\InProcessAgentSessionClient is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/InProcess/InProcessAgentSessionClient.php
-
-		-
 			message: '#^Constructor parameter \$aiCatalog of Ineersa\\CodingAgent\\Runtime\\LoadedResources\\LoadedResourcesSummaryBuilder is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
@@ -352,12 +346,6 @@ parameters:
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
 			identifier: hatfield.silentCatch
 			count: 1
-			path: src/CodingAgent/Runtime/Process/ChainExecutableLocator.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
 			path: src/CodingAgent/Runtime/Process/JsonlProcessAgentSessionClient.php
 
 		-
@@ -371,24 +359,6 @@ parameters:
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/CodingAgent/Runtime/ProjectionPipeline/CompactionProjectionSubscriber.php
-
-		-
-			message: '#^Constructor parameter \$stdoutSink of Ineersa\\CodingAgent\\Runtime\\Stream\\AssistantTextStreamSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Stream/AssistantTextStreamSubscriber.php
-
-		-
-			message: '#^Constructor parameter \$stdoutSink of Ineersa\\CodingAgent\\Runtime\\Stream\\AssistantThinkingStreamSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Stream/AssistantThinkingStreamSubscriber.php
-
-		-
-			message: '#^Constructor parameter \$stdoutSink of Ineersa\\CodingAgent\\Runtime\\Stream\\LlmRequestRetryDispatchObserver is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Stream/LlmRequestRetryDispatchObserver.php
 
 		-
 			message: '#^Constructor parameter \$logging of Ineersa\\CodingAgent\\Runtime\\Stream\\StdoutRuntimeEventSink is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
@@ -407,12 +377,6 @@ parameters:
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/CodingAgent/Runtime/Stream/StreamingCommittedRuntimeEventStore.php
-
-		-
-			message: '#^Constructor parameter \$stdoutSink of Ineersa\\CodingAgent\\Runtime\\Stream\\ToolCallStreamSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/Stream/ToolCallStreamSubscriber.php
 
 		-
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'

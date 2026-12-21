@@ -164,8 +164,8 @@ final class TranscriptBlockRendererTest extends TestCase
             }
         };
         $streamDispatcher = new EventDispatcher();
-        $streamDispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
-        $streamDispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
+        $streamDispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink, true));
+        $streamDispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink, true));
         $observer = new LlmStreamDispatchObserver($streamDispatcher);
         $observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $observer->onDelta('run', 'step', new ThinkingStart());

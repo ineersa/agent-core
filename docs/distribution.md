@@ -46,19 +46,23 @@ castor distribution:verify --skip-topology --allow-missing-native
 castor distribution:clean
 castor distribution:runtime-fingerprint
 castor distribution:build-static --require-cached-runtime
-scripts/build-distribution.sh --version=1.2.3 --commit=$(git rev-parse HEAD)
+castor distribution:build --static --verify --release-version=1.2.3 --commit=$(git rev-parse HEAD)
 ```
 
 `distribution:info` prints the dist directory, host target, static pins and the
-state of each release artifact. `distribution:build` writes a smoked PHAR and its
-`SHA256SUMS` entry. `distribution:build-static` builds the host target only;
-cross-compilation is not supported. `distribution:verify` requires the PHAR, the
-host native artifact and `SHA256SUMS` unless the `--allow-missing-*` flags say
-otherwise. The wrapper script runs the same tasks under a worktree-local lock and
-builds only the PHAR unless you pass `--static`. `distribution:clean` removes dist artifacts
-and static build caches; `--all` also removes the static-php-cli clone. `--require-cached-runtime`
-makes `distribution:build-static` fail instead of rebuilding a restored compiled runtime that
-does not verify.
+state of each release artifact. `distribution:build` writes a smoked PHAR.
+`distribution:build-static` builds the host target only; cross-compilation is not
+supported. Each build rewrites `SHA256SUMS` to list every release artifact present in
+the dist directory, including a native binary left by an earlier build.
+`distribution:verify` requires the PHAR, the host native artifact and `SHA256SUMS`
+unless the `--allow-missing-*` flags say otherwise. `distribution:build` and
+`distribution:build-static` hold the same worktree-wide lock, so a second build of the
+same checkout fails at once until the first ends. With `--static`, `distribution:build` also builds the
+host native binary, and with `--verify` it runs `distribution:verify` before the lock
+is released: fully with `--static`, otherwise with `--skip-topology --allow-missing-native`.
+`distribution:clean` removes dist artifacts and static build caches; `--all` also removes
+the static-php-cli clone. `--require-cached-runtime` makes `distribution:build-static` fail
+instead of rebuilding a restored compiled runtime that does not verify.
 
 Packaged topology checks cover controller readiness, actual broker/worker and
 Messenger child paths, a queue roundtrip, and owned-process shutdown. Native

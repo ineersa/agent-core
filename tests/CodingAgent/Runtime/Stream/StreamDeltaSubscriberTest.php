@@ -56,9 +56,9 @@ final class StreamDeltaSubscriberTest extends TestCase
         };
 
         $dispatcher = new EventDispatcher();
-        $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
-        $dispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
-        $dispatcher->addSubscriber(new ToolCallStreamSubscriber($sink));
+        $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink, true));
+        $dispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink, true));
+        $dispatcher->addSubscriber(new ToolCallStreamSubscriber($sink, true));
 
         $this->observer = new LlmStreamDispatchObserver($dispatcher);
     }

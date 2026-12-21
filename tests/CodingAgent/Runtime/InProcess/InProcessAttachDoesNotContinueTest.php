@@ -69,11 +69,6 @@ final class RecordingNoopAgentRunner implements AgentRunnerInterface
         return $input->runId ?? 'run';
     }
 
-    public function shell(string $runId, string $rawInput): void
-    {
-        $this->calls[] = 'shell';
-    }
-
     public function steer(string $runId, AgentMessage $message): void
     {
         $this->calls[] = 'steer';

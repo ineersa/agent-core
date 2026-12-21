@@ -7,15 +7,20 @@ namespace Ineersa\CodingAgent\Tests\Tool\BackgroundProcess;
 use Amp\Process\Process;
 use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
+use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
+use Ineersa\CodingAgent\Runtime\Stream\NativeExecutionObservationPublisher;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use Psr\Log\NullLogger;
 
 final class ProcessStoreTest extends IsolatedKernelTestCase
 {
@@ -159,14 +164,22 @@ final class ProcessStoreTest extends IsolatedKernelTestCase
     public function testAcceptedForcedStopRemainsObservableUntilNativeExit(): void
     {
         $directory = TestDirectoryIsolation::createProjectTempDir('bash-stop-observation');
-        $previous = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
-        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
         $child = Process::start([\PHP_BINARY, '-r', 'stream_get_contents(STDIN);']);
         try {
             $manager = self::getContainer()->get(EntityManagerInterface::class);
-            $store = self::getContainer()->get(ProcessStore::class);
-            $lifecycle = self::getContainer()->get(ProcessLifecycle::class);
-            $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+            $container = self::getContainer();
+            // Observations as a consumer worker publishes them: no open controller, the stdout gate on.
+            $sink = new RecordingRuntimeEventSink();
+            $store = new ProcessStore($manager, new NativeExecutionObservationPublisher(
+                $sink,
+                true,
+                $container->get(RuntimeEventEmitter::class),
+                new NullLogger(),
+                $container->get(HatfieldSessionStore::class),
+                $container->get(RunOperationalProjectionRepository::class),
+                $container->get(AgentChildRunDirectory::class),
+            ));
+            $lifecycle = $container->get(ProcessLifecycle::class);
             $record = new BackgroundProcess();
             $record->sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('forced-stop-owner');
             $record->pid = $child->getPid();
@@ -194,7 +207,6 @@ final class ProcessStoreTest extends IsolatedKernelTestCase
             $this->assertNull($store->snapshot($record->id)->completionNotifiedAt);
         } finally {
             $child->getStdin()->close();
-            putenv(false === $previous ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$previous);
             TestDirectoryIsolation::removeDirectory($directory);
         }
     }

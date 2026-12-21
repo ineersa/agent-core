@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\Messenger;
 
 use Ineersa\AgentCore\Application\Handler\EffectDispatchFailedEvent;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Uid\Uuid;
@@ -17,8 +16,7 @@ use Symfony\Component\Uid\Uuid;
 final readonly class EffectDispatchFailureSubscriber
 {
     public function __construct(
-        private InMemoryRuntimeEventSink $sink,
-        private StdoutRuntimeEventSink $stdoutSink,
+        private RuntimeEventSinkInterface $stdoutSink,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
         private bool $consumerStdoutEvents,
     ) {
@@ -38,8 +36,6 @@ final readonly class EffectDispatchFailureSubscriber
         ]);
         if ($this->consumerStdoutEvents) {
             $this->stdoutSink->emit($event);
-        } else {
-            $this->sink->emit($event);
         }
     }
 }

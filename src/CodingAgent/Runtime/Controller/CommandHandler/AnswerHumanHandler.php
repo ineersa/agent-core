@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller\CommandHandler;
 
-use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
+use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
@@ -17,7 +17,7 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
  *
  * Used for both Path A (extension approvals / ToolCall continuation) and
  * Path B (ask_human / ModelTurn). The parent sends question_id + answer;
- * this handler routes through AgentSessionClient → ApplyCommand
+ * this handler routes through InProcessAgentSessionClient → ApplyCommand
  * (human_response). Path A resumes the exact stored ExecuteToolCall; Path B
  * appends a human-response message and schedules AdvanceRun.
  */
@@ -25,7 +25,7 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 final readonly class AnswerHumanHandler
 {
     public function __construct(
-        private readonly AgentSessionClient $client,
+        private readonly InProcessAgentSessionClient $client,
     ) {
     }
 

@@ -20,17 +20,16 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\Tui\Tests\E2E\TuiE2eDatabaseEnv;
@@ -46,12 +45,12 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         $logger = new TestLogger();
         $coordinator = new SessionReplayCoordinator($container->get(RunHistorySourceProviderInterface::class), $container->get(RunStateReducer::class), $container->get(RuntimeEventMapper::class), $container->get('owner.replay.transcript_projector'), $logger, $container->get(CommandStoreInterface::class));
         $container->set(SessionReplayCoordinator::class, $coordinator);
+        $sink = new RecordingRuntimeEventSink();
         $container->set(SessionMaintenanceHandler::class, new SessionMaintenanceHandler(
             $container->get(HistorySelectionServiceInterface::class),
             $container->get(SessionRepairServiceInterface::class),
-            $container->get(InMemoryRuntimeEventSink::class),
-            $container->get(StdoutRuntimeEventSink::class),
-            false, $logger, $container->get(ActiveRunContextInterface::class),
+            $sink,
+            true, $logger, $container->get(ActiveRunContextInterface::class),
             $container->get(RunMessageProcessor::class),
             $container->get(OwnerRunInitializationMiddleware::class),
             $container->get(PendingTransitionRecovery::class),
@@ -72,7 +71,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         $registry->release($run);
         $bus = $container->get('agent.command.bus');
         $bus->dispatch(new AttachRun($run, [new AgentMessage('system', [['type' => 'text', 'text' => 'fresh instructions']])], 'bootstrap-attach'), [new ReceivedStamp('run_control')]);
-        $published = iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($run));
+        $published = $sink->drain($run);
         $available = array_values(array_filter($published, static fn ($event): bool => RuntimeEventTypeEnum::BootstrapAvailable->value === $event->type));
         $this->assertCount(1, $available);
         $this->assertSame(0, $available[0]->seq, 'Transfer readiness is not cursor evidence.');

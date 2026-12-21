@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Bridges application-level LLM retries to a transient runtime event.
@@ -17,9 +18,13 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
  */
 final class LlmRequestRetryDispatchObserver implements LlmRequestRetryObserverInterface
 {
+    /**
+     * @param bool $consumerStdoutEvents whether this process is a consumer worker whose stdout is the controller pipe
+     */
     public function __construct(
-        private readonly RuntimeEventSinkInterface $sink,
-        private readonly ?RuntimeEventSinkInterface $stdoutSink = null,
+        private readonly RuntimeEventSinkInterface $stdoutSink,
+        #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
+        private readonly bool $consumerStdoutEvents,
     ) {
     }
 
@@ -44,12 +49,8 @@ final class LlmRequestRetryDispatchObserver implements LlmRequestRetryObserverIn
             payload: $payload,
         );
 
-        if ($this->stdoutSink instanceof StdoutRuntimeEventSink && $this->stdoutSink->isPipe()) {
+        if ($this->consumerStdoutEvents) {
             $this->stdoutSink->emit($event);
-
-            return;
         }
-
-        $this->sink->emit($event);
     }
 }

@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingStart;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
@@ -23,9 +24,8 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * Resets per-stream state on llm_stream.start and after each ThinkingComplete: one stream
  * may hold several reasoning segments, as when a model reasons again after a tool call.
  *
- * Events are emitted both to the runtime event sink (in-process) and
- * the StdoutRuntimeEventSink (cross-process via LLM consumer stdout pipe
- * in async mode).
+ * Events go to the controller pipe from the LLM consumer worker only: the
+ * controller's own stdout is its front-end channel and must not receive them.
  *
  * @internal
  */
@@ -35,13 +35,12 @@ final class AssistantThinkingStreamSubscriber implements EventSubscriberInterfac
     private array $started = [];
 
     /**
-     * @param RuntimeEventSinkInterface  $sink       in-process sink (always available)
-     * @param ?RuntimeEventSinkInterface $stdoutSink STDOUT pipe sink for LLM consumer (nullable:
-     *                                               in in-process/test mode there is no STDOUT pipe; the sink auto-detects TTY and returns early)
+     * @param bool $consumerStdoutEvents whether this process is a consumer worker whose stdout is the controller pipe
      */
     public function __construct(
-        private readonly RuntimeEventSinkInterface $sink,
-        private readonly ?RuntimeEventSinkInterface $stdoutSink = null,
+        private readonly RuntimeEventSinkInterface $stdoutSink,
+        #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
+        private readonly bool $consumerStdoutEvents,
     ) {
     }
 
@@ -165,13 +164,9 @@ final class AssistantThinkingStreamSubscriber implements EventSubscriberInterfac
             payload: $merged,
         );
 
-        if ($this->stdoutSink instanceof StdoutRuntimeEventSink && $this->stdoutSink->isPipe()) {
+        if ($this->consumerStdoutEvents) {
             $this->stdoutSink->emit($event);
-
-            return;
         }
-
-        $this->sink->emit($event);
     }
 
     private function blockId(string $runId, ?string $stepId, string $kind): string

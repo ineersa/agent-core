@@ -115,7 +115,7 @@ PHP;
 <?php
 require AUTOLOAD;
 $config = new \Ineersa\CodingAgent\Config\BackgroundProcessConfig(storageDir: DIRECTORY);
-$runtime = new \Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig(new \Ineersa\CodingAgent\Runtime\Process\ConfigExecutableLocator(), DIRECTORY);
+$runtime = new \Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig(new \Ineersa\CodingAgent\Runtime\Process\HatfieldExecutableLocator(new \Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator(), DIRECTORY), DIRECTORY);
 $lifecycle = new \Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle($config, new \Psr\Log\NullLogger(), new \Symfony\Component\Lock\LockFactory(new \Symfony\Component\Lock\Store\FlockStore()), $runtime);
 $lifecycle->launchProcess(COMMAND, PIDFILE, LOGFILE, STATUSFILE);
 PHP;

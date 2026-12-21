@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use Castor\Attribute\AsOption;
 use Castor\Attribute\AsTask;
+use CastorTasks\CastorCheckLockStore;
 use CastorTasks\OwnedTemporaryDirectory;
 use Ineersa\CodingAgent\Docs\BuiltinDocsCatalog;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueEnv;
@@ -20,6 +21,7 @@ use Ineersa\SqliteQueue\Client;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
@@ -1388,13 +1390,11 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
     }
 }
 
-/**
- * @param list<string> $artifactNames
- */
-function distribution_write_sha256sums(string $distDir, array $artifactNames): string
+/** List every release artifact present in the dist directory, so a later verify finds each one. */
+function distribution_write_sha256sums(string $distDir): string
 {
     $lines = [];
-    foreach ($artifactNames as $name) {
+    foreach (HATFIELD_DIST_ARTIFACTS as $name) {
         if ('SHA256SUMS' === $name) {
             continue;
         }
@@ -1481,7 +1481,26 @@ function distribution_info(): void
     }
 }
 
-#[AsTask(name: 'distribution:build', description: 'Build canonical PHAR into dist/ and generate checksums')]
+/**
+ * The worktree-wide distribution build lock: builds share var/tmp staging and the
+ * static runtime caches. It fails closed while another build holds it. The lock file is
+ * opened close-on-exec, so a smoke process that outlives its build cannot keep it.
+ */
+function distribution_build_lock(string $directory): LockInterface
+{
+    require_once __DIR__.'/CastorCheckLockStore.php';
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        throw new RuntimeException('Unable to create the distribution lock directory: '.$directory);
+    }
+    $lock = (new LockFactory(new CastorCheckLockStore($directory)))->createLock('distribution-build', ttl: null);
+    if (!$lock->acquire()) {
+        throw new RuntimeException(sprintf('Another distribution build holds the lock "distribution-build" in %s. Run again when it ends.', $directory));
+    }
+
+    return $lock;
+}
+
+#[AsTask(name: 'distribution:build', description: 'Build canonical PHAR into dist/ and generate checksums, under the distribution build lock')]
 function distribution_build(
     #[AsOption(description: 'Output directory (default var/tmp/dist)')]
     ?string $output = null,
@@ -1489,8 +1508,28 @@ function distribution_build(
     ?string $releaseVersion = null,
     #[AsOption(description: 'Commit SHA to embed')]
     ?string $commit = null,
+    #[AsOption(description: 'Also build the host static binary from the PHAR')]
+    bool $static = false,
+    #[AsOption(description: 'Verify the dist directory afterwards: fully with --static, otherwise PHAR-only without native topology')]
+    bool $verify = false,
 ): void {
-    $root = distribution_root();
+    // One lock spans the PHAR, the optional static binary and verification.
+    $lock = distribution_build_lock(distribution_root().'/var/tmp');
+    try {
+        distribution_build_phar($output, $releaseVersion, $commit);
+        if ($static) {
+            distribution_build_static_binary(target: null, output: $output, releaseVersion: $releaseVersion, commit: $commit, requireCachedRuntime: false);
+        }
+        if ($verify) {
+            distribution_verify(output: $output, skipTopology: !$static, allowMissingNative: !$static);
+        }
+    } finally {
+        $lock->release();
+    }
+}
+
+function distribution_build_phar(?string $output, ?string $releaseVersion, ?string $commit): void
+{
     if (null !== $releaseVersion && '' !== $releaseVersion) {
         putenv('HATFIELD_BUILD_VERSION='.$releaseVersion);
         $_ENV['HATFIELD_BUILD_VERSION'] = $releaseVersion;
@@ -1520,7 +1559,7 @@ function distribution_build(
         expectedVersion: $expectedVersion,
         expectedCommit: $expectedCommit,
     );
-    distribution_write_sha256sums($dist, ['hatfield.phar']);
+    distribution_write_sha256sums($dist);
     echo "Distribution PHAR ready: {$dest}\n";
 }
 
@@ -1537,6 +1576,18 @@ function distribution_build_static(
     #[AsOption(description: 'Require the restored compiled runtime to pass verification instead of rebuilding')]
     bool $requireCachedRuntime = false,
 ): void {
+    // The lock is not re-entrant: distribution:build calls the unlocked body directly.
+    $lock = distribution_build_lock(distribution_root().'/var/tmp');
+    try {
+        distribution_build_static_binary($target, $output, $releaseVersion, $commit, $requireCachedRuntime);
+    } finally {
+        $lock->release();
+    }
+}
+
+/** Build the native binary; callers hold the distribution build lock. */
+function distribution_build_static_binary(?string $target, ?string $output, ?string $releaseVersion, ?string $commit, bool $requireCachedRuntime): void
+{
     $target ??= distribution_host_target();
     distribution_assert_host_can_build($target);
 
@@ -1572,7 +1623,7 @@ function distribution_build_static(
     );
     distribution_smoke_native_process_topology($out);
     (new Filesystem())->copy($built['work_dir'].'/provenance.json', $dist.'/runtime-'.$target.'.json', true);
-    distribution_write_sha256sums($dist, array_values(array_filter(HATFIELD_DIST_ARTIFACTS, static fn (string $name): bool => is_file($dist.'/'.$name))));
+    distribution_write_sha256sums($dist);
     echo "Static binary ready: {$out} (phar source={$resolved['source']})\n";
 }
 
@@ -1585,8 +1636,7 @@ function package_local(
     $destination = PathResolver::resolve($installDir ?? '~/.local/bin', distribution_root()).'/hatfield';
     $build = OwnedTemporaryDirectory::allocate(distribution_root().'/var/tmp', 'package-local-'.bin2hex(random_bytes(8)));
     try {
-        distribution_build(output: $build->path);
-        distribution_build_static(target: $target, output: $build->path);
+        distribution_build(output: $build->path, static: true);
         distribution_install_local_binary($build->path.'/'.distribution_artifact_name($target), $destination);
     } finally {
         $build->remove();
@@ -1631,8 +1681,7 @@ function distribution_checksums(
     if (!is_dir($dist)) {
         throw new RuntimeException('Dist dir missing: '.$dist);
     }
-    $names = array_values(array_filter(HATFIELD_DIST_ARTIFACTS, static fn (string $name): bool => is_file($dist.'/'.$name)));
-    $path = distribution_write_sha256sums($dist, $names);
+    $path = distribution_write_sha256sums($dist);
     echo "Wrote {$path}\n";
 }
 

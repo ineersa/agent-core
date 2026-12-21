@@ -653,11 +653,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
                 throw new \RuntimeException('not used');
             }
 
-            public function shell(string $runId, string $rawInput): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
             public function steer(string $runId, AgentMessage $message): void
             {
                 throw new \RuntimeException('not used');
@@ -940,11 +935,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             public function start(StartRunInput $input): string
             {
                 throw new \RuntimeException('Reserved child must not start after parent cancel.');
-            }
-
-            public function shell(string $runId, string $rawInput): void
-            {
-                throw new \RuntimeException('not used');
             }
 
             public function steer(string $runId, AgentMessage $message): void

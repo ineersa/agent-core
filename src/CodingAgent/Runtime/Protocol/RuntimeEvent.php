@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Runtime\Protocol;
 /**
  * Normalized runtime event emitted by the agent runtime and consumed by the TUI or JSONL client.
  *
- * This is the canonical event shape used by both in-process and process transports.
+ * This is the canonical event shape of the controller's JSONL transport.
  * In JSONL mode, it maps directly to a JSON-line stanza.
  */
 final readonly class RuntimeEvent

@@ -15,9 +15,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
  * TUI code must only depend on this interface and the protocol DTOs.
  * It must not import Ineersa\AgentCore\Application, Infrastructure, or Messenger.
  *
- * Two implementations exist:
- * - InProcessAgentSessionClient — calls agent-core services directly
- * - JsonlProcessAgentSessionClient — spawns a headless process and communicates over JSONL
+ * JsonlProcessAgentSessionClient implements it: it spawns the headless controller
+ * and communicates with it over JSONL.
  */
 interface AgentSessionClient
 {
@@ -120,7 +119,7 @@ interface AgentSessionClient
      * Apply session repair for the given run in the owning runtime process.
      *
      * Must execute where session Doctrine Messenger DSNs are configured
-     * (controller/in-process runtime), never in the process-mode TUI parent.
+     * (the controller), never in the TUI parent.
      * Returns the repair outcome synchronously so slash-command UX can report
      * refusal/result wording without polling canonical events.
      */

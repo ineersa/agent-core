@@ -14,13 +14,15 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
 final readonly class NativeExecutionObservationPublisher
 {
     public function __construct(
-        private RuntimeEventSinkInterface $local,
-        private StdoutRuntimeEventSink $worker,
+        private RuntimeEventSinkInterface $worker,
+        #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
+        private bool $consumerStdoutEvents,
         private RuntimeEventEmitter $controller,
         private LoggerInterface $logger,
         private HatfieldSessionStore $sessions,
@@ -104,10 +106,8 @@ final readonly class NativeExecutionObservationPublisher
     {
         if ($this->controller->isOpen()) {
             $this->controller->emit($event);
-        } elseif ('1' === getenv('HATFIELD_CONSUMER_STDOUT_EVENTS')) {
+        } elseif ($this->consumerStdoutEvents) {
             $this->worker->emit($event);
-        } else {
-            $this->local->emit($event);
         }
     }
 

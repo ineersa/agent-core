@@ -128,7 +128,7 @@ final class HeadlessController
             $this->startSessionBroker();
             // Exclusive bootstrap ownership: old consumers have been retired,
             // and no new run_control or execution consumer exists yet. Startup
-            // cleanup uses the same local metadata decisions as in-process mode.
+            // cleanup uses the local metadata decisions.
             $this->dispatcher->dispatch(new ControllerSessionStartingEvent($this->sessionId));
         } catch (\Throwable $exception) {
             $this->brokerSupervisor->shutdownUntil(microtime(true) + 5.0);

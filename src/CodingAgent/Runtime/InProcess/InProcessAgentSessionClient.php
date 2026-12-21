@@ -5,82 +5,47 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\InProcess;
 
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
-use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
-use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
-use Ineersa\CodingAgent\Application\Message\RepairSession;
-use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
-use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
-use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
-use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
-use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
-use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\CodingAgent\Runtime\Exception\BackgroundProcessUnavailableException;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
-use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
-use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
-use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
-use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
-use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * In-process implementation of AgentSessionClient.
+ * The controller's own entry into agent-core.
  *
- * Calls agent-core services directly within the same process.
- * All data is still mapped through RuntimeEvent protocol DTOs so that
- * TUI code never sees agent-core domain objects.
- *
- * The AgentSessionClient service alias points here, so the controller's own
- * command handlers use this client inside the controller process. AgentCommand
- * also uses it for the TUI when --transport is not "process"; the TUI default
- * is JsonlProcessAgentSessionClient. It must stay behaviorally equivalent to
- * JsonlProcessAgentSessionClient.
+ * The controller command handlers start, attach and steer a session through this
+ * service inside the controller process: it builds the context messages, expands
+ * prompt templates and dispatches the run commands on agent.command.bus. Front-ends
+ * talk to the controller through JsonlProcessAgentSessionClient instead.
  */
-final class InProcessAgentSessionClient implements AgentSessionClient
+final class InProcessAgentSessionClient
 {
-    private ?string $bootstrapRequestId = null;
-    private ?string $bootstrapRunId = null;
-    private ?SessionBootstrapDescriptorDTO $bootstrapDescriptor = null;
-    /** @var \Generator<int, RuntimeEvent>|null */
-    private ?\Generator $bootstrapStream = null;
-    private bool $bootstrapEnded = false;
-
     public function __construct(
         private readonly AgentRunnerInterface $runner,
-        private readonly EventStoreInterface $eventStore,
-        private readonly RuntimeEventMapper $mapper,
         private readonly SystemPromptBuilder $systemPromptBuilder,
         private readonly AgentsContextDiscovery $agentsContextDiscovery,
         private readonly AgentsContextRenderer $agentsContextRenderer,
@@ -90,20 +55,12 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly HatfieldSessionStore $sessionMetaStore,
         private readonly ModelResolver $modelResolver,
         private readonly MessageBusInterface $commandBus,
-        private readonly ApplicationDbTransactionInterface $transactions,
-        private readonly BashBackgroundRequestService $backgroundRequests,
-        private readonly BackgroundProcessManager $backgroundProcesses,
-        private readonly ChildInvocationBackgroundService $childBackground,
-        private readonly BackgroundWorkSnapshotProvider $backgroundWork,
-        private readonly SessionBootstrapSpoolStore $bootstrapSpools,
-        private readonly SessionBootstrapTransfer $bootstrapTransfer,
         private readonly McpContextBuilder $mcpContext,
         private readonly HatfieldToolsContextBuilder $hatfieldToolsContext,
         private readonly SubagentToolSetResolver $toolSets,
         private readonly ToolSurfaceToolSetResolver $toolSurface,
         private readonly SessionScratchDirectory $scratch,
         private readonly McpClientServerCatalogPruner $mcpClientServers,
-        private readonly ?RuntimeEventSinkInterface $transientSink = null,
         private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
     ) {
@@ -119,34 +76,6 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $messages = $this->buildContextMessages(trim($request->runId));
 
         return $this->startWithContext($request, $metadata, $messages);
-    }
-
-    public function foregroundChildren(string $runId): array
-    {
-        return $this->childBackground->candidates($runId);
-    }
-
-    /** @param list<string> $observedChildRunIds */
-    public function backgroundWork(string $rootRunId, ?int $observedProcessId = null, array $observedChildRunIds = [], bool $includeChildHistory = false): BackgroundWorkSnapshotDTO
-    {
-        return $this->backgroundWork->snapshot($rootRunId, $observedProcessId, $observedChildRunIds, $includeChildHistory);
-    }
-
-    public function foregroundBash(string $runId): array
-    {
-        return array_map(
-            static fn ($process): BashBackgroundCandidateDTO => new BashBackgroundCandidateDTO($process->id, (string) $process->toolCallId, $process->pid),
-            $this->backgroundProcesses->foregroundTools($runId),
-        );
-    }
-
-    public function stopBackgroundProcess(string $runId, int $recordId): bool
-    {
-        if (!$this->backgroundProcesses->isAcceptedRecord($recordId, $runId)) {
-            throw new BackgroundProcessUnavailableException('Background process is no longer available in this session.');
-        }
-
-        return !$this->backgroundProcesses->stopByRecordId($recordId, $runId, waitForExit: false)->alreadyFinished;
     }
 
     /**
@@ -167,12 +96,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // earlier client gave until MCP discovery, on its own queue, writes the catalog again.
         $this->mcpClientServers->keepOnlyClientServers($runId, $clientMcpServers);
 
-        $this->bootstrapRequestId = Uuid::v4()->toRfc4122();
-        $this->bootstrapRunId = $runId;
-        $this->bootstrapDescriptor = null;
-        $this->bootstrapStream = null;
-        $this->bootstrapEnded = false;
-        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $this->bootstrapRequestId));
+        $bootstrapRequestId = Uuid::v4()->toRfc4122();
+        $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $bootstrapRequestId));
 
         // Attaching is a new parent lifetime: existing artifacts stay retrievable
         // and the same parent may still resume its own terminal children, which are
@@ -187,32 +112,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
         }
 
-        return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $this->bootstrapRequestId);
-    }
-
-    /** @param array<string, mixed> $cut */
-    public function acknowledgeBootstrap(array $cut): void
-    {
-        $descriptor = SessionBootstrapDescriptorDTO::fromArray($cut);
-        if (!$this->bootstrapEnded || null === $this->bootstrapDescriptor || $descriptor->toArray() !== $this->bootstrapDescriptor->toArray()) {
-            throw new \RuntimeException('Bootstrap acknowledgement is stale or incomplete.');
-        }
-        $this->bootstrapSpools->acknowledge($descriptor);
-        $this->bootstrapEnded = false;
-        $this->bootstrapStream = $this->bootstrapTransfer->catchUp($descriptor);
-    }
-
-    public function cancelBootstrap(string $runId): void
-    {
-        if ($this->bootstrapRunId !== $runId) {
-            return;
-        }
-        $this->bootstrapStream = null;
-        $this->bootstrapDescriptor = null;
-        $this->bootstrapRequestId = null;
-        $this->bootstrapRunId = null;
-        $this->bootstrapEnded = false;
-        $this->bootstrapSpools->cancel($runId);
+        return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $bootstrapRequestId);
     }
 
     public function send(string $runId, UserCommand $command): void
@@ -221,8 +121,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         // Host-provenance metadata marks automatic messages, not typed input.
         $metadata = \is_array($command->payload['metadata'] ?? null) ? $command->payload['metadata'] : [];
 
-        // answer_human and shell_command carry machine/payload answers, and
-        // automatic messages are not typed, so prompt templates do not expand them.
+        // answer_human carries a payload answer and automatic messages are not
+        // typed, so prompt templates do not expand them.
         if ([] === $metadata && \in_array($command->type, [UserCommandTypeEnum::Message, UserCommandTypeEnum::Steer, UserCommandTypeEnum::FollowUp], true)) {
             $text = $this->promptTemplateService->expandPromptTemplate($text);
         }
@@ -257,80 +157,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
                 (string) ($command->payload['question_id'] ?? ''),
                 $command->payload['answer'] ?? null,
             ),
-            UserCommandTypeEnum::ShellCommand => $this->handleShellCommandSend($runId, $command),
-            UserCommandTypeEnum::BackgroundBash => $this->backgroundRequests->request($runId, $command->payload),
-            UserCommandTypeEnum::BackgroundChild => $this->childBackground->request($runId, $command->payload),
-            UserCommandTypeEnum::SelectHistoryTurn => $this->handleInProcessSelectHistoryTurn($runId, $command),
-            UserCommandTypeEnum::Cancel => throw new \InvalidArgumentException(\sprintf('Unknown UserCommand type: "%s"', $command->type->value)),
+            default => throw new \InvalidArgumentException(\sprintf('Unsupported UserCommand type for the controller: "%s"', $command->type->value)),
         };
-    }
-
-    public function beginObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function endObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function events(string $runId, int $afterSeq = 0): iterable
-    {
-        // Yield transient streaming events BEFORE canonical events.
-        // During the LLM stream, the RuntimeEventStreamObserver emits
-        // thinking/text deltas into the in-memory sink. These arrive
-        // before coarse completion events (llm_step_completed) that
-        // finalize the message. Yielding transients first ensures the
-        // projector sees streaming block creation/updates before the
-        // completion handler tries to finalize them, preventing:
-        //   - Duplicate assistant blocks (one from completion, one
-        //     from later streaming deltas)
-        //   - Thinking blocks appearing after the main response
-        //   - Empty thinking blocks when deltas arrive too late
-        if ($this->transientSink instanceof InMemoryRuntimeEventSink) {
-            foreach ($this->transientSink->drain($runId) as $event) {
-                if (null !== $this->bootstrapRequestId && $runId === $this->bootstrapRunId) {
-                    if ('bootstrap.available' === $event->type && ($event->payload['request_id'] ?? null) === $this->bootstrapRequestId) {
-                        $this->bootstrapDescriptor = SessionBootstrapDescriptorDTO::fromArray($event->payload);
-                        $this->bootstrapStream = $this->bootstrapTransfer->frames($this->bootstrapDescriptor);
-                        yield $event;
-                    }
-                    continue;
-                }
-                yield $event;
-            }
-        }
-
-        if ($runId === $this->bootstrapRunId) {
-            $stream = $this->bootstrapStream;
-            if (null !== $stream) {
-                foreach ($stream as $event) {
-                    if ('bootstrap.end' === $event->type) {
-                        $this->bootstrapEnded = true;
-                    } elseif ('session.ready' === $event->type) {
-                        $this->bootstrapRequestId = null;
-                        $this->bootstrapRunId = null;
-                        $this->bootstrapDescriptor = null;
-                    }
-                    yield $event;
-                }
-                if ($this->bootstrapStream === $stream) {
-                    $this->bootstrapStream = null;
-                }
-            }
-
-            return;
-        }
-
-        $cut = $this->eventStore->latestSequenceFor($runId);
-        if (null === $cut) {
-            return;
-        }
-        foreach ($this->eventStore->rangeFor($runId, $afterSeq + 1, $cut) as $runEvent) {
-            $runtimeEvent = $this->mapper->toRuntimeEvent($runEvent);
-            if (null !== $runtimeEvent) {
-                yield $runtimeEvent;
-            }
-        }
     }
 
     public function cancel(string $runId): void
@@ -338,62 +166,9 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         $this->runner->cancel($runId);
     }
 
-    public function shellExecute(string $command, string $sessionId, string $cwd): RunHandle
-    {
-        // In-process and controller transports both enter the same
-        // ApplyShellCommand pipeline. The configured in-process bus is
-        // synchronous, so the worker has completed before this returns.
-        $this->runner->shell($sessionId, $command);
-
-        return new RunHandle(runId: $sessionId, status: 'completed');
-    }
-
     public function compact(string $runId, ?string $customInstructions = null): void
     {
         $this->runner->compact($runId, $customInstructions);
-    }
-
-    public function repair(string $runId, bool $apply = true): RepairResult
-    {
-        if ('' === $runId) {
-            throw new \InvalidArgumentException('repair requires a non-empty runId.');
-        }
-
-        $envelope = $this->commandBus->dispatch(new RepairSession($runId, $apply, Uuid::v4()->toRfc4122(), $this->transactions->committedTransition($runId)));
-        $result = $envelope->last(HandledStamp::class)?->getResult();
-        if (!$result instanceof RepairResult) {
-            throw new \LogicException('In-process repair requires synchronous owner handling.');
-        }
-
-        return $result;
-    }
-
-    /**
-     * No-op for process teardown: the in-process transport owns no subprocess
-     * tree. Still a session-boundary hook for callers that always shut down
-     * before /new or /resume.
-     *
-     * The /reload guards guarantee the run is idle/terminal before reload,
-     * so no runner work is in flight; dropping the old container's service
-     * references releases everything else via destructors.
-     */
-    public function shutdown(): void
-    {
-        if (null !== $this->bootstrapRunId) {
-            $this->cancelBootstrap($this->bootstrapRunId);
-        }
-    }
-
-    /**
-     * In-process mode has no MCP consumer to drain the in-memory transport.
-     */
-    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
-    {
-        if ('' === $runId) {
-            throw new \InvalidArgumentException('refreshMcpCatalog requires a non-empty runId.');
-        }
-
-        throw new McpRefreshRefusedException('MCP reconnect is unsupported in in-process mode: no MCP consumer is running.');
     }
 
     /**
@@ -443,9 +218,8 @@ final class InProcessAgentSessionClient implements AgentSessionClient
 
         // Discover and inject AGENTS.md project context as a synthetic user-context
         // message (between system prompt and real user message), rebuilt on attach.
-        // Note: Both the InProcess and JsonlProcess (controller subprocess) session
-        // client paths flow through this method — the controller's StartRunHandler
-        // delegates directly to this client. So a single injection point covers both.
+        // The controller's StartRunHandler and ResumeHandler both reach this method,
+        // so it is the single injection point for every front-end.
         $agentsContext = $this->agentsContextDiscovery->discover();
         if ([] !== $agentsContext) {
             $contextText = $this->agentsContextRenderer->render($agentsContext);
@@ -560,21 +334,5 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         }
 
         return new RunHandle(runId: $runId, status: 'running');
-    }
-
-    private function handleInProcessSelectHistoryTurn(string $runId, UserCommand $command): void
-    {
-        $targetTurnNo = (int) ($command->payload['turn_no'] ?? 0);
-
-        $this->commandBus->dispatch(new SelectHistoryEntry($runId, $targetTurnNo, Uuid::v4()->toRfc4122(), (string) ($command->payload['role'] ?? 'user')));
-    }
-
-    /**
-     * Forward a shell command submitted while a run already exists through
-     * the same locked pipeline used by first-input shellExecute().
-     */
-    private function handleShellCommandSend(string $runId, UserCommand $command): void
-    {
-        $this->runner->shell($runId, $command->text ?? '');
     }
 }

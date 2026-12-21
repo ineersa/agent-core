@@ -536,10 +536,6 @@ final class FakeNoopAgentRunner implements AgentRunnerInterface
         return $input->runId ?? 'fake-run-id';
     }
 
-    public function shell(string $runId, string $rawInput): void
-    {
-    }
-
     public function steer(string $runId, AgentMessage $message): void
     {
     }

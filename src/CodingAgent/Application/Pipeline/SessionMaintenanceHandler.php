@@ -23,13 +23,12 @@ use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RunHistoryPositionChangedEventFactory;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Repair\RepairResultNormalizer;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
@@ -44,8 +43,7 @@ final readonly class SessionMaintenanceHandler
     public function __construct(
         private HistorySelectionServiceInterface $history,
         private SessionRepairServiceInterface $repair,
-        private InMemoryRuntimeEventSink $sink,
-        private StdoutRuntimeEventSink $stdoutSink,
+        private RuntimeEventSinkInterface $stdoutSink,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
         private bool $consumerStdoutEvents,
         private LoggerInterface $logger,
@@ -282,8 +280,6 @@ final readonly class SessionMaintenanceHandler
     {
         if ($this->consumerStdoutEvents) {
             $this->stdoutSink->emit($event);
-        } else {
-            $this->sink->emit($event);
         }
     }
 }

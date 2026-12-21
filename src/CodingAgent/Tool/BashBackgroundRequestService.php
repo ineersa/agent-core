@@ -14,19 +14,10 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 final readonly class BashBackgroundRequestService
 {
     public function __construct(
-        private BackgroundProcessManager $manager,
         private DenormalizerInterface $serializer,
         private ValidatorInterface $validator,
         private LoggerInterface $logger,
     ) {
-    }
-
-    /** @param array<string, mixed> $payload */
-    public function request(string $runId, array $payload): bool
-    {
-        $request = $this->prepare($runId, $payload);
-
-        return null !== $request && $this->manager->requestBackground($request->runId, $request->recordId, $request->toolCallId);
     }
 
     /** @param array<string, mixed> $payload */

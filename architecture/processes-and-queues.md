@@ -199,8 +199,9 @@ flowchart TB
 - Amp HTTP, retry delays and subprocess supervision yield. Synchronous CPU,
   filesystem/database calls or blocking extensions still stall peers in that
   consumer. Fibers are not CPU parallelism.
-- Idle receive uses cooperative broker WAIT integration
-  (`LlmFiberConsumeWaitSubscriber`). A Revolt timer, not `SIGALRM`, renews leases
+- Idle receive uses cooperative broker WAIT integration: the command's own
+  worker listener waits on all of its queues at once and a stop signal cancels
+  that wait. A Revolt timer, not `SIGALRM`, renews leases
   every five seconds while the event loop can run. Stock consumers use Messenger's
   native keepalive.
 

@@ -22,7 +22,7 @@ final class ReloadArgvBuilderTest extends TestCase
     #[Test]
     public function testKeepsScriptNameAndPersistentPolicyOnResume(): void
     {
-        $argv = ['/usr/bin/php', 'bin/console', 'agent', '--model=deepseek/deepseek-v4-pro', '--reasoning=high', '--transport=process', '--tools-excluded=bash', '--cwd=/work'];
+        $argv = ['/usr/bin/php', 'bin/console', 'agent', '--model=deepseek/deepseek-v4-pro', '--reasoning=high', '--no-skills', '--tools-excluded=bash', '--cwd=/work'];
 
         $result = ReloadArgvBuilder::build($argv, '7');
 
@@ -31,7 +31,7 @@ final class ReloadArgvBuilderTest extends TestCase
             '/usr/bin/php',
             'bin/console',
             'agent',
-            '--transport=process',
+            '--no-skills',
             '--tools-excluded=bash',
             '--cwd=/work',
             '--resume=7',

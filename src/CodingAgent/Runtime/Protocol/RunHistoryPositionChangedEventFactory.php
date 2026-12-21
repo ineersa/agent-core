@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\Protocol;
 
 /**
- * Single construction site for run.history_position_changed (process + in-process).
+ * Single construction site for run.history_position_changed.
  */
 final class RunHistoryPositionChangedEventFactory
 {
