@@ -11,9 +11,8 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\Tui\CompactHeader\CompactHeaderWidget;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterBarWidget;
-use Ineersa\Tui\Footer\FooterDataProvider;
 use Ineersa\Tui\Footer\FooterSegment;
-use Ineersa\Tui\Footer\FooterSegmentProvider;
+use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Startup\LoadedResourcesWidget;
 use Ineersa\Tui\Status\StatusPanelWidget;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -95,7 +94,6 @@ ASCII;
     private readonly LiveTextWidget $editorSepWidget;
     private readonly FooterBarWidget $footerWidget;
     private readonly LiveTextWidget $footerSepWidget;
-    private readonly FooterDataProvider $footerDataProvider;
     private readonly BackgroundWorkWidget $backgroundRowsWidget;
 
     /* ── Status/working state (sole owner/writer; synced to native widgets) ── */
@@ -121,7 +119,6 @@ ASCII;
         private readonly PromptEditor $promptEditor,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
         TranscriptDisplayState $displayState = new TranscriptDisplayState(),
-        private readonly bool $temporary = false,
     ) {
         // ── Instantiate directly mounted native chrome widgets ──
         // Native TextWidget wraps the logo to the live columns, so narrow terminals reflow it.
@@ -136,9 +133,7 @@ ASCII;
         );
         $this->pendingWidget = new TextWidget('');
         $this->statusPanelWidget = new StatusPanelWidget($theme);
-        $this->footerDataProvider = new FooterDataProvider();
-        $this->footerDataProvider->setProvider('_default', $this->createDefaultFooterProvider());
-        $this->footerWidget = new FooterBarWidget($theme, $this->footerDataProvider);
+        $this->footerWidget = new FooterBarWidget($theme);
         $this->loadedResourcesWidget = new LoadedResourcesWidget($theme);
         $this->compactHeaderWidget = new CompactHeaderWidget($theme);
         $this->backgroundRowsWidget = new BackgroundWorkWidget($theme, $this->promptEditor->getWidget(), $this->footerWidget);
@@ -407,7 +402,7 @@ ASCII;
         }
 
         // Panel-only: keyed statuses never fan out into the footer bar.
-        // Footer content comes from explicit FooterSegmentProvider APIs.
+        // Footer content comes from the session footer provider.
         // Push the full entry map so StatusPanelWidget repaints.
         if (null === $text) {
             unset($this->statusEntries[$key]);
@@ -493,15 +488,13 @@ ASCII;
     }
 
     /**
-     * Register an additional footer segment provider.
+     * Set the session's footer segments, read on every render: {@see FooterStateSegmentProvider::getSegments()}.
      *
-     * Providers are invoked on every footer render. Use this to add
-     * live data segments such as model, token usage, or elapsed time.
+     * @param \Closure(): list<FooterSegment> $segments
      */
-    public function addFooterProvider(FooterSegmentProvider $provider): void
+    public function setFooterSegments(\Closure $segments): void
     {
-        $this->footerDataProvider->addProvider($provider);
-        $this->footerWidget->invalidate();
+        $this->footerWidget->setSegmentSource($segments);
     }
 
     /**
@@ -747,46 +740,5 @@ ASCII;
         if (!$this->workingWidget->isRunning()) {
             $this->workingWidget->start();
         }
-    }
-
-    /* ────────── Helpers ────────── */
-
-    private function createDefaultFooterProvider(): FooterSegmentProvider
-    {
-        $sessionId = $this->sessionId;
-        $temporary = $this->temporary;
-
-        // A temporary session shows no ID: it can never be resumed by it.
-        return new readonly class($sessionId, $temporary) implements FooterSegmentProvider {
-            public function __construct(
-                private string $sessionId,
-                private bool $temporary,
-            ) {
-            }
-
-            /** @return list<FooterSegment> */
-            public function getSegments(): array
-            {
-                if ('' === $this->sessionId) {
-                    return [];
-                }
-
-                if ($this->temporary) {
-                    return [
-                        new FooterSegment(
-                            text: 'temporary',
-                            priority: 110,
-                        ),
-                    ];
-                }
-
-                return [
-                    new FooterSegment(
-                        text: 'session '.$this->sessionId,
-                        priority: 110,
-                    ),
-                ];
-            }
-        };
     }
 }

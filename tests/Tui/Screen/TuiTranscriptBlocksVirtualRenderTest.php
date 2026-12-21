@@ -176,7 +176,7 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
         $state = new TuiSessionState(self::SESSION_ID);
         $applier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $harness = new VirtualTuiHarness(columns: 120, rows: 30, sessionId: self::SESSION_ID);
-        $harness->screen()->addFooterProvider(new FooterStateSegmentProvider($state));
+        $harness->screen()->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
         $harness->screen()->setWorkingVisible(false);
         $child = [
             'agent_name' => 'worker', 'artifact_id' => 'agent_cache', 'agent_run_id' => 'child-cache',

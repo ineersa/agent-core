@@ -6,7 +6,6 @@ namespace Ineersa\Tui\Listener;
 
 use Ineersa\Tui\Footer\ContextUsageFormatter;
 use Ineersa\Tui\Footer\FooterSegment;
-use Ineersa\Tui\Footer\FooterSegmentProvider;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 
@@ -21,12 +20,13 @@ use Ineersa\Tui\Theme\ThemeColorEnum;
  *     ⏱ elapsed (20)
  *     ⌂ cwd (25)
  *     ⎇ branch (30)
+ *     session id, or "temporary" (110)
  *
  * Reasoning level is NOT shown as a text segment on the main footer — it only
  * affects the diamond AND model-name colour (matching Pi's thinking-level colouring).
  * Live-child footer is different: selected child model text includes reasoning.
  */
-final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
+final readonly class FooterStateSegmentProvider
 {
     public function __construct(
         private TuiSessionState $state,
@@ -37,10 +37,62 @@ final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
     public function getSegments(): array
     {
         $s = $this->state;
-        if ($s->subagentLiveView->active) {
-            return $this->liveViewSegments($s);
+        $segments = $s->subagentLiveView->active ? $this->liveViewSegments($s) : $this->mainSegments($s);
+        // A temporary session shows no ID: it can never be resumed by it.
+        if ('' !== $s->sessionId) {
+            $segments[] = new FooterSegment(text: $s->temporary ? 'temporary' : 'session '.$s->sessionId, priority: 110);
         }
 
+        return $segments;
+    }
+
+    /**
+     * Stable fingerprint of rendered footer segments for tick coalescing.
+     *
+     * Includes text, priority, and color so elapsed/tps/token updates trigger
+     * a repaint without re-rendering on every Revolt tick when unchanged.
+     */
+    public function footerFingerprint(): string
+    {
+        $parts = [];
+        foreach ($this->getSegments() as $segment) {
+            $parts[] = \sprintf(
+                '%d:%s:%s',
+                $segment->priority,
+                $segment->text,
+                $segment->color?->value,
+            );
+        }
+
+        return implode("\n", $parts);
+    }
+
+    // ── Formatting helpers ──
+
+    /**
+     * Map a reasoning level to the dedicated ThemeColorEnum thinking token.
+     *
+     * Uses the semantic ThemeColorEnum::Thinking* tokens (not generic
+     * Accent/Warning/Dim) for consistent reasoning-level colouring
+     * across the diamond, model name, and any future thinking indicators.
+     *
+     * Delegates to {@see ThemeColorEnum::forReasoning()}, which owns the
+     * mapping; other callers such as the editor border colour use that
+     * method directly.
+     */
+    public static function thinkingColor(string $reasoning): ThemeColorEnum
+    {
+        return ThemeColorEnum::forReasoning($reasoning);
+    }
+
+    public static function formatTokenCount(int $n): string
+    {
+        return ContextUsageFormatter::formatTokenCount($n);
+    }
+
+    /** @return list<FooterSegment> */
+    private function mainSegments(TuiSessionState $s): array
+    {
         $segments = [];
 
         // ── Group 1: ◆ model (priorities 0-2) ──
@@ -163,50 +215,6 @@ final readonly class FooterStateSegmentProvider implements FooterSegmentProvider
         }
 
         return $segments;
-    }
-
-    /**
-     * Stable fingerprint of rendered footer segments for tick coalescing.
-     *
-     * Includes text, priority, and color so elapsed/tps/token updates trigger
-     * a repaint without re-rendering on every Revolt tick when unchanged.
-     */
-    public function footerFingerprint(): string
-    {
-        $parts = [];
-        foreach ($this->getSegments() as $segment) {
-            $parts[] = \sprintf(
-                '%d:%s:%s',
-                $segment->priority,
-                $segment->text,
-                $segment->color->value,
-            );
-        }
-
-        return implode("\n", $parts);
-    }
-
-    // ── Formatting helpers ──
-
-    /**
-     * Map a reasoning level to the dedicated ThemeColorEnum thinking token.
-     *
-     * Uses the semantic ThemeColorEnum::Thinking* tokens (not generic
-     * Accent/Warning/Dim) for consistent reasoning-level colouring
-     * across the diamond, model name, and any future thinking indicators.
-     *
-     * Delegates to {@see ThemeColorEnum::forReasoning()}, which owns the
-     * mapping; other callers such as the editor border colour use that
-     * method directly.
-     */
-    public static function thinkingColor(string $reasoning): ThemeColorEnum
-    {
-        return ThemeColorEnum::forReasoning($reasoning);
-    }
-
-    public static function formatTokenCount(int $n): string
-    {
-        return ContextUsageFormatter::formatTokenCount($n);
     }
 
     /** @return list<FooterSegment> */

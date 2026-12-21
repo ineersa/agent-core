@@ -6,6 +6,7 @@ namespace Ineersa\Tui\Tests\Screen;
 
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
@@ -383,6 +384,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
             new PromptEditor(),
         );
         $screen->mount($tui);
+        $screen->setFooterSegments(static fn (): array => [new FooterSegment(text: 'session question-paint', priority: 110)]);
 
         $factory = new TranscriptBlockFactory();
         $blocks = [];

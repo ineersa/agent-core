@@ -9,7 +9,7 @@ use Ineersa\Tui\Theme\ThemeColorEnum;
 /**
  * A single segment of data rendered in the footer bar.
  *
- * Segments are contributed by FooterSegmentProvider implementations,
+ * Segments come from the session footer provider (FooterStateSegmentProvider),
  * then sorted by priority and rendered left-to-right by FooterBarWidget.
  *
  * When color is provided, {@see FooterBarWidget} wraps the segment text

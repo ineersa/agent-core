@@ -13,7 +13,8 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
 /**
  * Default footer bar widget.
  *
- * Renders a compact single line of segments from the FooterDataProvider.
+ * Renders a compact line of segments, sorted by priority, from the segment
+ * source set at session mount (the session footer provider).
  * Each segment may carry an optional ThemeColorEnum — when present, it is
  * wrapped in the theme's ANSI formatting before joining.
  *
@@ -33,23 +34,31 @@ final class FooterBarWidget extends AbstractWidget
 {
     private const int GROUP_SEPARATOR_GAP = 5;
 
+    /** @var (\Closure(): list<FooterSegment>)|null */
+    private ?\Closure $segments = null;
+
     public function __construct(
         private readonly TuiTheme $theme,
-        private readonly FooterDataProvider $dataProvider,
     ) {
+    }
+
+    /**
+     * @param \Closure(): list<FooterSegment> $segments read on every render
+     */
+    public function setSegmentSource(\Closure $segments): void
+    {
+        $this->segments = $segments;
+        $this->invalidate();
     }
 
     /** @return string[] */
     public function render(RenderContext $context): array
     {
-        $segments = $this->dataProvider->getSegments();
-
+        $segments = null === $this->segments ? [] : ($this->segments)();
         if ([] === $segments) {
-            return [AnsiUtils::truncateToWidth(
-                $this->theme->color(ThemeColorEnum::Footer, '  ◆ agent-core  |  type /help for commands'),
-                $context->getColumns(),
-            )];
+            return [];
         }
+        usort($segments, static fn (FooterSegment $a, FooterSegment $b): int => $a->priority <=> $b->priority);
 
         // ── Build segment structs with ANSI text and separator prefix ──
         // Each struct stores the rendered text and the separator that precedes it.

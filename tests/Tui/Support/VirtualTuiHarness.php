@@ -7,6 +7,7 @@ namespace Ineersa\Tui\Tests\Support;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Editor\PromptEditor;
+use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -40,7 +41,6 @@ final class VirtualTuiHarness
         ?ThemePalette $palette = null,
         ?TuiTranscriptConfig $displayConfig = null,
         ?TranscriptDisplayState $displayState = null,
-        bool $temporary = false,
     ) {
         $this->terminal = new VirtualTerminal(columns: $columns, rows: $rows);
         $palette ??= self::defaultVirtualPalette();
@@ -51,10 +51,11 @@ final class VirtualTuiHarness
             promptEditor: new PromptEditor(),
             displayConfig: $displayConfig ?? new TuiTranscriptConfig(),
             displayState: $displayState ?? new TranscriptDisplayState(compactGroups: false),
-            temporary: $temporary,
         );
         $this->tui = new SessionTui(terminal: $this->terminal);
         $this->screen->mount($this->tui);
+        // The session label alone, as the footer's last group; mount FooterStateSegmentProvider for the full footer.
+        $this->screen->setFooterSegments(static fn (): array => '' === $sessionId ? [] : [new FooterSegment(text: 'session '.$sessionId, priority: 110)]);
     }
 
     public function screen(): ChatScreen
