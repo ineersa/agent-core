@@ -199,22 +199,10 @@ parameters:
 			path: src/CodingAgent/Docs/BuiltinDocsValidator.php
 
 		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/Extension/Agent/ConfiguredModelAgentRunner.php
-
-		-
 			message: '#^Constructor parameter \$extensionAllowlistReader of Ineersa\\CodingAgent\\Extension\\Agent\\ExtensionAgentJobWorker is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/CodingAgent/Extension/Agent/ExtensionAgentJobWorker.php
-
-		-
-			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Extension\\Agent\\IsolatedAgentToolbox is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Extension/Agent/IsolatedAgentToolbox.php
 
 		-
 			message: '#^Constructor parameter \$extensionAllowlistReader of Ineersa\\CodingAgent\\Extension\\ExtensionAfterTurnCommitHookSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'

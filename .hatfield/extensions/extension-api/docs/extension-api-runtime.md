@@ -62,8 +62,8 @@ stays. Pass a value in `env` when the command needs one of them. `ExecResultDTO`
 `AfterTurnCommitHookInterface::onAfterTurnCommit(AfterTurnCommitHookContextDTO $context)`.
 The context carries `runId`, `turnNo`, `status`, `effectsCount` and `events`: the committed
 batch as `AfterTurnCommitEventSummaryDTO` (`seq`, `type`, `payload`, nullable `turnNo` and
-ISO-8601 `createdAt`) — not private host services. Delivery is best effort; repair gaps
-from `sessionEvents()` during recovery or compaction.
+ISO-8601 `createdAt`) — not private host services. Delivery is best effort: a worker
+failure or crash can drop a batch.
 
 ## Session-start hooks
 
@@ -92,15 +92,6 @@ This also permits startup jobs to execute before run-control projection recovery
 Unknown identity or unavailable storage throws; never treat a failed lookup as
 main-run permission. Recheck eligibility when a queued job executes as well as
 when it is dispatched.
-
-## Session events
-
-`sessionEvents()` returns a `SessionEventReaderInterface`. `readRange(string $runId,
-int $startSeq, int $endSeq): iterable` yields `SessionEventDTO` (`runId`, `seq`, `turnNo`,
-`type`, `payload`, `createdAt`) with inclusive bounds; unknown or empty sessions yield
-nothing, and read failures throw `SessionEventReaderException`. An empty `runId` or a non-positive `startSeq` or `endSeq` throws `InvalidArgumentException`; `endSeq < startSeq` yields nothing. Implementations may scan
-the whole log: use it for recovery/compaction catch-up, not on every turn, and not as a
-substitute for missing public APIs.
 
 ## Selected session and live events
 
@@ -182,12 +173,8 @@ sequence). Return `continue()`, `cancel($reason)`,
 `replaceSummary($text)`, or construct the DTO with `additionalInstructions` and JSON-safe
 `metadata`. Do not reach into compaction internals.
 
-## Agent runner and async jobs
+## Async jobs
 
-- `agent()` → `AgentRunnerInterface`. `run(AgentCallRequestDTO $request): void` blocks until the call and its tool loop finish; failures throw. `contextWindow(string $exactModel): ?int` reads the configured window; treat `null` as a configuration error, not a default.
-- `AgentCallRequestDTO` requires `model` (an exact configured `provider/model`; `@alias` forms are rejected), `sessionId`, `instructions` and `input`. Optional `tools` is a list of `AgentToolDTO(name, description, parametersJsonSchema, handler)` with an `ExtensionToolHandlerInterface` handler, available only to that call. Optional `correlationId` tags logs; `maxToolCalls` (default 50) bounds the tool loop.
-- Optional `AgentCallRequestDTO::maxDurationSeconds` sets both Symfony HttpClient idle `timeout` and total `max_duration` for that call only. Omit it to keep the shared LLM client defaults.
-- Optional `AgentCallRequestDTO::thinkingLevel` overrides Hatfield thinking for that call only (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). PHP callers migrating from strings should pass `Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum` cases, e.g. `thinkingLevel: ThinkingLevelEnum::Off` instead of `thinkingLevel: 'off'`. Configuration and wire values remain strings. Pass `null` or omit the argument to keep session/default reasoning. An explicit `Off` may add provider disable options only when the model catalog declares a supported `thinking_format` (for example `llama_cpp` → `chat_template_kwargs.enable_thinking=false`). Session/default `off` without this field does not add that flag.
 - `registerExtensionAgentJobHandler($id, $handler)` + `dispatchExtensionAgentJob($request)` for asynchronous extension jobs. `ExtensionAgentJobRequestDTO(handlerId, payload = [], jobId = null, correlationId = null)` rejects non-JSON-safe payloads. The worker calls `ExtensionAgentJobHandlerInterface::handle(ExtensionApiInterface $api, array $payload, ?string $jobId, ?string $correlationId)` with its own process-local API.
 
 Failures are bounded to the job/call; do not assume shared mutable memory across host processes.

@@ -15,7 +15,6 @@ use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -31,7 +30,6 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
@@ -67,8 +65,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         private AppConfig $appConfig,
         private ExecInterface $execBridge,
         private CommandRegistryInterface $commandRegistry,
-        private AgentRunnerInterface $agentRunner,
-        private SessionEventReaderInterface $sessionEventReader,
         private ExtensionAgentJobRegistry $extensionAgentJobRegistry,
         private ExtensionAgentJobDispatcher $extensionAgentJobDispatcher,
         private StackToolExecutionContextAccessor $toolContextAccessor,
@@ -234,16 +230,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerBeforeCompactionHook(BeforeCompactionHookInterface $hook): void
     {
         $this->hookRegistry->addBeforeCompactionHook($hook);
-    }
-
-    public function agent(): AgentRunnerInterface
-    {
-        return $this->agentRunner;
-    }
-
-    public function sessionEvents(): SessionEventReaderInterface
-    {
-        return $this->sessionEventReader;
     }
 
     public function session(): SessionContextInterface

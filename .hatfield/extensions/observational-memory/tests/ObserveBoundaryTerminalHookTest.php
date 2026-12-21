@@ -18,7 +18,7 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
     #[DataProvider('boundaries')]
     public function testTerminalSemantics(string $status, string $type, array $payload, bool $dispatch): void
     {
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($dispatch ? $this->once() : $this->never())->method('dispatchExtensionAgentJob')->with($this->callback(static function (ExtensionAgentJobRequestDTO $job) use ($payload): bool {
             return ObserveBoundaryTerminalHook::HANDLER_ID === $job->handlerId
                 && ['run_id' => 'run-1', 'terminal_end_seq' => 148, 'terminal_status' => $payload['reason'] ?? 'failed'] === $job->payload;
@@ -39,7 +39,7 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
     #[DataProvider('excluded')]
     public function testExcludedRunsNeverDispatch(bool $child, bool $projectAllowed): void
     {
-        $api = $this->api(child: $child);
+        $api = $this->api(child: $child, mock: true);
         $api->expects($this->never())->method('dispatchExtensionAgentJob');
         (new ObserveBoundaryTerminalHook($api, new NullLogger(), $projectAllowed))->onAfterTurnCommit(new AfterTurnCommitHookContextDTO('run-1', 1, 'completed', [new AfterTurnCommitEventSummaryDTO(9, 'agent_end', ['reason' => 'completed'])], 0));
     }
@@ -52,7 +52,7 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
 
     public function testTemporarySessionIsNeverObserved(): void
     {
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($this->once())->method('isTemporarySession')->with('run-1')->willReturn(true);
         $api->expects($this->never())->method('dispatchExtensionAgentJob');
 
@@ -61,7 +61,7 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
 
     public function testCheckoutInspectionStaysOutsideCommittedTurnPath(): void
     {
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($this->never())->method('getCwd');
         $api->expects($this->never())->method('exec');
         $api->expects($this->exactly(2))->method('dispatchExtensionAgentJob');

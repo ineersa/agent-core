@@ -20,7 +20,7 @@ final class ObserveBoundaryJobHandlerTest extends OmTestCase
     {
         $logger = new TestLogger();
         $http = new MockHttpClient();
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($this->never())->method('isChildRun');
         $api->expects($this->never())->method('getCwd');
         (new ObserveBoundaryJobHandler($logger, $http))->handle($api, $payload, 'queued-job', $correlationId);
@@ -58,7 +58,7 @@ final class ObserveBoundaryJobHandlerTest extends OmTestCase
             return new MockResponse(json_encode(['ok' => true, 'contract_version' => 1, 'status' => 'queued']), ['http_code' => 1 === \count($calls) ? 503 : 202]);
         });
         $handler = new ObserveBoundaryJobHandler(new NullLogger(), $http);
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($this->never())->method('dispatchExtensionAgentJob');
         $handler->handle($api, ['run_id' => 'session', 'terminal_end_seq' => 9, 'terminal_status' => 'completed'], null, null);
         $handler->handle($api, ['run_id' => 'session', 'terminal_end_seq' => 148, 'terminal_status' => 'failed'], null, null);

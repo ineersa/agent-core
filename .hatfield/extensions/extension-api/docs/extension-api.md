@@ -151,11 +151,10 @@ are **not rolled back**, so a failed load can leave earlier registrations active
 | `registerSessionStartHook` | Interactive controller session start |
 | `registerSessionDeletedHook` | Permanent local deletion completed (captured target identity) |
 | `registerBeforeCompactionHook` | Compaction contribution/trim |
-| `sessionEvents` | Read canonical session events |
 | `session` + `Session\Event` subscribers | Selected interactive session, its live events, and `sendMessage` automatic messages |
 | `isChildRun` | Host-owned session/native-child identity: child vs main run; unknown identity throws |
 | `isTemporarySession` | Host-owned temporary-session identity of the run's root session; unknown identity throws |
-| `agent` / extension-agent jobs | Isolated agent calls + async jobs |
+| `registerExtensionAgentJobHandler` / `dispatchExtensionAgentJob` | Async extension-agent jobs |
 | `tools` | Standalone noninteractive invocation of registered tools |
 | `notifyOwner` | Attributed notification through the owner mailbox |
 | `registerRecurringJobSource` | Extension-owned recurring jobs on Symfony Scheduler |

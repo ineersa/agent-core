@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Hatfield\ExtensionApi;
 
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -18,7 +17,6 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
@@ -155,8 +153,8 @@ interface ExtensionApiInterface
      *
      * The context includes the already-committed hot event batch (seq, type,
      * payload, turnNo when available). This is the best-effort acceleration
-     * path for post-commit observers such as observational memory. Permanent
-     * worker-failure/crash gaps are repaired by recovery/compaction reads.
+     * path for post-commit observers such as observational memory. Delivery is
+     * best effort: a worker failure or crash can drop a batch.
      */
     public function registerAfterTurnCommitHook(AfterTurnCommitHookInterface $hook): void;
 
@@ -181,14 +179,6 @@ interface ExtensionApiInterface
      * Empty/continue leaves the ordinary model compaction path intact.
      */
     public function registerBeforeCompactionHook(BeforeCompactionHookInterface $hook): void;
-
-    /**
-     * Hatfield-owned background agent runner.
-     *
-     * Runs one isolated model invocation with only the tools supplied on the
-     * request. Publicly blocking; may stream internally for provider transports.
-     */
-    public function agent(): AgentRunnerInterface;
 
     /**
      * Whether a known run is a child (named subagent).
@@ -216,14 +206,6 @@ interface ExtensionApiInterface
      * @throws \RuntimeException when the root session cannot be established
      */
     public function isTemporarySession(string $runId): bool;
-
-    /**
-     * Canonical session event reader for recovery/compaction catch-up only.
-     *
-     * Do not call this on every turn or boundary. Hot paths must use the
-     * AfterTurnCommit committed batch instead.
-     */
-    public function sessionEvents(): SessionEventReaderInterface;
 
     /**
      * Session selected in the interactive process, for listeners of the

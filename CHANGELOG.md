@@ -3,6 +3,23 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Breaking changes
+
+- **Extension API: unused capabilities are removed.** No bundled extension
+  used them, and they have no replacement. Remove calls to them, and remove
+  the methods from your own implementations of the interfaces, such as test
+  doubles. All in `Ineersa\Hatfield\ExtensionApi`:
+  - `ExtensionApiInterface::agent()`, with `Agent\AgentRunnerInterface`,
+    `Agent\AgentCallRequestDTO` and `Agent\AgentToolDTO`.
+  - `ExtensionApiInterface::sessionEvents()`, with
+    `Session\SessionEventReaderInterface`, `Session\SessionEventDTO` and
+    `Session\SessionEventReaderException`.
+
+  Unchanged: `Agent\ThinkingLevelEnum` and the asynchronous extension-agent
+  jobs.
+
 ## 0.3.13 (2026-12-20)
 
 ### Upgrade notes

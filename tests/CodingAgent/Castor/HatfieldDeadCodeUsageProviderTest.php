@@ -7,10 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Castor;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
-use Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
-use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventReader;
 use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
@@ -74,15 +72,10 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     /** @return iterable<string, array{class-string, string, bool}> */
     public static function capabilityMethods(): iterable
     {
-        yield 'host agent' => [ExtensionToolRegistryBridge::class, 'agent', true];
-        yield 'host events' => [ExtensionToolRegistryBridge::class, 'sessionEvents', true];
-        yield 'test agent' => [InMemoryExtensionApiBridge::class, 'agent', true];
-        yield 'test events' => [InMemoryExtensionApiBridge::class, 'sessionEvents', true];
-        yield 'runner context window' => [ConfiguredModelAgentRunner::class, 'contextWindow', true];
-        yield 'event reader' => [ExtensionSessionEventReader::class, 'readRange', true];
+        yield 'host rewrite hook' => [ExtensionToolRegistryBridge::class, 'registerToolCallRewriteHook', true];
+        yield 'test rewrite hook' => [InMemoryExtensionApiBridge::class, 'registerToolCallRewriteHook', true];
         yield 'canonical session events path' => [ExtensionSessionContext::class, 'getSessionEventsPath', true];
         yield 'internal session helper' => [ExtensionSessionContext::class, 'hasAgentRun', false];
-        yield 'other runner method' => [ConfiguredModelAgentRunner::class, 'buildStepId', false];
         yield 'other bridge method' => [ExtensionToolRegistryBridge::class, 'getCwd', false];
     }
 

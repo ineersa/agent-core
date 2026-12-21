@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\HatfieldExt\TaskWorkflow\Claude;
 
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -19,7 +18,6 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
@@ -157,22 +155,12 @@ final class ClaudeExtensionHost implements ExtensionApiInterface
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }
 
-    public function agent(): AgentRunnerInterface
-    {
-        throw UnsupportedHostCapabilityException::for(__FUNCTION__);
-    }
-
     public function isChildRun(string $runId): bool
     {
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }
 
     public function isTemporarySession(string $runId): bool
-    {
-        throw UnsupportedHostCapabilityException::for(__FUNCTION__);
-    }
-
-    public function sessionEvents(): SessionEventReaderInterface
     {
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }

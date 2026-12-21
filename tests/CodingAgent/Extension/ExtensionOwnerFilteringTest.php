@@ -28,7 +28,6 @@ use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
 use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
@@ -40,7 +39,6 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
@@ -183,8 +181,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
             appConfig: $appConfig,
             execBridge: $this->createStub(ExecInterface::class),
             commandRegistry: $this->createStub(CommandRegistryInterface::class),
-            agentRunner: $this->createStub(AgentRunnerInterface::class),
-            sessionEventReader: $this->createStub(SessionEventReaderInterface::class),
             extensionAgentJobRegistry: $jobs,
             extensionAgentJobDispatcher: new ExtensionAgentJobDispatcher(
                 $this->createStub(MessageBusInterface::class),

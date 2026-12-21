@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -25,7 +23,6 @@ use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionContextUsageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\SessionMessageDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
@@ -218,31 +215,6 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
     public function isTemporarySession(string $runId): bool
     {
         return false;
-    }
-
-    public function agent(): AgentRunnerInterface
-    {
-        return new class implements AgentRunnerInterface {
-            public function run(AgentCallRequestDTO $request): void
-            {
-                throw new \LogicException('agent() is not supported on the InMemoryExtensionApiBridge. Use the production ExtensionToolRegistryBridge.');
-            }
-
-            public function contextWindow(string $exactModel): ?int
-            {
-                throw new \LogicException('agent() is not supported on the InMemoryExtensionApiBridge. Use the production ExtensionToolRegistryBridge.');
-            }
-        };
-    }
-
-    public function sessionEvents(): SessionEventReaderInterface
-    {
-        return new class implements SessionEventReaderInterface {
-            public function readRange(string $runId, int $startSeq, int $endSeq): iterable
-            {
-                return [];
-            }
-        };
     }
 
     public function session(): SessionContextInterface

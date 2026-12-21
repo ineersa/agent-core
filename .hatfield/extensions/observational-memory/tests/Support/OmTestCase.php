@@ -39,16 +39,16 @@ abstract class OmTestCase extends TestCase
         return new OmQueryService($api->exec(), $api->getCwd(), $api->isChildRun(...), $this->settings(), librarianHttpClient: $http);
     }
 
-    protected function api(bool $child = false, bool $worktree = false, bool $temporary = false): ExtensionApiInterface
+    /** @param bool $mock a mock, for a test that sets expectations on the API; a stub otherwise */
+    protected function api(bool $child = false, bool $worktree = false, bool $temporary = false, bool $mock = false): ExtensionApiInterface
     {
-        $api = $this->createMock(ExtensionApiInterface::class);
+        $api = $mock ? $this->createMock(ExtensionApiInterface::class) : $this->createStub(ExtensionApiInterface::class);
         if ($temporary) {
             $api->method('isTemporarySession')->willReturn(true);
         }
         $api->method('getCwd')->willReturn($this->directory.'/.');
         $api->method('getSettings')->willReturn(['librarian' => ['url' => 'http://librarian.test:8093/prefix/_mcp']]);
         $api->method('isChildRun')->willReturn($child);
-        $api->expects($this->never())->method('sessionEvents');
         $exec = $this->createStub(ExecInterface::class);
         if (!is_dir($this->directory.'/.git')) {
             mkdir($this->directory.'/.git');

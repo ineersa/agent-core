@@ -46,8 +46,6 @@ use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandRegistryInterface;
@@ -58,7 +56,6 @@ use Ineersa\Hatfield\ExtensionApi\Exec\ExecResultDTO;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
@@ -722,8 +719,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
             $appConfig,
             $execBridge ?? $this->dummyExecBridge(),
             $commandRegistry ?? $this->dummyCommandRegistry(),
-            $this->dummyAgentRunner(),
-            $this->dummySessionEventReader(),
             new ExtensionAgentJobRegistry(),
             new ExtensionAgentJobDispatcher(new class implements MessageBusInterface {
                 public function dispatch(object $message, array $stamps = []): Envelope
@@ -752,30 +747,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
             sessionStore: $sessionStore ?? ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp'),
             logger: $bridgeLogger ?? new NullLogger(),
         );
-    }
-
-    private function dummyAgentRunner(): AgentRunnerInterface
-    {
-        return new class implements AgentRunnerInterface {
-            public function run(AgentCallRequestDTO $request): void
-            {
-            }
-
-            public function contextWindow(string $exactModel): ?int
-            {
-                return null;
-            }
-        };
-    }
-
-    private function dummySessionEventReader(): SessionEventReaderInterface
-    {
-        return new class implements SessionEventReaderInterface {
-            public function readRange(string $runId, int $startSeq, int $endSeq): iterable
-            {
-                return [];
-            }
-        };
     }
 
     private function dummyToolCallHook(string $label = 'test'): ToolCallHookInterface

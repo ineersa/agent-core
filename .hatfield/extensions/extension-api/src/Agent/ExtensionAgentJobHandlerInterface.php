@@ -11,8 +11,7 @@ use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
  *
  * Handlers are registered during extension register() in each process that
  * loads extensions (including messenger:consume extension_agent). They receive
- * the process-local ExtensionApiInterface so they may call agent()/sessionEvents()
- * and construct isolated tools in-process. Handlers themselves are never serialized.
+ * the process-local ExtensionApiInterface. Handlers themselves are never serialized.
  */
 interface ExtensionAgentJobHandlerInterface
 {
