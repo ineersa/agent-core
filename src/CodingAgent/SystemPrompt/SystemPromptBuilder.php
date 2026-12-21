@@ -104,10 +104,10 @@ TEXT;
         $baseContent = $this->loadBaseTemplate($cwd);
 
         // Resolve and render append templates (with empty appends_part to avoid recursion).
-        $appendsContent = $this->buildAppendsContent($cwd, $toolNames, $sections);
+        $appendsContent = $this->buildAppendsContent($cwd, $toolNames, $sections, parent: true);
 
         // Build the variable map shared by both base and append rendering.
-        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent, $sections);
+        $variables = $this->buildVariables($cwd, $toolNames, $appendsContent, $sections, parent: true);
 
         return $this->render($baseContent, $variables);
     }
@@ -138,7 +138,7 @@ TEXT;
             throw new \RuntimeException(\sprintf('Failed to read SUBAGENT_SYSTEM.md: %s', $templatePath));
         }
 
-        $variables = $this->buildChildVariables($cwd, $allowedToolNames, '', $sections);
+        $variables = $this->buildVariables($cwd, $allowedToolNames, '', $sections, parent: false);
 
         return $this->render($content, $variables);
     }
@@ -161,7 +161,7 @@ TEXT;
 
         $cwd = rtrim($this->appConfig->cwd, '/');
 
-        return $this->buildChildAppendsContent($cwd, $allowedToolNames, $allowedExtensions, $sections);
+        return $this->buildAppendsContent($cwd, $allowedToolNames, $sections, parent: false, allowedExtensions: $allowedExtensions);
     }
 
     /**
@@ -214,14 +214,14 @@ TEXT;
      * Build the rendered append templates content.
      *
      * Loads ~/.hatfield/APPEND_SYSTEM.md and {cwd}/.hatfield/APPEND_SYSTEM.md,
-     * concatenates with blank-line separator, and renders with the same variable
-     * set except {appends_part} is empty.
-     */
-    /**
+     * then prompt contributors, concatenates them with blank-line separators,
+     * and renders with the same variable set except {appends_part} is empty.
+     *
      * @param list<string>          $toolNames
      * @param array<string, string> $sections
+     * @param list<string>|null     $allowedExtensions null keeps all contributors
      */
-    private function buildAppendsContent(string $cwd, array $toolNames, array $sections): string
+    private function buildAppendsContent(string $cwd, array $toolNames, array $sections, bool $parent, ?array $allowedExtensions = null): string
     {
         $parts = [];
 
@@ -247,8 +247,9 @@ TEXT;
         // Drain prompt contributors (extension-registered) BEFORE the
         // empty-parts check, so contributors still apply when no static
         // APPEND_SYSTEM.md files exist (the common case).
-        $contributorOutput = $this->drainContributors();
+        $contributorOutput = $this->drainContributors($allowedExtensions);
         if ('' !== $contributorOutput) {
+            // Opaque extension/user markdown: never parse or scrub contributor text.
             $parts[] = $contributorOutput;
         }
 
@@ -260,13 +261,19 @@ TEXT;
         $concatenated = implode("\n\n", $parts);
 
         // Render append content with empty {appends_part} to avoid recursion.
-        $appendVariables = $this->buildVariables($cwd, $toolNames, '', $sections);
+        // For a child, only {available_tools_list} and {registered_guidelines} are
+        // structurally filtered to its permanent subset (TOOLS-R00). No post-render
+        // text scrubbing — excluded tools must not appear in those placeholders at all.
+        $appendVariables = $this->buildVariables($cwd, $toolNames, '', $sections, $parent);
 
         return $this->render($concatenated, $appendVariables);
     }
 
     /**
      * Build the template variable map.
+     *
+     * Only a parent (main-agent) prompt gets {background_coordination}, whatever
+     * the child's extension allowlist.
      *
      * @param string                $cwd            Current working directory
      * @param list<string>          $toolNames      The run's provider tool names
@@ -275,14 +282,16 @@ TEXT;
      *
      * @return array<string, string>
      */
-    private function buildVariables(string $cwd, array $toolNames, string $appendsContent, array $sections): array
+    private function buildVariables(string $cwd, array $toolNames, string $appendsContent, array $sections, bool $parent): array
     {
+        $coordination = $parent ? ['background_coordination' => self::BACKGROUND_COORDINATION
+            .([] !== array_intersect([SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], $toolNames) ? "\n".self::CHILD_COORDINATION : '')] : [];
+
         return [
             ...self::sectionVariables($sections),
             'available_tools_list' => $this->buildToolsListForNames($toolNames),
             'registered_guidelines' => $this->buildGuidelinesForNames($toolNames),
-            'background_coordination' => self::BACKGROUND_COORDINATION
-                .([] !== array_intersect([SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], $toolNames) ? "\n".self::CHILD_COORDINATION : ''),
+            ...$coordination,
             'appends_part' => $appendsContent,
             'date' => date('Y-m-d'),
             'cwd' => $cwd,
@@ -311,69 +320,6 @@ TEXT;
         }
 
         return implode("\n\n", $contributions);
-    }
-
-    /**
-     * @param list<string>          $allowedToolNames
-     * @param array<string, string> $sections
-     *
-     * @return array<string, string>
-     */
-    private function buildChildVariables(string $cwd, array $allowedToolNames, string $appendsContent, array $sections): array
-    {
-        return [
-            ...self::sectionVariables($sections),
-            'available_tools_list' => $this->buildToolsListForNames($allowedToolNames),
-            'registered_guidelines' => $this->buildGuidelinesForNames($allowedToolNames),
-            'appends_part' => $appendsContent,
-            'date' => date('Y-m-d'),
-            'cwd' => $cwd,
-        ];
-    }
-
-    /**
-     * @param list<string>          $allowedToolNames
-     * @param list<string>|null     $allowedExtensions
-     * @param array<string, string> $sections
-     */
-    private function buildChildAppendsContent(string $cwd, array $allowedToolNames, ?array $allowedExtensions, array $sections): string
-    {
-        $parts = [];
-
-        $homeDir = $this->pathResolver->getHomeDir();
-        $homeAppend = $homeDir.'/.hatfield/APPEND_SYSTEM.md';
-        if (is_file($homeAppend)) {
-            $content = file_get_contents($homeAppend);
-            if (false !== $content && '' !== $content) {
-                $parts[] = $content;
-            }
-        }
-
-        $projectAppend = $cwd.'/.hatfield/APPEND_SYSTEM.md';
-        if (is_file($projectAppend)) {
-            $content = file_get_contents($projectAppend);
-            if (false !== $content && '' !== $content) {
-                $parts[] = $content;
-            }
-        }
-
-        $contributorOutput = $this->drainContributors($allowedExtensions);
-        if ('' !== $contributorOutput) {
-            // Opaque extension/user markdown: never parse or scrub contributor text.
-            $parts[] = $contributorOutput;
-        }
-
-        if ([] === $parts) {
-            return '';
-        }
-
-        $concatenated = implode("\n\n", $parts);
-        $appendVariables = $this->buildChildVariables($cwd, $allowedToolNames, '', $sections);
-
-        // Only {available_tools_list} and {registered_guidelines} inside APPEND_SYSTEM
-        // are structurally filtered to the child permanent subset (TOOLS-R00). No post-render
-        // text scrubbing — excluded tools must not appear in those placeholders at all.
-        return $this->render($concatenated, $appendVariables);
     }
 
     /**
