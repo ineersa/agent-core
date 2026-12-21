@@ -11,7 +11,6 @@ use Ineersa\Tui\ImagePaste\PastedImagePlaceholderFormatter;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
 use Ineersa\Tui\Layout\InputPriority;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -51,11 +50,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
         $blockFactory = $this->blockFactory;
         $logger = $this->logger;
 
-        $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $eventType) use ($clipboardReader, $state): void {
-            if (TuiSessionLifecycleEventTypeEnum::SessionEnded !== $eventType) {
-                return;
-            }
-
+        $context->lifecycle->subscribe(static function () use ($clipboardReader, $state): void {
             if ($clipboardReader->isReading()) {
                 $clipboardReader->cancel();
             }

@@ -20,7 +20,6 @@ use Ineersa\Tui\Listener\SlashCommandCatalogRegistrar;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
@@ -297,11 +296,6 @@ final readonly class InteractiveMode
                     return $ticks->dispatch($event);
                 });
 
-                // ── Dispatch session lifecycle start event ──
-                // Must happen AFTER listener registrars have run so that
-                // subscribers to $context->lifecycle are already wired.
-                $this->dispatchSessionLifecycleStart($lifecycle, $isDraft, $targetSessionId);
-
                 $tui->setFocus($screen->editorWidget());
                 $tui->run();
                 $services->parentEventApplier->releaseBootstrap();
@@ -455,27 +449,9 @@ final readonly class InteractiveMode
     }
 
     /**
-     * Dispatch the session lifecycle startup event after listeners are registered
-     * and before the TUI event loop starts.
-     */
-    private function dispatchSessionLifecycleStart(
-        TuiSessionLifecycleDispatcher $lifecycle,
-        bool $isDraft,
-        string $targetSessionId,
-    ): void {
-        $eventType = $isDraft
-            ? TuiSessionLifecycleEventTypeEnum::SessionDraftStarted
-            : ('' !== $targetSessionId
-                ? TuiSessionLifecycleEventTypeEnum::SessionResumed
-                : TuiSessionLifecycleEventTypeEnum::SessionStarted);
-
-        $lifecycle->dispatch($eventType);
-    }
-
-    /**
-     * Persist the shutdown memory checkpoint before SessionEnded teardown.
+     * Persist the shutdown memory checkpoint before session-end teardown.
      *
-     * SessionEnded subscribers may cancel in-flight work or exit the process.
+     * Session-end subscribers may cancel in-flight work or exit the process.
      * Logging first keeps a durable quit record on the graceful Ctrl+D path.
      */
     private function finalizeSessionExit(
@@ -503,7 +479,7 @@ final readonly class InteractiveMode
                 $state->subagentLiveView->active,
             ) + ProcessMemorySnapshotLogger::transcriptScalars($state->transcript),
         );
-        $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionEnded);
+        $lifecycle->dispatchSessionEnded();
     }
 
     /**

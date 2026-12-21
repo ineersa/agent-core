@@ -26,8 +26,6 @@ use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveAttention;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -82,13 +80,12 @@ final class SubmitListener implements TuiListenerRegistrar
 
         $logger = $this->logger;
         $subagentLiveInputPolicy = $this->subagentLiveInputPolicy;
-        $lifecycle = $context->lifecycle;
         $history = $services->promptHistory;
         $extensionEvents = $this->extensionEvents;
         $pastedImageSubmissionService = $this->pastedImageSubmissionService;
 
         $initialSessionId = $state->sessionId;
-        $context->ticks->add(static function () use ($state, $initialSessionId, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $history, $extensionEvents): ?bool {
+        $context->ticks->add(static function () use ($state, $initialSessionId, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $pastedImageSubmissionService, $history, $extensionEvents): ?bool {
             if ($state->sessionReady && null !== $state->handle && $state->sessionId === $initialSessionId
                 && null !== $state->pendingInitialPrompt) {
                 $text = $state->pendingInitialPrompt;
@@ -96,7 +93,7 @@ final class SubmitListener implements TuiListenerRegistrar
                 // and controller recovery cannot replay this startup intent.
                 $state->pendingInitialPrompt = null;
                 $history->append($text);
-                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, null === $state->request?->localPromptText ? null : $extensionEvents);
+                self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $pastedImageSubmissionService, null === $state->request?->localPromptText ? null : $extensionEvents);
             }
 
             return null;
@@ -104,7 +101,7 @@ final class SubmitListener implements TuiListenerRegistrar
 
         $context->tui->addListener(static function (SubmitEvent $event) use (
             $client, $sessionStore, $state, $screen, $tui, $router, $blockFactory,
-            $questionCoordinator, $questionController, $subagentLiveInputPolicy, $logger, $lifecycle, $history, $pastedImageSubmissionService, $extensionEvents,
+            $questionCoordinator, $questionController, $subagentLiveInputPolicy, $logger, $history, $pastedImageSubmissionService, $extensionEvents,
         ) {
             $text = $screen->extract();
             if ('' === $text) {
@@ -200,7 +197,7 @@ final class SubmitListener implements TuiListenerRegistrar
                     $history->append($commandResult->rawInput);
                     self::handleShellCommand(
                         $commandResult, $state, $screen, $sessionStore,
-                        $blockFactory, $client, $logger, $lifecycle,
+                        $blockFactory, $client, $logger,
                     );
 
                     return;
@@ -211,7 +208,7 @@ final class SubmitListener implements TuiListenerRegistrar
                     $history->append($text);
                     self::dispatchToRuntime(
                         $commandResult->payload, $state, $screen,
-                        $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService,
+                        $sessionStore, $blockFactory, $client, $logger, $tui, $pastedImageSubmissionService,
                     );
 
                     return;
@@ -228,7 +225,7 @@ final class SubmitListener implements TuiListenerRegistrar
             // user blocks (avoiding duplicate block IDs), and events.jsonl is
             // the single source of truth for transcript replay on resume.
             $history->append($text);
-            self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $lifecycle, $pastedImageSubmissionService, $extensionEvents);
+            self::dispatchToRuntime($text, $state, $screen, $sessionStore, $blockFactory, $client, $logger, $tui, $pastedImageSubmissionService, $extensionEvents);
         });
     }
 
@@ -326,7 +323,6 @@ final class SubmitListener implements TuiListenerRegistrar
         AgentSessionClient $client,
         LoggerInterface $logger,
         Tui $tui,
-        TuiSessionLifecycleDispatcher $lifecycle,
         PastedImageSubmissionService $pastedImageSubmissionService,
         ?ExtensionSessionEventPublisher $extensionEvents = null,
     ): void {
@@ -345,7 +341,6 @@ final class SubmitListener implements TuiListenerRegistrar
                 $sessionStore,
                 $pastedImageSubmissionService,
                 $logger,
-                $lifecycle,
             );
             if (null === $text) {
                 return;
@@ -371,7 +366,6 @@ final class SubmitListener implements TuiListenerRegistrar
                     $text,
                     $state,
                     $sessionStore,
-                    $lifecycle,
                     $logger,
                     'draft_promoted',
                 );
@@ -474,7 +468,6 @@ final class SubmitListener implements TuiListenerRegistrar
         string $seedPrompt,
         TuiSessionState $state,
         HatfieldSessionStore $sessionStore,
-        TuiSessionLifecycleDispatcher $lifecycle,
         LoggerInterface $logger,
         string $eventType,
     ): void {
@@ -484,7 +477,6 @@ final class SubmitListener implements TuiListenerRegistrar
 
         $sessionStore->promoteDraft($state->sessionId, $seedPrompt);
         $state->draft = false;
-        $lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionStarted);
         $logger->info('Draft session promoted to real session', [
             'component' => 'SubmitListener',
             'event_type' => $eventType,
@@ -503,7 +495,6 @@ final class SubmitListener implements TuiListenerRegistrar
         HatfieldSessionStore $sessionStore,
         PastedImageSubmissionService $pastedImageSubmissionService,
         LoggerInterface $logger,
-        TuiSessionLifecycleDispatcher $lifecycle,
     ): ?string {
         if (null !== $state->pastedImagePasteInProgressIndex) {
             $inFlightPlaceholder = PastedImagePlaceholderFormatter::placeholder($state->pastedImagePasteInProgressIndex);
@@ -529,7 +520,6 @@ final class SubmitListener implements TuiListenerRegistrar
             $text,
             $state,
             $sessionStore,
-            $lifecycle,
             $logger,
             'draft_promoted_paste',
         );
@@ -603,11 +593,10 @@ final class SubmitListener implements TuiListenerRegistrar
         TranscriptBlockFactory $blockFactory,
         AgentSessionClient $client,
         LoggerInterface $logger,
-        TuiSessionLifecycleDispatcher $lifecycle,
     ): void {
         try {
             // Shell commands do not promote [Image #N] placeholders — image paste is chat-submit only.
-            self::promoteDraft($shellCommand->rawInput, $state, $sessionStore, $lifecycle, $logger, 'draft_promoted_shell');
+            self::promoteDraft($shellCommand->rawInput, $state, $sessionStore, $logger, 'draft_promoted_shell');
 
             // No local transcript echo: canonical agent_command_applied
             // projects the raw bang input through the runtime event stream.

@@ -56,7 +56,6 @@ use Ineersa\Tui\Listener\TuiListenerRegistrar;
 use Ineersa\Tui\Picker\McpCredentialActions;
 use Ineersa\Tui\Question\QuestionOverlayPromptRenderer;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Tests\Support\SessionEventsExportServiceFactory;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -182,10 +181,8 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
                     $ended = &$this->ended;
                     $this->initialPreviewState[] = $context->state->transcriptDisplayState->previewableBlocksExpanded;
                     $this->initialCompactState[] = $context->state->transcriptDisplayState->compactGroups;
-                    $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $type) use (&$ended): void {
-                        if (TuiSessionLifecycleEventTypeEnum::SessionEnded === $type) {
-                            $ended[] = 'ended';
-                        }
+                    $context->lifecycle->subscribe(static function () use (&$ended): void {
+                        $ended[] = 'ended';
                     });
                     $context->ticks->add(function () use ($tui, $context): ?bool {
                         if ($this->selected) {

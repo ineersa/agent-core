@@ -23,7 +23,6 @@ use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\McpServerCompletionProvider;
 use Ineersa\Tui\Listener\CompletionListener;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -206,7 +205,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         file_put_contents($this->projectRoot.'/.hatfield/mcp.json', '{broken');
         $router->route('/mcp');
         $this->assertStringContainsString('Failed to load MCP config', $harness->plainScreenText());
-        $context->lifecycle->dispatch(TuiSessionLifecycleEventTypeEnum::SessionEnded);
+        $context->lifecycle->dispatchSessionEnded();
         $this->assertStringNotContainsString('Failed to load MCP config', $harness->plainScreenText());
         $harness->stopInputLoop();
     }

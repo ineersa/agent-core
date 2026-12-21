@@ -28,9 +28,8 @@ use Symfony\Component\Tui\Tui;
  * singletons.
  *
  * The {@see TuiSessionLifecycleDispatcher} is created fresh each
- * iteration so subscriptions never leak across sessions.  Future
- * slash-command handlers and extensions subscribe to lifecycle
- * events (session start, resume, draft, end) through this dispatcher.
+ * iteration so subscriptions never leak across sessions.  Registrars
+ * subscribe through it to clean up when the session ends.
  */
 final readonly class TuiRuntimeContext
 {
