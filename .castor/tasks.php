@@ -293,15 +293,9 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
             'before lanes started (preflight/setup overrun)',
         );
 
-        $useParallel = \PHP_SAPI === 'cli' && function_exists('proc_open');
-        if ($useParallel) {
-            run_check_commands_parallel($allCheckCommands, $failures, $timings, $checkWallDeadline);
-        } else {
-            run_check_commands_sequential($allCheckCommands, $failures, $timings, $checkWallDeadline);
-        }
+        run_check_commands_parallel($allCheckCommands, $failures, $timings, $checkWallDeadline);
     } finally {
         unset($GLOBALS['CASTOR_CHECK_AGGREGATING']);
-        unset($GLOBALS['CASTOR_PHAR_READY']);
         // Detached tmux panes live outside the lane setsid tree; finalize exact-run
         // sessions here so external lane timeouts still release QA-owned resources
         // before leak assertions can abort the check body.
@@ -746,120 +740,4 @@ function run_check_commands_parallel(array $steps, array &$failures, array &$tim
         echo '
 ';
     }
-}
-
-/**
- * Fallback sequential runner (proc_open not available).
- *
- * Runs every step in order with per-step timing.
- *
- * @param array<string,array{cmd:string}> $steps
- * @param array<string,string>            $failures out
- * @param array<string,float>             $timings  out
- */
-function run_check_commands_sequential(array $steps, array &$failures, array &$timings, ?float $checkWallDeadline = null): void
-{
-    echo 'Running steps sequentially (proc_open not available):
-
-';
-
-    $overallStart = hrtime(true);
-    $wallDeadline = $checkWallDeadline ?? ((hrtime(true) / 1e9) + castor_test_runner_max_seconds());
-
-    foreach ($steps as $step => $info) {
-        $remaining = $wallDeadline - (hrtime(true) / 1e9);
-        if ($remaining <= 0) {
-            $failures[$step] = 'castor check wall exceeded before lane started';
-            $timings[$step] = 0.0;
-            echo sprintf('  %-20s FAIL (wall exceeded)\n', $step);
-            continue;
-        }
-
-        $laneTimeout = castor_test_runner_max_seconds();
-        if (preg_match('/^timeout\s+.*?\s+(\d+)s\s/', $info['cmd'], $m)) {
-            $laneTimeout = (int) $m[1];
-        }
-        $laneTimeout = max(1, min($laneTimeout, (int) floor($remaining), castor_test_runner_max_seconds()));
-
-        echo sprintf('  %-20s ... ', $step);
-        $start = hrtime(true);
-
-        [$argv, $descriptors] = castor_check_lane_spawn($info['cmd'], castor_check_lock_handle(project_root_dir()));
-        $process = @proc_open(
-            $argv,
-            $descriptors,
-            $pipes,
-        );
-
-        if (!is_resource($process)) {
-            $duration = (hrtime(true) - $start) / 1e9;
-            $timings[$step] = $duration;
-            $failures[$step] = 'proc_open failed';
-            echo sprintf('FAIL (%.1fs): proc_open failed
-', $duration);
-            continue;
-        }
-
-        $sid = proc_get_status($process)['pid'];
-
-        // Non-blocking incremental read to prevent hanging when
-        // grandchildren survive and hold pipe write ends open.
-        fclose($pipes[0]);
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
-
-        $outBuf = '';
-        $errBuf = '';
-        $deadline = (hrtime(true) / 1e9) + $laneTimeout;
-        $timedOut = false;
-
-        while (true) {
-            $status = proc_get_status($process);
-            $chunk = @fread($pipes[1], 65536);
-            if (false !== $chunk && '' !== $chunk) {
-                $outBuf .= $chunk;
-            }
-            $chunk = @fread($pipes[2], 65536);
-            if (false !== $chunk && '' !== $chunk) {
-                $errBuf .= $chunk;
-            }
-            if (!$status['running']) {
-                break;
-            }
-            if ((hrtime(true) / 1e9) >= $deadline) {
-                $timedOut = true;
-                _reap_session($sid > 0 ? $sid : null);
-                _reap_process_group($sid > 0 ? $sid : null);
-                $outBuf .= "\n[Castor sequential hard timeout after {$laneTimeout}s]";
-                break;
-            }
-            usleep(50000);
-        }
-
-        @fclose($pipes[1]);
-        @fclose($pipes[2]);
-        $exitCode = $timedOut ? 124 : proc_close($process);
-
-        // Reap entire session (primary) + process group (belt-and-suspenders).
-        _reap_session($sid > 0 ? $sid : null);
-        _reap_process_group($sid > 0 ? $sid : null);
-
-        $duration = (hrtime(true) - $start) / 1e9;
-        $timings[$step] = $duration;
-
-        if (0 !== $exitCode) {
-            $failures[$step] = 124 === $exitCode
-                ? "timed out after {$laneTimeout}s (castor check wall/lane hard stop)"
-                : 'exit code '.$exitCode;
-            echo sprintf('FAIL (%.1fs): %s
-', $duration, $failures[$step]);
-        } else {
-            echo sprintf('ok (%.1fs)
-', $duration);
-        }
-    }
-
-    echo sprintf('
-Total: %.1fs
-', (hrtime(true) - $overallStart) / 1e9);
 }
