@@ -906,13 +906,11 @@ services:
   # Subagent tool: definition provider is tagged; handler resolves execution at invoke time only.
   Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler:
     arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService'
+      $executionService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService'
 
   Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler:
     arguments:
-      $executionServiceLocator: !service_locator
-        execution: '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
+      $executionService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService'
 
   Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService:
     arguments:

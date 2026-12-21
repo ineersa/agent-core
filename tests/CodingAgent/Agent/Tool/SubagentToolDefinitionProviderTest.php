@@ -10,14 +10,13 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolDefinitionProvider;
 use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 
 final class SubagentToolDefinitionProviderTest extends TestCase
 {
     public function testDefinitionDescribesSingleChildCallsWithoutToolExecutorTimeout(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new SubagentToolHandler($accessor, new ToolRuntime($accessor), new ServiceLocator([]));
+        $handler = new SubagentToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
         $def = (new SubagentToolDefinitionProvider($handler))->definition();
 
         $this->assertNull($def->timeoutSeconds);

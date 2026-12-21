@@ -11,14 +11,13 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Tool\DTO\SubagentArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
-use Psr\Container\ContainerInterface;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
 /**
  * Execution handler for the `subagent` tool.
  *
- * Resolves SubagentExecutionService only at invocation time via a narrow
- * service locator so ToolRegistry can register the tool definition without
+ * Resolves SubagentExecutionService only at invocation time through a lazy
+ * service closure so ToolRegistry can register the tool definition without
  * constructing the heavy subagent execution graph at container compile time.
  */
 final class SubagentToolHandler
@@ -27,13 +26,11 @@ final class SubagentToolHandler
 
     public const string DESCRIPTION = 'Launch one child from an agent definition. Results identify its actual model and reasoning level.';
 
-    private const string EXECUTION_SERVICE_LOCATOR_KEY = 'execution';
-
     public function __construct(
         private readonly StackToolExecutionContextAccessor $contextAccessor,
         private readonly ToolRuntime $toolRuntime,
-        /** @var ContainerInterface SubagentExecutionService is resolved only on invoke. */
-        private readonly ContainerInterface $executionServiceLocator,
+        /** @var \Closure(): SubagentExecutionService resolved only on invoke */
+        private readonly \Closure $executionService,
     ) {
     }
 
@@ -52,7 +49,7 @@ final class SubagentToolHandler
                 throw new ToolCallException('Subagent tool requires a valid parent run ID. No run context is active.', retryable: false);
             }
 
-            return $this->executionService()->execute(
+            return ($this->executionService)()->execute(
                 parentRunId: $parentRunId,
                 agentName: trim($arguments->agent),
                 task: trim($arguments->task),
@@ -60,19 +57,5 @@ final class SubagentToolHandler
                 reasoning: $arguments->reasoning,
             );
         });
-    }
-
-    private function executionService(): SubagentExecutionService
-    {
-        if (!$this->executionServiceLocator->has(self::EXECUTION_SERVICE_LOCATOR_KEY)) {
-            throw new \LogicException('Subagent execution service is not registered in the subagent tool locator.');
-        }
-
-        $service = $this->executionServiceLocator->get(self::EXECUTION_SERVICE_LOCATOR_KEY);
-        if (!$service instanceof SubagentExecutionService) {
-            throw new \LogicException(\sprintf('Subagent tool locator entry must be SubagentExecutionService, got %s.', get_debug_type($service)));
-        }
-
-        return $service;
     }
 }

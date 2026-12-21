@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Tool\DTO\SubagentArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 
 #[CoversClass(SubagentToolDefinitionProvider::class)]
 #[CoversClass(SubagentToolHandler::class)]
@@ -51,6 +50,6 @@ final class SubagentToolTest extends TestCase
     {
         $accessor = new StackToolExecutionContextAccessor();
 
-        return new SubagentToolHandler($accessor, new ToolRuntime($accessor), new ServiceLocator([]));
+        return new SubagentToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
     }
 }
