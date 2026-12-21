@@ -14,10 +14,10 @@ extending Symfony TUI's `AbstractWidget` / `ContainerWidget`; the editor is Symf
 
 ```mermaid
 flowchart TB
-    Top["Top margin"] --> Header["HeaderWidget + separator"]
+    Top["Top margin"] --> Header["Logo TextWidget + separator"]
     Header --> Loaded["LoadedResourcesWidget<br/>includes extension warning rows"]
     Loaded --> Transcript["TranscriptMountedWidget"]
-    Transcript --> Pending["PendingMessagesWidget<br/>queued user messages"]
+    Transcript --> Pending["Pending TextWidget<br/>queued user messages"]
     Pending --> Working["LoaderWidget<br/>working message"]
     Working --> Status["StatusPanelWidget<br/>keyed persistent and transient status"]
     Status --> Above["Before-editor overlay slot<br/>question overlay"]

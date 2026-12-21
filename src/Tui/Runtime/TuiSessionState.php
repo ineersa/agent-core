@@ -96,7 +96,7 @@ final class TuiSessionState
      *
      * Driven by applyQueuedUserMessageEvent(), called from both
      * RuntimeEventPoller and the owner bootstrap metadata. Rendered by
-     * the PendingMessagesWidget above the editor until the canonical user
+     * the pending row above the editor until the canonical user
      * message is applied to the run, at which point the entry pops and the
      * finalized ❯ user message is appended to the transcript.
      *
@@ -257,7 +257,7 @@ final class TuiSessionState
      *
      * Pushes user.message_queued entries (keyed by idempotency_key, value =
      * message text) and pops the matching entry on user.message_submitted.
-     * The PendingMessagesWidget above the editor renders the pushed entries as
+     * The pending row above the editor renders the pushed entries as
      * "⏳ <text>" until the canonical ❯ user message is applied to the run.
      *
      * Bootstrap restores the owner's bounded pending map; live polling applies

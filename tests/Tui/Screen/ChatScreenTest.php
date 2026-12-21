@@ -681,6 +681,21 @@ class ChatScreenTest extends TestCase
         $this->assertStringNotContainsString('needs input', $harness->plainScreenText());
     }
 
+    public function testQueuedMessagesNormalizePastedTabsAndWrapToTheTerminal(): void
+    {
+        $harness = new VirtualTuiHarness(columns: 40, rows: 40);
+        $harness->screen()->syncQueuedUserMessages([
+            'key' => "PHPUnit tests\tpass\t1m32s\thttps://github.com/symfony/symfony/actions/runs/19999999999",
+        ]);
+
+        $text = $harness->plainScreenText();
+
+        $this->assertStringContainsString('⏳ PHPUnit tests   pass   1m32s', $text);
+        $this->assertStringNotContainsString("\t", $text);
+        $harness->screen()->syncQueuedUserMessages([]);
+        $this->assertStringNotContainsString('PHPUnit tests', $harness->plainScreenText());
+    }
+
     public function testRealQuestionKeepsPriorityOverBackgroundRowsOnShortTerminal(): void
     {
         $harness = new VirtualTuiHarness(columns: 80, rows: 10);
