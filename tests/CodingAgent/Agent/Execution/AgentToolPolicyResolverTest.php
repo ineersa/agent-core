@@ -18,7 +18,7 @@ use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Config\McpTransportTypeEnum;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -164,10 +164,12 @@ final class AgentToolPolicyResolverTest extends TestCase
     }
 
     /** @param list<string> $tools */
-    private function registry(array $tools): ToolRegistryInterface
+    private function registry(array $tools): ToolRegistry
     {
-        $registry = $this->createStub(ToolRegistryInterface::class);
-        $registry->method('activeToolNames')->willReturn($tools);
+        $registry = new ToolRegistry();
+        foreach ($tools as $name) {
+            $registry->registerTool($name, $name, new \stdClass(), '');
+        }
 
         return $registry;
     }

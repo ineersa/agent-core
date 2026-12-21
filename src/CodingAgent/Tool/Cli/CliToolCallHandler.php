@@ -31,7 +31,7 @@ use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
@@ -74,7 +74,7 @@ final readonly class CliToolCallHandler
         private StackToolExecutionContextAccessor $contexts,
         private NestedToolExecutor $executor,
         private ToolSetResolverInterface $toolSets,
-        private ToolRegistryInterface $registry,
+        private ToolRegistry $registry,
         private RegistryBackedToolbox $toolbox,
         private McpDiscoveryService $discovery,
         private McpContextBuilder $mcpScope,

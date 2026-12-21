@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\CLI;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 
 /**
  * Startup shared by the commands that open a project for agent sessions: agent (TUI and controller)
@@ -23,7 +23,7 @@ final class AgentStartup
         private readonly PromptTemplatesRuntimeConfig $promptTemplatesConfig,
         private readonly ToolFilterRuntimeConfig $toolFilterConfig,
         private readonly ProjectGitignoreInitializer $projectGitignoreInitializer,
-        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly ToolRegistry $toolRegistry,
     ) {
     }
 

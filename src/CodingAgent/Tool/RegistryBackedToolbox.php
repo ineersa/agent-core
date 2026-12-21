@@ -33,7 +33,7 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
  * Registry-backed Symfony AI Toolbox.
  *
  * Reads all active tool definitions (permanent, dynamic, and extension-registered)
- * from ToolRegistryInterface and delegates execution to the native Symfony AI
+ * from ToolRegistry and delegates execution to the native Symfony AI
  * Toolbox: native ToolCallArgumentResolver, ToolCallArgumentsResolved with
  * ValidateToolCallArgumentsListener, and native lifecycle events.
  *
@@ -77,7 +77,7 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
     private \WeakMap $toolboxCache;
 
     public function __construct(
-        private ToolRegistryInterface $registry,
+        private ToolRegistry $registry,
         private ToolCallArgumentResolverInterface $argumentResolver,
         private Factory $schemaFactory,
         private ?EventDispatcherInterface $eventDispatcher = null,

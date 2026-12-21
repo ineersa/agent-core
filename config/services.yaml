@@ -849,9 +849,6 @@ services:
     arguments:
       $providers: !tagged_iterator hatfield.tool_provider
 
-  Ineersa\CodingAgent\Tool\ToolRegistryInterface:
-    alias: Ineersa\CodingAgent\Tool\ToolRegistry
-
   # Subagent tool: definition provider is tagged; handler resolves execution at invoke time only.
   Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler:
     arguments:
@@ -869,7 +866,7 @@ services:
     arguments:
       $toolboxLocator: !service_locator
         toolbox: '@Ineersa\CodingAgent\Tool\RegistryBackedToolbox'
-        registry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+        registry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
 
   # CodingAgent ToolSetResolver — bridges ToolRegistry to AgentCore resolver seam.
   # The inner resolver (CodingAgentToolSetResolver) is wrapped by
@@ -877,7 +874,7 @@ services:
   # session catalog are registered before the active tool snapshot is built.
   Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver:
     arguments:
-      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
 
   # Parent/main runs hide MCP tools from availability=specific servers.
   Ineersa\CodingAgent\Mcp\Tool\McpParentAvailabilityToolSetResolver:
@@ -904,7 +901,7 @@ services:
     arguments:
       $inner: '@Ineersa\CodingAgent\Mcp\Tool\McpCatalogRegisteringToolSetResolver'
       $metadataReader: '@Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader'
-      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
 
   # Immutable RunStarted launch metadata (tools/extensions/model/reasoning).
   Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader:
@@ -1004,7 +1001,7 @@ services:
 
   Ineersa\CodingAgent\Tool\RegistryBackedToolbox:
     arguments:
-      $registry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+      $registry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
       $argumentResolver: '@Symfony\AI\Agent\Toolbox\ToolCallArgumentResolverInterface'
       $schemaFactory: '@Symfony\AI\Platform\Contract\JsonSchema\Factory'
       $eventDispatcher: '@event_dispatcher'
@@ -1249,7 +1246,7 @@ services:
   Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar:
     arguments:
       $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface'
-      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
 
   # McpToolHandler is a value object with string constructor args (serverName,
   # mcpName) plus a service dependency (invoker) — not an autowireable service.
@@ -1300,7 +1297,7 @@ services:
 
   Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver:
     arguments:
-      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
+      $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistry'
       $mcpToolsResolver: '@Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver'
       $agentsConfig: '@Ineersa\CodingAgent\Config\AgentsConfig'
 

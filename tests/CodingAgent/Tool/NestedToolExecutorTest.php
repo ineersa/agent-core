@@ -12,8 +12,7 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
-use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
@@ -113,8 +112,8 @@ final class NestedToolExecutorTest extends TestCase
 
     private function execute(mixed $value, ?array $outputSchema = null): mixed
     {
-        $registry = $this->createStub(ToolRegistryInterface::class);
-        $registry->method('toolDefinition')->willReturn(new ToolDefinitionDTO('fixture', 'Fixture.', new \stdClass(), outputJsonSchema: $outputSchema));
+        $registry = new ToolRegistry();
+        $registry->registerTool('fixture', 'Fixture.', new \stdClass(), '', outputJsonSchema: $outputSchema);
         $toolbox = $this->createMock(ToolboxInterface::class);
         $toolbox->expects($this->once())->method('execute')->willReturnCallback(
             static fn (ToolCall $call): ToolboxResult => $value instanceof \Throwable

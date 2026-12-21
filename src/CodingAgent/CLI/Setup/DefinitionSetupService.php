@@ -20,7 +20,7 @@ use Ineersa\CodingAgent\Skills\DTO\SkillFrontmatterDTO;
 use Ineersa\CodingAgent\Skills\Exception\SkillFrontmatterValidationException;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Validator\Constraints\Choice;
@@ -44,7 +44,7 @@ final readonly class DefinitionSetupService
         private ValidatorInterface $validator,
         private SetupSettingsService $settings,
         private SkillFrontmatterValidator $skillValidator,
-        private ToolRegistryInterface $tools,
+        private ToolRegistry $tools,
         private AgentToolPolicyResolver $toolPolicy,
     ) {
     }

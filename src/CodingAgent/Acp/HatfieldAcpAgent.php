@@ -59,7 +59,7 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
 
@@ -99,7 +99,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly AcpSessionFactory $factory,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly ToolFilterRuntimeConfig $toolFilterConfig,
-        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly ToolRegistry $toolRegistry,
         private readonly AcpPromptRequestMapper $promptRequestMapper,
         private readonly AcpConfigOptionMapper $configOptions,
         private readonly ModelSelectionService $modelSelection,

@@ -51,7 +51,6 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\Group;
@@ -189,7 +188,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $this->assertSame(ToolSurfaceModeEnum::Cli, $container->get(ToolFilterRuntimeConfig::class)->surface);
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         // As every command's startup applies them.
         $container->get(ToolFilterRuntimeConfig::class)->applyToRegistry($registry);
         $parentRunId = 'parent-cli-child';
@@ -441,10 +440,10 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         EventStoreInterface $eventStore,
         PipelineCapturingAgentRunner $agentRunner,
         AgentDefinitionCatalog $catalog,
-        ?ToolRegistryInterface $registry = null,
+        ?ToolRegistry $registry = null,
         ?ExecuteToolCall $prepare = null,
     ): SubagentExecutionService {
-        $registry ??= self::getContainer()->get(ToolRegistryInterface::class);
+        $registry ??= self::getContainer()->get(ToolRegistry::class);
         $policy = new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig());
 
         return Support\SubagentExecutionServiceFactory::build([
@@ -470,7 +469,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
-            'toolRegistry' => self::getContainer()->get(ToolRegistryInterface::class),
+            'toolRegistry' => self::getContainer()->get(ToolRegistry::class),
         ], $prepare);
     }
 

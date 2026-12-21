@@ -8,7 +8,7 @@ use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolResultProcessorInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 
 /**
  * Promotes extension-handler cancelled/timed_out control flags into ToolResult details.
@@ -24,7 +24,7 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 final readonly class ExtensionToolControlFlagToolResultProcessor implements ToolResultProcessorInterface
 {
     public function __construct(
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
     ) {
     }
 

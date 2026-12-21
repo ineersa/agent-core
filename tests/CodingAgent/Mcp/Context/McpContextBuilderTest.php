@@ -16,7 +16,6 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 
 final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
@@ -87,7 +86,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         // Each launch variant replaces the builder before resolving its DI graph.
         self::bootKernel(['environment' => 'test', 'debug' => false]);
         $container = self::getContainer();
-        $container->set(McpContextBuilder::class, $this->builder(['one' => ['description' => 'One service'], 'two' => ['description' => 'Other service']], registry: $container->get(ToolRegistryInterface::class)));
+        $container->set(McpContextBuilder::class, $this->builder(['one' => ['description' => 'One service'], 'two' => ['description' => 'Other service']], registry: $container->get(ToolRegistry::class)));
         $identity = new ChildRunIdentityDTO('parent-context', 'child-context', 'agent_context', 'test-agent', 'Task');
         $tools = ['bash', 'one_read'];
         $mcp = ['mode' => 'specific', 'tools' => ['one_read']];
@@ -98,7 +97,7 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
     }
 
-    private function builder(array $servers, ?TestLogger $logger = null, ?ToolRegistryInterface $registry = null, ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli): McpContextBuilder
+    private function builder(array $servers, ?TestLogger $logger = null, ?ToolRegistry $registry = null, ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli): McpContextBuilder
     {
         $path = $this->directory.'/.hatfield/mcp.json';
         $this->assertSame($this->directory.'/.hatfield', realpath(\dirname($path)));

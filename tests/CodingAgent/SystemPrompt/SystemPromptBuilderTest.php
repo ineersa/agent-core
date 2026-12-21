@@ -15,7 +15,6 @@ use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
@@ -712,7 +711,7 @@ XML;
     /* ───────── Private helpers ───────── */
 
     private function createBuilder(
-        ?ToolRegistryInterface $registry = null,
+        ?ToolRegistry $registry = null,
         ?string $projectDir = null,
         ?string $cwd = null,
         ?ExtensionHookRegistry $promptContributorProvider = null,
@@ -732,17 +731,17 @@ XML;
     }
 
     /** @return list<string> */
-    private function toolNames(ToolRegistryInterface $registry): array
+    private function toolNames(ToolRegistry $registry): array
     {
         return array_map(static fn (ToolDefinitionDTO $tool): string => $tool->name, $registry->activeToolDefinitions());
     }
 
-    private function createEmptyRegistry(): ToolRegistryInterface
+    private function createEmptyRegistry(): ToolRegistry
     {
         return new ToolRegistry();
     }
 
-    private function createRegistryWithTools(): ToolRegistryInterface
+    private function createRegistryWithTools(): ToolRegistry
     {
         $registry = new ToolRegistry();
         $registry->registerTool(

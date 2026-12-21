@@ -19,7 +19,7 @@ use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Symfony\Component\Filesystem\Filesystem;
@@ -64,7 +64,7 @@ final class ToolSurfaceToolSetResolverTest extends IsolatedKernelTestCase
         $filters = $container->get(ToolFilterRuntimeConfig::class);
         $surface = $filters->surface;
         // As every command's startup applies them: they hide code_mode.
-        $filters->applyToRegistry($container->get(ToolRegistryInterface::class));
+        $filters->applyToRegistry($container->get(ToolRegistry::class));
         try {
             $sessions = $container->get(HatfieldSessionStore::class);
             $parent = $sessions->createSession('surface parent');

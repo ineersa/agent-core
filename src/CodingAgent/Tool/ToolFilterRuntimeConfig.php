@@ -42,10 +42,10 @@ final class ToolFilterRuntimeConfig
     /**
      * Store CLI filter strings and apply them to the local registry.
      *
-     * Unknown names throw via {@see ToolRegistryInterface::setAllowedToolNames()} /
-     * {@see ToolRegistryInterface::setExcludedToolNames()}.
+     * Unknown names throw via {@see ToolRegistry::setAllowedToolNames()} /
+     * {@see ToolRegistry::setExcludedToolNames()}.
      */
-    public function applyFromCli(string $tools, string $toolsExcluded, ToolRegistryInterface $toolRegistry): void
+    public function applyFromCli(string $tools, string $toolsExcluded, ToolRegistry $toolRegistry): void
     {
         $this->tools = $tools;
         $this->toolsExcluded = $toolsExcluded;
@@ -80,7 +80,7 @@ final class ToolFilterRuntimeConfig
         }
     }
 
-    public function applyToRegistry(ToolRegistryInterface $toolRegistry): void
+    public function applyToRegistry(ToolRegistry $toolRegistry): void
     {
         // Always apply both lists, even when empty: an earlier pass in this
         // process may have restricted or hidden tools that the current filters

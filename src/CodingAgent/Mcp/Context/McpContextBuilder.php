@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Mcp\Config\McpServerAvailabilityEnum;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Psr\Log\LoggerInterface;
 
@@ -25,7 +25,7 @@ final readonly class McpContextBuilder
         private McpConfigLoader $config,
         private LoggerInterface $logger,
         private ToolFilterRuntimeConfig $toolFilters,
-        private ToolRegistryInterface $registry,
+        private ToolRegistry $registry,
     ) {
     }
 

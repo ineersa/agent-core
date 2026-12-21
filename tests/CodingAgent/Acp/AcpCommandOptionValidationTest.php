@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\EditFileTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -135,7 +135,7 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         // The process of the agent itself: the tools stay direct.
         $this->assertSame(
             $edit,
-            null !== $container->get(ToolRegistryInterface::class)->toolDefinition(EditFileTool::NAME),
+            null !== $container->get(ToolRegistry::class)->toolDefinition(EditFileTool::NAME),
             $edit ? 'The edit tool is not offered directly.' : 'The edit tool is offered although the allowlist leaves it out.',
         );
     }
@@ -153,7 +153,7 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $this->assertSame('none', $filter->processEnv()['HATFIELD_TOOLS'], 'The processes of a session would inherit other tools.');
         $this->assertSame(
             [],
-            self::getContainer()->get(ToolRegistryInterface::class)->activeToolNames(),
+            self::getContainer()->get(ToolRegistry::class)->activeToolNames(),
             'A tool is offered although the agent was started with none.',
         );
     }

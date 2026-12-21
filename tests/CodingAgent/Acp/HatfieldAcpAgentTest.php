@@ -91,7 +91,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -343,7 +343,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             ),
             $store,
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
-            self::getContainer()->get(ToolRegistryInterface::class),
+            self::getContainer()->get(ToolRegistry::class),
             new AcpPromptRequestMapper(),
             // Folded into the agent when the container is compiled: it is built as the container would.
             new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class), self::getContainer()->get(ModelResolver::class)),
@@ -1180,7 +1180,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             ),
             $store,
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
-            self::getContainer()->get(ToolRegistryInterface::class),
+            self::getContainer()->get(ToolRegistry::class),
             new AcpPromptRequestMapper(),
             // Folded into the agent when the container is compiled: it is built as the container would.
             new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class), self::getContainer()->get(ModelResolver::class)),
@@ -1309,9 +1309,9 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         );
     }
 
-    private function toolRegistry(): ToolRegistryInterface
+    private function toolRegistry(): ToolRegistry
     {
-        return self::getContainer()->get(ToolRegistryInterface::class);
+        return self::getContainer()->get(ToolRegistry::class);
     }
 
     private function toolFilter(): ToolFilterRuntimeConfig

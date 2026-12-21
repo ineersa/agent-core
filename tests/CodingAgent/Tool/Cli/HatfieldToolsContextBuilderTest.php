@@ -11,7 +11,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 
 final class HatfieldToolsContextBuilderTest extends IsolatedKernelTestCase
@@ -35,7 +35,7 @@ final class HatfieldToolsContextBuilderTest extends IsolatedKernelTestCase
         $header = "<hatfield_cli>\n".implode("\n", HatfieldCliClient::PROMPT_GUIDELINES)."\n";
         $listing = $header."Tools you run with `hatfield tools`:\n";
         $container = self::getContainer();
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         $registry->addDynamicTool(name: 'fixture_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: new McpToolHandler('fixture', 'read', $container->get(McpToolInvoker::class)));
         // Integer and number flags show the inclusive bounds their schema declares, each side alone and a zero bound included.
         $registry->addDynamicTool(name: 'fixture_page', description: 'Page a fixture. Second sentence.', parametersJsonSchema: ['type' => 'object', 'properties' => [

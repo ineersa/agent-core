@@ -25,7 +25,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
  * File-mutation tools (write, edit) should set it explicitly to Sequential
  * (the default) in their HatfieldToolProviderInterface::definition().
  */
-final class ToolRegistry implements ToolRegistryInterface
+final class ToolRegistry
 {
     /**
      * The reserved allowlist entry of a session whose model sees no tool at all: alone in the
@@ -88,6 +88,30 @@ final class ToolRegistry implements ToolRegistryInterface
         }
     }
 
+    /**
+     * Register a permanent tool.
+     *
+     * Permanent tools are active by default, included in provider-schema
+     * snapshots, and contribute prompt description lines and guideline
+     * strings to the stable system prompt.
+     *
+     * Identical re-registration (same name, same description, same
+     * handler) is idempotent. Re-registration with different metadata
+     * for an existing name is a no-op (first wins).
+     *
+     * @param string                    $name                 Model-visible tool name
+     * @param string                    $description          Provider-schema description
+     * @param array<string, mixed>|null $outputJsonSchema     JSON Schema for structured output, when declared
+     * @param array<string, mixed>|null $parametersJsonSchema JSON Schema for raw-array handlers; null to let Symfony AI describe the handler
+     * @param object                    $handler              Invokable execution handler
+     * @param string                    $promptLine           Single-line description for <available_tools>
+     * @param list<string>              $promptGuidelines     Zero or more guideline strings for <guidelines>
+     * @param ToolExecutionMode         $executionMode        Execution mode (default: Sequential)
+     * @param int|null                  $timeoutSeconds       Optional cooperative timeout budget for this tool; null means no ambient deadline
+     * @param string|null               $extensionOwnerClass  Owning extension FQCN when registered by an extension; null for built-ins
+     *
+     * @throws \InvalidArgumentException on empty name or description
+     */
     public function registerTool(
         string $name,
         string $description,
@@ -126,6 +150,23 @@ final class ToolRegistry implements ToolRegistryInterface
         $this->permanentOrder[] = $name;
     }
 
+    /**
+     * Add a dynamic tool for the current request/turn.
+     *
+     * Dynamic tools are never included in system prompt snapshots but
+     * are included in active provider-schema and execution-allowlist
+     * snapshots.
+     *
+     * @param string                    $name                 Model-visible tool name (must not
+     *                                                        conflict with a permanent tool name)
+     * @param string                    $description          Provider-schema description
+     * @param array<string, mixed>|null $outputJsonSchema     JSON Schema for structured output, when declared
+     * @param array<string, mixed>      $parametersJsonSchema JSON Schema for tool parameters
+     * @param object                    $handler              Invokable execution handler
+     * @param ToolExecutionMode         $executionMode        Execution mode (default: Sequential)
+     *
+     * @throws \InvalidArgumentException on name conflict with permanent tool
+     */
     public function addDynamicTool(
         string $name,
         string $description,
@@ -174,6 +215,9 @@ final class ToolRegistry implements ToolRegistryInterface
         );
     }
 
+    /**
+     * Remove a dynamic tool by name. No-op if not found.
+     */
     public function removeDynamicTool(string $name): void
     {
         if (!isset($this->dynamicTools[$name])) {
@@ -187,6 +231,18 @@ final class ToolRegistry implements ToolRegistryInterface
         ));
     }
 
+    /**
+     * Return deduped permanent tool prompt lines for the requested tool names only.
+     *
+     * Iterates permanent registration order. Only names that are registered permanent
+     * tools and pass the current allowlist/denylist visibility filter contribute lines.
+     * Dynamic/MCP tools and unknown names are ignored (no synthesized text from
+     * provider descriptions). Empty promptLine values are skipped.
+     *
+     * @param list<string> $names Requested tool names (a run's provider tool names)
+     *
+     * @return list<string>
+     */
     public function permanentToolLinesForNames(array $names): array
     {
         $requested = $this->normalizeRequestedPermanentNames($names);
@@ -214,6 +270,21 @@ final class ToolRegistry implements ToolRegistryInterface
         return $lines;
     }
 
+    /**
+     * Return permanent tool guidelines grouped by owning tool name.
+     *
+     * Iterates permanent registration order. Only visible permanent tools with
+     * non-empty guideline lists contribute a group. When {@see $names} is null,
+     * all visible permanent tools are considered; when provided, only the
+     * requested permanent names (still filtered by visibility). Dynamic/MCP
+     * tools and unknown names are ignored.
+     *
+     * Guidelines are deduped within each tool group only (first occurrence wins).
+     *
+     * @param list<string>|null $names null = all visible permanent tools
+     *
+     * @return array<string, list<string>> Map of tool name => ordered unique guidelines
+     */
     public function permanentGuidelinesByTool(?array $names = null): array
     {
         $requested = null;
@@ -256,6 +327,24 @@ final class ToolRegistry implements ToolRegistryInterface
         return $grouped;
     }
 
+    /**
+     * Set the allowed tool names (allowlist).
+     *
+     * When non-empty, only tools whose name is in this set are visible
+     * through activeToolDefinitions(), activeToolNames(), and permanentToolLinesForNames(). When empty (default), all tools are visible.
+     *
+     * `none` is reserved: given alone, no tool is visible, whatever gets registered; given with
+     * any other name, it is rejected.
+     *
+     * Combined with setExcludedToolNames(), final visibility is:
+     *   (empty allowlist OR name in allowlist) AND (name NOT in exclusions).
+     *
+     * Unknown tool names are rejected with \InvalidArgumentException.
+     *
+     * @param list<string> $names
+     *
+     * @throws \InvalidArgumentException if any name is not a registered permanent or dynamic tool, or `none` is given with another name
+     */
     public function setAllowedToolNames(array $names): void
     {
         $requested = [];
@@ -293,6 +382,18 @@ final class ToolRegistry implements ToolRegistryInterface
         $this->allowedNames = $effective;
     }
 
+    /**
+     * Set the excluded tool names (denylist).
+     *
+     * Excluded tools are hidden from activeToolDefinitions(), activeToolNames(),
+     * permanentToolLinesForNames().
+     *
+     * Unknown tool names are rejected with \InvalidArgumentException.
+     *
+     * @param list<string> $names
+     *
+     * @throws \InvalidArgumentException if any name is not a registered permanent or dynamic tool
+     */
     public function setExcludedToolNames(array $names): void
     {
         $excluded = [];
@@ -317,6 +418,9 @@ final class ToolRegistry implements ToolRegistryInterface
     }
 
     /**
+     * Return all active tool names (permanent + dynamic) in deterministic
+     * order (permanent first, then dynamic, each in insertion order).
+     *
      * @return list<string>
      */
     public function activeToolNames(): array
@@ -333,6 +437,16 @@ final class ToolRegistry implements ToolRegistryInterface
         ];
     }
 
+    /**
+     * Return active tool definitions as immutable value objects.
+     *
+     * Permanent tools first (registration order), then dynamic tools
+     * (insertion order). ToolDefinitionDTOs are readonly immutable value
+     * objects — callers receive the canonical instance and cannot mutate
+     * registry state.
+     *
+     * @return list<ToolDefinitionDTO>
+     */
     public function activeToolDefinitions(): array
     {
         $definitions = [];
@@ -355,11 +469,17 @@ final class ToolRegistry implements ToolRegistryInterface
     /**
      * Look up a single tool definition by name.
      *
-     * Returns null for registered tools that are excluded or not in the
-     * allowlist — not just for unknown names.  This prevents execution of
+     * Searches permanent tools first, then dynamic tools. Returns the
+     * canonical immutable ToolDefinitionDTO directly, not a copy.
+     *
+     * The visibility filter (allowlist/denylist) is applied: returns
+     * null for registered but excluded or allowlist-filtered tools,
+     * not just for unknown names.  This prevents execution of
      * non-visible tools through the registry.
      *
-     * @see ToolRegistryInterface::toolDefinition()
+     * @return ToolDefinitionDTO|null The definition, or null if the tool
+     *                                is not registered or is excluded by
+     *                                the current visibility filter
      */
     public function toolDefinition(string $name): ?ToolDefinitionDTO
     {

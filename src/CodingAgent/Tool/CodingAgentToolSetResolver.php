@@ -19,7 +19,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 final readonly class CodingAgentToolSetResolver implements ToolSetResolverInterface
 {
     public function __construct(
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
     ) {
     }
 

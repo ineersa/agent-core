@@ -15,7 +15,7 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\CodingAgent\Tests\Support\AgentCommunicationToolProof;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Assert;
 use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
@@ -63,7 +63,7 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
             Assert::assertInstanceOf(ConstraintViolationListInterface::class, $result->getResult());
             Assert::assertGreaterThan(0, $result->getResult()->count());
         }
-        Assert::assertNull($c->get(ToolRegistryInterface::class)->toolDefinition('messages'));
+        Assert::assertNull($c->get(ToolRegistry::class)->toolDefinition('messages'));
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('requires a top-level native tool call');
         $context->with($native, static fn () => $context->with($native, static fn () => $toolbox->execute(new ToolCall('steer', 'agent_steer', ['text' => 'x', 'agent_id' => $f->agentId]))));
@@ -84,7 +84,7 @@ final class AgentSteerToolTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
-        $registry = $c->get(ToolRegistryInterface::class);
+        $registry = $c->get(ToolRegistry::class);
         $registry->setAllowedToolNames(['read']);
         try {
             $request = new ExecuteToolCall($f->parent, 1, 'step', 1, 'denied-steer', 'steer', 'agent_steer', ['text' => 'Important guidance', 'agent_id' => $f->agentId], 0, toolsRef: 'current');

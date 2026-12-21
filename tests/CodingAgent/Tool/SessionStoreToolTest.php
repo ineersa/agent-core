@@ -25,7 +25,7 @@ use Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\SessionStoreTool;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -206,7 +206,7 @@ final class SessionStoreToolTest extends IsolatedKernelTestCase
     /** @param array<string, mixed> $args */
     private function call(string $id, string $action, array $args = []): mixed
     {
-        $this->assertNotNull(self::getContainer()->get(ToolRegistryInterface::class)->toolDefinition('session_store'));
+        $this->assertNotNull(self::getContainer()->get(ToolRegistry::class)->toolDefinition('session_store'));
         $token = $this->createStub(CancellationTokenInterface::class);
         // As `hatfield tools session_store` runs it from a bash call.
         $context = new ToolContext($id, 1, 'bash-call', 'bash', $token, null);

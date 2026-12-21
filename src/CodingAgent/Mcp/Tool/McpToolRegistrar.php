@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -52,7 +52,7 @@ final class McpToolRegistrar
 
     public function __construct(
         private readonly McpToolCatalogStoreInterface $catalogStore,
-        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly ToolRegistry $toolRegistry,
         private readonly McpToolInvoker $invoker,
         private readonly LoggerInterface $logger,
     ) {

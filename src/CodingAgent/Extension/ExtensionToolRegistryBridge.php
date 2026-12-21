@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Extension\Exception\IsolatedSessionNotificationRefusedEx
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
@@ -62,7 +62,7 @@ use Symfony\Component\Validator\Validation;
 final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterface
 {
     public function __construct(
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
         private ExtensionHookRegistry $hookRegistry,
         private AppConfig $appConfig,
         private ExecInterface $execBridge,
@@ -129,7 +129,7 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     /**
      * Register a permanent tool from an extension.
      *
-     * Maps the public ToolRegistrationDTO fields to ToolRegistryInterface::registerTool()
+     * Maps the public ToolRegistrationDTO fields to ToolRegistry::registerTool()
      * signatures, deriving a default prompt line from name and description
      * when the DTO does not provide a promptSummary.
      *
