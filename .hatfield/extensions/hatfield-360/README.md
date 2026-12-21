@@ -78,6 +78,14 @@ Turn reports distinguish completed, cancelled and failed, retain the assistant
 reply (including the last available message on failure/cancellation), and report
 known pending background jobs, subagents and schedules. Empty known inventory
 is false; unavailable inventory is null. Queued messages are not background work.
+Once the app confirms `worker.capabilities`, snapshots include `schedules: []`
+when the known schedule list is empty so schedule-gated completion can settle.
+When the app announces `"snapshot.context"` in its `worker.capabilities` reply,
+subsequent snapshots include `model` and `context`; when it announces
+`"snapshot.reasoning"`, subsequent snapshots include `reasoning` (the answering
+call's clamped effort during a live stream, otherwise the current clamped
+selection, or `null` when unknown). Without the matching capability, the field
+is omitted.
 Input requests carry an occurrence ID and permission/question type; resolution
 carries the same ID, including waits belonging to child runs. Identical questions
 in separate runs have different occurrence IDs; late terminal-child events are ignored.

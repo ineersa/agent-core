@@ -4,9 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\Tests\Tui\Runtime;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\CodingAgent\Config\Ai\AiConfig;
+use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
+use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
+use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\AssistantStreamProjectionSubscriber;
@@ -19,13 +26,17 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscrib
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\FlockStore;
 
 /**
  * @covers \Ineersa\Tui\Runtime\TuiRuntimeEventApplier
@@ -86,6 +97,51 @@ final class TuiRuntimeEventApplierTest extends TestCase
         $this->assertNull($state->footerInvocation);
         $applier->apply($state, $completed);
         $this->assertNull($state->footerInvocation);
+    }
+
+    public function testMissingInvocationReasoningDoesNotFabricateAClampedLevel(): void
+    {
+        $raw = [
+            'ai' => [
+                'default_model' => 'demo/thinker',
+                'providers' => [
+                    'demo' => [
+                        'type' => 'generic',
+                        'enabled' => true,
+                        'base_url' => 'http://127.0.0.1:9000/v1',
+                        'models' => [
+                            'thinker' => [
+                                'id' => 'thinker',
+                                'name' => 'Thinker',
+                                'context_window' => 128000,
+                                'max_tokens' => 8192,
+                                'input' => ['text'],
+                                'reasoning' => true,
+                                'thinking_level_map' => ['low' => 'low', 'high' => 'high'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $ai = AiConfig::optionalFromArray($raw);
+        $appConfig = new AppConfig(
+            tui: new TuiConfig(theme: 'default'),
+            logging: new LoggingConfig(),
+            ai: $ai,
+            raw: $raw,
+            catalog: null !== $ai ? new HatfieldModelCatalog($ai) : null,
+        );
+        $sessionStore = new HatfieldSessionStore($appConfig, $this->createStub(EntityManagerInterface::class), new EventDispatcher(), new LockFactory(new FlockStore()));
+        $resolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
+        $applier = new TuiRuntimeEventApplier($this->buildProjector(), SubagentProgressSerializerTestSupport::denormalizer(), $resolver);
+        $state = new TuiSessionState('1', true);
+
+        $applier->apply($state, new RuntimeEvent('assistant.message_started', '1', 0, ['model' => 'demo/thinker', 'reasoning' => '']));
+        $this->assertSame('', $state->footerInvocation?->reasoning, 'Missing/blank reasoning must stay unknown instead of clamping to the highest level.');
+
+        $applier->apply($state, new RuntimeEvent('assistant.message_completed', '1', 1, ['model' => 'demo/thinker', 'reasoning' => 'xhigh']));
+        $this->assertSame('high', $state->footerInvocation?->reasoning);
     }
 
     public function testAnInterruptedRequestDoesNotRemainActive(): void

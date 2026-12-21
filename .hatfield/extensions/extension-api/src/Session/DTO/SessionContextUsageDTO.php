@@ -11,6 +11,7 @@ final readonly class SessionContextUsageDTO
         public ?string $model,
         public ?int $contextTokens,
         public ?int $contextWindow,
+        public ?string $reasoning = null,
     ) {
     }
 }

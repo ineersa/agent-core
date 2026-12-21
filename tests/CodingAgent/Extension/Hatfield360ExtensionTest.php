@@ -429,6 +429,40 @@ final class Hatfield360ExtensionTest extends TestCase
         }
     }
 
+    public function testSelectionMismatchClearsStaleBackgroundBeforePendingWorkReport(): void
+    {
+        $this->schedules = [];
+        $extension = $this->extension();
+        $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+        $this->poll($extension, 0, 0);
+        // Simulate a session-context mismatch right before turn completion so
+        // refresh cannot verify inventory; pendingWork must be null, not stale false.
+        $this->selection = 'other';
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 2));
+        $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+        $ended = array_values(array_filter($pending, static fn (array $event): bool => 'turn.ended' === $event[0]));
+        $this->assertCount(1, $ended);
+        $this->assertNull($ended[0][4]['pendingWork']);
+    }
+
+    public function testScheduleSettlementIncludesEmptySchedulesAfterCapabilitiesConfirm(): void
+    {
+        $this->schedules = [new ScheduleDTO('job-1', 'Every minute', true, null)];
+        $extension = $this->extension();
+        (new \ReflectionProperty($extension, 'capabilitiesConfirmed'))->setValue($extension, true);
+        (new \ReflectionProperty($extension, 'snapshotConfirmed'))->setValue($extension, true);
+        $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 2));
+        $pending = (new \ReflectionProperty($extension, 'pending'))->getValue($extension);
+        $ended = array_values(array_filter($pending, static fn (array $event): bool => 'turn.ended' === $event[0]));
+        $this->assertTrue($ended[0][4]['pendingWork']);
+        $this->assertCount(1, $this->snapshot($extension)['schedules']);
+
+        $this->schedules = [];
+        $this->poll($extension, 0, 0);
+        $this->assertSame([], $this->snapshot($extension)['schedules']);
+    }
+
     public function testChildWorkerWaitsHaveDistinctOccurrenceIdsAndRejectLateRequests(): void
     {
         $extension = $this->extension();

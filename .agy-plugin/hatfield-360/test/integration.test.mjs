@@ -44,7 +44,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             const msg = JSON.parse(line);
             received.push(msg);
             const reply = msg.kind === 'worker.capabilities'
-                ? { ok: true, status: 'accepted', capabilities: ['snapshot.context'] }
+                ? { ok: true, status: 'accepted', capabilities: ['snapshot.context', 'snapshot.reasoning'] }
                 : { ok: true, status: 'accepted' };
             socket.write(JSON.stringify(reply) + '\n');
         });
@@ -154,12 +154,16 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             assert.equal(received[i].launchId, LAUNCH_ID);
             assert.equal(received[i].sessionId, CONV_ID);
         }
+        const firstSnap = received[0];
+        assert.equal('reasoning' in firstSnap, false, 'First snapshot before negotiation must omit reasoning');
         const finalSnap = received[10];
         assert.equal(finalSnap.provider, 'agy');
         assert.equal(finalSnap.turn.status, 'completed');
         assert.equal(finalSnap.turn.response, 'Done!');
         assert.equal(finalSnap.activeSubagents, 0);
         assert.equal(finalSnap.model, 'gemini-4-neon-high');
+        assert.equal('reasoning' in finalSnap, true);
+        assert.equal(finalSnap.reasoning, null);
         assert.deepEqual(finalSnap.context, { usedTokens: 2000, windowTokens: null });
 
         const turnEnded = received[9];

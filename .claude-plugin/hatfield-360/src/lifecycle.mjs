@@ -1,4 +1,4 @@
-import { attentionFields, digest, observeAttention } from './attention.mjs';
+import { attentionFields, digest, object, observeAttention } from './attention.mjs';
 import { id, uuid } from './protocol.mjs';
 import { observeScheduleTool, prune, scheduleFields, scheduledRun, settleWakeup } from './schedule.mjs';
 
@@ -55,6 +55,16 @@ function observeChild(state, hook) {
     return true;
 }
 
+function normalizeReasoning(value) {
+    if (typeof value !== 'string' || /\p{Surrogate}/u.test(value)) return null;
+    const trimmed = value.trim();
+    return trimmed !== '' && [...trimmed].length <= 64 ? trimmed : null;
+}
+
+function extractEffort(hook) {
+    return object(hook?.effort) ? normalizeReasoning(hook.effort.level) : null;
+}
+
 function select(previous, hook, sequence) {
     const { source, session_id: session, prompt_id: prompt } = hook;
     if (!boundaries.includes(source)) return null;
@@ -62,6 +72,7 @@ function select(previous, hook, sequence) {
         !((source === 'clear' && prompt == null) || (uuid(prompt) && prompt.toLowerCase() === previous.boundaries.at(-1))))) return null;
     return { session, epoch: sequence, boundaries: previous?.boundaries ?? [], ended: false, switch: null,
         model: text(hook.model, 200) && hook.model.trim() !== '' && !/\p{Surrogate}/u.test(hook.model) ? hook.model : null,
+        reasoning: extractEffort(hook),
         title: null, turn: null, waits: {}, tools: {}, scripts: null, agents: {}, agentsUncertain: source === 'resume',
         // Jobs from before a clear or resume reappear after the next CronList.
         schedules: {}, wakeup: null, scheduleInventoryKnown: source === 'startup' };
@@ -132,6 +143,10 @@ export function observe(previous, hook, secret) {
         const attention = observeAttention(state, hook, sequence, secret);
         if (!schedule && !attention) return null;
     }
+    if (event !== 'SessionStart' && event !== 'SessionEnd' && !childEvents.includes(event) && hook.agent_id == null) {
+        const effort = extractEffort(hook);
+        if (effort !== null) state.reasoning = effort;
+    }
     if (state.ended || event === 'UserPromptSubmit' || state.turn?.status === 'failed' || refreshTitle && event === 'Stop') {
         state.waits = {};
         state.tools = {};
@@ -145,5 +160,6 @@ export function snapshot(state) {
     const count = state.agents === null ? null : Object.keys(state.agents).length;
     return { provider: 'claude', title: state.title, turn: state.turn, ...attentionFields(state),
         ...(state.contextSupported === true && state.model != null ? { model: state.model } : {}),
+        ...(state.reasoningSupported === true ? { reasoning: state.reasoning ?? null } : {}),
         activeSubagents: count === 0 && state.agentsUncertain ? null : count, backgroundScripts: state.scripts, ...scheduleFields(state) };
 }

@@ -257,10 +257,10 @@ final readonly class TuiRuntimeEventApplier
             if (\is_string($model) && '' !== $model) {
                 // Match selection colours on models without effort controls. Never
                 // resolve the selection here: it may have changed during the call.
-                $level = \is_string($reasoning) ? $reasoning : '';
+                $level = \is_string($reasoning) ? trim($reasoning) : '';
                 $state->footerInvocation = new FooterInvocationDTO(
                     $model,
-                    $this->modelResolver?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level,
+                    '' === $level ? '' : ($this->modelResolver?->effectiveDisplayReasoning($level, AiModelReference::tryParse($model)) ?? $level),
                     $completed,
                 );
             }

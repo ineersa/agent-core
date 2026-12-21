@@ -73,3 +73,8 @@ prompts to Hatfield 360.
 - **No shell background script inventory:** `backgroundScripts` is reported as
   `null`, while `pendingWork` on `turn.ended` uses AGY's `fullyIdle` boolean
   (and `activeSubagents > 0` when known).
+- **No explicit reasoning/effort hook field:** AGY hook payloads do not include
+  an explicit reasoning or effort field, and the plugin never parses effort out
+  of `modelName`. When Hatfield 360 announces `snapshot.reasoning`, snapshots
+  report `reasoning: null` (not reported); without that capability the field is
+  omitted.

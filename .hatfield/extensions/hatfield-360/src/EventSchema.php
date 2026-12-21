@@ -36,6 +36,7 @@ final class EventSchema
             $allowed['schedules'] = 'schedules';
             $allowed['context'] = 'context';
             $allowed['model'] = 'model';
+            $allowed['reasoning'] = 'reasoning';
         }
         if ([] !== array_diff_key($required, $fields) || [] !== array_diff_key($fields, $allowed)) {
             return false;
@@ -96,6 +97,7 @@ final class EventSchema
             'count' => null === $value || (\is_int($value) && $value >= 0 && $value <= 1024),
             'session-title' => null === $value || self::matches($value, 1024),
             'model' => null === $value || self::matches($value, 200),
+            'reasoning' => null === $value || ('' !== $value && self::matches($value, 64)),
             'context' => null === $value || (\is_array($value) && 2 === \count($value)
                 && \is_int($value['usedTokens'] ?? null) && $value['usedTokens'] >= 0 && $value['usedTokens'] <= 9_007_199_254_740_991
                 && \array_key_exists('windowTokens', $value) && (null === $value['windowTokens'] || self::sequence($value['windowTokens']))),

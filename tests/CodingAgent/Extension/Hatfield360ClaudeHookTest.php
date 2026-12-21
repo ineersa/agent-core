@@ -162,6 +162,112 @@ final class Hatfield360ClaudeHookTest extends TestCase
         }
     }
 
+    public function testReasoningIsReportedFromMainHooksOnlyAfterNegotiation(): void
+    {
+        foreach ([false, true] as $supported) {
+            $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);
+            $server = listen('unix://'.$directory.'/s');
+            try {
+                $environment = ['H360_STATUS_ENDPOINT' => $directory.'/s', 'H360_STATUS_LAUNCH_ID' => '44444444-4444-4444-8444-444444444444', 'H360_STATUS_TOKEN' => str_repeat('a', 64)];
+                $base = ['session_id' => 'session-r', 'cwd' => $directory];
+                $reply = json_encode(['ok' => true, 'status' => 'accepted', 'capabilities' => $supported ? ['snapshot.context', 'snapshot.reasoning'] : ['snapshot.context']], \JSON_THROW_ON_ERROR);
+                $prompt1 = '55555555-5555-4555-8555-555555555551';
+                $prompt2 = '55555555-5555-4555-8555-555555555552';
+
+                // First snapshot precedes capabilities negotiation, so reasoning is always absent.
+                $first = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'SessionStart', 'source' => 'startup', 'model' => 'claude-opus']), workerReply: $reply);
+                $this->assertArrayNotHasKey('reasoning', $first);
+
+                // Before any hook carries effort, send null when supported or omit otherwise.
+                $submitted = $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'UserPromptSubmit', 'prompt_id' => $prompt1]));
+                if ($supported) {
+                    $this->assertArrayHasKey('reasoning', $submitted);
+                    $this->assertNull($submitted['reasoning']);
+                } else {
+                    $this->assertArrayNotHasKey('reasoning', $submitted);
+                }
+
+                // Main PreToolUse carrying effort.level sets reasoning (not restricted to a fixed list).
+                $preTool = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'PreToolUse', 'prompt_id' => $prompt1, 'tool_name' => 'Read', 'tool_use_id' => 'tool-1',
+                    'effort' => ['level' => 'high'],
+                ]));
+                if ($supported) {
+                    $this->assertSame('high', $preTool['reasoning']);
+                } else {
+                    $this->assertArrayNotHasKey('reasoning', $preTool);
+                }
+
+                // Event without effort keeps the last known value.
+                $postTool = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'PostToolUse', 'prompt_id' => $prompt1, 'tool_name' => 'Read', 'tool_use_id' => 'tool-1',
+                ]));
+                if ($supported) {
+                    $this->assertSame('high', $postTool['reasoning']);
+                } else {
+                    $this->assertArrayNotHasKey('reasoning', $postTool);
+                }
+
+                // Subagent hooks (SubagentStart, child PreToolUse with agent_id, SubagentStop) must not overwrite main effort.
+                $subStart = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'SubagentStart', 'agent_id' => 'sub-1', 'effort' => ['level' => 'max'],
+                ]));
+                $subTool = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'PreToolUse', 'agent_id' => 'sub-1', 'tool_name' => 'Read', 'tool_use_id' => 'sub-tool-1',
+                    'effort' => ['level' => 'low'],
+                ]));
+                $subStop = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'SubagentStop', 'agent_id' => 'sub-1', 'effort' => ['level' => 'xhigh'],
+                ]));
+                foreach ([$subStart, $subTool, $subStop] as $frame) {
+                    if ($supported) {
+                        $this->assertSame('high', $frame['reasoning']);
+                    } else {
+                        $this->assertArrayNotHasKey('reasoning', $frame);
+                    }
+                }
+
+                // Malformed effort values are treated as absent and never fail or drop a frame.
+                foreach (['low', [], ['level' => ''], ['level' => 42], ['level' => str_repeat('x', 65)]] as $idx => $badEffort) {
+                    $preBad = $this->exchange($server, $this->launch($environment, $base + [
+                        'hook_event_name' => 'PreToolUse', 'prompt_id' => $prompt1, 'tool_name' => 'Read', 'tool_use_id' => 'bad-'.$idx,
+                        'effort' => $badEffort,
+                    ]));
+                    if ($supported) {
+                        $this->assertSame('high', $preBad['reasoning']);
+                    } else {
+                        $this->assertArrayNotHasKey('reasoning', $preBad);
+                    }
+                }
+
+                // Mid-session effort change on a main hook updates reasoning, including arbitrary valid levels.
+                $stopped = $this->exchange($server, $this->launch($environment, $base + [
+                    'hook_event_name' => 'Stop', 'prompt_id' => $prompt1, 'stop_hook_active' => false, 'background_tasks' => [],
+                    'effort' => ['level' => 'custom-effort'],
+                ]));
+                if ($supported) {
+                    $this->assertSame('custom-effort', $stopped['reasoning']);
+                } else {
+                    $this->assertArrayNotHasKey('reasoning', $stopped);
+                }
+
+                // New session resets reasoning to unknown (null) after re-negotiation.
+                if ($supported) {
+                    $boundary = '55555555-5555-4555-8555-555555555599';
+                    $this->exchange($server, $this->launch($environment, $base + ['hook_event_name' => 'SessionEnd', 'reason' => 'clear', 'prompt_id' => $boundary]));
+                    $cleared = $this->exchange($server, $this->launch($environment, ['session_id' => 'session-r2', 'cwd' => $directory, 'hook_event_name' => 'SessionStart', 'source' => 'clear', 'model' => 'claude-sonnet']), workerReply: $reply);
+                    $this->assertArrayNotHasKey('reasoning', $cleared);
+                    $nextTurn = $this->exchange($server, $this->launch($environment, ['session_id' => 'session-r2', 'cwd' => $directory, 'hook_event_name' => 'UserPromptSubmit', 'prompt_id' => $prompt2]));
+                    $this->assertArrayHasKey('reasoning', $nextTurn);
+                    $this->assertNull($nextTurn['reasoning']);
+                }
+            } finally {
+                $server->close();
+                TestDirectoryIsolation::removeDirectory($directory);
+            }
+        }
+    }
+
     public function testSeparateCliInvocationsShareOnlyLaunchCorrelation(): void
     {
         $directory = TestDirectoryIsolation::createOsTempDir('h360', 0o700);

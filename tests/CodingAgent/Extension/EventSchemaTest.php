@@ -24,6 +24,12 @@ final class EventSchemaTest extends TestCase
         foreach ([1, str_repeat('🦊', 201), "\xED\xA0\x80"] as $model) {
             $this->assertFalse(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['model' => $model]));
         }
+        foreach ([null, 'x', 'high', str_repeat('🦊', 64)] as $reasoning) {
+            $this->assertTrue(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['reasoning' => $reasoning]));
+        }
+        foreach (['', 1, str_repeat('🦊', 65), "\xED\xA0\x80"] as $reasoning) {
+            $this->assertFalse(EventSchema::accepts('session.snapshot', 's', 1, 1, $snapshot + ['reasoning' => $reasoning]));
+        }
     }
 
     public function testWorkerFramesValidateBoundedTextAndUnavailableFields(): void
