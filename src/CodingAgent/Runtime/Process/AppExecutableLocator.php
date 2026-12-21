@@ -12,12 +12,10 @@ namespace Ineersa\CodingAgent\Runtime\Process;
  * binary regardless of --cwd or Hatfield project CWD.
  *
  * Implementations:
- *   - SourceTreeExecutableLocator — source checkout with bin/console at known root
- *   - PharExecutableLocator      — PHAR distribution (Phar::running())
- *   - ConfigExecutableLocator    — explicit path from Hatfield settings
- *   - ChainExecutableLocator     — ordered fallback chain
+ *   - HatfieldExecutableLocator — HATFIELD_BINARY_PATH override, running PHAR, then source checkout
+ *   - PharExecutableLocator     — PHAR distribution (Phar::running()), also used by the kernel
  *
- * @see SourceTreeExecutableLocator
+ * @see HatfieldExecutableLocator
  * @see src/CodingAgent/Runtime/Process/AGENTS.md
  */
 interface AppExecutableLocator

@@ -17,7 +17,7 @@ namespace Ineersa\CodingAgent\Runtime\Process;
  * PHAR path from __FILE__ when standard detection fails.
  *
  * When not inside a PHAR (e.g. source checkout), throws an informative
- * exception so the caller can fall back to another locator in the chain.
+ * exception; HatfieldExecutableLocator only asks it from inside a PHAR.
  */
 final class PharExecutableLocator implements AppExecutableLocator
 {
@@ -41,13 +41,14 @@ final class PharExecutableLocator implements AppExecutableLocator
     }
 
     /**
-     * True when the resolved PHAR path is a fused PHP-micro self-executable.
+     * True when $path should launch without a separate PHP interpreter.
      *
-     * Prefer PHP-micro's self path when available. A config/plain-PHAR path
-     * that is not the running self stays "[php, path]". Empty PHP_BINARY
-     * remains the fused-native signal when the micro helper is unavailable.
+     * Prefer PHP-micro's self identity: the running PHAR is native only when it is
+     * that self. An $override that is not the self may still name another native copy
+     * or hardlink, so it falls back to the PHP_BINARY signal: empty PHP_BINARY stays
+     * native, and with a non-empty one a different PHAR/script stays "[php, path]".
      */
-    private static function isFusedNativeExecutable(string $path): bool
+    public static function isFusedNativeExecutable(string $path, bool $override = false): bool
     {
         if (!is_file($path)) {
             return false;
@@ -58,9 +59,11 @@ final class PharExecutableLocator implements AppExecutableLocator
             $self = (string) micro_get_self_filename();
             if ('' !== $self) {
                 $resolvedSelf = realpath($self);
-
-                return (false !== $resolvedPath && false !== $resolvedSelf && $resolvedPath === $resolvedSelf)
+                $isSelf = (false !== $resolvedPath && false !== $resolvedSelf && $resolvedPath === $resolvedSelf)
                     || $path === $self;
+                if ($isSelf || !$override) {
+                    return $isSelf;
+                }
             }
         }
 
@@ -118,6 +121,6 @@ final class PharExecutableLocator implements AppExecutableLocator
             throw new \RuntimeException(\sprintf('Running inside a PHAR (%s) but unable to resolve the physical PHAR path. Phar::running() returned empty (Box auto-generated alias), and constructing a Phar object from __FILE__ failed: %s', __FILE__, $previous->getMessage()), 0, $previous);
         }
 
-        throw new \RuntimeException('PharExecutableLocator requires running inside a PHAR. Use SourceTreeExecutableLocator or ChainExecutableLocator for source-checkout environments.');
+        throw new \RuntimeException('PharExecutableLocator requires running inside a PHAR. Use HatfieldExecutableLocator for source-checkout environments.');
     }
 }

@@ -116,7 +116,7 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
                 $this->tempDir.'/.hatfield/sessions',
                 $this->sessionId,
             ),
-            // Inherited by ConsumerSupervisor children; ConfigExecutableLocator wins.
+            // Inherited by ConsumerSupervisor children; the override wins over source and PHAR.
             'HATFIELD_BINARY_PATH' => $messengerConsole,
         ];
 

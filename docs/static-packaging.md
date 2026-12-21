@@ -95,7 +95,7 @@ retrying. This check does not change the native runtime inputs.
 
 ## Runtime
 
-Fused binaries may present empty `PHP_BINARY` or `PHP_BINARY` equal to the artifact path. `ConfigExecutableLocator`, behind the `AppExecutableLocator` interface, treats that as native and does not prefix `php`.
+Fused binaries may present empty `PHP_BINARY` or `PHP_BINARY` equal to the artifact path. `HatfieldExecutableLocator`, behind the `AppExecutableLocator` interface, treats that as native and does not prefix `php`.
 
 The session-owned sqlite-queue broker launches Amp SQLite workers through another
 invocation of the same fused binary with `--internal-sqlite-worker`. Releases ship

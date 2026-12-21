@@ -8,7 +8,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Replay;
  * Test-only console wrapper for controller/TUI replay Messenger consumers.
  *
  * ConsumerSupervisor (and TUI process transport) resolve the app binary via
- * HATFIELD_BINARY_PATH / ConfigExecutableLocator. This wrapper:
+ * HATFIELD_BINARY_PATH / HatfieldExecutableLocator. This wrapper:
  * - requires the real source `bin/console`
  * - passes argv through unchanged so messenger:consume keeps production native
  *   WAIT activation (omitted --sleep)

@@ -7,7 +7,8 @@ namespace {
 }
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Process {
-    use Ineersa\CodingAgent\Runtime\Process\ConfigExecutableLocator;
+    use Ineersa\CodingAgent\Runtime\Process\HatfieldExecutableLocator;
+    use Ineersa\CodingAgent\Runtime\Process\PharExecutableLocator;
     use Ineersa\CodingAgent\Tests\Support\ProjectDir;
     use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
     use PHPUnit\Framework\Attributes\Group;
@@ -28,14 +29,14 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
             parent::tearDown();
         }
 
-        public function testConfigLocatorReturnsPhpPlusScriptForOrdinaryBinary(): void
+        public function testOverrideReturnsPhpPlusScriptForOrdinaryBinary(): void
         {
             $dir = TestDirectoryIsolation::createProjectTempDir('fused-locator');
             try {
                 $script = $dir.'/hatfield.phar';
                 file_put_contents($script, '<?php // fake phar script');
                 putenv('HATFIELD_BINARY_PATH='.$script);
-                $locator = new ConfigExecutableLocator($dir);
+                $locator = new HatfieldExecutableLocator(new PharExecutableLocator(), ProjectDir::get(), $dir);
                 $cmd = $locator->command();
                 $this->assertSame([\PHP_BINARY, $script], $cmd);
             } finally {
@@ -43,7 +44,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
             }
         }
 
-        public function testConfigLocatorReturnsSingleElementWhenArtifactIsPhpBinary(): void
+        public function testOverrideReturnsSingleElementWhenArtifactIsPhpBinary(): void
         {
             // Legacy fused-native signal without a meaningful micro self: path equals PHP_BINARY.
             $php = \PHP_BINARY;
@@ -53,7 +54,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
 
             $GLOBALS['hatfield_test_micro_self'] = '';
             putenv('HATFIELD_BINARY_PATH='.$php);
-            $locator = new ConfigExecutableLocator();
+            $locator = new HatfieldExecutableLocator(new PharExecutableLocator(), ProjectDir::get());
             $cmd = $locator->command();
             $this->assertCount(1, $cmd);
             $this->assertSame(realpath($php) ?: $php, realpath($cmd[0]) ?: $cmd[0]);
@@ -78,7 +79,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
             $dir = TestDirectoryIsolation::createProjectTempDir('native-override');
             try {
                 $script = $dir.'/locator.php';
-                file_put_contents($script, '<?php require '.var_export($root.'/src/CodingAgent/Runtime/Process/AppExecutableLocator.php', true).'; require '.var_export($root.'/src/CodingAgent/Runtime/Process/ConfigExecutableLocator.php', true).'; echo json_encode([PHP_BINARY, (new \\Ineersa\\CodingAgent\\Runtime\\Process\\ConfigExecutableLocator())->command()]);');
+                file_put_contents($script, '<?php foreach (["AppExecutableLocator", "PharExecutableLocator", "HatfieldExecutableLocator"] as $class) { require '.var_export($root.'/src/CodingAgent/Runtime/Process/', true).'.$class.".php"; } echo json_encode([PHP_BINARY, (new \\Ineersa\\CodingAgent\\Runtime\\Process\\HatfieldExecutableLocator(new \\Ineersa\\CodingAgent\\Runtime\\Process\\PharExecutableLocator(), "/"))->command()]);');
                 $native = $dir.'/self';
                 distribution_combine_micro($spc, $micro, $script, $native, $dir);
                 copy($native, $dir.'/other');
@@ -95,7 +96,27 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
             }
         }
 
-        public function testConfigLocatorUsesMicroSelfWhenPhpBinaryIsSeparateOwnedCli(): void
+        public function testOnlyAnOverrideFallsBackToPhpBinaryWhenItIsNotTheMicroSelf(): void
+        {
+            $php = \PHP_BINARY;
+            if ('' === $php || !is_file($php)) {
+                $this->markTestSkipped('PHP_BINARY not a real file on this host');
+            }
+            $dir = TestDirectoryIsolation::createProjectTempDir('fused-locator-mismatch');
+            try {
+                $GLOBALS['hatfield_test_micro_self'] = $dir.'/hatfield.linux-amd64';
+                file_put_contents($GLOBALS['hatfield_test_micro_self'], '<?php // fake fused native');
+
+                // An override may name another native copy, so it keeps the PHP_BINARY signal.
+                $this->assertTrue(PharExecutableLocator::isFusedNativeExecutable($php, override: true));
+                // The running PHAR is native only when it is the micro self.
+                $this->assertFalse(PharExecutableLocator::isFusedNativeExecutable($php));
+            } finally {
+                TestDirectoryIsolation::removeDirectory($dir);
+            }
+        }
+
+        public function testOverrideUsesMicroSelfWhenPhpBinaryIsSeparateOwnedCli(): void
         {
             $dir = TestDirectoryIsolation::createProjectTempDir('fused-locator-micro');
             try {
@@ -109,12 +130,12 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Process {
                 // fused self-executable while micro_get_self_filename() reports self.
                 $GLOBALS['hatfield_test_micro_self'] = $fused;
                 putenv('HATFIELD_BINARY_PATH='.$fused);
-                $fusedCmd = (new ConfigExecutableLocator($dir))->command();
+                $fusedCmd = (new HatfieldExecutableLocator(new PharExecutableLocator(), ProjectDir::get(), $dir))->command();
                 $this->assertSame([$fused], $fusedCmd);
 
-                // A config override that is not the running self stays php+path.
+                // An override that is not the running self stays php+path.
                 putenv('HATFIELD_BINARY_PATH='.$plainPhar);
-                $plainCmd = (new ConfigExecutableLocator($dir))->command();
+                $plainCmd = (new HatfieldExecutableLocator(new PharExecutableLocator(), ProjectDir::get(), $dir))->command();
                 $this->assertSame([\PHP_BINARY, $plainPhar], $plainCmd);
             } finally {
                 TestDirectoryIsolation::removeDirectory($dir);
