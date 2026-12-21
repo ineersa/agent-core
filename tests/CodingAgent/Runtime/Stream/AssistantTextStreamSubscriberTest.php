@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Runtime\Stream;
 
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeEventPerRunCompactBuffer;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\AssistantTextStreamSubscriber;
 use Ineersa\CodingAgent\Runtime\Stream\LlmStreamDispatchObserver;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\MessageItem;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\Result\Stream\Delta\MessageComplete;
@@ -39,7 +39,7 @@ final class AssistantTextStreamSubscriberTest extends TestCase
             }
         };
         $dispatcher = new EventDispatcher();
-        $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink));
+        $dispatcher->addSubscriber(new AssistantTextStreamSubscriber($sink, true));
         $this->observer = new LlmStreamDispatchObserver($dispatcher);
         $this->observer->onStreamStart('run', 'step', 'provider/model', 'high');
         $this->events = [];
@@ -132,8 +132,8 @@ final class AssistantTextStreamSubscriberTest extends TestCase
 
     public function testTerminalLifecycleReleasesOnlyItsOwnNativeState(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
-        $subscriber = new AssistantTextStreamSubscriber($sink);
+        $sink = new RecordingRuntimeEventSink();
+        $subscriber = new AssistantTextStreamSubscriber($sink, true);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber($subscriber);
         $observer = new LlmStreamDispatchObserver($dispatcher);

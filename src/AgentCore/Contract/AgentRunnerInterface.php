@@ -11,11 +11,6 @@ interface AgentRunnerInterface
 {
     public function start(StartRunInput $input): string;
 
-    /**
-     * Dispatch a raw bang shell command through the run pipeline.
-     */
-    public function shell(string $runId, string $rawInput): void;
-
     public function steer(string $runId, AgentMessage $message): void;
 
     public function followUp(string $runId, AgentMessage $message): void;

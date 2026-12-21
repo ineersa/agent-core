@@ -7,14 +7,16 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Stream;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
 use Ineersa\CodingAgent\Runtime\Stream\NativeExecutionObservationPublisher;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Psr\Log\NullLogger;
 
 final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCase
 {
@@ -28,16 +30,10 @@ final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCa
         $relationships = $container->get(RunOperationalProjectionRepository::class);
         $relationships->replace(RunState::queued('nested')->with(['parentRunId' => 'child']));
         $relationships->replace(RunState::queued('cycle')->with(['parentRunId' => 'cycle']));
-        $publisher = $container->get(NativeExecutionObservationPublisher::class);
-        $sink = $container->get(InMemoryRuntimeEventSink::class);
-        $previous = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
-        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
-        try {
-            foreach ([$root, 'child', 'nested', $other, 'unknown', 'cycle'] as $owner) {
-                $publisher->publish($owner, 'bash:1', true);
-            }
-        } finally {
-            putenv(false === $previous ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$previous);
+        $sink = new RecordingRuntimeEventSink();
+        $publisher = $this->workerPublisher($sink);
+        foreach ([$root, 'child', 'nested', $other, 'unknown', 'cycle'] as $owner) {
+            $publisher->publish($owner, 'bash:1', true);
         }
 
         $events = iterator_to_array($sink->drain($root));
@@ -56,31 +52,26 @@ final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCa
         $root = $container->get(HatfieldSessionStore::class)->createSession('root');
         ChildRunFixture::create($container, $root, 'agent-fork', 'fork-run', 'worker');
         $container->get(RunOperationalProjectionRepository::class)->replace(RunState::queued('nested')->with(['parentRunId' => 'fork-run']));
-        $dispatcher = $container->get(EventDispatcherInterface::class);
-        $previous = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
-        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
-        try {
-            foreach ([
-                [$root, RunEventTypeEnum::RunStarted, []],
-                ['fork-run', RunEventTypeEnum::RunStarted, []],
-                ['nested', RunEventTypeEnum::RunStarted, []],
-                ['fork-run', RunEventTypeEnum::TurnAdvanced, []],
-                ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'failed', 'error' => 'private error']],
-                ['fork-run', RunEventTypeEnum::TurnAdvanced, ['resumes_execution' => true]],
-                ['fork-run', RunEventTypeEnum::WaitingHuman, ['question_id' => 'private-id', 'approval_context' => [], 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3], 'prompt' => 'private prompt']],
-                ['fork-run', RunEventTypeEnum::AgentCommandApplied, ['kind' => 'human_response', 'question_id' => 'private-id', 'answer' => 'private answer']],
-                ['fork-run', RunEventTypeEnum::ToolExecutionEnd, ['is_error' => true]],
-                ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'cancelled']],
-                ['nested', RunEventTypeEnum::AgentEnd, ['reason' => 'completed']],
-                ['unknown', RunEventTypeEnum::AgentEnd, []],
-                ['nested', RunEventTypeEnum::WaitingHuman, ['question_id' => 'child-q', 'prompt' => 'Choose?', 'choices' => [['label' => 'First', 'description' => 'One']], 'schema' => ['type' => 'string']]],
-            ] as $i => [$run, $type, $payload]) {
-                $dispatcher->dispatch(new RunEventPublishedEvent(new RunEvent($run, $i + 1, 1, $type->value, $payload)));
-            }
-        } finally {
-            putenv(false === $previous ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$previous);
+        $sink = new RecordingRuntimeEventSink();
+        $publisher = $this->workerPublisher($sink);
+        foreach ([
+            [$root, RunEventTypeEnum::RunStarted, []],
+            ['fork-run', RunEventTypeEnum::RunStarted, []],
+            ['nested', RunEventTypeEnum::RunStarted, []],
+            ['fork-run', RunEventTypeEnum::TurnAdvanced, []],
+            ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'failed', 'error' => 'private error']],
+            ['fork-run', RunEventTypeEnum::TurnAdvanced, ['resumes_execution' => true]],
+            ['fork-run', RunEventTypeEnum::WaitingHuman, ['question_id' => 'private-id', 'approval_context' => [], 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3], 'prompt' => 'private prompt']],
+            ['fork-run', RunEventTypeEnum::AgentCommandApplied, ['kind' => 'human_response', 'question_id' => 'private-id', 'answer' => 'private answer']],
+            ['fork-run', RunEventTypeEnum::ToolExecutionEnd, ['is_error' => true]],
+            ['fork-run', RunEventTypeEnum::AgentEnd, ['reason' => 'cancelled']],
+            ['nested', RunEventTypeEnum::AgentEnd, ['reason' => 'completed']],
+            ['unknown', RunEventTypeEnum::AgentEnd, []],
+            ['nested', RunEventTypeEnum::WaitingHuman, ['question_id' => 'child-q', 'prompt' => 'Choose?', 'choices' => [['label' => 'First', 'description' => 'One']], 'schema' => ['type' => 'string']]],
+        ] as $i => [$run, $type, $payload]) {
+            $publisher->onRunPublished(new RunEventPublishedEvent(new RunEvent($run, $i + 1, 1, $type->value, $payload)));
         }
-        $events = iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($root));
+        $events = $sink->drain($root);
         $this->assertSame(['child_execution.started', 'child_execution.started', 'child_execution.ended', 'child_execution.started', 'child_execution.input_observed', 'child_execution.input_observed', 'child_execution.ended', 'child_execution.ended', 'child_execution.input_observed'], array_column($events, 'type'));
         $this->assertSame(array_fill(0, 9, 0), array_column($events, 'seq'));
         $this->assertSame([
@@ -94,5 +85,21 @@ final class NativeExecutionObservationPublisherTest extends IsolatedKernelTestCa
             ['child_run_id' => 'nested', 'child_sequence' => 11],
             ['child_run_id' => 'nested', 'child_sequence' => 13, 'request_id' => hash('sha256', 'child-q'), 'phase' => 'question', 'prompt' => 'Choose?', 'choices' => [['label' => 'First', 'description' => 'One']], 'schema' => ['type' => 'string']],
         ], array_column($events, 'payload'));
+    }
+
+    /** The publisher as a consumer worker runs it: no open controller, the stdout gate on. */
+    private function workerPublisher(RecordingRuntimeEventSink $sink): NativeExecutionObservationPublisher
+    {
+        $container = self::getContainer();
+
+        return new NativeExecutionObservationPublisher(
+            $sink,
+            true,
+            $container->get(RuntimeEventEmitter::class),
+            new NullLogger(),
+            $container->get(HatfieldSessionStore::class),
+            $container->get(RunOperationalProjectionRepository::class),
+            $container->get(AgentChildRunDirectory::class),
+        );
     }
 }

@@ -23,10 +23,6 @@ final class StartCapturingNoopAgentRunner implements AgentRunnerInterface
         return $input->runId ?? 'run';
     }
 
-    public function shell(string $runId, string $rawInput): void
-    {
-    }
-
     public function steer(string $runId, AgentMessage $message): void
     {
     }

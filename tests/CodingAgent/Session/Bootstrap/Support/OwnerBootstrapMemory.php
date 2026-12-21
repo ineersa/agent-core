@@ -2,14 +2,23 @@
 
 declare(strict_types=1);
 
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
+use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
+use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
+use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Kernel;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Monolog\Handler\TestHandler;
 use Monolog\LogRecord;
 use Symfony\Component\Filesystem\Filesystem;
@@ -63,9 +72,24 @@ try {
     $archiveBytes = filesize($path);
     $container->get(ActiveRunContextInterface::class)->release($run);
     $handler->clear();
-    $container->get(SessionMaintenanceHandler::class)->attach(new AttachRun($run, [], 'memory-attach'));
+    $sink = new RecordingRuntimeEventSink();
+    (new SessionMaintenanceHandler(
+        $container->get(HistorySelectionServiceInterface::class),
+        $container->get(SessionRepairServiceInterface::class),
+        $sink,
+        true,
+        $container->get('monolog.logger'),
+        $container->get(ActiveRunContextInterface::class),
+        $container->get(RunMessageProcessor::class),
+        $container->get(OwnerRunInitializationMiddleware::class),
+        $container->get(PendingTransitionRecovery::class),
+        $container->get(DeferredSubagentBatchRepository::class),
+        $container->get(SessionBootstrapProducer::class),
+        $container->get(RunLockManager::class),
+        $container->get(ApplicationDbTransactionInterface::class),
+    ))->attach(new AttachRun($run, [], 'memory-attach'));
     $available = null;
-    foreach ($container->get(InMemoryRuntimeEventSink::class)->drain($run) as $event) {
+    foreach ($sink->drain($run) as $event) {
         if (RuntimeEventTypeEnum::BootstrapAvailable->value === $event->type) {
             $available = $event->payload;
         }

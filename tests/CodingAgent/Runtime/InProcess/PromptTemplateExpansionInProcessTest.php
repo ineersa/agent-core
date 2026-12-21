@@ -118,24 +118,6 @@ final class PromptTemplateExpansionInProcessTest extends PerMethodIsolatedKernel
         $this->assertTrue($this->spyRunner->answerHumanCalls[0]['answer']);
     }
 
-    // ── shell_command non-expansion ────────────────────────────────
-
-    public function testShellCommandIsNotExpanded(): void
-    {
-        $this->writeTemplate('review', 'expanded:$@');
-
-        // shell_command text must NOT be expanded — the raw command
-        // text is passed to the tool executor unchanged.
-        $this->client()->send('run-1', new UserCommand(
-            type: UserCommandTypeEnum::ShellCommand,
-            text: '!review rm -rf',
-        ));
-
-        $this->assertSame([
-            ['runId' => 'run-1', 'rawInput' => '!review rm -rf'],
-        ], $this->spyRunner->shellCalls);
-    }
-
     protected function afterKernelBoot(): void
     {
         // Install spies before any test code resolves the real services.
@@ -209,9 +191,6 @@ final class FakeCapturingAgentRunner implements AgentRunnerInterface
     /** @var list<AgentMessage> */
     public array $followUpMessages = [];
 
-    /** @var list<array{runId: string, rawInput: string}> */
-    public array $shellCalls = [];
-
     /** @var list<array{questionId: string, answer: mixed}> */
     public array $answerHumanCalls = [];
 
@@ -220,11 +199,6 @@ final class FakeCapturingAgentRunner implements AgentRunnerInterface
         $this->lastStartInput = $input;
 
         return 'test-run-id';
-    }
-
-    public function shell(string $runId, string $rawInput): void
-    {
-        $this->shellCalls[] = ['runId' => $runId, 'rawInput' => $rawInput];
     }
 
     public function steer(string $runId, AgentMessage $message): void

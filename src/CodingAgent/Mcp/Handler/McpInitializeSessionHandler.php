@@ -22,7 +22,6 @@ use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -53,8 +52,7 @@ final class McpInitializeSessionHandler
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly LoggerInterface $logger,
         private readonly McpToolCatalogBuilder $catalogBuilder,
-        private readonly RuntimeEventSinkInterface $sink,
-        private readonly StdoutRuntimeEventSink $stdoutSink,
+        private readonly RuntimeEventSinkInterface $stdoutSink,
         private readonly NormalizerInterface $normalizer,
         private readonly RunOperationalStatusReaderInterface $statuses,
         #[Autowire('%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%')]
@@ -334,7 +332,9 @@ final class McpInitializeSessionHandler
             metadata: ['correlation_id' => $message->correlationId],
         );
         $payload = ModelNotificationCodec::toEventSpecs($this->normalizer, [$notification])[0]['payload'];
-        ($this->consumerStdoutEvents ? $this->stdoutSink : $this->sink)->emit(new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, $payload));
+        if ($this->consumerStdoutEvents) {
+            $this->stdoutSink->emit(new RuntimeEvent(RuntimeEventTypeEnum::ModelNotification->value, $message->runId, 0, $payload));
+        }
     }
 
     /**

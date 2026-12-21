@@ -614,13 +614,12 @@ final class SubmitListener implements TuiListenerRegistrar
 
             if (null === $state->handle) {
                 // First input — execute shell without starting an LLM run.
-                // In-process transport is synchronous: ApplyShellCommand commits,
+                // The controller runs it: ApplyShellCommand commits
                 // tool_execution_start under the owner lock, then
                 // ExecuteShellToolCallWorker posts ToolCallResult (+ AgentEnd
-                // for standalone via run_control) before shellExecute() returns. Transition to
-                // Completed immediately so the working indicator clears without
-                // waiting for the next tick. The poller still projects tool_exec
-                // events on the next cycle.
+                // for standalone via run_control). Transition to Completed
+                // immediately so no working indicator waits for the next tick;
+                // the poller projects the tool_exec events as they arrive.
                 $state->handle = $client->shellExecute(
                     $shellCommand->rawInput,
                     $state->sessionId,
@@ -655,9 +654,8 @@ final class SubmitListener implements TuiListenerRegistrar
                 // submit to route as steer (active) instead of follow_up (terminal).
             }
 
-            // For first-input shellExecute(): the command completed synchronously
-            // (InProcess transport writes events directly) and activity is already
-            // Completed — no working indicator needed.
+            // For first-input shellExecute(): activity is already Completed —
+            // no working indicator needed.
             //
             // For subsequent shell commands (send()): activities are driven by
             // TickPollListener from the event drain.  tool_exec_start transitions

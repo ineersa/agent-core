@@ -100,8 +100,7 @@ the original local text on the startup request so the process client can publish
 it immediately after selecting the canonical session, before starting transport.
 Injected messages do not use either path. Extensions use the TUI context for UI
 and read the selected session through `ExtensionSessionContext`. The
-in-process transport, which the controller also uses internally, does not
-publish runtime events.
+controller's `InProcessAgentSessionClient` does not publish runtime events.
 
 ## Subagent and resume entry points
 

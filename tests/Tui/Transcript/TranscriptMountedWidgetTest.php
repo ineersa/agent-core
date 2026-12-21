@@ -222,8 +222,8 @@ final class TranscriptMountedWidgetTest extends TestCase
             }
         };
         $streams = new EventDispatcher();
-        $streams->addSubscriber(new AssistantTextStreamSubscriber($sink));
-        $streams->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
+        $streams->addSubscriber(new AssistantTextStreamSubscriber($sink, true));
+        $streams->addSubscriber(new AssistantThinkingStreamSubscriber($sink, true));
         $observer = new LlmStreamDispatchObserver($streams);
         $render = function () use ($projector, $widget, $tui, $output, $buffer): void {
             $this->assertFalse($widget->applyChangeSet($projector->drainChanges()), 'Ordinary stream and identical completion must not force replay.');

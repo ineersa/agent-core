@@ -4,35 +4,34 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\CommandHandler;
 
-use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
-use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
-use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
-use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\AnswerHumanHandler;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
+use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Tests\Support\ControllerSessionClientFactory;
+use Ineersa\CodingAgent\Tests\Support\RecordingAgentRunner;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\TestCase;
 
 #[CoversClass(AnswerHumanHandler::class)]
-final class AnswerHumanHandlerTest extends TestCase
+final class AnswerHumanHandlerTest extends IsolatedKernelTestCase
 {
-    private SpySessionClient $spyClient;
+    private RecordingAgentRunner $runner;
+
+    private InProcessAgentSessionClient $client;
 
     protected function setUp(): void
     {
-        $this->spyClient = new SpySessionClient();
+        parent::setUp();
+        $this->runner = new RecordingAgentRunner();
+        $this->client = ControllerSessionClientFactory::create(self::getContainer(), $this->runner);
     }
 
     public function testDispatchesAnswerHumanToClient(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $command = new RuntimeCommand(
             id: 'cmd_1',
@@ -47,15 +46,15 @@ final class AnswerHumanHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, static function (): void {});
         $handler($event);
 
-        $this->assertNotNull($this->spyClient->lastCommand);
-        $this->assertSame(UserCommandTypeEnum::AnswerHuman, $this->spyClient->lastCommand->type);
-        $this->assertSame('sg_abc', $this->spyClient->lastCommand->payload['question_id'] ?? null);
-        $this->assertSame('✅ Allow', $this->spyClient->lastCommand->payload['answer'] ?? null);
+        $this->assertNotNull($this->runner->last());
+        $this->assertSame('answerHuman', $this->runner->last()['method']);
+        $this->assertSame('sg_abc', $this->runner->last()['arguments']['question_id'] ?? null);
+        $this->assertSame('✅ Allow', $this->runner->last()['arguments']['answer'] ?? null);
     }
 
     public function testEmitsProtocolErrorWhenRunIdMissing(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -72,14 +71,14 @@ final class AnswerHumanHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, $emit);
         $handler($event);
 
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
     }
 
     public function testEmitsProtocolErrorWhenQuestionIdMissing(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -96,7 +95,7 @@ final class AnswerHumanHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, $emit);
         $handler($event);
 
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
         $this->assertSame('run-456', $emittedEvents[0]->runId);
@@ -104,7 +103,7 @@ final class AnswerHumanHandlerTest extends TestCase
 
     public function testEmitsProtocolErrorWhenAnswerMissing(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -123,14 +122,14 @@ final class AnswerHumanHandlerTest extends TestCase
 
         // Missing answer must be rejected with protocol.error — safety-critical
         // approvals must never pass null/missing through silently.
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
     }
 
     public function testEmitsProtocolErrorWhenAnswerEmpty(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -147,14 +146,14 @@ final class AnswerHumanHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, $emit);
         $handler($event);
 
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
     }
 
     public function testEmitsProtocolErrorWhenAnswerNonScalar(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -171,7 +170,7 @@ final class AnswerHumanHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, $emit);
         $handler($event);
 
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
     }
@@ -180,7 +179,7 @@ final class AnswerHumanHandlerTest extends TestCase
 
     public function testDispatchesBooleanFalseAnswer(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $command = new RuntimeCommand(
             id: 'cmd_bool_false',
@@ -199,15 +198,15 @@ final class AnswerHumanHandlerTest extends TestCase
         // line ~61 accepts is_scalar(false) and is not a string, so it must
         // NOT be rejected as ProtocolError. If a future refactor reverts the
         // gate to '' === (string) $answer, this test fails.
-        $this->assertNotNull($this->spyClient->lastCommand);
-        $this->assertSame(UserCommandTypeEnum::AnswerHuman, $this->spyClient->lastCommand->type);
-        $this->assertSame('q_confirm', $this->spyClient->lastCommand->payload['question_id'] ?? null);
-        $this->assertFalse($this->spyClient->lastCommand->payload['answer'] ?? null);
+        $this->assertNotNull($this->runner->last());
+        $this->assertSame('answerHuman', $this->runner->last()['method']);
+        $this->assertSame('q_confirm', $this->runner->last()['arguments']['question_id'] ?? null);
+        $this->assertFalse($this->runner->last()['arguments']['answer'] ?? null);
     }
 
     public function testDispatchesBooleanTrueAnswer(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $command = new RuntimeCommand(
             id: 'cmd_bool_true',
@@ -223,15 +222,15 @@ final class AnswerHumanHandlerTest extends TestCase
         $handler($event);
 
         // Boolean true must dispatch (confirm "Yes" answers).
-        $this->assertNotNull($this->spyClient->lastCommand);
-        $this->assertSame(UserCommandTypeEnum::AnswerHuman, $this->spyClient->lastCommand->type);
-        $this->assertSame('q_confirm', $this->spyClient->lastCommand->payload['question_id'] ?? null);
-        $this->assertTrue($this->spyClient->lastCommand->payload['answer'] ?? null);
+        $this->assertNotNull($this->runner->last());
+        $this->assertSame('answerHuman', $this->runner->last()['method']);
+        $this->assertSame('q_confirm', $this->runner->last()['arguments']['question_id'] ?? null);
+        $this->assertTrue($this->runner->last()['arguments']['answer'] ?? null);
     }
 
     public function testEmitsProtocolErrorWhenAnswerIsExplicitNull(): void
     {
-        $handler = new AnswerHumanHandler($this->spyClient);
+        $handler = new AnswerHumanHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -253,107 +252,8 @@ final class AnswerHumanHandlerTest extends TestCase
 
         // Explicit null is not scalar → must be rejected. Protects against
         // a future gate relaxing is_scalar without guarding null.
-        $this->assertNull($this->spyClient->lastCommand);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
-    }
-}
-
-/**
- * Test spy for AgentSessionClient::send().
- *
- * @internal test helper
- */
-final class SpySessionClient implements AgentSessionClient
-{
-    public ?UserCommand $lastCommand = null;
-
-    /** @return list<BashBackgroundCandidateDTO> */
-    public function foregroundBash(string $runId): array
-    {
-        return [];
-    }
-
-    /** @return list<never> */
-    public function foregroundChildren(string $runId): array
-    {
-        return [];
-    }
-
-    public function backgroundWork(string $rootRunId, ?int $observedProcessId = null, array $observedChildRunIds = [], bool $includeChildHistory = false): BackgroundWorkSnapshotDTO
-    {
-        return new BackgroundWorkSnapshotDTO([], []);
-    }
-
-    public function stopBackgroundProcess(string $runId, int $recordId): bool
-    {
-        throw new \LogicException('Unexpected background stop.');
-    }
-
-    public function start(StartRunRequest $request): RunHandle
-    {
-        throw new \RuntimeException('Unexpected start()');
-    }
-
-    public function acknowledgeBootstrap(array $cut): void
-    {
-    }
-
-    public function cancelBootstrap(string $runId): void
-    {
-    }
-
-    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
-    {
-        throw new \RuntimeException('Unexpected attach()');
-    }
-
-    public function send(string $runId, UserCommand $command): void
-    {
-        $this->lastCommand = $command;
-    }
-
-    public function beginObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function endObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function events(string $runId, int $afterSeq = 0): iterable
-    {
-        return [];
-    }
-
-    /**
-     * No-op shutdown: this spy owns no runtime to tear down.
-     */
-    public function shutdown(): void
-    {
-    }
-
-    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
-    {
-    }
-
-    public function cancel(string $runId): void
-    {
-        throw new \RuntimeException('Unexpected cancel()');
-    }
-
-    public function shellExecute(string $command, string $sessionId, string $cwd): RunHandle
-    {
-        throw new \RuntimeException('Unexpected shellExecute()');
-    }
-
-    public function repair(string $runId, bool $apply = true): RepairResult
-    {
-        return new RepairResult(false, false, 'No repairable corruption detected.');
-    }
-
-    public function compact(string $runId, ?string $customInstructions = null): void
-    {
-        throw new \RuntimeException('Unexpected compact()');
     }
 }

@@ -117,10 +117,6 @@ final class PipelineCapturingAgentRunner implements AgentRunnerInterface
         return $runId;
     }
 
-    public function shell(string $runId, string $rawInput): void
-    {
-    }
-
     public function steer(string $runId, AgentMessage $message): void
     {
     }

@@ -23,9 +23,9 @@ parameters:
     # environment supplies the actual run ID so queries stay within owned runs.
     env(HATFIELD_SESSION_ID): ''
 
-    # Context-gate committed RuntimeEvent stdout streaming (not per-consumer selection).
-    # Default off for in-process TUI, tests, and non-supervised contexts; ConsumerSupervisor sets '1'
-    # on env for every messenger:consume subprocess it launches.
+    # Gates every RuntimeEvent written to a consumer's stdout pipe (not per-consumer selection).
+    # Default off for the TUI, the controller, tests and non-supervised contexts; ConsumerSupervisor
+    # sets '1' on env for every messenger:consume subprocess it launches.
     env(HATFIELD_CONSUMER_STDOUT_EVENTS): '0'
 
     # Opt-in session resource sampler for castor run:agent only.
@@ -520,26 +520,11 @@ services:
 
   # ─── Runtime stream wiring ───
 
+  # Transient runtime events leave consumer workers on their stdout pipe to the
+  # controller. Each producer also checks HATFIELD_CONSUMER_STDOUT_EVENTS, so the
+  # controller's own stdout (its front-end channel) never receives them.
   Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface:
-    alias: Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink
-
-  # Stream subscribers: autowiring cannot resolve RuntimeEventSinkInterface
-  # because there are two implementations (in-process and STDOUT). Explicitly
-  # wire the in-process sink as $sink and the STDOUT sink as $stdoutSink.
-  Ineersa\CodingAgent\Runtime\Stream\AssistantTextStreamSubscriber:
-    arguments:
-      $sink: '@Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink'
-      $stdoutSink: '@Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink'
-
-  Ineersa\CodingAgent\Runtime\Stream\AssistantThinkingStreamSubscriber:
-    arguments:
-      $sink: '@Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink'
-      $stdoutSink: '@Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink'
-
-  Ineersa\CodingAgent\Runtime\Stream\ToolCallStreamSubscriber:
-    arguments:
-      $sink: '@Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink'
-      $stdoutSink: '@Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink'
+    alias: Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink
 
   Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender:
     arguments:
@@ -619,18 +604,6 @@ services:
       - { name: kernel.event_subscriber }
 
   # ─── Controller event loop ───
-
-  # Command handlers (ControllerCommandEvent listeners) receive the
-  # in-process client so they can dispatch commands on agent.command.bus
-  # (run_control) without spawning subprocesses; LLM and tool work follows
-  # later as run_control effects.
-  #
-  # Controller command handlers type-hint against the AgentSessionClient
-  # interface so they remain testable with test spies (InProcessAgentSessionClient
-  # is final and cannot be mocked). The concrete implementation calls
-  # agent-core services directly in-process.
-  Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient:
-    alias: 'Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient'
 
   # ShellCommandHandler validates the JSONL shell_command protocol and dispatches
   # ApplyShellCommand on the command bus. ApplyShellCommandHandler (under the run
@@ -729,11 +702,6 @@ services:
 
   Ineersa\AgentCore\Contract\Hook\LlmStreamObserverInterface:
     alias: Ineersa\CodingAgent\Runtime\Stream\LlmStreamDispatchObserver
-
-  Ineersa\CodingAgent\Runtime\Stream\LlmRequestRetryDispatchObserver:
-    arguments:
-      $sink: '@Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink'
-      $stdoutSink: '@Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink'
 
   Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface:
     alias: Ineersa\CodingAgent\Runtime\Stream\LlmRequestRetryDispatchObserver
@@ -1254,7 +1222,6 @@ services:
   # Lazy current([service]) factories resolve the original instance on first use.
   Ineersa\CodingAgent\CLI\AgentCommand:
     arguments:
-      $inProcessClient: !service { class: Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient, factory: current, arguments: [['@Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient']], lazy: true }
       $processClient: !service { class: Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient, factory: current, arguments: [['@Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient']], lazy: true }
       $interactiveMode: !service { class: Ineersa\Tui\Application\InteractiveMode, factory: current, arguments: [['@Ineersa\Tui\Application\InteractiveMode']], lazy: true }
       $controller: !service { class: Ineersa\CodingAgent\Runtime\Controller\HeadlessController, factory: current, arguments: [['@Ineersa\CodingAgent\Runtime\Controller\HeadlessController']], lazy: true }

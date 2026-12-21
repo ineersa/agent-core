@@ -12,9 +12,9 @@ use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO;
 use Ineersa\CodingAgent\Application\BackgroundProcess\RequestBashBackgroundHandler;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -34,7 +34,7 @@ final class RequestBashBackgroundHandlerTest extends IsolatedKernelTestCase
         TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $runId, 1, 'step', [$call]);
         $manager = $container->get(EntityManagerInterface::class);
         $manager->clear();
-        $sink = new InMemoryRuntimeEventSink();
+        $sink = new RecordingRuntimeEventSink();
         $handler = new RequestBashBackgroundHandler($store, $container->get(ProcessLifecycle::class), $container->get(RunLockManager::class), $container->get(ValidatorInterface::class), $sink);
         $request = new RequestBashBackgroundDTO($runId, $id, 'call');
         for ($i = 0; $i < 32; ++$i) {
@@ -69,7 +69,7 @@ final class RequestBashBackgroundHandlerTest extends IsolatedKernelTestCase
         TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $runId, 1, 'step', [$call]);
         $connection = $container->get(EntityManagerInterface::class)->getConnection();
         $connection->executeStatement("UPDATE background_process SET finished_at = '2026-10-28 00:00:01' WHERE id = ?", [$id]);
-        $sink = new InMemoryRuntimeEventSink();
+        $sink = new RecordingRuntimeEventSink();
         $handler = new RequestBashBackgroundHandler($store, $container->get(ProcessLifecycle::class), $container->get(RunLockManager::class), $container->get(ValidatorInterface::class), $sink);
         $handler(new RequestBashBackgroundDTO($runId, $id, 'call'));
         $this->assertCount(1, iterator_to_array($sink->drain($runId)));

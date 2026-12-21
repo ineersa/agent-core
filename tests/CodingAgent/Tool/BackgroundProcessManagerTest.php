@@ -6,23 +6,28 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception as DbalException;
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\BashToolConfig;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessControllerSessionLifecycleListener;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Controller\RuntimeEventEmitter;
+use Ineersa\CodingAgent\Runtime\Stream\NativeExecutionObservationPublisher;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -48,6 +53,7 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     private string $runId;
     private ProcessStore $store;
     private BackgroundProcessManager $manager;
+    private RecordingRuntimeEventSink $sink;
 
     protected function setUp(): void
     {
@@ -55,7 +61,18 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
         $this->directory = TestDirectoryIsolation::createProjectTempDir('bash-native-replay');
         $this->assertSame($this->directory, realpath($this->directory));
         $this->runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('native replay');
-        $this->store = self::getContainer()->get(ProcessStore::class);
+        $container = self::getContainer();
+        // Observations as a consumer worker publishes them: no open controller, the stdout gate on.
+        $this->sink = new RecordingRuntimeEventSink();
+        $this->store = new ProcessStore($container->get(EntityManagerInterface::class), new NativeExecutionObservationPublisher(
+            $this->sink,
+            true,
+            $container->get(RuntimeEventEmitter::class),
+            new NullLogger(),
+            $container->get(HatfieldSessionStore::class),
+            $container->get(RunOperationalProjectionRepository::class),
+            $container->get(AgentChildRunDirectory::class),
+        ));
         $this->manager = $this->newManager();
     }
 
@@ -70,9 +87,6 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertTrue($stopper->cleanupFinishedRecord($record->id, $this->runId));
         }
         $this->manager->cleanupSessionSidecars([$this->runId]);
-        // The class shares one kernel while the database rolls back, so the next case reuses
-        // this run ID. Discard the end observations this cleanup published to the shared sink.
-        iterator_to_array(self::getContainer()->get(InMemoryRuntimeEventSink::class)->drain($this->runId));
         TestDirectoryIsolation::removeDirectory($this->directory);
         parent::tearDown();
     }
@@ -83,10 +97,8 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
     {
         [$server, $command] = $this->blockedCommand();
         $peer = null;
-        $old = getenv('HATFIELD_CONSUMER_STDOUT_EVENTS');
-        putenv('HATFIELD_CONSUMER_STDOUT_EVENTS=0');
         try {
-            $sink = self::getContainer()->get(InMemoryRuntimeEventSink::class);
+            $sink = $this->sink;
             $launch = $this->manager->start($command, $this->runId, 'job', backgroundRequested: $initiallyBackgrounded, invocationKey: 'job');
             $peer = stream_socket_accept($server, 2);
             $this->assertIsResource($peer);
@@ -105,7 +117,6 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertSame(0, $events[0]->seq);
             $this->assertSame(['job_id' => 'bash:'.$this->store->sessionSnapshots($this->runId)[0]->id, 'owner_run_id' => $this->runId], $events[0]->payload);
         } finally {
-            putenv(false === $old ? 'HATFIELD_CONSUMER_STDOUT_EVENTS' : 'HATFIELD_CONSUMER_STDOUT_EVENTS='.$old);
             if (\is_resource($peer)) {
                 fclose($peer);
             }

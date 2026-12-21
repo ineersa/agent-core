@@ -17,12 +17,11 @@ use Ineersa\CodingAgent\Runtime\Contract\DTO\ChildBackgroundCandidateDTO;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
-use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
@@ -122,14 +121,12 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         $before = $store->snapshot($process->id);
         $this->assertNotNull($before);
         $this->assertSame($process->pid, $before->pid);
-        foreach ([JsonlProcessAgentSessionClient::class, InProcessAgentSessionClient::class] as $clientClass) {
-            $candidates = self::getContainer()->get($clientClass)->foregroundBash($this->visibleRunId);
-            $this->assertCount(1, $candidates);
-            $this->assertSame($process->id, $candidates[0]->id);
-            $this->assertSame($process->pid, $candidates[0]->pid);
-            $this->assertTrue(posix_kill($process->pid, 0), 'Only the native owner/poller may enforce the deadline.');
-            $this->assertEquals($before, $store->snapshot($process->id), 'Candidate discovery must not write lifecycle metadata.');
-        }
+        $candidates = self::getContainer()->get(JsonlProcessAgentSessionClient::class)->foregroundBash($this->visibleRunId);
+        $this->assertCount(1, $candidates);
+        $this->assertSame($process->id, $candidates[0]->id);
+        $this->assertSame($process->pid, $candidates[0]->pid);
+        $this->assertTrue(posix_kill($process->pid, 0), 'Only the native owner/poller may enforce the deadline.');
+        $this->assertEquals($before, $store->snapshot($process->id), 'Candidate discovery must not write lifecycle metadata.');
     }
 
     public function testUndispatchedCallIsNotACandidate(): void
@@ -316,7 +313,7 @@ final class BackgroundBashInputListenerTest extends IsolatedKernelTestCase
         $this->assertCount(1, $queued);
         $request = $queued[0]->getMessage();
         $this->assertInstanceOf(RequestBashBackgroundDTO::class, $request);
-        $sink = new InMemoryRuntimeEventSink();
+        $sink = new RecordingRuntimeEventSink();
         $handler = new RequestBashBackgroundHandler($container->get(ProcessStore::class), $container->get(ProcessLifecycle::class), $container->get(RunLockManager::class), $container->get(ValidatorInterface::class), $sink);
         $handler($request);
         $transport->ack($queued[0]);

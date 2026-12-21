@@ -17,14 +17,12 @@ use Psr\Log\LogLevel;
 /**
  * Writes transient runtime events to STDOUT as JSONL.
  *
- * Used in async (controller) mode: stream subscribers running inside the
- * LLM messenger:consume child process write deltas here. The controller
- * reads the child's stdout pipe and forwards the events to the TUI.
+ * Producers running inside a messenger:consume child process write events
+ * here when HATFIELD_CONSUMER_STDOUT_EVENTS is set. The controller reads the
+ * child's stdout pipe and forwards the events to the TUI.
  *
- * Detection: STDOUT must be a pipe (not a TTY). In TUI/in-process mode the
- * terminal is a TTY and events must NOT be written to it — they're delivered
- * through the in-process sink instead. In the LLM consumer, STDOUT is a pipe
- * to the controller.
+ * Detection: STDOUT must also be a pipe (not a TTY); a terminal never
+ * receives JSONL.
  *
  * Single owner of stdout pipe detection, the lazy php://stdout handle, and
  * {@see JsonlCodec::encodeEvent()} encoding; {@see CommittedRuntimeEventStdoutSink}

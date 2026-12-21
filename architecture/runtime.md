@@ -2,18 +2,15 @@
 
 [Architecture](README.md) · [Processes and queues](processes-and-queues.md)
 
-The TUI uses `AgentSessionClient`. Production process mode
-(`JsonlProcessAgentSessionClient`, the `--transport=process` default) talks to a
-session controller through long-lived JSONL stdin/stdout pipes. Inside the
-controller, command handlers use `InProcessAgentSessionClient` to dispatch
-Messenger messages onto the session queues. Selecting `--transport=in-process`
-for the TUI uses that client directly; the CLI option labels this mode broken
-since the queue-based runtime, so do not treat it as a supported alternative.
-The controller owns the session lock, broker and consumer processes, not run
+The TUI uses `AgentSessionClient`, implemented by
+`JsonlProcessAgentSessionClient`, which talks to a session controller through
+long-lived JSONL stdin/stdout pipes. Inside the controller, command handlers use
+`InProcessAgentSessionClient` to build context and dispatch Messenger messages
+onto the session queues; it is not a front-end transport. The controller owns the session lock, broker and consumer processes, not run
 transitions.
 
 `AgentSessionClient::send()` takes a `UserCommand` with a `UserCommandTypeEnum`.
-Process mode maps `message` and `steer` to the `user_message` wire command; other
+The process client maps `message` and `steer` to the `user_message` wire command; other
 types keep their enum value (for example `follow_up`). The `cancel` discriminator
 is not supported by `send()`; callers use the separate cancellation APIs.
 `RuntimeCommand` wire discriminators remain strings.

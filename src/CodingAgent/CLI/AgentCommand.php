@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
-use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Application\InteractiveMode;
@@ -42,7 +41,6 @@ HELP
 final class AgentCommand
 {
     public function __construct(
-        private InProcessAgentSessionClient $inProcessClient,
         private JsonlProcessAgentSessionClient $processClient,
         private InteractiveMode $interactiveMode,
         private ExtensionSessionEventPublisher $extensionEvents,
@@ -63,9 +61,6 @@ final class AgentCommand
     public function __invoke(
         #[Option(description: 'Run in controller event-loop mode (stdin/stdout, non-blocking)')]
         bool $controller = false,
-
-        #[Option(description: 'Transport type: "process" (default, spawns --controller) or "in-process" (sync, broken after ASYNC-05)')]
-        string $transport = 'process',
 
         #[Option(description: 'Initial prompt for a new run')]
         string $prompt = '',
@@ -136,7 +131,7 @@ final class AgentCommand
                 return $this->runController();
             }
 
-            return $this->runTui($transport, $prompt, $resume, $model, $reasoning, $temporary);
+            return $this->runTui($prompt, $resume, $model, $reasoning, $temporary);
         } catch (\Throwable $e) {
             $this->logger->error('Unhandled exception in agent command', [
                 'exception' => $e,
@@ -145,13 +140,11 @@ final class AgentCommand
         }
     }
 
-    private function runTui(string $transport, string $prompt, string $resume, string $model = '', string $reasoning = '', bool $temporary = false): int
+    private function runTui(string $prompt, string $resume, string $model = '', string $reasoning = '', bool $temporary = false): int
     {
         if ($temporary && '' !== $resume) {
             throw new \RuntimeException('--temporary cannot be combined with --resume: a temporary session is deleted when it ends and cannot be resumed.');
         }
-
-        $client = $this->resolveClient($transport);
 
         $sessionId = '';
         if ('' !== $resume) {
@@ -168,7 +161,7 @@ final class AgentCommand
 
         try {
             $result = $this->interactiveMode->run(
-                client: $client,
+                client: $this->processClient,
                 request: '' === $sessionId && '' === $prompt && ('' !== $model || '' !== $reasoning)
                     ? new StartRunRequest(prompt: '', model: '' !== $model ? $model : null, reasoning: '' !== $reasoning ? $reasoning : null)
                     : self::buildInitialRequest($prompt, $model, $reasoning),
@@ -184,7 +177,7 @@ final class AgentCommand
         // selection, so only a final quit of a selected session closes it.
         $this->extensionEvents->close();
         // Published SessionClosing first: deletion is the step that ends a temporary session.
-        $this->deleteEndedTemporarySession($client, $result->endedTemporarySessionId);
+        $this->deleteEndedTemporarySession($this->processClient, $result->endedTemporarySessionId);
 
         return $result->exitCode;
     }
@@ -250,13 +243,5 @@ final class AgentCommand
     private function runController(): int
     {
         return $this->controller->run();
-    }
-
-    private function resolveClient(string $transport): AgentSessionClient
-    {
-        return match ($transport) {
-            'process' => $this->processClient,
-            default => $this->inProcessClient,
-        };
     }
 }

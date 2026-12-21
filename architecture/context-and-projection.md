@@ -99,7 +99,7 @@ flowchart LR
     Provider["Provider stream"] --> Adapter["LlmPlatformAdapter::consumeStream()"]
     Adapter --> Observer["LlmStreamDispatchObserver"]
     Observer --> StreamSubs["AssistantTextStreamSubscriber,<br/>AssistantThinkingStreamSubscriber,<br/>ToolCallStreamSubscriber"]
-    StreamSubs -->|"Transient seq 0"| ConsumerOut["Consumer stdout pipe<br/>or in-process sink"]
+    StreamSubs -->|"Transient seq 0, consumer processes only"| ConsumerOut["Consumer stdout pipe"]
     Commit["run_control transition commit"] --> Log[(events.jsonl)]
     Commit --> Publish["StreamingCommittedRuntimeEventStore<br/>finalized hot batch"]
     Publish --> Mapper["RuntimeEventMapper"]
@@ -115,12 +115,13 @@ flowchart LR
 
 Stream subscribers listen for the exact delta class (`TextDelta`, `ThinkingDelta`,
 tool-call deltas) plus `llm_stream.start` / `end` / `error`. They write to the
-controller pipe only when stdout is a pipe; otherwise they use the in-process sink.
+controller pipe only in consumer processes that set `HATFIELD_CONSUMER_STDOUT_EVENTS`,
+never to the controller's own stdout.
 
 Committed events are mapped from the finalized in-memory batch after the canonical
 append, not read back from `events.jsonl`. The mapper consumes `RunEvent`, not
 `RunState`. Committed events are written to stdout only in consumer processes that set
-`HATFIELD_CONSUMER_STDOUT_EVENTS`; the in-process sink carries transient deltas only.
+`HATFIELD_CONSUMER_STDOUT_EVENTS`.
 `TranscriptProjector` wraps each runtime event in a
 `TranscriptProjectionEvent` and dispatches it to family subscribers (assistant stream,
 tools, HITL, compaction, run lifecycle, user messages and others) that mutate shared

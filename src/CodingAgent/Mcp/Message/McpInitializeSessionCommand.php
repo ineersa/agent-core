@@ -12,9 +12,9 @@ namespace Ineersa\CodingAgent\Mcp\Message;
  * establish SDK connections and discover tool catalogs.
  *
  * This message is routed to the dedicated `mcp` Messenger transport.
- * In controller mode (Doctrine queues) it lands in the mcp consumer;
- * in TUI/in-process mode (sync://) it runs synchronously on the
- * command bus as a no-op log.
+ * In controller mode (session queues) it lands in the mcp consumer;
+ * outside the controller (sync://) it runs synchronously on the
+ * command bus.
  *
  * App-layer (not AgentCore domain) — extends no base message.
  */

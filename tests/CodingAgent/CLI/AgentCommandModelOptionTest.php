@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Controller\HeadlessController;
-use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SessionEventRecorder;
@@ -29,6 +28,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Command\InvokableCommand;
+use Symfony\Component\Console\Exception\InvalidOptionException;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\DependencyInjection\Container;
@@ -247,6 +247,19 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     }
 
     #[Test]
+    public function retiredInProcessTransportOptionIsRejectedBeforeStartup(): void
+    {
+        $this->expectException(InvalidOptionException::class);
+        $this->expectExceptionMessage('The "--transport" option does not exist.');
+
+        $this->invokePublicAgentCommand([
+            'command' => 'agent',
+            '--resume' => $this->sessionId,
+            '--transport' => 'in-process',
+        ]);
+    }
+
+    #[Test]
     public function publicStartupCreatesProjectGitignoreWhenMissing(): void
     {
         $path = $this->isolatedCwd().'/.hatfield/.gitignore';
@@ -257,7 +270,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
             $this->invokePublicAgentCommand([
                 'command' => 'agent',
                 '--resume' => $this->sessionId,
-                '--transport' => 'in-process',
             ]);
             $this->fail('Armed InteractiveMode abort must surface after startup');
         } catch (\RuntimeException $e) {
@@ -285,7 +297,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
                 '--resume' => $this->sessionId,
                 '--model' => 'llama_cpp_test/alt',
                 '--reasoning' => 'high',
-                '--transport' => 'in-process',
             ]);
             $this->fail('Armed InteractiveMode abort must surface after resume overrides apply');
         } catch (\RuntimeException $e) {
@@ -313,7 +324,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
             $this->invokePublicAgentCommand([
                 'command' => 'agent',
                 '--resume' => $this->sessionId,
-                '--transport' => 'in-process',
             ]);
             $this->fail('Armed InteractiveMode abort must surface after public resume startup');
         } catch (\RuntimeException $e) {
@@ -340,7 +350,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
                 '--resume' => $this->sessionId,
                 '--model' => 'llama_cpp_test/test',
                 '--reasoning' => 'super-genius',
-                '--transport' => 'in-process',
             ]);
             $this->fail('Invalid --reasoning must fail before InteractiveMode starts');
         } catch (\InvalidArgumentException $e) {
@@ -364,7 +373,6 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     {
         $agentCommand = $this->resolveContainerAgentCommand();
 
-        $this->assertLazyUninitialized($agentCommand, 'inProcessClient', InProcessAgentSessionClient::class);
         $this->assertLazyUninitialized($agentCommand, 'processClient', JsonlProcessAgentSessionClient::class);
         $this->assertLazyUninitialized($agentCommand, 'interactiveMode', InteractiveMode::class);
         $this->assertLazyUninitialized($agentCommand, 'controller', HeadlessController::class);

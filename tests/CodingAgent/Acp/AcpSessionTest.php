@@ -81,7 +81,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
     /** @var array<int|string, list<RuntimeEvent>> All a subagent reported, in order, by its run id */
     private array $subagentHistory = [];
 
-    /** @var array<int|string, true> The subagents whose reads answer from where the last one ended, as the in-process client does */
+    /** @var array<int|string, true> The subagents whose reads answer from where the last one ended */
     private array $cursorReads = [];
 
     /** @var array<int|string, int> Reads taken of a subagent, by its run id */
@@ -932,7 +932,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         // The reader of the connection delivers what the scripted client answers.
         $reader = async($this->connection->run(...));
         $this->transport->answer = ['action' => 'accept', 'content' => ['answer' => true]];
-        // A client that answers a read from where the last one ended, as the in-process one does. The question
+        // A client that answers a read from where the last one ended. The question
         // stays among the events of the run once answered: read from the start again, it would be raised twice.
         $this->cursorReads['124'] = true;
         $this->nothingReportedBeforeTheTurn();

@@ -10,10 +10,9 @@ use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
@@ -23,8 +22,8 @@ final class EffectDispatchFailureSubscriberTest extends TestCase
 {
     public function testBrokerRejectionProducesUserVisibleNotificationWithPartialAcceptanceCounts(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
-        $subscriber = new EffectDispatchFailureSubscriber($sink, new StdoutRuntimeEventSink(), consumerStdoutEvents: false);
+        $sink = new RecordingRuntimeEventSink();
+        $subscriber = new EffectDispatchFailureSubscriber($sink, consumerStdoutEvents: true);
         $events = new EventDispatcher();
         $events->addListener(EffectDispatchFailedEvent::class, $subscriber->onFailure(...));
         $first = new ExecuteLlmStep('123', 1, 'first', 1, 'first', 'tools');

@@ -91,13 +91,11 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
-use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Messenger\FiberMessageExecutionStrategy;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
+use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
@@ -105,6 +103,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
@@ -144,6 +143,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     /** @var list<object> */
     private array $autoCompactionBusMessages = [];
     private int $afterTurnCount = 0;
+    private RecordingRuntimeEventSink $sink;
 
     protected function setUp(): void
     {
@@ -781,7 +781,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         // Fresh native adapters avoid elapsed-time polling in this deterministic
         // test while sharing the catalog's observed child identity across repair.
         $render = function () use ($c, $harness, $state): string {
-            $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())->withState($state)->withClient($c->get(InProcessAgentSessionClient::class))->withSessionStore($c->get(HatfieldSessionStore::class))->build();
+            $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())->withState($state)->withClient($c->get(JsonlProcessAgentSessionClient::class))->withSessionStore($c->get(HatfieldSessionStore::class))->build();
             new BackgroundProcessCommandHandler($context, new TestLogger());
             $context->ticks->dispatch(new TickEvent());
 
@@ -985,7 +985,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertGreaterThan($before, $store->latestSequenceFor($run));
         $this->assertSame(RunStatus::Cancelled, $active->requireLoaded($run)->status);
         $this->assertSame($store->latestSequenceFor($run), $active->requireLoaded($run)->lastSeq);
-        $events = iterator_to_array(self::getContainer()->get(InMemoryRuntimeEventSink::class)->drain($run));
+        $events = $this->sink->drain($run);
         $reply = $events[array_key_last($events)];
         $this->assertSame('apply-id', $reply->payload['commandId']);
         $this->assertTrue($reply->payload['stale_cancellation_repaired']);
@@ -1163,7 +1163,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $cursor = \dirname($archive).'/sequence.cursor';
         file_put_contents($cursor, null === $cursorAhead ? str_repeat("\0", 6) : ($lastKept + $cursorAhead)."\n");
         $bus = $container->get('agent.command.bus');
-        $sink = $container->get(InMemoryRuntimeEventSink::class);
+        $sink = $this->sink;
 
         $logger = new TestLogger();
         $this->maintenanceHandler($logger)->attach(new AttachRun($run, [], 'attach-torn'));
@@ -1333,12 +1333,12 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             new NullLogger(),
         );
         $container->set(HookDispatcher::class, new HookDispatcher([$observer, $subscriber, $childObserver]));
+        $this->sink = new RecordingRuntimeEventSink();
         $container->set(SessionMaintenanceHandler::class, new SessionMaintenanceHandler(
             $container->get(HistorySelectionServiceInterface::class),
             $container->get(SessionRepairServiceInterface::class),
-            $container->get(InMemoryRuntimeEventSink::class),
-            $container->get(StdoutRuntimeEventSink::class),
-            false,
+            $this->sink,
+            true,
             new NullLogger(),
             $container->get(ActiveRunContextInterface::class),
             $container->get(RunMessageProcessor::class),
@@ -1474,7 +1474,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $this->assertNotNull($failure);
                 $runId = $command->getMessage()->runId;
                 $this->assertNull($store->verifiedPendingTransition($runId));
-                $replies = array_filter(iterator_to_array($c->get(InMemoryRuntimeEventSink::class)->drain($runId)), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type && 'settled-apply' === $event->payload['commandId']);
+                $replies = array_filter($this->sink->drain($runId), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type && 'settled-apply' === $event->payload['commandId']);
                 $this->assertCount(1, $replies);
                 $reply = array_values($replies)[0];
                 $this->assertSame('failed', $reply->payload['status']);
@@ -1746,8 +1746,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     {
         $c = self::getContainer();
 
-        return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $c->get(InMemoryRuntimeEventSink::class),
-            $c->get(StdoutRuntimeEventSink::class), false, $logger, $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
+        return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $this->sink,
+            true, $logger, $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
             $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class), $c->get(ApplicationDbTransactionInterface::class));
     }
 
@@ -1773,7 +1773,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
 
     private function repairReply(string $run): RuntimeEvent
     {
-        $replies = array_values(array_filter(iterator_to_array(self::getContainer()->get(InMemoryRuntimeEventSink::class)->drain($run)), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type));
+        $replies = array_values(array_filter($this->sink->drain($run), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type));
         $this->assertCount(1, $replies);
 
         return $replies[0];

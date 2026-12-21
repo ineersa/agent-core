@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
-use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -22,7 +21,6 @@ use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -30,21 +28,15 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
-use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\ResumeHandler;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\Controller\SessionBootstrapDelivery;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
-use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
-use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
@@ -52,9 +44,8 @@ use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextRenderer;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
-use Ineersa\CodingAgent\Tool\BashBackgroundRequestService;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -89,10 +80,6 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             public function start(StartRunInput $input): string
             {
                 return $input->runId ?? 'started';
-            }
-
-            public function shell(string $runId, string $rawInput): void
-            {
             }
 
             public function steer(string $runId, AgentMessage $message): void
@@ -171,8 +158,6 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
         $active->loadRecovered($fixtureState->with(['lastSeq' => $persisted[\count($persisted) - 1]->seq]));
         $client = new InProcessAgentSessionClient(
             runner: $runner,
-            eventStore: $this->createStub(EventStoreInterface::class),
-            mapper: $container->get(RuntimeEventMapper::class),
             systemPromptBuilder: $container->get(SystemPromptBuilder::class),
             agentsContextDiscovery: $container->get(AgentsContextDiscovery::class),
             agentsContextRenderer: $container->get(AgentsContextRenderer::class),
@@ -182,13 +167,6 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             sessionMetaStore: $container->get(HatfieldSessionStore::class),
             modelResolver: $container->get(ModelResolver::class),
             commandBus: $bus,
-            transactions: self::getContainer()->get(ApplicationDbTransactionInterface::class),
-            backgroundRequests: self::getContainer()->get(BashBackgroundRequestService::class),
-            backgroundProcesses: self::getContainer()->get(BackgroundProcessManager::class),
-            childBackground: self::getContainer()->get(ChildInvocationBackgroundService::class),
-            backgroundWork: self::getContainer()->get(BackgroundWorkSnapshotProvider::class),
-            bootstrapSpools: self::getContainer()->get(SessionBootstrapSpoolStore::class),
-            bootstrapTransfer: self::getContainer()->get(SessionBootstrapTransfer::class),
             mcpContext: self::getContainer()->get(McpContextBuilder::class),
             hatfieldToolsContext: self::getContainer()->get(HatfieldToolsContextBuilder::class),
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
@@ -209,8 +187,7 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
         $ownerAttach = new SessionMaintenanceHandler(
             $container->get(HistorySelectionServiceInterface::class),
             $container->get(SessionRepairServiceInterface::class),
-            $container->get(InMemoryRuntimeEventSink::class),
-            $container->get(StdoutRuntimeEventSink::class),
+            new RecordingRuntimeEventSink(),
             false, new NullLogger(), $active, $container->get(RunMessageProcessor::class),
             $container->get(OwnerRunInitializationMiddleware::class),
             $container->get(PendingTransitionRecovery::class),

@@ -4,34 +4,34 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller\CommandHandler;
 
-use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
-use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
-use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
-use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\CompactHandler;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
+use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeCommand;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Tests\Support\ControllerSessionClientFactory;
+use Ineersa\CodingAgent\Tests\Support\RecordingAgentRunner;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\TestCase;
 
 #[CoversClass(CompactHandler::class)]
-final class CompactHandlerTest extends TestCase
+final class CompactHandlerTest extends IsolatedKernelTestCase
 {
-    private CompactSpySessionClient $spyClient;
+    private RecordingAgentRunner $runner;
+
+    private InProcessAgentSessionClient $client;
 
     protected function setUp(): void
     {
-        $this->spyClient = new CompactSpySessionClient();
+        parent::setUp();
+        $this->runner = new RecordingAgentRunner();
+        $this->client = ControllerSessionClientFactory::create(self::getContainer(), $this->runner);
     }
 
     public function testDispatchesCompactToClient(): void
     {
-        $handler = new CompactHandler($this->spyClient);
+        $handler = new CompactHandler($this->client);
 
         $command = new RuntimeCommand(
             id: 'cmd_1',
@@ -43,13 +43,12 @@ final class CompactHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, static function (): void {});
         $handler($event);
 
-        $this->assertSame('run-123', $this->spyClient->lastCompactRunId);
-        $this->assertSame('Focus on key points.', $this->spyClient->lastCompactInstructions);
+        $this->assertSame([['method' => 'compact', 'runId' => 'run-123', 'arguments' => ['custom_instructions' => 'Focus on key points.']]], $this->runner->calls);
     }
 
     public function testDispatchesCompactWithoutCustomInstructions(): void
     {
-        $handler = new CompactHandler($this->spyClient);
+        $handler = new CompactHandler($this->client);
 
         $command = new RuntimeCommand(
             id: 'cmd_2',
@@ -61,13 +60,12 @@ final class CompactHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, static function (): void {});
         $handler($event);
 
-        $this->assertSame('run-456', $this->spyClient->lastCompactRunId);
-        $this->assertNull($this->spyClient->lastCompactInstructions);
+        $this->assertSame([['method' => 'compact', 'runId' => 'run-456', 'arguments' => ['custom_instructions' => null]]], $this->runner->calls);
     }
 
     public function testEmitsProtocolErrorWhenRunIdMissing(): void
     {
-        $handler = new CompactHandler($this->spyClient);
+        $handler = new CompactHandler($this->client);
 
         $emittedEvents = [];
         $emit = static function (RuntimeEvent $event) use (&$emittedEvents): void {
@@ -84,110 +82,9 @@ final class CompactHandlerTest extends TestCase
         $event = new ControllerCommandEvent($command, $emit);
         $handler($event);
 
-        $this->assertNull($this->spyClient->lastCompactRunId);
+        $this->assertSame([], $this->runner->calls);
         $this->assertCount(1, $emittedEvents);
         $this->assertSame(RuntimeEventTypeEnum::ProtocolError->value, $emittedEvents[0]->type);
         $this->assertStringContainsString('compact requires runId', $emittedEvents[0]->payload['error'] ?? '');
-    }
-}
-
-/**
- * Test spy for AgentSessionClient::compact().
- *
- * @internal test helper
- */
-final class CompactSpySessionClient implements AgentSessionClient
-{
-    public ?string $lastCompactRunId = null;
-    public ?string $lastCompactInstructions = null;
-
-    /** @return list<BashBackgroundCandidateDTO> */
-    public function foregroundBash(string $runId): array
-    {
-        return [];
-    }
-
-    /** @return list<never> */
-    public function foregroundChildren(string $runId): array
-    {
-        return [];
-    }
-
-    public function backgroundWork(string $rootRunId, ?int $observedProcessId = null, array $observedChildRunIds = [], bool $includeChildHistory = false): BackgroundWorkSnapshotDTO
-    {
-        return new BackgroundWorkSnapshotDTO([], []);
-    }
-
-    public function stopBackgroundProcess(string $runId, int $recordId): bool
-    {
-        throw new \LogicException('Unexpected background stop.');
-    }
-
-    public function start(StartRunRequest $request): RunHandle
-    {
-        throw new \RuntimeException('Unexpected start()');
-    }
-
-    public function acknowledgeBootstrap(array $cut): void
-    {
-    }
-
-    public function cancelBootstrap(string $runId): void
-    {
-    }
-
-    public function attach(string $runId, ?string $clientSystemPrompt = null, array $clientMcpServers = []): RunHandle
-    {
-        throw new \RuntimeException('Unexpected attach()');
-    }
-
-    public function send(string $runId, UserCommand $command): void
-    {
-        throw new \RuntimeException('Unexpected send()');
-    }
-
-    public function beginObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function endObservingChildRun(string $childRunId): void
-    {
-    }
-
-    public function events(string $runId, int $afterSeq = 0): iterable
-    {
-        return [];
-    }
-
-    /**
-     * No-op shutdown: this spy owns no runtime to tear down.
-     */
-    public function shutdown(): void
-    {
-    }
-
-    public function refreshMcpCatalog(string $runId, ?string $serverName = null): void
-    {
-    }
-
-    public function cancel(string $runId): void
-    {
-        throw new \RuntimeException('Unexpected cancel()');
-    }
-
-    public function shellExecute(string $command, string $sessionId, string $cwd): RunHandle
-    {
-        throw new \RuntimeException('Unexpected shellExecute()');
-    }
-
-    public function repair(string $runId, bool $apply = true): RepairResult
-    {
-        return new RepairResult(false, false, 'No repairable corruption detected.');
-    }
-
-    public function compact(string $runId, ?string $customInstructions = null): void
-    {
-        $this->lastCompactRunId = $runId;
-        $this->lastCompactInstructions = $customInstructions;
     }
 }

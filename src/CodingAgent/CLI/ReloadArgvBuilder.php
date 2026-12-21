@@ -19,7 +19,7 @@ namespace Ineersa\CodingAgent\CLI;
  *  - --temporary is dropped: it applies only to the session a launch
  *    starts. A reload reopens a session the user chose since (/new, a
  *    resumed one), and --temporary is refused together with --resume,
- *  - everything else (transport, tools, skills, cwd) is preserved
+ *  - everything else (tools, skills, cwd) is preserved
  *    deliberately.
  *
  * AgentCommand's --prompt Option has no shortcut; -p never reaches here.

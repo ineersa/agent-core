@@ -30,12 +30,11 @@ use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
@@ -70,7 +69,7 @@ class McpInitializeSessionHandlerTest extends TestCase
 {
     private string $projectDir;
     private TestLogger $logger;
-    private InMemoryRuntimeEventSink $sink;
+    private RecordingRuntimeEventSink $sink;
     private TestMcpCatalogStore $catalogStore;
     private McpInitializeSessionHandler $handler;
 
@@ -93,7 +92,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $connectionManager = $this->createStub(McpConnectionManagerInterface::class);
 
         $this->logger = new TestLogger();
-        $this->sink = new InMemoryRuntimeEventSink();
+        $this->sink = new RecordingRuntimeEventSink();
         $this->handler = new McpInitializeSessionHandler(
             $configLoader,
             $connectionManager,
@@ -101,9 +100,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
     }
 
@@ -300,9 +299,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
 
         $command = new McpInitializeSessionCommand(
@@ -415,9 +414,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
 
         $command = new McpInitializeSessionCommand(
@@ -513,9 +512,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
 
         $message = new McpRefreshCatalogCommand(
@@ -592,9 +591,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -630,9 +629,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
 
         $handler->onRefreshCatalog(new McpRefreshCatalogCommand(
@@ -917,9 +916,9 @@ class McpInitializeSessionHandlerTest extends TestCase
             $this->logger,
             new McpToolCatalogBuilder($this->logger),
             $this->sink,
-            new StdoutRuntimeEventSink(),
             new Serializer([new ObjectNormalizer()]),
             $reader ?? $this->idleStatusReader(),
+            consumerStdoutEvents: true,
         );
     }
 

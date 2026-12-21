@@ -17,8 +17,8 @@ use Symfony\Component\Messenger\MessageBusInterface;
  * propagated — MCP is optional infrastructure and must not block
  * normal session flow.
  *
- * Intentionally safe for both in-process (sync://) and controller
- * (Doctrine) transports.
+ * Intentionally safe for both synchronous (sync://, in-memory://) and
+ * controller (session queue) transports.
  *
  * Also keeps, per run, the servers the client of the session gave: nothing else in this process has them, and an
  * MCP consumer launched in place of one that ended needs them again.

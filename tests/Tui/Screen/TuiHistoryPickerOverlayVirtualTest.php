@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
@@ -32,16 +33,17 @@ use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapSpoolStore;
+use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapTransfer;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Application\TuiSessionCompositionFactory;
 use Ineersa\Tui\Command\SlashCommand;
@@ -57,6 +59,7 @@ use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
+use Ineersa\Tui\Tests\Support\ControllerBackedTuiSessionClient;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -73,6 +76,8 @@ use Symfony\Component\Tui\Terminal\ScreenBuffer;
  */
 final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
 {
+    private static RecordingRuntimeEventSink $sink;
+
     private ?string $ownedRun = null;
 
     protected function tearDown(): void
@@ -82,7 +87,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
                 $container = static::getContainer();
                 $container->get(SessionBootstrapSpoolStore::class)->cancel($this->ownedRun);
                 $container->get(ActiveRunContextInterface::class)->release($this->ownedRun);
-                iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($this->ownedRun));
+                self::$sink->drain($this->ownedRun);
                 $container->get('messenger.transport.run_control')->reset();
                 $container->get('messenger.transport.llm')->reset();
             }
@@ -126,7 +131,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         // Release the old execution owner and every client/TUI object. The new
         // attach must derive editor text from canonical storage, not the reply.
         $container->get(ActiveRunContextInterface::class)->release($run);
-        iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($run));
+        self::$sink->drain($run);
         unset($oldTui, $oldState, $oldTicks, $oldClient);
         gc_collect_cycles();
         [$freshTui, $freshState, $freshTicks, $freshClient] = $this->virtualSession($run);
@@ -186,7 +191,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         $oldTicks->dispatch(new TickEvent());
         $this->assertSame(1 === $turn ? $next : '', $oldTui->screen()->editorText());
         $container->get(ActiveRunContextInterface::class)->release($run);
-        iterator_to_array($container->get(InMemoryRuntimeEventSink::class)->drain($run));
+        self::$sink->drain($run);
         unset($oldTui, $oldState, $oldTicks, $oldClient);
         gc_collect_cycles();
 
@@ -262,7 +267,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         $state->lastSeq = $store->latestSequenceFor($run);
         $state->activity = RunActivityStateEnum::Completed;
         $state->sessionReady = true;
-        $client = $container->get(InProcessAgentSessionClient::class);
+        $client = self::tuiClient();
         $snapshot = $container->get(SessionTranscriptProvider::class)->transcriptAtPosition($run, 80);
         $state->applyTranscriptChangeSet(TranscriptChangeSet::full($snapshot->transcriptBlocks));
         $harness->screen()->setTranscriptBlocks($state->transcript);
@@ -370,14 +375,14 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
     protected static function configureBootedClassContainer(): void
     {
         $container = static::getContainer();
-        // This test drives the real in-process client. Maintenance replies must use
-        // its in-memory sink rather than the controller consumer's stdout sink.
+        // The TUI client below reads maintenance replies and bootstrap
+        // announcements from this sink instead of a controller pipe.
+        self::$sink = new RecordingRuntimeEventSink();
         $container->set(SessionMaintenanceHandler::class, new SessionMaintenanceHandler(
             $container->get(HistorySelectionServiceInterface::class),
             $container->get(SessionRepairServiceInterface::class),
-            $container->get(InMemoryRuntimeEventSink::class),
-            $container->get(StdoutRuntimeEventSink::class),
-            false,
+            self::$sink,
+            true,
             new NullLogger(),
             $container->get(ActiveRunContextInterface::class),
             $container->get(RunMessageProcessor::class),
@@ -390,13 +395,28 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         ));
     }
 
-    /** @return array{VirtualTuiHarness, TuiSessionState, TuiTickDispatcher, InProcessAgentSessionClient} */
+    private static function tuiClient(): ControllerBackedTuiSessionClient
+    {
+        $container = static::getContainer();
+
+        return new ControllerBackedTuiSessionClient(
+            $container->get(InProcessAgentSessionClient::class),
+            self::$sink,
+            $container->get('agent.command.bus'),
+            $container->get(EventStoreInterface::class),
+            $container->get(RuntimeEventMapper::class),
+            $container->get(SessionBootstrapSpoolStore::class),
+            $container->get(SessionBootstrapTransfer::class),
+        );
+    }
+
+    /** @return array{VirtualTuiHarness, TuiSessionState, TuiTickDispatcher, ControllerBackedTuiSessionClient} */
     private function virtualSession(string $run, bool $withSubmit = false): array
     {
         $container = static::getContainer();
         $harness = new VirtualTuiHarness(sessionId: $run);
         $state = new TuiSessionState($run);
-        $client = clone $container->get(InProcessAgentSessionClient::class);
+        $client = self::tuiClient();
         $services = $container->get(TuiSessionCompositionFactory::class)->create($harness->tui(), $harness->screen(), $state, $client);
         $ticks = new TuiTickDispatcher();
         $context = new TuiRuntimeContext($harness->tui(), $client, $state, $harness->screen(), $container->get(HatfieldSessionStore::class), $ticks, $services->switch, new TuiSessionLifecycleDispatcher(), $container->get(HistoryProviderInterface::class), $services);

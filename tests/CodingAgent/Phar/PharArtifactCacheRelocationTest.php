@@ -20,8 +20,9 @@ use Symfony\Component\Process\Process;
  * path B after removing A still constructs InteractiveMode and resolves the
  * configured active theme via ThemeRegistry::getOrThrow().
  *
- * The real active-theme path is the TUI entry (`agent`); `--transport=in-process`
- * avoids spawning controller/messenger workers while still calling getOrThrow().
+ * The real active-theme path is the TUI entry (`agent`); a draft session (no
+ * --prompt or --resume) spawns no controller/messenger workers while still
+ * calling getOrThrow().
  */
 #[Group('phar')]
 final class PharArtifactCacheRelocationTest extends TestCase
@@ -114,7 +115,7 @@ final class PharArtifactCacheRelocationTest extends TestCase
     }
 
     /**
-     * Run agent TUI construction with in-process transport (no controller workers).
+     * Run agent TUI construction for a draft session (no controller workers).
      *
      * Closes stdin, waits until InteractiveMode has resolved the active theme
      * (cyberpunk logo paint), then SIGTERM for a clean exit(0).
@@ -133,7 +134,7 @@ final class PharArtifactCacheRelocationTest extends TestCase
         }
 
         $process = new Process(
-            array_merge($launch, ['agent', '--transport=in-process']),
+            array_merge($launch, ['agent']),
             cwd: $cwd,
             env: [
                 'HOME' => $home,

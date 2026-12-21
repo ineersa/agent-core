@@ -3,9 +3,9 @@
 declare(strict_types=1);
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Kernel;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 
 require dirname(__DIR__, 4).'/vendor/autoload.php';
 
@@ -26,7 +26,7 @@ try {
     if (null === $pending || $pending->identity !== $argv[3]) {
         throw new RuntimeException('Verified transition missing before cold finalization.');
     }
-    $sink = new InMemoryRuntimeEventSink();
+    $sink = new RecordingRuntimeEventSink();
     $stream = new StreamingCommittedRuntimeEventStore(
         $store,
         $container->get(RuntimeEventMapper::class),

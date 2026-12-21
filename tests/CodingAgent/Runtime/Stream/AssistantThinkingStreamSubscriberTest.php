@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Stream;
 
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\AssistantThinkingStreamSubscriber;
 use Ineersa\CodingAgent\Runtime\Stream\LlmStreamDispatchObserver;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingComplete;
 use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
@@ -18,8 +18,8 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
 {
     public function testImplicitStartsRetryAndTerminalCleanupStayInvocationLocal(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
-        $subscriber = new AssistantThinkingStreamSubscriber($sink);
+        $sink = new RecordingRuntimeEventSink();
+        $subscriber = new AssistantThinkingStreamSubscriber($sink, true);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber($subscriber);
         $observer = new LlmStreamDispatchObserver($dispatcher);
@@ -49,8 +49,8 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
 
     public function testExplicitStartAndCompletionKeepSequentialPayloadSemantics(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
-        $subscriber = new AssistantThinkingStreamSubscriber($sink);
+        $sink = new RecordingRuntimeEventSink();
+        $subscriber = new AssistantThinkingStreamSubscriber($sink, true);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber($subscriber);
         $observer = new LlmStreamDispatchObserver($dispatcher);
@@ -69,9 +69,9 @@ final class AssistantThinkingStreamSubscriberTest extends TestCase
 
     public function testACompletionLetsTheNextDeltaStartAnotherSegmentOfTheSameStream(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
+        $sink = new RecordingRuntimeEventSink();
         $dispatcher = new EventDispatcher();
-        $dispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink));
+        $dispatcher->addSubscriber(new AssistantThinkingStreamSubscriber($sink, true));
         $observer = new LlmStreamDispatchObserver($dispatcher);
         // A model may reason again after a tool call: the second segment follows the first completion.
         $observer->onDelta('run', 'step', new ThinkingDelta('First plan.'));

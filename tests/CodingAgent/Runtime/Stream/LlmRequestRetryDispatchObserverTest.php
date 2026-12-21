@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Stream;
 
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\LlmRequestRetryDispatchObserver;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use PHPUnit\Framework\TestCase;
 
 final class LlmRequestRetryDispatchObserverTest extends TestCase
 {
     public function testEmitsTransientRetryEventWithBudgetPayload(): void
     {
-        $sink = new InMemoryRuntimeEventSink();
-        $observer = new LlmRequestRetryDispatchObserver($sink);
+        $sink = new RecordingRuntimeEventSink();
+        $observer = new LlmRequestRetryDispatchObserver($sink, true);
 
         $observer->onRequestRetry('run-1', 'step-9', [
             'attempt' => 2,

@@ -9,8 +9,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 /**
  * Transient sink for runtime events produced during LLM streaming.
  *
- * Transport-agnostic: in-process implementations buffer events
- * in memory; process/headless implementations write JSONL to stdout.
+ * Consumer workers write the events as JSONL to stdout, which the
+ * controller reads and forwards to its front-end.
  *
  * Events emitted through this sink are EPHEMERAL by default. They
  * are not persisted to canonical AgentCore event stores unless a

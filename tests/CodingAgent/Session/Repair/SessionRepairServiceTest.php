@@ -48,9 +48,7 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
-use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
-use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -60,6 +58,7 @@ use Ineersa\CodingAgent\Session\Repair\SessionRepairService;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\Group;
@@ -80,9 +79,13 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
 
     private string $projectDir = '';
 
+    private RecordingRuntimeEventSink $notifications;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->notifications = new RecordingRuntimeEventSink();
 
         $this->projectDir = TestDirectoryIsolation::createProjectTempDir('session-repair');
         TestDirectoryIsolation::ensureDirectory($this->projectDir.'/.hatfield/sessions');
@@ -286,7 +289,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $failedSend = $this->createService($store, dispatcherBus: $rejectingBus)->repair($runId, true, Uuid::v4()->toRfc4122());
         $this->assertStringContainsString('redrive requested', $failedSend->message);
         $this->assertStringNotContainsString('operation redriven.', $failedSend->message);
-        $notifications = iterator_to_array(self::getContainer()->get(InMemoryRuntimeEventSink::class)->drain($runId));
+        $notifications = $this->notifications->drain($runId);
         $this->assertCount(1, $notifications);
         $this->assertSame(['accepted_dispatches' => 0, 'failed_dispatches' => 1], $notifications[0]->payload['metadata']);
         $this->assertSame('error', $notifications[0]->payload['severity']);
@@ -975,7 +978,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         TestDirectoryIsolation::ensureDirectory($lockDir);
         $locks = new RunLockManager(new LockFactory(new FlockStore($lockDir)));
         $dispatcherEvents = new EventDispatcher();
-        $notifications = new EffectDispatchFailureSubscriber(self::getContainer()->get(InMemoryRuntimeEventSink::class), self::getContainer()->get(StdoutRuntimeEventSink::class), consumerStdoutEvents: false);
+        $notifications = new EffectDispatchFailureSubscriber($this->notifications, consumerStdoutEvents: true);
         $dispatcherEvents->addListener(EffectDispatchFailedEvent::class, $notifications->onFailure(...));
 
         $eventStore = new SessionRunEventStore(

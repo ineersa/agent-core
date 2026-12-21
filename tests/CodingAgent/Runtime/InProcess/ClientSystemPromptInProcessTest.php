@@ -13,10 +13,9 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
+use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
@@ -27,6 +26,7 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -239,7 +239,8 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
     /** Rewinds the session to one of its earlier prompts, and lets the owner handle what that queued. */
     private function selectHistoryTurn(string $sessionId, int $turnNo): void
     {
-        $this->client()->send($sessionId, new UserCommand(type: UserCommandTypeEnum::SelectHistoryTurn, payload: ['turn_no' => $turnNo]));
+        // As the controller's SelectHistoryTurnHandler does.
+        self::getContainer()->get('agent.command.bus')->dispatch(new SelectHistoryEntry($sessionId, $turnNo, Uuid::v4()->toRfc4122(), 'user'));
         $this->letTheOwnerHandleWhatWasQueued();
     }
 

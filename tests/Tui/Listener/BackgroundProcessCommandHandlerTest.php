@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -78,7 +77,6 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
     public static function clients(): iterable
     {
         yield 'process' => [JsonlProcessAgentSessionClient::class];
-        yield 'in-process' => [InProcessAgentSessionClient::class];
     }
 
     public function testSchedulesShareOneSummaryWithTheEarliestLocalTime(): void
@@ -86,7 +84,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         $previous = Clock::get();
         Clock::set($clock = new MockClock('2026-12-17 11:46:15', \IntlTimeZone::createDefault()->toDateTimeZone()));
         try {
-            $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], [], [
+            $this->mount(JsonlProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], [], [
                 new ScheduleDTO('later', 'Every 2 minutes', true, $clock->now()->modify('+2 minutes')),
                 new ScheduleDTO('ending', 'Every hour', true, null),
                 new ScheduleDTO('first', 'Every minute', true, $clock->now()->modify('+1 minute')),
@@ -111,7 +109,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
                 new BackgroundWorkDTO('1', 'bash', $command.'first', 'running', false, ['visible'], startedAt: $clock->now()->modify('-252 seconds'), owner: 'main', pid: 123),
                 new BackgroundWorkDTO('2', 'bash', $command.'second', 'running', false, ['child'], startedAt: $clock->now()->modify('-10 seconds'), owner: 'scout', pid: 456),
             ]);
-            $this->mount(InProcessAgentSessionClient::class, $snapshot, columns: 80);
+            $this->mount(JsonlProcessAgentSessionClient::class, $snapshot, columns: 80);
             $this->context->state->sessionReady = true;
             $this->context->ticks->dispatch(new TickEvent());
             $text = $this->harness->plainScreenText();
@@ -144,7 +142,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
     {
         $work = array_map(static fn (int $id): BackgroundWorkDTO => new BackgroundWorkDTO('work-'.$id, 'bash', 'bash call-'.$id.' | run:visible | PID '.$id.' '.str_repeat("界 long\n text\t", 60), 'running', false, ['visible'], startedAt: new \DateTimeImmutable('2000-01-01')), range(1, 12));
         foreach ([40, 80, 200] as $columns) {
-            $this->mount(InProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], $work), columns: $columns);
+            $this->mount(JsonlProcessAgentSessionClient::class, new BackgroundWorkSnapshotDTO([], $work), columns: $columns);
             try {
                 $this->open();
                 $rows = $this->list()->render(new RenderContext($columns, 1000));
