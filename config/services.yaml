@@ -521,8 +521,9 @@ services:
   # ─── Runtime stream wiring ───
 
   # Transient runtime events leave consumer workers on their stdout pipe to the
-  # controller. Each producer also checks HATFIELD_CONSUMER_STDOUT_EVENTS, so the
-  # controller's own stdout (its front-end channel) never receives them.
+  # controller. Producers that autowire this alias also check
+  # HATFIELD_CONSUMER_STDOUT_EVENTS, so the controller's own stdout (its
+  # front-end channel) never receives their events.
   Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface:
     alias: Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink
 
