@@ -417,10 +417,12 @@ PATCH;
                 'attempts' => 1,
             ], $record['context']);
             if ('Linux' === \PHP_OS_FAMILY) {
-                $inode = stat($path)['ino'];
+                // Inode numbers are unique only within one device.
+                $target = stat($path);
                 foreach (glob('/proc/self/fd/*') ?: [] as $descriptor) {
                     clearstatcache(true, $descriptor);
-                    $this->assertNotSame($inode, @stat($descriptor)['ino'] ?? null, 'Timed-out edit must close its descriptor before returning.');
+                    $opened = @stat($descriptor);
+                    $this->assertFalse(false !== $opened && $opened['dev'] === $target['dev'] && $opened['ino'] === $target['ino'], 'Timed-out edit must close its descriptor before returning.');
                 }
             }
         } finally {
