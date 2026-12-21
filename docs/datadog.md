@@ -58,15 +58,12 @@ as a lifetime high-water mark, not a steady-growth signal.
 
 Lifecycle checkpoints use message `process.memory.checkpoint` with
 `event_type` values such as `tui.resume.mounted`, `compaction.retention.applied`,
-`tui.activity.terminal`, `tui.compaction.settled`, `tui.memory.idle`, and
-`tui.session.shutdown`. Those records carry scalar counts only (block/kind/text-byte
-totals, seq). Compaction projection checkpoints also include
-`retention_floor_block_id`. TUI checkpoints label retained parent transcript
-counts with `transcript_scope: parent`, plus `visible_run_id` and `live_child_view`.
-Boundary samples use `checkpoint_phase: pre_next_frame`. The one-shot idle sample
-uses `checkpoint_phase: next_tick_after_boundary` after a live terminal or
-compaction boundary, or `checkpoint_phase: next_tick_after_mount` when a fresh,
-idle, or terminal mount never crosses a live boundary before the first stable tick.
+`tui.activity.terminal`, `tui.compaction.settled`, and `tui.session.shutdown`.
+Those records carry scalar counts only (block/kind/text-byte totals, seq).
+Compaction projection checkpoints also include `retention_floor_block_id`. TUI
+checkpoints label retained parent transcript counts with
+`transcript_scope: parent`, plus `visible_run_id` and `live_child_view`.
+Boundary samples use `checkpoint_phase: pre_next_frame`.
 They need `logging.level: info`.
 
 TUI terminal and compaction boundary samples come from successfully applied
@@ -76,10 +73,9 @@ Ignored state-machine events and already-applied retries do not mark. One poll
 can emit both `tui.activity.terminal` and `tui.compaction.settled` when both
 kinds applied; repeats of the same kind in that poll coalesce to one record
 each. A boundary that immediately continues (queued follow-up, still
-compacting) still emits the boundary sample and skips the idle sample until
-the next stable idle tick. Checkpoint emission is best-effort: logger failures
-degrade to a sanitized `error_log` line and must not interrupt mount, tick,
-switch, reload, or shutdown.
+compacting) still emits the boundary sample. Checkpoint emission is best-effort:
+logger failures degrade to a sanitized `error_log` line and must not interrupt
+mount, tick, switch, reload, or shutdown.
 
 `tui.activity.terminal` includes `boundary_activity` for the activity value
 observed immediately after the successful terminalizing apply (for example

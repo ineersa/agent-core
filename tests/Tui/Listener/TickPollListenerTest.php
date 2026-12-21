@@ -1216,7 +1216,7 @@ final class TickPollListenerTest extends TestCase
         $this->assertStringNotContainsString('⏳ Run the checks after compaction', $harness->plainScreenText());
     }
 
-    public function testIdleMountSchedulesOneShotIdleMemoryCheckpointWithoutBoundary(): void
+    public function testIdleMountEmitsNoMemoryCheckpoint(): void
     {
         $logger = new TestLogger();
         $snapshot = new ProcessMemorySnapshotLogger($logger);
@@ -1284,17 +1284,12 @@ final class TickPollListenerTest extends TestCase
         $tick = new TickEvent();
 
         $handler($tick);
-        $this->assertCount(1, $logger->records);
-        $this->assertSame('tui.memory.idle', $logger->records[0]['context']['event_type']);
-        $this->assertSame('next_tick_after_mount', $logger->records[0]['context']['checkpoint_phase']);
-        $this->assertSame('parent', $logger->records[0]['context']['transcript_scope']);
-
         $state->lastPoll = 0.0;
         $handler($tick);
-        $this->assertCount(1, $logger->records, 'Idle resume must emit only one idle checkpoint');
+        $this->assertSame([], $logger->records);
     }
 
-    public function testTerminalBoundarySchedulesOneShotIdleMemoryCheckpoint(): void
+    public function testTerminalBoundaryEmitsOneMemoryCheckpoint(): void
     {
         $logger = new TestLogger();
         $snapshot = new ProcessMemorySnapshotLogger($logger);
@@ -1316,7 +1311,7 @@ final class TickPollListenerTest extends TestCase
         ]);
 
         $client = $this->createMock(AgentSessionClient::class);
-        $client->expects($this->exactly(3))
+        $client->expects($this->exactly(2))
             ->method('events')
             ->willReturnOnConsecutiveCalls(
                 [
@@ -1327,7 +1322,6 @@ final class TickPollListenerTest extends TestCase
                         payload: [],
                     ),
                 ],
-                [],
                 [],
             );
 
@@ -1376,25 +1370,39 @@ final class TickPollListenerTest extends TestCase
         $handler($tick);
         $this->assertSame(RunActivityStateEnum::Completed, $state->activity);
         $this->assertCount(1, $logger->records);
-        $this->assertSame('tui.activity.terminal', $logger->records[0]['context']['event_type']);
-        $this->assertSame('pre_next_frame', $logger->records[0]['context']['checkpoint_phase']);
-        $this->assertSame('parent', $logger->records[0]['context']['transcript_scope']);
-        $this->assertSame($runId, $logger->records[0]['context']['visible_run_id']);
-        $this->assertFalse($logger->records[0]['context']['live_child_view']);
-        $this->assertSame(1, $logger->records[0]['context']['transcript_block_count']);
+        $this->assertSame([
+            'component' => 'tui',
+            'event_type' => 'tui.activity.terminal',
+            'session_id' => $runId,
+            'run_id' => $runId,
+            'activity' => 'completed',
+            'activity_before' => 'running',
+            'last_seq' => 2,
+            'last_seq_before' => 0,
+            'is_compacting' => false,
+            'checkpoint_phase' => 'pre_next_frame',
+            'transcript_scope' => 'parent',
+            'visible_run_id' => $runId,
+            'live_child_view' => false,
+            'transcript_block_count' => 1,
+            'transcript_text_bytes' => 5,
+            'kind_system' => 0,
+            'kind_user_message' => 1,
+            'kind_assistant_message' => 0,
+            'kind_assistant_thinking' => 0,
+            'kind_tool_call' => 0,
+            'kind_tool_result' => 0,
+            'kind_error' => 0,
+            'kind_other' => 0,
+            'boundary_activity' => 'completed',
+        ], $logger->records[0]['context']);
 
         $state->lastPoll = 0.0;
         $handler($tick);
-        $this->assertCount(2, $logger->records);
-        $this->assertSame('tui.memory.idle', $logger->records[1]['context']['event_type']);
-        $this->assertSame('next_tick_after_boundary', $logger->records[1]['context']['checkpoint_phase']);
-
-        $state->lastPoll = 0.0;
-        $handler($tick);
-        $this->assertCount(2, $logger->records);
+        $this->assertCount(1, $logger->records);
     }
 
-    public function testCompactionStartedAndCompletedInOnePollEmitsSettledThenOneIdle(): void
+    public function testCompactionStartedAndCompletedInOnePollEmitsOneSettledCheckpoint(): void
     {
         $logger = new TestLogger();
         $snapshot = new ProcessMemorySnapshotLogger($logger);
@@ -1476,9 +1484,7 @@ final class TickPollListenerTest extends TestCase
 
         $state->lastPoll = 0.0;
         $handler($tick);
-        $this->assertCount(2, $logger->records);
-        $this->assertSame('tui.memory.idle', $logger->records[1]['context']['event_type']);
-        $this->assertSame('next_tick_after_boundary', $logger->records[1]['context']['checkpoint_phase']);
+        $this->assertCount(1, $logger->records);
     }
 
     public function testCompactionSettlementThenQueuedFollowUpInSamePollEmitsSettledBoundary(): void
@@ -1564,7 +1570,7 @@ final class TickPollListenerTest extends TestCase
         $this->assertSame('starting', $logger->records[0]['context']['activity']);
     }
 
-    public function testTerminalThenQueuedFollowUpInSamePollEmitsTerminalBoundaryAndSkipsIdle(): void
+    public function testTerminalThenQueuedFollowUpInSamePollEmitsTerminalBoundary(): void
     {
         $logger = new TestLogger();
         $snapshot = new ProcessMemorySnapshotLogger($logger);
@@ -1652,7 +1658,7 @@ final class TickPollListenerTest extends TestCase
 
         $state->lastPoll = 0.0;
         $handler($tick);
-        $this->assertCount(1, $logger->records, 'Immediate continuation must skip idle until a later stable settle');
+        $this->assertCount(1, $logger->records);
     }
 
     public function testThrowingCheckpointLoggerDoesNotBreakTickPoll(): void
@@ -1817,8 +1823,7 @@ final class TickPollListenerTest extends TestCase
 
         $runId = 'tick-memory-non-transition';
         $state = new TuiSessionState($runId);
-        // Running avoids the mount idle one-shot. AssistantTextDelta keeps
-        // activity Running, so before/after observation must not invent a boundary.
+        // AssistantTextDelta keeps activity Running, so before/after observation must not invent a boundary.
         $state->activity = RunActivityStateEnum::Running;
         $state->handle = new RunHandle($runId);
         $state->lastSeq = 2;
@@ -1964,11 +1969,15 @@ final class TickPollListenerTest extends TestCase
             $logger->records,
         );
         $this->assertSame(['tui.activity.terminal', 'tui.compaction.settled'], $types);
+        // Both samples of one poll carry the same fields; only the terminal one adds its activity.
+        [$terminal, $settled] = array_column($logger->records, 'context');
+        $this->assertSame('completed', $terminal['boundary_activity']);
+        unset($terminal['boundary_activity'], $terminal['event_type'], $settled['event_type']);
+        $this->assertSame($terminal, $settled);
 
         $state->lastPoll = 0.0;
         $handler($tick);
-        $this->assertCount(3, $logger->records);
-        $this->assertSame('tui.memory.idle', $logger->records[2]['context']['event_type']);
+        $this->assertCount(2, $logger->records);
     }
 
     private function createNoOpPoller(): RuntimeEventPoller
