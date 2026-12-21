@@ -35,7 +35,7 @@ use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
+use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
@@ -83,7 +83,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $registry = $container->get(ToolRegistryInterface::class);
         foreach (['fixture', 'specialist'] as $server) {
             if (str_contains($allowed.','.$excluded, $server.'_read')) {
-                $registry->addDynamicTool(name: $server.'_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: $container->get(McpToolHandlerFactory::class)->create($server, 'read'));
+                $registry->addDynamicTool(name: $server.'_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: new McpToolHandler($server, 'read', $container->get(McpToolInvoker::class)));
             }
         }
         $filters->applyFromCli($allowed, $excluded, $registry);

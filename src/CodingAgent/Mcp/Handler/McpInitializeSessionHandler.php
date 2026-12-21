@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Handler;
 
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationCodec;
 use Ineersa\AgentCore\Domain\Notification\ModelNotificationDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogBuilder;
@@ -129,7 +130,7 @@ final class McpInitializeSessionHandler
             $this->logger->warning('MCP initialize failed — config or discovery error, continuing without MCP', [
                 ...$logContext,
                 'error_class' => $e::class,
-                'error_message' => $this->sanitizeErrorMsg($e),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
     }
@@ -212,7 +213,7 @@ final class McpInitializeSessionHandler
             $this->logger->warning('MCP catalog refresh failed — catalog invalidated', [
                 ...$logContext,
                 'error_class' => $e::class,
-                'error_message' => $this->sanitizeErrorMsg($e),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             $this->notifyRefreshFailure($message, $e, 'mcp_refresh_failed');
         }
@@ -310,7 +311,7 @@ final class McpInitializeSessionHandler
                     'session_id' => $message->runId,
                     'server_name' => $name,
                     'error_class' => $e::class,
-                    'error_message' => $this->sanitizeErrorMsg($e),
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
         }
@@ -325,7 +326,7 @@ final class McpInitializeSessionHandler
             ...$logContext,
             'event_type' => $kind,
             'error_class' => $error::class,
-            'error_message' => $this->sanitizeErrorMsg($error),
+            'error_message' => DiagnosticMessageSanitizer::sanitize($error->getMessage()),
         ]);
         $this->notifyRefreshFailure($message, $error, $kind);
     }
@@ -377,20 +378,8 @@ final class McpInitializeSessionHandler
                 'run_id' => $runId,
                 'session_id' => $runId,
                 'error_class' => $inner::class,
-                'error_message' => $this->sanitizeErrorMsg($inner),
+                'error_message' => DiagnosticMessageSanitizer::sanitize($inner->getMessage()),
             ]);
         }
-    }
-
-    /**
-     * Produce a diagnostic-safe error message for log contexts.
-     *
-     * Delegates to {@see McpConnectionManager::sanitizeLogMessage()}
-     * for consistent redaction. This is a thin pass-through to keep the
-     * dependency direction clear (handler → connection manager static method).
-     */
-    private function sanitizeErrorMsg(\Throwable $e): string
-    {
-        return McpConnectionManager::sanitizeLogMessage($e->getMessage());
     }
 }

@@ -36,7 +36,7 @@ use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Test thesis 1: McpConnectionManager can connect to a STDIO fixture MCP
- * server and discover tools (listTools) through McpClientInterface.
+ * server and discover tools (listTools) through McpSdkClientAdapter.
  *
  * Test thesis 2: McpConnectionManager can connect to an HTTP fixture MCP
  * server (PHP built-in + Streamable HTTP) and discover tools.
@@ -1048,57 +1048,6 @@ class McpConnectionManagerTest extends TestCase
         $this->assertNotNull($lastCumulative);
         $this->assertArrayHasKey('broken', $lastCumulative);
         $this->assertSame('failed', $lastCumulative['broken']['status']);
-    }
-
-    public function testSanitizeLogMessageRedactsSecrets(): void
-    {
-        $testCases = [
-            'no secrets' => [
-                'input' => 'Connection refused for tcp://127.0.0.1:9000',
-                'mustNotContain' => [],
-                'mustContain' => ['Connection refused'],
-            ],
-            'bearer token in error' => [
-                'input' => 'HTTP 401: Bearer sk-abc123xyz-secret-token not authorized',
-                'mustNotContain' => ['sk-abc123xyz-secret-token'],
-                'mustContain' => ['<redacted>'],
-            ],
-            'authorization header' => [
-                'input' => 'Failed with Authorization: Bearer gh_token_1234 and other info',
-                'mustNotContain' => ['gh_token_1234'],
-                'mustContain' => ['<redacted>'],
-            ],
-            'api_key in url string' => [
-                'input' => 'Request to http://host?api_key=abcdef123456 failed',
-                'mustNotContain' => ['abcdef123456'],
-                'mustContain' => ['<redacted>'],
-            ],
-        ];
-
-        foreach ($testCases as $label => $tc) {
-            $sanitized = McpConnectionManager::sanitizeLogMessage($tc['input']);
-            foreach ($tc['mustNotContain'] as $forbidden) {
-                $this->assertStringNotContainsString(
-                    $forbidden,
-                    $sanitized,
-                    \sprintf('[%s] Sanitized message must not contain "%s"', $label, $forbidden),
-                );
-            }
-            foreach ($tc['mustContain'] as $required) {
-                $this->assertStringContainsString(
-                    $required,
-                    $sanitized,
-                    \sprintf('[%s] Sanitized message must contain "%s"', $label, $required),
-                );
-            }
-        }
-
-        $box = "\u{2500}";
-        $this->assertTrue(mb_check_encoding($box, 'UTF-8'));
-        $sanitizedUnicode = McpConnectionManager::sanitizeLogMessage(str_repeat($box, 600));
-        $this->assertTrue(mb_check_encoding($sanitizedUnicode, 'UTF-8'));
-        $this->assertStringEndsWith('...', $sanitizedUnicode);
-        $this->assertStringContainsString($box, $sanitizedUnicode);
     }
 
     /**

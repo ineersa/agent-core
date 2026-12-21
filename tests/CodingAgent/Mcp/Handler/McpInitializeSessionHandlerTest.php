@@ -28,7 +28,6 @@ use Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler;
 use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
@@ -674,8 +673,8 @@ class McpInitializeSessionHandlerTest extends TestCase
         ]]);
 
         $registry = new ToolRegistry();
-        $factory = new McpToolHandlerFactory(new McpToolInvoker($manager, new StackToolExecutionContextAccessor(), McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), $this->logger));
-        $registrar = new McpToolRegistrar($store, $registry, $factory, $this->logger);
+        $invoker = new McpToolInvoker($manager, new StackToolExecutionContextAccessor(), McpResultMapperFixture::create($this->createStub(ToolPayloadStoreInterface::class)), $this->logger);
+        $registrar = new McpToolRegistrar($store, $registry, $invoker, $this->logger);
         $registrar->registerUsingCatalogFrom('run', 'run');
         $declarations = static fn (): string => json_encode(array_map(static fn ($tool) => [$tool->name, $tool->parametersJsonSchema], $registry->activeToolDefinitions()), \JSON_THROW_ON_ERROR);
         $beforeDeclarations = $declarations();

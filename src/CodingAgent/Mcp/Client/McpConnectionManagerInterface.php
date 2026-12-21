@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 /**
  * Hatfield-owned contract for the broker-owned MCP connection manager.
  *
- * Maintains one {@see McpClientInterface} per (runId, serverName) in the
+ * Maintains one {@see McpSdkClientAdapter} per (runId, serverName) in the
  * MCP broker process. STDIO servers are session-scoped keep-alive and
  * must never be duplicated across tool workers.
  *

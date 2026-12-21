@@ -15,7 +15,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
  * at call time.
  *
  * This class is a tiny value-object-like callable.  It is NOT
- * autowireable — instances must be produced by {@see McpToolHandlerFactory}.
+ * autowireable — {@see McpToolRegistrar} builds one per catalog tool.
  */
 final readonly class McpToolHandler
 {

@@ -1304,7 +1304,6 @@ services:
     arguments:
       $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface'
       $toolRegistry: '@Ineersa\CodingAgent\Tool\ToolRegistryInterface'
-      $handlerFactory: '@Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory'
 
   # McpToolHandler is a value object with string constructor args (serverName,
   # mcpName) plus a service dependency (invoker) — not an autowireable service.

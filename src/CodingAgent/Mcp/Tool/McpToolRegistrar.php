@@ -53,7 +53,7 @@ final class McpToolRegistrar
     public function __construct(
         private readonly McpToolCatalogStoreInterface $catalogStore,
         private readonly ToolRegistryInterface $toolRegistry,
-        private readonly McpToolHandlerFactory $handlerFactory,
+        private readonly McpToolInvoker $invoker,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -273,9 +273,10 @@ final class McpToolRegistrar
             ? $toolDef->description
             : \sprintf('MCP tool "%s" from server "%s"', $toolDef->mcpName, $serverName);
 
-        $handler = $this->handlerFactory->create(
+        $handler = new McpToolHandler(
             serverName: $serverName,
             mcpName: $toolDef->mcpName,
+            invoker: $this->invoker,
             outputSchema: $toolDef->outputSchema,
         );
 

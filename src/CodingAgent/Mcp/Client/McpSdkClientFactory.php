@@ -50,11 +50,11 @@ final class McpSdkClientFactory
      * Create a client adapter for the given server definition.
      *
      * The returned adapter is NOT connected — callers must invoke
-     * {@see McpClientInterface::connect()} when ready.
+     * {@see McpSdkClientAdapter::connect()} when ready.
      *
      * @param McpServerDefinitionDTO $server Resolved server definition with interpolated values
      */
-    public function create(McpServerDefinitionDTO $server, ?AuthorizationHandlerInterface $handler = null): McpClientInterface
+    public function create(McpServerDefinitionDTO $server, ?AuthorizationHandlerInterface $handler = null): McpSdkClientAdapter
     {
         $diagnostic = new McpOAuthDiagnostic();
         $diagnostic->observeClientSecret($server->oauth?->clientId, $server->oauth?->clientSecret);

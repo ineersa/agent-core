@@ -16,7 +16,6 @@ use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
 use PHPUnit\Framework\TestCase;
@@ -27,8 +26,6 @@ use PHPUnit\Framework\TestCase;
  *
  * Test thesis 2: When the invoker throws ToolCallException, the handler
  * re-wraps it with server/tool context.
- *
- * Test thesis 3: McpToolHandlerFactory creates correct per-tool handlers.
  */
 final class McpToolHandlerTest extends TestCase
 {
@@ -78,18 +75,6 @@ final class McpToolHandlerTest extends TestCase
             $this->assertSame($connectionError, $e->getPrevious()->getPrevious());
             $this->assertSame($origin, $connectionError->getPrevious());
         }
-    }
-
-    // ── Test thesis 3: Factory creates correct handlers ──
-
-    public function testFactoryCreatesHandlerWithCorrectIdentity(): void
-    {
-        $invoker = $this->makeInvokerWithResult('ok');
-        $factory = new McpToolHandlerFactory($invoker);
-        $handler = $factory->create('echo', 'reverse');
-
-        $this->assertSame('echo', $handler->serverName);
-        $this->assertSame('reverse', $handler->mcpName);
     }
 
     // ── Handler preserves invoker error message through re-wrap ──

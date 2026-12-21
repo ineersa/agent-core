@@ -22,7 +22,6 @@ use Ineersa\CodingAgent\Mcp\Client\McpClientInvocationException;
 use Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface;
 use Ineersa\CodingAgent\Mcp\Config\McpServerDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Mcp\Tool\McpToolHandlerFactory;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolInvoker;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Tests\Support\McpResultMapperFixture;
@@ -81,7 +80,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-abc' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-abc', 'run-abc');
 
@@ -164,7 +163,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-x' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-x', 'run-x');
 
@@ -206,7 +205,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-fail' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-fail', 'run-fail');
 
@@ -220,7 +219,7 @@ final class McpToolRegistrarTest extends TestCase
     public function testMissingCatalogIsNoOp(): void
     {
         $store = $this->makeCatalogStore([]); // empty — read returns null
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('nonexistent', 'nonexistent');
 
@@ -254,7 +253,7 @@ final class McpToolRegistrarTest extends TestCase
         // Use a mutable store so the registrar sees catalog updates across calls.
         $storeData = ['run-1' => $catalog1];
         $store = $this->makeMutableStore($storeData);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
         $this->assertContains('srv_x', $this->registry->activeToolNames());
 
@@ -338,7 +337,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-collide' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-collide', 'run-collide');
 
@@ -393,7 +392,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-dyn-collide' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-dyn-collide', 'run-dyn-collide');
 
@@ -465,7 +464,7 @@ final class McpToolRegistrarTest extends TestCase
         );
 
         $store = $this->makeCatalogStore(['run-hidden' => $catalog]);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-hidden', 'run-hidden');
 
@@ -516,7 +515,7 @@ final class McpToolRegistrarTest extends TestCase
 
         $storeData = ['run-1' => $catalog];
         $store = $this->makeMutableStore($storeData);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
         $firstHandler = $this->registry->toolDefinition('srv_x')?->handler;
@@ -572,7 +571,7 @@ final class McpToolRegistrarTest extends TestCase
 
         $storeData = ['run-1' => $catalog1];
         $store = $this->makeMutableStore($storeData);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
         $firstHandler = $this->registry->toolDefinition('srv_x')?->handler;
@@ -602,7 +601,7 @@ final class McpToolRegistrarTest extends TestCase
         try {
             $store = new SessionFileMcpToolCatalogStore($project);
             $store->write('run-1', $makeCatalog(null));
-            $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+            $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
             $registrar->registerUsingCatalogFrom('run-1', 'run-1');
             $first = $this->registry->toolDefinition('srv_x');
             $this->assertNotNull($first);
@@ -663,7 +662,7 @@ final class McpToolRegistrarTest extends TestCase
 
         $storeData = ['run-1' => $catalog];
         $store = $this->makeMutableStore($storeData);
-        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeHandlerFactory(), $this->logger);
+        $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
 
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
         $this->assertContains('srv_x', $this->registry->activeToolNames());
@@ -676,13 +675,11 @@ final class McpToolRegistrarTest extends TestCase
         $this->assertSame([], $this->registry->activeToolNames());
     }
 
-    private function makeHandlerFactory(): McpToolHandlerFactory
+    private function makeInvoker(): McpToolInvoker
     {
         // McpToolInvoker is final with autowired deps — Reflection is simplest
         // for registrar-only tests that never actually invoke the handler.
-        $invoker = (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
-
-        return new McpToolHandlerFactory($invoker);
+        return (new \ReflectionClass(McpToolInvoker::class))->newInstanceWithoutConstructor();
     }
 
     private function makeThrowingInvoker(\Throwable $exception): McpToolInvoker
