@@ -44,6 +44,11 @@ final class McpSdkClientAdapter
     ) {
     }
 
+    /**
+     * Connect to the configured MCP server transport.
+     *
+     * @throws McpClientConnectionException if connection or initialization fails
+     */
     public function connect(): void
     {
         try {
@@ -124,6 +129,10 @@ final class McpSdkClientAdapter
     }
 
     /**
+     * Call a tool on the connected MCP server.
+     *
+     * @param array<string, mixed> $arguments Tool arguments
+     *
      * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}
      */
     public function callTool(string $name, array $arguments = [], ?CancellationTokenInterface $cancellationToken = null, ?int $timeoutSeconds = null): array
