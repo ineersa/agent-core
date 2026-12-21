@@ -81,17 +81,16 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
                 return null;
             }
 
-            $poll = $clipboardReader->poll();
-            if ($poll->pending) {
+            $terminal = $clipboardReader->poll();
+            if (null === $terminal) {
                 return null;
             }
 
-            $terminal = $poll->terminal;
             $index = $state->pastedImagePasteInProgressIndex;
             $placeholder = null !== $index ? PastedImagePlaceholderFormatter::placeholder($index) : null;
             $state->pastedImagePasteInProgressIndex = null;
 
-            if (null === $terminal || null === $index || null === $placeholder) {
+            if (null === $index || null === $placeholder) {
                 return null;
             }
 
@@ -225,28 +224,25 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
                     return;
                 }
 
-                $start = $clipboardReader->startRead();
-                if (!$start->started) {
-                    $immediate = $start->immediate;
-                    if (null !== $immediate) {
-                        self::appendSystemMessage(
-                            $state,
-                            $screen,
-                            $blockFactory,
-                            $immediate->userMessage ?? 'Clipboard image paste is not available.',
-                        );
-                        $screen->setTranscriptBlocks($state->transcript);
-                        $screen->requestRender();
-                        if (null !== $immediate->diagnostic) {
-                            $logger->info('Clipboard image paste skipped', [
-                                'component' => 'ImagePasteInputListener',
-                                'event_type' => 'clipboard_paste_skipped',
-                                'session_id' => $state->sessionId,
-                                'run_id' => '' !== $state->sessionId ? $state->sessionId : 'draft',
-                                'outcome' => $immediate->outcome->value,
-                                'diagnostic' => $immediate->diagnostic,
-                            ]);
-                        }
+                $immediate = $clipboardReader->startRead();
+                if (null !== $immediate) {
+                    self::appendSystemMessage(
+                        $state,
+                        $screen,
+                        $blockFactory,
+                        $immediate->userMessage ?? 'Clipboard image paste is not available.',
+                    );
+                    $screen->setTranscriptBlocks($state->transcript);
+                    $screen->requestRender();
+                    if (null !== $immediate->diagnostic) {
+                        $logger->info('Clipboard image paste skipped', [
+                            'component' => 'ImagePasteInputListener',
+                            'event_type' => 'clipboard_paste_skipped',
+                            'session_id' => $state->sessionId,
+                            'run_id' => '' !== $state->sessionId ? $state->sessionId : 'draft',
+                            'outcome' => $immediate->outcome->value,
+                            'diagnostic' => $immediate->diagnostic,
+                        ]);
                     }
                     $event->stopPropagation();
 

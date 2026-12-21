@@ -86,8 +86,7 @@ final class ClipboardImageReaderTest extends TestCase
         putenv('WAYLAND_DISPLAY=wayland-test');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(maxBytes: 4096), new TestLogger());
-        $start = $reader->startRead();
-        $this->assertTrue($start->started);
+        $this->assertNull($reader->startRead());
         $this->assertTrue($reader->isReading());
 
         $result = $this->pollUntilTerminal($reader);
@@ -108,7 +107,7 @@ final class ClipboardImageReaderTest extends TestCase
         putenv('WAYLAND_DISPLAY=wayland-test');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(maxBytes: 1024), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $result = $this->pollUntilTerminal($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
@@ -124,7 +123,7 @@ final class ClipboardImageReaderTest extends TestCase
         putenv('WAYLAND_DISPLAY=wayland-test');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $result = $this->pollUntilTerminal($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::NoImage, $result->outcome);
@@ -139,7 +138,7 @@ final class ClipboardImageReaderTest extends TestCase
         putenv('WAYLAND_DISPLAY=wayland-test');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $result = $this->pollUntilTerminal($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
@@ -156,7 +155,7 @@ echo "No image/png in clipboard" 1>&2; exit 1');
         putenv('WAYLAND_DISPLAY=');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $result = $this->pollUntilTerminal($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::NoImage, $result->outcome);
@@ -172,7 +171,7 @@ echo "xclip: Error: Can\'t open display" 1>&2; exit 1');
         putenv('WAYLAND_DISPLAY=');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $result = $this->pollUntilTerminal($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
@@ -195,7 +194,7 @@ while true; do sleep 1; done');
         putenv('WAYLAND_DISPLAY=wayland-test');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
-        $this->assertTrue($reader->startRead()->started);
+        $this->assertNull($reader->startRead());
         $this->assertTrue($reader->isReading());
 
         $reader->cancel();
@@ -222,7 +221,7 @@ while true; do sleep 1; done');
 
         $result = $reader->poll();
 
-        $this->assertSame(ClipboardImageReadOutcomeEnum::Image, $result->terminal?->outcome);
+        $this->assertSame(ClipboardImageReadOutcomeEnum::Image, $result?->outcome);
         $this->assertSame('firsttail', file_get_contents($path));
         $this->assertFalse($reader->isReading());
     }
@@ -252,9 +251,9 @@ while true; do sleep 1; done');
     private function pollUntilTerminal(ClipboardImageReader $reader, int $maxSteps = 500): ClipboardImageReadResultDTO
     {
         for ($i = 0; $i < $maxSteps; ++$i) {
-            $poll = $reader->poll();
-            if (!$poll->pending && null !== $poll->terminal) {
-                return $poll->terminal;
+            $result = $reader->poll();
+            if (null !== $result) {
+                return $result;
             }
             usleep(5_000);
         }

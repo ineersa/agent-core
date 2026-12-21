@@ -65,37 +65,29 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
         return null !== $this->process;
     }
 
-    public function startRead(): ClipboardImageReadStartResultDTO
+    public function startRead(): ?ClipboardImageReadResultDTO
     {
         if ($this->isReading()) {
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::failed('A clipboard image read is already in progress.'),
-            );
+            return ClipboardImageReadResultDTO::failed('A clipboard image read is already in progress.');
         }
 
         $backend = $this->resolveBackend();
         if (null === $backend) {
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::unavailable(
-                    'Image clipboard is unavailable (install wl-paste, xclip, or pngpaste).',
-                ),
+            return ClipboardImageReadResultDTO::unavailable(
+                'Image clipboard is unavailable (install wl-paste, xclip, or pngpaste).',
             );
         }
 
         $tempPath = $this->createEmptyTempFile();
         if (null === $tempPath) {
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.'),
-            );
+            return ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.');
         }
 
         $fileHandle = @fopen($tempPath, 'wb');
         if (false === $fileHandle) {
             @unlink($tempPath);
 
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.'),
-            );
+            return ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.');
         }
 
         try {
@@ -112,7 +104,7 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
             $this->timedOut = false;
             $this->writeFailed = false;
 
-            return ClipboardImageReadStartResultDTO::started();
+            return null;
         } catch (\Throwable $e) {
             if (\is_resource($fileHandle)) {
                 @fclose($fileHandle);
@@ -125,19 +117,17 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
                 'exception' => $e,
             ]);
 
-            return ClipboardImageReadStartResultDTO::immediate(
-                ClipboardImageReadResultDTO::failed(
-                    'Failed to read image from clipboard.',
-                    $e->getMessage(),
-                ),
+            return ClipboardImageReadResultDTO::failed(
+                'Failed to read image from clipboard.',
+                $e->getMessage(),
             );
         }
     }
 
-    public function poll(): ClipboardImageReadPollResultDTO
+    public function poll(): ?ClipboardImageReadResultDTO
     {
         if (!$this->isReading()) {
-            return ClipboardImageReadPollResultDTO::pending();
+            return null;
         }
 
         $process = $this->process;
@@ -145,23 +135,21 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
         if (null === $process || null === $backend) {
             $this->resetOperation();
 
-            return ClipboardImageReadPollResultDTO::terminal(
-                ClipboardImageReadResultDTO::failed('Failed to read image from clipboard.'),
-            );
+            return ClipboardImageReadResultDTO::failed('Failed to read image from clipboard.');
         }
 
         $this->checkCaptureTimeout($process);
         if (!$this->captureStopped() && $process->isRunning()) {
             $this->drainOutput($process);
             if ($process->isRunning()) {
-                return ClipboardImageReadPollResultDTO::pending();
+                return null;
             }
         }
 
         $this->checkCaptureTimeout($process);
         $this->drainOutput($process);
 
-        return ClipboardImageReadPollResultDTO::terminal($this->finalizeCapture());
+        return $this->finalizeCapture();
     }
 
     public function cancel(): void
