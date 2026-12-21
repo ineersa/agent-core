@@ -6,7 +6,7 @@ namespace Ineersa\Tui\Picker;
 
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -37,7 +37,7 @@ final class HistoryPickerController
         private readonly ChatScreen $screen,
         private readonly TuiSessionState $state,
         private readonly HistoryProviderInterface $historyProvider,
-        private readonly TuiSessionSwitchServiceInterface $switcher,
+        private readonly TuiSessionSwitchService $switcher,
     ) {
     }
 

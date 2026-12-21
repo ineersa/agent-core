@@ -14,7 +14,7 @@ use Symfony\Component\Tui\Input\Keybindings;
  * Core select actions: up/down/page-up/page-down/confirm/cancel.
  * cursor_left/cursor_right are deliberately omitted so Left/Right
  * stay available to callers. ModelPickerController adds
- * toggle_favorite (ctrl+f) on top of this baseline.
+ * toggle_favorite on top of this baseline.
  */
 final class SelectListKeybindings
 {
@@ -41,19 +41,15 @@ final class SelectListKeybindings
         return new Keybindings(self::standardBindings());
     }
 
-    public static function withFavoriteToggle(): Keybindings
+    /**
+     * Standard bindings plus toggle_favorite on $key: Ctrl+F in the model
+     * picker, Space in the favourites picker.
+     */
+    public static function withFavoriteToggle(string $key): Keybindings
     {
         return new Keybindings([
             ...self::standardBindings(),
-            'toggle_favorite' => [Key::ctrl('f')],
-        ]);
-    }
-
-    public static function withSpaceFavoriteToggle(): Keybindings
-    {
-        return new Keybindings([
-            ...self::standardBindings(),
-            'toggle_favorite_space' => [Key::SPACE],
+            'toggle_favorite' => [$key],
         ]);
     }
 }

@@ -17,20 +17,23 @@ use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\CancelEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
+use Symfony\Component\Tui\Input\Key;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
- * Manages the interactive model picker overlay lifecycle.
+ * Manages the interactive model and favourites picker overlays.
  *
- * Opens an interactive SelectListWidget when /model is invoked.
- * Arrow keys navigate; Enter selects; Ctrl+F toggles favorite;
- * Escape cancels.  Entries are sorted favorites-first with
- * ★ (favorite) and ❯ (current) markers.
+ * /model opens the model picker: Enter selects the model, Ctrl+F toggles a
+ * favourite. Entries are sorted favorites-first with ★ (favorite) and
+ * ❯ (current) markers.
  *
- * The controller is stateless between picker sessions — it creates
- * and destroys the SelectListWidget per invocation.
+ * /model-favourites opens the favourites picker over the same list: Space
+ * toggles a favourite (* marker) and Enter closes without changing the model.
+ *
+ * Escape cancels either picker. The controller is stateless between picker
+ * sessions — it creates and destroys the SelectListWidget per invocation.
  */
 final class ModelPickerController
 {
@@ -49,117 +52,41 @@ final class ModelPickerController
 
     /**
      * Open the interactive model picker on the TUI.
-     *
-     * Builds a SelectListWidget, mounts via PickerOverlay, sets focus, and
-     * wires selection/cancellation/favorite-toggle callbacks.
      */
     public function open(): void
     {
-        if ($this->overlay?->isOpen() ?? false) {
-            return;
-        }
-
-        $tui = $this->tui;
-        $screen = $this->screen;
-        $state = $this->state;
-
-        // ── Header — instructional line above the list (muted theme colour) ──
-        $headerText = '' !== $state->footerModel
-            ? $screen->theme()->muted('Select a model — arrows move, Enter selects, Esc cancels')
-            : 'Select a model — arrows move, Enter selects, Esc cancels';
-        $header = new TextWidget(
-            text: $headerText,
-            truncate: true,
-        );
-
-        // Standard select actions plus toggle_favorite (ctrl+f).
-        // cursor_right is unbound so Ctrl+F is not stolen by page-right.
-        $kb = SelectListKeybindings::withFavoriteToggle();
-
-        // ── Build items: favorites-first with markers ──
-        $items = PickerListLabelFormatter::formatItems($this->buildItems(), $tui->getTerminal()->getColumns());
-
-        $listWidget = new SelectListWidget(
-            items: $items,
-            maxVisible: SelectListKeybindings::MAX_VISIBLE,
-            keybindings: $kb,
-        );
-
-        // ── Ctrl+F favorite toggle ──
+        $text = 'Select a model — arrows move, Enter selects, Esc cancels';
         $modelService = $this->modelService;
         $modelResolver = $this->modelResolver;
-        $logger = $this->logger;
-
-        $listWidget->onInput(static function (string $data) use (
-            $screen, $state, $modelService, $modelResolver, $listWidget, $logger, $tui,
-        ): bool {
-            if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite')) {
-                return false;
-            }
-
-            $selected = $listWidget->getSelectedItem();
-            if (null === $selected) {
-                return true; // consume but nothing to do
-            }
-
-            $ref = AiModelReference::tryParse($selected['value']);
-            if (null === $ref) {
-                return true;
-            }
-
-            try {
-                $modelService->toggleFavorite($ref);
-            } catch (\RuntimeException $e) {
-                $logger->warning('Failed to toggle favorite from picker', [
-                    'exception' => $e,
-                    'model' => $ref->toString(),
-                ]);
-
-                $screen->setStatus('error', 'Error: '.$e->getMessage());
-                $screen->refresh();
-
-                return true;
-            }
-
-            // Rebuild items with updated favorite markers
-            $newItems = ModelPickerController::buildItemsStatic($modelService, $modelResolver, $state, $screen->theme());
-            $newItems = PickerListLabelFormatter::formatItems($newItems, $tui->getTerminal()->getColumns());
-            $listWidget->setItems($newItems);
-
-            // Restore selection to the same model if it's still visible
-            // (toggle doesn't remove items, just changes marker)
-            $newSelIdx = ModelPickerController::findItemIndex($newItems, $ref->toString());
-            if (null !== $newSelIdx) {
-                $listWidget->setSelectedIndex($newSelIdx);
-            }
-
-            $screen->refresh();
-
-            return true; // consumed
-        });
-
-        // ── Enter → select model, persist, close ──
+        $state = $this->state;
         $controller = $this;
 
-        $listWidget->onSelect(static function (SelectEvent $event) use ($controller): void {
-            $item = $event->getItem();
-            $ref = AiModelReference::tryParse($item['value']);
-            if (null === $ref) {
-                return;
-            }
+        $this->openList(
+            '' !== $this->state->footerModel ? $this->screen->theme()->muted($text) : $text,
+            // cursor_right is unbound so Ctrl+F is not stolen by page-right.
+            Key::ctrl('f'),
+            static fn (TuiTheme $theme): array => ModelPickerController::buildItemsStatic($modelService, $modelResolver, $state, $theme),
+            static function (AiModelReference $ref) use ($controller): void {
+                $controller->applySelectEffect($ref);
+            },
+        );
+    }
 
-            $controller->applySelectEffect($ref);
-            $controller->closePicker();
-        });
+    /**
+     * Open the favourites picker: Space toggles a favourite, Enter closes
+     * without changing the model.
+     */
+    public function openFavorites(): void
+    {
+        $modelService = $this->modelService;
+        $modelResolver = $this->modelResolver;
 
-        // ── Escape / Ctrl+C → close without change ──
-        $listWidget->onCancel(static function (CancelEvent $event) use ($controller): void {
-            $controller->closePicker();
-        });
-
-        // ── Mount via PickerOverlay ──
-        $this->overlay = new PickerOverlay();
-        $this->overlay->mount($tui, $screen, $listWidget, $header);
+        $this->openList(
+            $this->screen->theme()->muted('Favorite models — arrows move, Space toggles favorite, Enter saves, Esc cancels'),
+            Key::SPACE,
+            static fn (TuiTheme $theme): array => ModelPickerController::buildFavoritesItems($modelService, $modelResolver, $theme),
+            null,
+        );
     }
 
     /**
@@ -282,15 +209,140 @@ final class ModelPickerController
         $this->overlay = null;
     }
 
-    // ── Internal helpers ──
-
     /**
-     * Build item list: favorites first with ★, current with ❯.
+     * Build items: all models, favorites marked with * (warning token).
+     *
+     * The current model is not shown here — the favourites picker is only
+     * for favorite toggles. The model picker owns the current-model accent
+     * and ❯ marker.
      *
      * @return list<array{value: string, label: string}>
      */
-    private function buildItems(): array
+    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiTheme $theme): array
     {
-        return self::buildItemsStatic($this->modelService, $this->modelResolver, $this->state, $this->screen->theme());
+        $favSet = array_flip($modelService->getFavoriteModels());
+
+        $items = [];
+        foreach ($modelResolver->getAvailableModels() as $ref) {
+            $refStr = $ref->toString();
+            // Favourite marker coloured with Warning token so
+            // favourited rows stand out from plain ones.
+            $marker = isset($favSet[$refStr])
+                ? $theme->color(ThemeColorEnum::Warning, '*')
+                : ' ';
+
+            $items[] = [
+                'value' => $refStr,
+                'label' => \sprintf('%s %s', $marker, PickerListLabelFormatter::sanitizeTitle($refStr)),
+            ];
+        }
+
+        return $items;
+    }
+
+    // ── Internal helpers ──
+
+    /**
+     * Mount a model list with a favourite toggle on $favoriteKey. Enter runs
+     * $onConfirm (when given) on the selected model, then closes the picker.
+     *
+     * @param \Closure(TuiTheme): list<array{value: string, label: string}> $buildItems
+     * @param (\Closure(AiModelReference): void)|null                       $onConfirm
+     */
+    private function openList(string $headerText, string $favoriteKey, \Closure $buildItems, ?\Closure $onConfirm): void
+    {
+        if ($this->overlay?->isOpen() ?? false) {
+            return;
+        }
+
+        $tui = $this->tui;
+        $screen = $this->screen;
+
+        // ── Header — instructional line above the list ──
+        $header = new TextWidget(
+            text: $headerText,
+            truncate: true,
+        );
+
+        $listWidget = new SelectListWidget(
+            items: PickerListLabelFormatter::formatItems($buildItems($screen->theme()), $tui->getTerminal()->getColumns()),
+            maxVisible: SelectListKeybindings::MAX_VISIBLE,
+            keybindings: SelectListKeybindings::withFavoriteToggle($favoriteKey),
+        );
+
+        // ── Favourite toggle ──
+        $modelService = $this->modelService;
+        $logger = $this->logger;
+
+        $listWidget->onInput(static function (string $data) use (
+            $screen, $modelService, $buildItems, $listWidget, $logger, $tui,
+        ): bool {
+            if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite')) {
+                return false;
+            }
+
+            $selected = $listWidget->getSelectedItem();
+            if (null === $selected) {
+                return true; // consume but nothing to do
+            }
+
+            $ref = AiModelReference::tryParse($selected['value']);
+            if (null === $ref) {
+                return true;
+            }
+
+            try {
+                $modelService->toggleFavorite($ref);
+            } catch (\RuntimeException $e) {
+                $logger->warning('Failed to toggle favorite from picker', [
+                    'exception' => $e,
+                    'model' => $ref->toString(),
+                ]);
+
+                $screen->setStatus('error', 'Error: '.$e->getMessage());
+                $screen->refresh();
+
+                return true;
+            }
+
+            // Rebuild items with updated favorite markers
+            $newItems = PickerListLabelFormatter::formatItems($buildItems($screen->theme()), $tui->getTerminal()->getColumns());
+            $listWidget->setItems($newItems);
+
+            // Restore selection to the same model if it's still visible
+            // (toggle doesn't remove items, just changes marker)
+            $newSelIdx = ModelPickerController::findItemIndex($newItems, $ref->toString());
+            if (null !== $newSelIdx) {
+                $listWidget->setSelectedIndex($newSelIdx);
+            }
+
+            $screen->refresh();
+
+            return true; // consumed
+        });
+
+        // ── Enter → apply the selection when the picker has one, then close ──
+        $controller = $this;
+
+        $listWidget->onSelect(static function (SelectEvent $event) use ($controller, $onConfirm): void {
+            if (null !== $onConfirm) {
+                $ref = AiModelReference::tryParse($event->getItem()['value']);
+                if (null === $ref) {
+                    return;
+                }
+
+                $onConfirm($ref);
+            }
+            $controller->closePicker();
+        });
+
+        // ── Escape / Ctrl+C → close without change ──
+        $listWidget->onCancel(static function (CancelEvent $event) use ($controller): void {
+            $controller->closePicker();
+        });
+
+        // ── Mount via PickerOverlay ──
+        $this->overlay = new PickerOverlay();
+        $this->overlay->mount($tui, $screen, $listWidget, $header);
     }
 }

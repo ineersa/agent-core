@@ -31,46 +31,16 @@ final class PromptEditorTest extends TestCase
         $this->assertSame('', $widget->getText());
     }
 
-    // ─── Configuration ───────────────────────────────────────────
-
-    #[Test]
-    public function configurationIsFluent(): void
-    {
-        $result = $this->editor->setMinVisibleLines(1)->setMaxVisibleLines(20);
-
-        $this->assertSame($this->editor, $result);
-    }
-
-    // ─── setText / getText ──────────────────────────────────────
-
-    #[Test]
-    public function setTextMultiline(): void
-    {
-        $this->editor->setText("line1\nline2\nline3");
-
-        $this->assertSame("line1\nline2\nline3", $this->editor->getText());
-    }
-
-    #[Test]
-    public function setTextOverwritesWidget(): void
-    {
-        $this->editor->setText('first');
-        $this->assertSame('first', $this->editor->getWidget()->getText());
-
-        $this->editor->setText('second');
-        $this->assertSame('second', $this->editor->getWidget()->getText());
-    }
-
-    // ─── clear ──────────────────────────────────────────────────
+    // ─── extract ────────────────────────────────────────────────
 
     #[Test]
     public function extractMultiline(): void
     {
-        $this->editor->setText("line1\nline2");
+        $this->editor->getWidget()->setText("line1\nline2");
         $text = $this->editor->extract();
 
         $this->assertSame("line1\nline2", $text);
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     // ─── getState ────────────────────────────────────────────────
@@ -84,16 +54,6 @@ final class PromptEditorTest extends TestCase
         $this->assertSame($w1, $w2);
     }
 
-    #[Test]
-    public function widgetTextReadsBackAfterSet(): void
-    {
-        $this->editor->setText('via prompt editor');
-
-        // Same text visible through both PromptEditor and raw widget
-        $this->assertSame('via prompt editor', $this->editor->getText());
-        $this->assertSame('via prompt editor', $this->editor->getWidget()->getText());
-    }
-
     // ─── typeText ────────────────────────────────────────────────
 
     #[Test]
@@ -101,7 +61,7 @@ final class PromptEditorTest extends TestCase
     {
         $this->editor->typeText('/help');
 
-        $this->assertSame('/help', $this->editor->getText());
+        $this->assertSame('/help', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -109,7 +69,7 @@ final class PromptEditorTest extends TestCase
     {
         $this->editor->typeText("Hello\n\n@");
 
-        $this->assertSame("Hello\n\n@", $this->editor->getText());
+        $this->assertSame("Hello\n\n@", $this->editor->getWidget()->getText());
     }
 
     // ─── acceptCompletion ────────────────────────────────────────
@@ -128,7 +88,7 @@ final class PromptEditorTest extends TestCase
             insertText: '/help ',
         );
 
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -150,7 +110,7 @@ final class PromptEditorTest extends TestCase
         $this->editor->getWidget()->handleInput('o');
         $this->editor->getWidget()->handleInput('o');
 
-        $this->assertSame('/help foo', $this->editor->getText());
+        $this->assertSame('/help foo', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -165,9 +125,9 @@ final class PromptEditorTest extends TestCase
             insertText: '@src/file.php ',
         );
 
-        $this->assertSame("Hello\n\n@src/file.php ", $this->editor->getText());
-        $this->assertStringContainsString('Hello', $this->editor->getText());
-        $this->assertStringContainsString('@src/file.php', $this->editor->getText());
+        $this->assertSame("Hello\n\n@src/file.php ", $this->editor->getWidget()->getText());
+        $this->assertStringContainsString('Hello', $this->editor->getWidget()->getText());
+        $this->assertStringContainsString('@src/file.php', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -182,7 +142,7 @@ final class PromptEditorTest extends TestCase
             insertText: '42 ',
         );
 
-        $this->assertSame('/rename 42 ', $this->editor->getText());
+        $this->assertSame('/rename 42 ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -199,7 +159,7 @@ final class PromptEditorTest extends TestCase
             insertText: '/help ',
         );
 
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -216,7 +176,7 @@ final class PromptEditorTest extends TestCase
         );
 
         // "abc" + "X" + "def"
-        $this->assertSame('abcXdef', $this->editor->getText());
+        $this->assertSame('abcXdef', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -234,20 +194,20 @@ final class PromptEditorTest extends TestCase
             insertText: '/help',
         );
 
-        $this->assertSame('grüße /help', $this->editor->getText());
+        $this->assertSame('grüße /help', $this->editor->getWidget()->getText());
     }
 
     #[Test]
-    public function replaceTextPreservesMultilineContent(): void
+    public function typeTextKeepsNewlinesAndLeavesCursorAtEnd(): void
     {
         // EditorWidget::handleInput() rejects control characters, so a
         // character-input insertion would silently drop the newline.
-        $this->editor->replaceText("line1\nline2");
+        $this->editor->typeText("line1\nline2");
 
-        $this->assertSame("line1\nline2", $this->editor->getText());
+        $this->assertSame("line1\nline2", $this->editor->getWidget()->getText());
 
         // Cursor must be at the end: further typing appends after line2.
         $this->editor->getWidget()->handleInput('!');
-        $this->assertSame("line1\nline2!", $this->editor->getText());
+        $this->assertSame("line1\nline2!", $this->editor->getWidget()->getText());
     }
 }

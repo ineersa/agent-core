@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
@@ -105,7 +105,7 @@ foreach ($blocks as $block) {
 }
 
 $palette = new ThemePalette('large-resume-render', []);
-$theme = new DefaultTheme($palette);
+$theme = new TuiTheme($palette);
 $terminal = new VirtualTerminal(columns: 120, rows: 40);
 $tui = new Tui(terminal: $terminal);
 $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($palette));

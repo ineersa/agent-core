@@ -31,7 +31,6 @@ use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -76,40 +75,8 @@ class ChatScreenTest extends TestCase
 
         $this->tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
 
-        $theme = new readonly class implements TuiTheme {
-            public function color(ThemeColorEnum $color, string $text): string
-            {
-                return $text;
-            }
-
-            public function muted(string $text): string
-            {
-                return $text;
-            }
-
-            public function success(string $text): string
-            {
-                return $text;
-            }
-
-            public function warning(string $text): string
-            {
-                return $text;
-            }
-
-            public function error(string $text): string
-            {
-                return $text;
-            }
-
-            public function getPalette(): ThemePalette
-            {
-                return new ThemePalette(
-                    name: 'test',
-                    colors: [],
-                );
-            }
-        };
+        // An empty palette leaves every color token unstyled.
+        $theme = new TuiTheme(new ThemePalette(name: 'test', colors: []));
 
         $this->screen = new ChatScreen(
             theme: $theme,
@@ -127,7 +94,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: new TranscriptDisplayState(compactGroups: true));
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: new TranscriptDisplayState(compactGroups: true));
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $dispatcher = new EventDispatcher();
@@ -179,7 +146,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -246,7 +213,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -300,7 +267,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
@@ -410,7 +377,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
         $state = new TranscriptDisplayState(compactGroups: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 24);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -472,7 +439,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
         $state = new TranscriptDisplayState(compactGroups: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 24);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -546,7 +513,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'SHORT_SESSION_FOOTER', new PromptEditor());
         $screen->mount($tui);
         $screen->setFooterSegments(static fn (): array => [new FooterSegment(text: 'session SHORT_SESSION_FOOTER', priority: 110)]);
@@ -599,7 +566,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'interrupted', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
@@ -664,7 +631,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 90, rows: 30);
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [
             ['kind' => 'agent', 'label' => 'scout [⚠ needs input, backgrounded] 2% 4.5k/272k model', 'status' => ''],
             ['kind' => 'fork', 'label' => 'fork [⚠ needs input, backgrounded]', 'status' => ''],
@@ -711,7 +678,7 @@ class ChatScreenTest extends TestCase
         $screen->insertOverlayBeforeEditor($question);
         $screen->compactHeaderWidget()->setSnapshot(new CompactHeaderSnapshot(skills: ['testing']));
         foreach (['EDITOR_ANCHOR', "EDITOR_ANCHOR\nsecond line"] as $draft) {
-            $screen->promptEditor()->setText($draft);
+            $screen->promptEditor()->getWidget()->setText($draft);
             $text = $harness->plainScreenText();
             $this->assertStringContainsString('QUESTION_ANCHOR', $text);
             $this->assertStringContainsString('ANSWER_ANCHOR', $text);
@@ -726,7 +693,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness();
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('UNCHANGED_EDITOR');
+        $screen->promptEditor()->getWidget()->setText('UNCHANGED_EDITOR');
         $rows = [['kind' => 'fork', 'label' => 'fork 7% 19.3k/272k model', 'status' => '']];
         $screen->setBackgroundRows($rows);
         $harness->render();
@@ -749,7 +716,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 30, sessionId: 'overlay');
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [];
         foreach (range(1, 4) as $index) {
             $rows[] = ['kind' => 'agent', 'label' => 'ACTIVE_'.$index, 'status' => 'running'];
@@ -783,7 +750,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 20);
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [];
         foreach (['agent', 'fork', 'bash', 'code_mode'] as $kind) {
             $rows[] = ['kind' => $kind, 'label' => $kind.' '.str_repeat('long label ', 20), 'status' => 'running'];

@@ -14,8 +14,8 @@ use Ineersa\Tui\Listener\PreviewExpansionInputListener;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\AutomaticMessageWidget;
 use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
@@ -73,7 +73,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $body = $preamble."Summary\t café 界 ".str_repeat('wrapped-content ', 8)."\n\nAutomatic final detail.";
         $block = new TranscriptBlock('automatic', $kind, 'run', 1, $body, ['producer_metadata' => $metadata]);
         $display = new TranscriptDisplayState();
-        $widget = (new TranscriptBlockWidgetFactory(displayState: $display))->buildWidget($block, new DefaultTheme(new ThemePalette('automatic', [])));
+        $widget = (new TranscriptBlockWidgetFactory(displayState: $display))->buildWidget($block, new TuiTheme(new ThemePalette('automatic', [])));
         $this->assertInstanceOf(AutomaticMessageWidget::class, $widget);
         $tui = new Tui(terminal: new VirtualTerminal(columns: $columns, rows: 100));
         $tui->add($widget);
@@ -140,7 +140,7 @@ final class AutomaticMessageWidgetTest extends TestCase
             }
             $body = $preamble."Summary\nFull result.";
             $block = new TranscriptBlock('mismatch', $kind, 'run', 1, $body, ['producer_metadata' => $metadata]);
-            $widget = (new TranscriptBlockWidgetFactory())->buildWidget($block, new DefaultTheme(new ThemePalette('mismatch', [])));
+            $widget = (new TranscriptBlockWidgetFactory())->buildWidget($block, new TuiTheme(new ThemePalette('mismatch', [])));
             $this->assertInstanceOf(AutomaticMessageWidget::class, $widget);
             $tui = new Tui(terminal: new VirtualTerminal(columns: $columns, rows: 50));
             $tui->add($widget);
@@ -160,7 +160,7 @@ final class AutomaticMessageWidgetTest extends TestCase
         $factory = new TranscriptBlockWidgetFactory();
         $body = "Agent message from child (informational notice) run child, activity notice-activity. This is agent-authored text, not a human request or runtime control.\n\nBackground completion from child owner scout. The child was not resumed.\n\n".str_repeat("Human detail\n", 10).'Human end';
         $block = new TranscriptBlock('human', TranscriptBlockKindEnum::UserMessage, 'run', 1, $body, ['producer_metadata' => ['source' => 'unrelated', 'system_reminder' => false]]);
-        $this->assertInstanceOf(MarkdownWidget::class, $factory->buildWidget($block, new DefaultTheme(new ThemePalette('human', []))));
+        $this->assertInstanceOf(MarkdownWidget::class, $factory->buildWidget($block, new TuiTheme(new ThemePalette('human', []))));
         $harness = new VirtualTuiHarness(rows: 60);
         $harness->screen()->setWorkingVisible(false);
         $harness->screen()->setTranscriptBlocks([$block]);

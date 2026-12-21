@@ -8,7 +8,7 @@ use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\CompactHeader\CompactHeaderWidget;
 use Ineersa\Tui\CompactHeader\McpServerHeaderEntry;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
@@ -128,9 +128,9 @@ final class CompactHeaderWidgetTest extends TestCase
         }
     }
 
-    private function theme(): DefaultTheme
+    private function theme(): TuiTheme
     {
-        return new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        return new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
     }
 
     /** @return string[] */

@@ -26,7 +26,6 @@ use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Export\SessionEventsExportService;
 use Ineersa\Tui\Listener\PromptHistory;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
@@ -146,13 +145,6 @@ final class TuiSessionCompositionFactory
             $this->appConfig,
             $this->logger,
         );
-        $favoritePicker = new FavoritePickerController(
-            $tui,
-            $screen,
-            $this->modelService,
-            $this->modelResolver,
-            $this->logger,
-        );
         $sessionPicker = new SessionPickerController(
             $tui,
             $screen,
@@ -195,7 +187,6 @@ final class TuiSessionCompositionFactory
             questionController: $questionController,
             promptHistory: $promptHistory,
             modelPicker: $modelPicker,
-            favoritePicker: $favoritePicker,
             sessionPicker: $sessionPicker,
             historyPicker: $historyPicker,
             subagentLivePicker: $subagentLivePicker,

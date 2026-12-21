@@ -9,9 +9,9 @@ use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceSectionDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
 use Ineersa\Tui\Startup\LoadedResourcesWidget;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
@@ -157,7 +157,7 @@ final class LoadedResourcesWidgetTest extends TestCase
         }
     }
 
-    private function theme(): DefaultTheme
+    private function theme(): TuiTheme
     {
         $palette = new ThemePalette('test', [
             ThemeColorEnum::MarkdownHeading->value => 'yellow',
@@ -166,7 +166,7 @@ final class LoadedResourcesWidgetTest extends TestCase
             ThemeColorEnum::Warning->value => 'bright_yellow',
         ]);
 
-        return new DefaultTheme($palette);
+        return new TuiTheme($palette);
     }
 
     /** @return string[] */

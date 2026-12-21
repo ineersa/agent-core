@@ -15,8 +15,8 @@ use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Question\QuestionRequest;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -57,13 +57,13 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
         $initial = $harness->plainScreenText();
         $this->assertStringContainsString('QUESTION_HEADER', $initial);
 
-        $screen->promptEditor()->replaceText("First line\nSecond line\nThird line\nLast line");
+        $screen->promptEditor()->typeText("First line\nSecond line\nThird line\nLast line");
         $grown = $harness->plainScreenText();
         $this->assertStringContainsString('QUESTION_HEADER', $grown);
         $this->assertStringContainsString('Last line', $grown);
         $this->assertStringContainsString('session question-resize', $grown);
 
-        $screen->promptEditor()->replaceText('');
+        $screen->promptEditor()->typeText('');
         $this->assertSame($initial, $harness->plainScreenText(), 'Shrinking the editor must restore the question budget');
     }
 
@@ -379,7 +379,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
 
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('question-paint', [])),
+            new TuiTheme(new ThemePalette('question-paint', [])),
             'question-paint',
             new PromptEditor(),
         );
@@ -403,7 +403,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
             skills: ['castor', 'testing'],
             agentNames: ['reviewer'],
         ));
-        $screen->promptEditor()->replaceText('Draft sentinel');
+        $screen->promptEditor()->typeText('Draft sentinel');
 
         $tui->requestRender(true);
         $tui->processRender();

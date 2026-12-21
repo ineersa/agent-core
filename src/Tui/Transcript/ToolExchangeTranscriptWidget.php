@@ -72,7 +72,7 @@ final class ToolExchangeTranscriptWidget extends ContainerWidget implements Muta
 
         // The owning renderer decides whether text supplies a header/body or is
         // hidden by the current preview policy. Other inputs remain conservative.
-        return $previous->text === $next->text || !$this->factory->toolTextCanAffectPresentation($next);
+        return $previous->text === $next->text || !$this->factory->toolRenderer()->toolTextCanAffectPresentation($next);
     }
 
     private function setContent(AbstractWidget $content): void

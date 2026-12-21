@@ -52,7 +52,7 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -78,7 +78,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     public function testChildPromptCarriesGuidelinesOfExactlyTheResolvedProviderTools(ToolSurfaceModeEnum $surface, array $tools, array $expectedMcp): void
     {
         $container = self::getContainer();
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         // The child's tool list names this tool, but its owner is not among the
         // child's extensions, so the extension filter removes it.
         $registry->registerTool(

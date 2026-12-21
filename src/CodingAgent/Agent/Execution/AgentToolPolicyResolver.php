@@ -9,7 +9,7 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Config\AgentsConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 
 /**
  * Resolves tool and MCP policy for a child agent run from frontmatter `tools` and `mcp:` selectors.
@@ -17,7 +17,7 @@ use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 final readonly class AgentToolPolicyResolver
 {
     public function __construct(
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
         private AgentMcpToolsResolver $mcpToolsResolver,
         private AgentsConfig $agentsConfig,
     ) {

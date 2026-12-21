@@ -10,7 +10,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
  * Immutable snapshot of a single tool registration.
  *
  * Used internally by ToolRegistry for tool metadata storage and exposed
- * via ToolRegistryInterface::activeToolDefinitions() and toolDefinition()
+ * via ToolRegistry::activeToolDefinitions() and toolDefinition()
  * for downstream adapters (e.g. RegistryBackedToolbox in TOOLS-R03).
  *
  * The handler is an invokable object (typed as `object` because PHP's

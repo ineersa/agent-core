@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
-use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\TranscriptMessage;
@@ -13,12 +12,12 @@ use Ineersa\Tui\Listener\ReloadCommandHandler;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
 use Ineersa\Tui\Question\QuestionRequest;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -32,10 +31,12 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(ReloadCommandHandler::class)]
 final class ReloadCommandHandlerTest extends TestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     #[Test]
     public function testHappyPathRequestsReloadWithCurrentSessionId(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $handler = new ReloadCommandHandler(
             $switch,
             new TuiSessionState('42', true),
@@ -46,13 +47,13 @@ final class ReloadCommandHandlerTest extends TestCase
         $result = $handler->handle(new SlashCommand('reload', '', '/reload'));
 
         $this->assertInstanceOf(NoOp::class, $result);
-        $this->assertSame('42', $switch->reloadedSessionId, 'Reload must carry the current persisted session id');
+        $this->assertSame('42', $switch->consumePendingReload()?->sessionId, 'Reload must carry the current persisted session id');
     }
 
     #[Test]
     public function testDraftSessionReloadsAsEmptySessionId(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $handler = new ReloadCommandHandler(
             $switch,
             new TuiSessionState('', false),
@@ -62,13 +63,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $handler->handle(new SlashCommand('reload', '', '/reload'));
 
-        $this->assertSame('', $switch->reloadedSessionId, 'A draft reload relaunches a fresh draft (no --resume)');
+        $this->assertSame('', $switch->consumePendingReload()?->sessionId, 'A draft reload relaunches a fresh draft (no --resume)');
     }
 
     #[Test]
     public function testStartedTemporarySessionRejectsReload(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $handler = new ReloadCommandHandler(
             $switch,
             new TuiSessionState('42', false, temporary: true),
@@ -82,13 +83,13 @@ final class ReloadCommandHandlerTest extends TestCase
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertSame('error', $result->style);
         $this->assertStringContainsString('Temporary sessions cannot be reloaded', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testTemporaryDraftRejectsReload(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $handler = new ReloadCommandHandler(
             $switch,
             new TuiSessionState('', false, draft: true, temporary: true),
@@ -100,7 +101,7 @@ final class ReloadCommandHandlerTest extends TestCase
 
         // The relaunch would come back as a persisted session: never a silent downgrade.
         $this->assertInstanceOf(TranscriptMessage::class, $result);
-        $this->assertNull($switch->reloadedSessionId, 'No relaunch is requested');
+        $this->assertNull($switch->consumePendingReload()?->sessionId, 'No relaunch is requested');
     }
 
     /**
@@ -110,7 +111,7 @@ final class ReloadCommandHandlerTest extends TestCase
     #[DataProvider('activeActivityStates')]
     public function testRejectsActiveRun(RunActivityStateEnum $activity): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->activity = $activity;
         $handler = new ReloadCommandHandler(
@@ -125,7 +126,7 @@ final class ReloadCommandHandlerTest extends TestCase
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertSame('error', $result->style);
         $this->assertStringContainsString('Cannot reload', $result->text);
-        $this->assertNull($switch->reloadedSessionId, 'Switch must not be called on rejection');
+        $this->assertNull($switch->consumePendingReload()?->sessionId, 'Switch must not be called on rejection');
     }
 
     /**
@@ -144,7 +145,7 @@ final class ReloadCommandHandlerTest extends TestCase
     #[Test]
     public function testRejectsWhileCompacting(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->isCompacting = true;
         $handler = new ReloadCommandHandler(
@@ -158,14 +159,14 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('compaction', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     #[DataProvider('deferredInputStates')]
     public function testRejectsQueuedFollowUp(array $queued, ?string $restoring): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->queuedFollowUps = $queued;
         $state->pendingEditorRestoreText = $restoring;
@@ -180,7 +181,7 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('follow-up', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     /** @return iterable<string, array{list<string>, ?string}> */
@@ -193,7 +194,7 @@ final class ReloadCommandHandlerTest extends TestCase
     #[Test]
     public function testRejectsQueuedUserMessages(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->queuedUserMessages = ['one', 'two'];
         $handler = new ReloadCommandHandler(
@@ -207,13 +208,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('queued', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testRejectsPendingPastedImages(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->pastedImagePendingByIndex = [2 => '/tmp/x.png'];
         $handler = new ReloadCommandHandler(
@@ -227,13 +228,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('pasted image', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testRejectsPasteInProgress(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->pastedImagePasteInProgressIndex = 3;
         $handler = new ReloadCommandHandler(
@@ -247,13 +248,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('paste', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testRejectsPendingEditorPromptText(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $state = new TuiSessionState('42', false);
         $state->pendingEditorPromptText = 'draft';
         $handler = new ReloadCommandHandler(
@@ -267,13 +268,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('editor', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testRejectsNonEmptyEditorText(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $screen = $this->createScreen();
         $screen->editorWidget()->setText('unsubmitted draft');
         $handler = new ReloadCommandHandler(
@@ -287,13 +288,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('editor', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     #[Test]
     public function testRejectsOpenQuestion(): void
     {
-        $switch = $this->createSwitchSpy();
+        $switch = $this->sessionSwitch();
         $coordinator = new QuestionCoordinator();
         $coordinator->enqueue(new QuestionRequest(
             requestId: 'q-1',
@@ -310,37 +311,13 @@ final class ReloadCommandHandlerTest extends TestCase
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);
         $this->assertStringContainsString('question', $result->text);
-        $this->assertNull($switch->reloadedSessionId);
-    }
-
-    private function createSwitchSpy(): object
-    {
-        return new class implements TuiSessionSwitchServiceInterface {
-            public ?string $reloadedSessionId = null;
-
-            public function requestResume(string $sessionId): void
-            {
-            }
-
-            public function requestNewDraft(?StartRunRequest $request = null, bool $temporary = false): void
-            {
-            }
-
-            public function requestReload(string $sessionId): void
-            {
-                $this->reloadedSessionId = $sessionId;
-            }
-
-            public function selectHistoryTurn(int $targetTurnNo, string $role = 'user'): void
-            {
-            }
-        };
+        $this->assertNull($switch->consumePendingReload()?->sessionId);
     }
 
     private function createScreen(): ChatScreen
     {
         return new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'test-session',
             new PromptEditor(),
         );

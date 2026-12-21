@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Infrastructure\ProviderQuota\ProviderQuotaProbeService;
 use Ineersa\Tui\Command\BuiltInSlashCommands;
 use Ineersa\Tui\Export\SessionEventsExportService;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Utility\Clipboard;
 use Psr\Log\LoggerInterface;
 
@@ -66,10 +65,6 @@ final readonly class BuiltInSlashCommandBinder implements TuiListenerRegistrar
 
         $registry->bind('mcp', new McpCommandHandler($services->mcpPicker, $services->mcpReconnect));
         $context->ticks->add($services->mcpPicker->tick(...));
-        $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $event) use ($services): void {
-            if (TuiSessionLifecycleEventTypeEnum::SessionEnded === $event) {
-                $services->mcpPicker->close();
-            }
-        });
+        $context->lifecycle->subscribe($services->mcpPicker->close(...));
     }
 }

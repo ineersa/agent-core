@@ -9,9 +9,9 @@ use Ineersa\Tui\Application\SessionTui;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Symfony\Component\Tui\Terminal\ScreenBuffer;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
@@ -44,7 +44,7 @@ final class VirtualTuiHarness
     ) {
         $this->terminal = new VirtualTerminal(columns: $columns, rows: $rows);
         $palette ??= self::defaultVirtualPalette();
-        $theme = new DefaultTheme($palette);
+        $theme = new TuiTheme($palette);
         $this->screen = new ChatScreen(
             theme: $theme,
             sessionId: $sessionId,

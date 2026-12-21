@@ -13,7 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Tests\Support\AgentCommunicationToolProof;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Assert;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 
@@ -50,7 +50,7 @@ final class NotifyParentToolTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
-        $registry = $c->get(ToolRegistryInterface::class);
+        $registry = $c->get(ToolRegistry::class);
         $registry->setExcludedToolNames(['notify_parent']);
         try {
             $resolver = $c->get(AgentToolPolicyResolver::class);

@@ -46,7 +46,6 @@ use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\IsolatedSessionStoreTrait;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandContextInterface;
@@ -61,7 +60,6 @@ use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ContextualExtensionToolHandlerInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
@@ -329,38 +327,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 
         $bridge->registerTool(new ToolRegistrationDTO(
             name: '', description: 'Has name but empty', parametersJsonSchema: [], handler: new NoOpExtensionToolHandler(),
-        ));
-    }
-
-    // ── ToolRegistryInterface contract adherence ──
-
-    public function testAcceptsAnyToolRegistryImplementation(): void
-    {
-        $mockHandler = $this->createStub(ExtensionToolHandlerInterface::class);
-
-        $mock = $this->createMock(ToolRegistryInterface::class);
-        $mock->expects($this->once())
-            ->method('registerTool')
-            ->with(
-                'mocked_tool',
-                'Mocked description',
-                $this->isInstanceOf(ExtensionToolHandlerAdapter::class),
-                'mocked_tool: Mocked description',
-                ['type' => 'object'],
-                ['Guideline'],
-                $this->anything(),
-                null,
-                null,
-            );
-
-        $bridge = $this->bridgeFor($mock);
-        $bridge->registerTool(new ToolRegistrationDTO(
-            name: 'mocked_tool',
-            description: 'Mocked description',
-            parametersJsonSchema: ['type' => 'object'],
-            handler: $mockHandler,
-            // promptSummary omitted → derived from name + description
-            promptGuidelines: ['Guideline'],
         ));
     }
 
@@ -734,7 +700,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
     }
 
     private function bridgeFor(
-        ToolRegistryInterface $toolRegistry,
+        ToolRegistry $toolRegistry,
         ?ExtensionHookRegistry $hookRegistry = null,
         ?AppConfig $appConfig = null,
         ?ExecInterface $execBridge = null,

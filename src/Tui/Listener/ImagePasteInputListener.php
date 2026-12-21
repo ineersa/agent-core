@@ -11,7 +11,6 @@ use Ineersa\Tui\ImagePaste\PastedImagePlaceholderFormatter;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
 use Ineersa\Tui\Layout\InputPriority;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
-use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
@@ -51,11 +50,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
         $blockFactory = $this->blockFactory;
         $logger = $this->logger;
 
-        $context->lifecycle->subscribe(static function (TuiSessionLifecycleEventTypeEnum $eventType) use ($clipboardReader, $state): void {
-            if (TuiSessionLifecycleEventTypeEnum::SessionEnded !== $eventType) {
-                return;
-            }
-
+        $context->lifecycle->subscribe(static function () use ($clipboardReader, $state): void {
             if ($clipboardReader->isReading()) {
                 $clipboardReader->cancel();
             }
@@ -94,12 +89,12 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
                 return null;
             }
 
-            $editorText = $editor->getText();
+            $editorText = $editor->getWidget()->getText();
             $placeholderStillPresent = str_contains($editorText, $placeholder);
 
             if (ClipboardImageReadOutcomeEnum::Image !== $terminal->outcome) {
                 if ($placeholderStillPresent) {
-                    $editor->setText(str_replace($placeholder, '', $editorText));
+                    $editor->getWidget()->setText(str_replace($placeholder, '', $editorText));
                 }
                 self::appendSystemMessage(
                     $state,
@@ -125,7 +120,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
             $tempPath = $terminal->tempPath;
             if (null === $tempPath) {
                 if ($placeholderStillPresent) {
-                    $editor->setText(str_replace($placeholder, '', $editorText));
+                    $editor->getWidget()->setText(str_replace($placeholder, '', $editorText));
                 }
                 $screen->requestRender();
 
@@ -151,7 +146,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
             } catch (\Throwable $e) {
                 $validationService->logValidationFailure('clipboard_paste_validation_failed', $e);
                 @unlink($tempPath);
-                $editor->setText(str_replace($placeholder, '', $editor->getText()));
+                $editor->getWidget()->setText(str_replace($placeholder, '', $editor->getWidget()->getText()));
                 self::appendSystemMessage($state, $screen, $blockFactory, $e->getMessage());
                 $screen->requestRender();
 
@@ -254,7 +249,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
                 $placeholder = PastedImagePlaceholderFormatter::placeholder($index);
                 $state->pastedImagePasteInProgressIndex = $index;
 
-                $prefix = $editor->getText();
+                $prefix = $editor->getWidget()->getText();
                 if ('' !== $prefix && !str_ends_with($prefix, ' ') && !str_ends_with($prefix, "\n")) {
                     $editor->getWidget()->handleInput(' ');
                 }
@@ -309,7 +304,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
         $index = $context->state->nextPastedImageIndex++;
         $context->state->pastedImagePendingByIndex[$index] = new PastedImagePendingDTO(stagedPath: $staged);
         $editor = $context->screen->promptEditor();
-        $prefix = $editor->getText();
+        $prefix = $editor->getWidget()->getText();
         if ('' !== $prefix && !str_ends_with($prefix, ' ') && !str_ends_with($prefix, "\n")) {
             $editor->getWidget()->handleInput(' ');
         }

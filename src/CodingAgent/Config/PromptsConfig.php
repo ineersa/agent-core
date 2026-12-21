@@ -32,34 +32,38 @@ final readonly class PromptsConfig
      */
     public static function fromRaw(mixed $raw): self
     {
-        if (null === $raw) {
-            throw new \InvalidArgumentException('Invalid value for prompts: expected list of strings, got null.');
-        }
-
-        if (!\is_array($raw)) {
-            throw new \InvalidArgumentException(\sprintf('Invalid value for prompts: expected list of strings, got %s.', get_debug_type($raw)));
-        }
-
-        if (!array_is_list($raw)) {
-            throw new \InvalidArgumentException('Invalid value for prompts: expected list of strings, got associative array.');
-        }
-
-        $paths = [];
-        foreach ($raw as $index => $value) {
-            if (!\is_string($value)) {
-                throw new \InvalidArgumentException(\sprintf('Invalid value for prompts[%d]: expected a non-empty string, got %s.', $index, get_debug_type($value)));
-            }
-            if ('' === trim($value)) {
-                throw new \InvalidArgumentException(\sprintf('Invalid value for prompts[%d]: expected a non-empty string, got blank string.', $index));
-            }
-            $paths[] = $value;
-        }
-
-        return new self($paths);
+        return new self(self::strictPathList($raw, 'prompts'));
     }
 
-    public static function fromAppConfig(AppConfig $appConfig): self
+    /**
+     * Validate a configured path list: null, scalars, mappings and
+     * non-string or blank entries are rejected, because a dropped path
+     * would look configured but never load.
+     *
+     * Shared by `prompts`, `agents.paths` and AppConfigLoader's
+     * strict-list path resolution so all three report the same errors.
+     *
+     * @return list<string>
+     */
+    public static function strictPathList(mixed $value, string $name): array
     {
-        return $appConfig->prompts;
+        if (!\is_array($value)) {
+            throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected list of strings, got %s.', $name, get_debug_type($value)));
+        }
+
+        if (!array_is_list($value)) {
+            throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected list of strings, got associative array.', $name));
+        }
+
+        foreach ($value as $index => $item) {
+            if (!\is_string($item)) {
+                throw new \InvalidArgumentException(\sprintf('Invalid value for %s[%d]: expected a non-empty string, got %s.', $name, $index, get_debug_type($item)));
+            }
+            if ('' === trim($item)) {
+                throw new \InvalidArgumentException(\sprintf('Invalid value for %s[%d]: expected a non-empty string, got blank string.', $name, $index));
+            }
+        }
+
+        return $value;
     }
 }

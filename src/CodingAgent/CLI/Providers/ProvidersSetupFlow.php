@@ -11,9 +11,9 @@ use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 
 /**
  * Headless setup mutations. Owns sparse writes + in-run state;
- * the TUI screen drives I/O against {@see ProvidersSetupFlowInterface}.
+ * the TUI setup screens drive I/O against it.
  */
-final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
+final class ProvidersSetupFlow
 {
     private const ENV_VAR_PATTERN = '/^[A-Z][A-Z0-9_]*$/';
 
@@ -76,6 +76,19 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return new self($aiCatalog, $settingsWriter, $appConfig, $layer, $cwd);
     }
 
+    /**
+     * Catalog rows for the main picker (customs live under the Other-server submenu).
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     need: string,
+     *     status: string,
+     *     kind: string,
+     *     authCommand: ?string,
+     *     models: list<string>
+     * }>
+     */
     public function providerRows(): array
     {
         $rows = [];
@@ -96,6 +109,11 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return $rows;
     }
 
+    /**
+     * Saved custom (non-catalog) providers for the Other-server submenu.
+     *
+     * @return list<array{id: string, url: string, enabled: bool}>
+     */
     public function customProviderRows(): array
     {
         $rows = [];
@@ -111,6 +129,18 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return $rows;
     }
 
+    /**
+     * Prefill payload for editing a custom provider, or null if unknown.
+     *
+     * @return array{
+     *     id: string,
+     *     baseUrl: string,
+     *     completionsPath: string,
+     *     apiKey: ?string,
+     *     models: array<string, array<string, mixed>>,
+     *     thinkingFormat: string
+     * }|null
+     */
     public function customDefinition(string $id): ?array
     {
         if (isset($this->catalog[$id])) {
@@ -194,6 +224,7 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         $this->updateProviderFields($id, [$field => $value]);
     }
 
+    /** @param array<string, mixed> $fields */
     public function updateProviderFields(string $id, array $fields): void
     {
         $values = [];
@@ -237,6 +268,7 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         $this->markEnabled($id, $this->modelIdsFromProvider($id, $provider), null);
     }
 
+    /** Re-enable a saved custom provider without changing its other settings. */
     public function enableCustom(string $id): void
     {
         if (isset($this->catalog[$id])) {
@@ -262,6 +294,7 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         ));
     }
 
+    /** Delete ai.providers.<id> from the active settings layer. */
     public function removeCustom(string $id): void
     {
         if (isset($this->catalog[$id])) {
@@ -278,6 +311,9 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         ));
     }
 
+    /**
+     * @throws \InvalidArgumentException when id is invalid or collides with catalog
+     */
     public function validateCustomId(string $id): void
     {
         $id = strtolower(trim($id));
@@ -289,6 +325,13 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         }
     }
 
+    /**
+     * Persist a full custom provider definition (models included).
+     *
+     * @param array<string, array<string, mixed>> $models
+     *
+     * @throws \InvalidArgumentException when id is invalid or collides with catalog
+     */
     public function saveCustom(
         string $id,
         string $baseUrl,
@@ -334,6 +377,7 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         $this->wroteSomething = true;
     }
 
+    /** Current ai.default_model, including any value set earlier this run. */
     public function currentDefaultModel(): ?string
     {
         if (null !== $this->defaultModelThisRun && '' !== $this->defaultModelThisRun) {
@@ -345,6 +389,9 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return null !== $current && '' !== $current ? $current : null;
     }
 
+    /**
+     * @return list<string> auth command names still pending (e.g. auth:grok)
+     */
     public function pendingAuthCommands(): array
     {
         $pending = [];
@@ -357,6 +404,9 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return array_values(array_unique($pending));
     }
 
+    /**
+     * @return list<string> provider/model refs configured this run or seeded from settings
+     */
     public function configuredModelRefs(): array
     {
         $refs = [];
@@ -398,6 +448,11 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         );
     }
 
+    /**
+     * Format an env-var API key as env:NAME.
+     *
+     * @throws \InvalidArgumentException when name does not match ^[A-Z][A-Z0-9_]*$
+     */
     public function formatEnvApiKey(string $envName): string
     {
         $envName = trim($envName);
@@ -408,6 +463,11 @@ final class ProvidersSetupFlow implements ProvidersSetupFlowInterface
         return 'env:'.$envName;
     }
 
+    /**
+     * Identity thinking_level_map for custom providers that support reasoning.
+     *
+     * @return array<string, string>
+     */
     public function defaultThinkingLevelMap(): array
     {
         $map = [];

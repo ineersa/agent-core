@@ -77,25 +77,9 @@ final readonly class AgentsConfig
             $enabled = $raw['enabled'];
         }
 
-        $paths = [];
-        if (\array_key_exists('paths', $raw)) {
-            $pathsValue = $raw['paths'];
-            if (!\is_array($pathsValue)) {
-                throw new \InvalidArgumentException(\sprintf('Invalid value for agents.paths: expected list of strings, got %s.', get_debug_type($pathsValue)));
-            }
-            if (!array_is_list($pathsValue)) {
-                throw new \InvalidArgumentException('Invalid value for agents.paths: expected list of strings, got associative array.');
-            }
-            foreach ($pathsValue as $index => $value) {
-                if (!\is_string($value)) {
-                    throw new \InvalidArgumentException(\sprintf('Invalid value for agents.paths[%d]: expected a non-empty string, got %s.', $index, get_debug_type($value)));
-                }
-                if ('' === trim($value)) {
-                    throw new \InvalidArgumentException(\sprintf('Invalid value for agents.paths[%d]: expected a non-empty string, got blank string.', $index));
-                }
-                $paths[] = $value;
-            }
-        }
+        $paths = \array_key_exists('paths', $raw)
+            ? PromptsConfig::strictPathList($raw['paths'], 'agents.paths')
+            : [];
 
         $subagentToolTimeoutSeconds = self::resolveSubagentToolTimeoutSeconds($raw);
         $subagentExcludedTools = self::resolveSubagentExcludedTools($raw);
@@ -110,14 +94,6 @@ final readonly class AgentsConfig
             subagentExcludedTools: $subagentExcludedTools,
             extensions: $extensions,
         );
-    }
-
-    /**
-     * Extract from the resolved AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->agents;
     }
 
     /**

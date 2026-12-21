@@ -106,11 +106,11 @@ final readonly class NestedToolExecutor
             || (!$result->isError && null !== $this->registry()->toolDefinition($name)?->outputJsonSchema);
     }
 
-    private function registry(): ToolRegistryInterface
+    private function registry(): ToolRegistry
     {
         $registry = $this->toolboxLocator->get(self::REGISTRY_LOCATOR_KEY);
-        if (!$registry instanceof ToolRegistryInterface) {
-            throw new \LogicException(\sprintf('Nested toolbox locator must return ToolRegistryInterface, got %s.', get_debug_type($registry)));
+        if (!$registry instanceof ToolRegistry) {
+            throw new \LogicException(\sprintf('Nested toolbox locator must return ToolRegistry, got %s.', get_debug_type($registry)));
         }
 
         return $registry;

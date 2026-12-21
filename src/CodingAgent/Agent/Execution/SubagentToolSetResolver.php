@@ -10,7 +10,7 @@ use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 
 /**
  * Decorates the normal ToolSetResolver chain with per-run tool policy
@@ -38,7 +38,7 @@ final readonly class SubagentToolSetResolver implements ToolSetResolverInterface
     public function __construct(
         private ToolSetResolverInterface $inner,
         private RunStartedMetadataReader $metadataReader,
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
     ) {
     }
 

@@ -24,7 +24,7 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
 final class SubagentExecutionServiceFactory
@@ -73,8 +73,8 @@ final class SubagentExecutionServiceFactory
         if (!$args['childExtensionSelection'] instanceof ChildExtensionSelectionService) {
             throw new \InvalidArgumentException('SubagentExecutionServiceFactory requires childExtensionSelection to be a ChildExtensionSelectionService instance.');
         }
-        if (!$args['toolRegistry'] instanceof ToolRegistryInterface) {
-            throw new \InvalidArgumentException('SubagentExecutionServiceFactory requires toolRegistry to be a ToolRegistryInterface instance.');
+        if (!$args['toolRegistry'] instanceof ToolRegistry) {
+            throw new \InvalidArgumentException('SubagentExecutionServiceFactory requires toolRegistry to be a ToolRegistry instance.');
         }
 
         $artifactLifecycle = $args['artifactLifecycle'] ?? new ChildRunArtifactLifecycleService($args['artifactRegistry'], $args['childRunDirectory']);

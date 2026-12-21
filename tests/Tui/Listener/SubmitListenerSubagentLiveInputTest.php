@@ -38,8 +38,8 @@ use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -234,10 +234,10 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
     private function dispatchSubmit(string $text): ChatScreen
     {
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $this->state->sessionId, $promptEditor);
-        $promptEditor->setText($text);
+        $promptEditor->getWidget()->setText($text);
 
         $context = $this->buildTuiContext()
             ->withTui($tui)

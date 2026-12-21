@@ -12,10 +12,10 @@ use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\ThemeRegistry;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -126,7 +126,7 @@ final class ThemeRegistryTest extends TestCase
         $this->assertContains('nord', $registry->getNames());
     }
 
-    public function testDefaultThemePathsLetAProjectThemeReplaceABundledOne(): void
+    public function testDefaultTuiThemePathsLetAProjectThemeReplaceABundledOne(): void
     {
         $projectDir = $this->tempDir.'/project';
         TestDirectoryIsolation::ensureDirectory($projectDir.'/.hatfield/themes');
@@ -249,7 +249,7 @@ final class ThemeRegistryTest extends TestCase
         foreach ([ThemeColorEnum::Error, ThemeColorEnum::Muted, ThemeColorEnum::Warning, ThemeColorEnum::Success, ThemeColorEnum::Text] as $token) {
             $this->assertNull($palette->get($token), $token->value);
         }
-        $this->assertSame('plain', (new DefaultTheme($palette))->color(ThemeColorEnum::Error, 'plain'));
+        $this->assertSame('plain', (new TuiTheme($palette))->color(ThemeColorEnum::Error, 'plain'));
 
         $logged = array_map(
             static fn (array $record): string => $record['context']['section'].'.'.$record['context']['key'],

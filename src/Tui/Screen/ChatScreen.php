@@ -167,7 +167,7 @@ ASCII;
         $this->editorSepWidget = $this->separatorWidget();
 
         // ── Interactive editor (via PromptEditor facade over Symfony EditorWidget) ──
-        $this->promptEditor->setMinVisibleLines(1)->setMaxVisibleLines(10);
+        $this->promptEditor->getWidget()->setMinVisibleLines(1)->setMaxVisibleLines(10);
 
         $this->footerSepWidget = $this->separatorWidget();
     }
@@ -227,7 +227,7 @@ ASCII;
 
         // App shortcuts live on the mounted editor so InputEvent listeners
         // match through the context-shared KeyParser (legacy + Kitty).
-        $this->promptEditor->setKeybindings(new Keybindings([
+        $this->promptEditor->getWidget()->setKeybindings(new Keybindings([
             // Preserve EditorWidget default Shift+Enter and add portable Ctrl+J.
             'new_line' => ['ctrl+j', 'shift+enter'],
             'toggle_preview_expansion' => ['ctrl+o'],
@@ -275,12 +275,12 @@ ASCII;
 
     public function clearEditor(): void
     {
-        $this->promptEditor->clear();
+        $this->promptEditor->getWidget()->setText('');
     }
 
     public function editorText(): string
     {
-        return $this->promptEditor->getText();
+        return $this->promptEditor->getWidget()->getText();
     }
 
     /**

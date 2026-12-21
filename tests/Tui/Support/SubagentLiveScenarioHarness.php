@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\SlashCommand;
@@ -41,7 +42,6 @@ use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveAttention;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
@@ -52,8 +52,8 @@ use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
@@ -107,7 +107,7 @@ final class SubagentLiveScenarioHarness
         string $parentSessionId = 'parent-session',
         string $parentRunId = 'parent-run-1',
         ?EntityManagerInterface $entityManager = null,
-        ?TuiSessionSwitchServiceInterface $switchService = null,
+        ?TuiSessionSwitchService $switchService = null,
         ?HistoryProviderInterface $historyProvider = null,
     ): self {
         $state = new TuiSessionState($parentSessionId);
@@ -118,7 +118,7 @@ final class SubagentLiveScenarioHarness
         $questionCoordinator = new QuestionCoordinator();
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('scenario'));
+        $theme = new TuiTheme(new ThemePalette('scenario'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen(
             $theme,
@@ -327,7 +327,7 @@ final class SubagentLiveScenarioHarness
 
     public function submit(string $text): void
     {
-        $this->promptEditor->setText($text);
+        $this->promptEditor->getWidget()->setText($text);
         $listeners = $this->tui->getEventDispatcher()->getListeners(SubmitEvent::class);
         if ([] === $listeners) {
             throw new \RuntimeException('SubmitEvent listener not registered');

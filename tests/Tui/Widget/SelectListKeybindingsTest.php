@@ -33,12 +33,12 @@ final class SelectListKeybindingsTest extends TestCase
         $this->assertSame([], $kb->getBindings('cursor_right'));
     }
 
-    public function testWithSpaceFavoriteToggleMatchesLegacyAndKittySpace(): void
+    public function testSpaceFavoriteToggleMatchesLegacyAndKittySpace(): void
     {
-        $kb = SelectListKeybindings::withSpaceFavoriteToggle();
+        $kb = SelectListKeybindings::withFavoriteToggle(Key::SPACE);
 
-        $this->assertSame([Key::SPACE], $kb->getBindings('toggle_favorite_space'));
-        $this->assertTrue($kb->matches(' ', 'toggle_favorite_space'));
-        $this->assertTrue($kb->matches("\x1b[32u", 'toggle_favorite_space'));
+        $this->assertSame([Key::SPACE], $kb->getBindings('toggle_favorite'));
+        $this->assertTrue($kb->matches(' ', 'toggle_favorite'));
+        $this->assertTrue($kb->matches("\x1b[32u", 'toggle_favorite'));
     }
 }

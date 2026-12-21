@@ -23,7 +23,7 @@ use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\Tool\BashTool;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 
 final class SubagentChildLaunchInputFactory
@@ -33,7 +33,7 @@ final class SubagentChildLaunchInputFactory
         private readonly SkillsContextBuilder $skillsContextBuilder,
         private readonly AppConfig $appConfig,
         private readonly ChildExtensionSelectionService $childExtensionSelection,
-        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly ToolRegistry $toolRegistry,
         private readonly RunStartedMetadataReader $metadataReader,
         private readonly ModelResolver $modelResolver,
         private readonly McpContextBuilder $mcpContext,

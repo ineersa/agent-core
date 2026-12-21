@@ -33,7 +33,7 @@ final class BackgroundWorkWidgetTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 12, sessionId: 'overflow');
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [];
         for ($index = 0; $index < 16; ++$index) {
             $rows[] = ['kind' => 'agent', 'label' => 'ITEM_'.$index.':'.($index >= 14 ? ' [needs input]' : ''), 'status' => '', 'needs_input' => $index >= 14];
@@ -59,12 +59,12 @@ final class BackgroundWorkWidgetTest extends TestCase
         $text = $harness->plainScreenText();
         $this->assertStringContainsString('/bg Ctrl+\\', $text);
         $harness->terminal()->simulateResize(48, 12);
-        $screen->promptEditor()->setText("EDITOR_ANCHOR\nline2\nline3\nline4\nline5");
+        $screen->promptEditor()->getWidget()->setText("EDITOR_ANCHOR\nline2\nline3\nline4\nline5");
         $text = $harness->plainScreenText();
         $this->assertStringContainsString('EDITOR_ANCHOR', $text);
         $this->assertStringContainsString('session overflow', $text);
         $this->assertLessThan(4, substr_count($text, 'ITEM_'));
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $screen->setBackgroundRows(\array_slice($rows, 12));
         $text = $harness->plainScreenText();
         $this->assertStringNotContainsString('more', $text);
@@ -85,7 +85,7 @@ final class BackgroundWorkWidgetTest extends TestCase
         $harness = new VirtualTuiHarness(columns: 48, rows: 12);
         $rows = array_fill(0, 16, ['kind' => 'agent', 'label' => 'TASK', 'status' => 'running', 'suffix' => '7% 19.3k']);
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('UNCHANGED_EDITOR');
+        $screen->promptEditor()->getWidget()->setText('UNCHANGED_EDITOR');
         $screen->setBackgroundRows($rows);
         $harness->render();
         $harness->terminal()->clearOutput();

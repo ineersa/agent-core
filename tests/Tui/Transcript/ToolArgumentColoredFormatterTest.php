@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Transcript;
 
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ToolArgumentColoredFormatter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -17,7 +17,7 @@ final class ToolArgumentColoredFormatterTest extends TestCase
 {
     public function testFormatColoredLinesUsesToolArgumentKeyAndValueTokensNotMutedText(): void
     {
-        $theme = new DefaultTheme(new ThemePalette('formatter-test', [
+        $theme = new TuiTheme(new ThemePalette('formatter-test', [
             ThemeColorEnum::Muted->value => '#111111',
             ThemeColorEnum::Text->value => '#222222',
             ThemeColorEnum::ToolArgumentKey->value => '#ff00aa',
@@ -51,7 +51,7 @@ final class ToolArgumentColoredFormatterTest extends TestCase
     #[Test]
     public function formatsEachTopLevelArgumentAsOneLogicalLineWithoutDroppingValues(): void
     {
-        $theme = new DefaultTheme(new ThemePalette('formatter-test', [
+        $theme = new TuiTheme(new ThemePalette('formatter-test', [
             ThemeColorEnum::ToolArgumentKey->value => '#ff00aa',
             ThemeColorEnum::ToolArgumentValue->value => '#00ffaa',
         ]));

@@ -13,7 +13,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Picker\SessionPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
@@ -32,6 +32,8 @@ use Symfony\Component\Tui\Widget\SelectListWidget;
 #[CoversClass(SessionPickerController::class)]
 final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     private HatfieldSessionStore $store;
 
     protected function setUp(): void
@@ -59,8 +61,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
                 effectsCount: 0, runState: new RunState($older, RunStatus::Running, turnNo: 1),
             ));
 
-            $switch = $this->createMock(TuiSessionSwitchServiceInterface::class);
-            $switch->expects($this->once())->method('requestResume')->with($older);
+            $switch = $this->sessionSwitch();
             $harness = new VirtualTuiHarness(sessionId: $newer, palette: new ThemePalette('test', [ThemeColorEnum::Accent->value => 'magenta']));
             $picker = new SessionPickerController($harness->tui(), $harness->screen(), $this->store, $switch);
             $picker->open();
@@ -78,6 +79,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
                 $harness->stopInputLoop();
                 $picker->closePicker();
             }
+            $this->assertSame($older, $switch->consumePendingSwitch()?->sessionId);
         } finally {
             Clock::set($previousClock);
         }
@@ -89,7 +91,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
         $activeId = $this->store->createSession('Keep active');
         $deleteId = $this->store->createSession('Maybe delete');
 
-        $switch = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switch = $this->sessionSwitch();
         $harness = new VirtualTuiHarness(sessionId: $activeId, columns: 140, rows: 40, palette: new ThemePalette('test', [ThemeColorEnum::Accent->value => 'magenta']));
         $harness->screen()->setTranscriptBlocks([(new TranscriptBlockFactory())->system(runId: $activeId, text: 'Retained session transcript', seq: 1)]);
         $picker = new SessionPickerController($harness->tui(), $harness->screen(), $this->store, $switch);
@@ -148,7 +150,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
             $delta = $harness->terminal()->consumeOutput();
             $this->assertStringNotContainsString('Retained session transcript', $delta);
             $this->assertStringNotContainsString("\x1b[2J", $delta);
-            $this->assertSame('/rename '.$selectedId.' ', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('/rename '.$selectedId.' ', $harness->screen()->promptEditor()->getWidget()->getText());
         } finally {
             $harness->stopInputLoop();
         }
@@ -163,7 +165,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
         $total = \count($this->store->listSessions());
 
         $harness = new VirtualTuiHarness(sessionId: $active, columns: 140, rows: 40, palette: new ThemePalette('test', [ThemeColorEnum::Accent->value => 'magenta']));
-        $picker = new SessionPickerController($harness->tui(), $harness->screen(), $this->store, $this->createStub(TuiSessionSwitchServiceInterface::class));
+        $picker = new SessionPickerController($harness->tui(), $harness->screen(), $this->store, $this->sessionSwitch());
         $picker->open();
         $list = $this->listWidget($picker);
         $harness->startInputLoop();

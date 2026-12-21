@@ -6,7 +6,7 @@ namespace Ineersa\CodingAgent\Extension;
 
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
@@ -35,7 +35,7 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
     public function __construct(
         private readonly ExtensionManager $extensionManager,
         private readonly ToolFilterRuntimeConfig $toolFilterConfig,
-        private readonly ToolRegistryInterface $toolRegistry,
+        private readonly ToolRegistry $toolRegistry,
         private readonly LoggerInterface $logger,
     ) {
     }

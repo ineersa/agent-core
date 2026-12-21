@@ -15,10 +15,10 @@ use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\RenameSessionCommandHandler;
 use Ineersa\Tui\Picker\SessionPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
@@ -33,6 +33,8 @@ use Symfony\Component\Tui\Tui;
 #[CoversClass(RenameSessionCommandHandler::class)]
 final class RenameSessionCommandHandlerTest extends IsolatedKernelTestCase
 {
+    use TuiSessionSwitchServiceTrait;
+
     private HatfieldSessionStore $sessionStore;
     private SessionEventRecorder $recorder;
     private ExtensionSessionEventPublisher $publisher;
@@ -182,11 +184,11 @@ final class RenameSessionCommandHandlerTest extends IsolatedKernelTestCase
 
     private function createHandler(): RenameSessionCommandHandler
     {
-        $switch = $this->createStub(TuiSessionSwitchServiceInterface::class);
+        $switch = $this->sessionSwitch();
         $pickerController = new SessionPickerController(
             new Tui(),
             new ChatScreen(
-                new DefaultTheme(new ThemePalette('test')),
+                new TuiTheme(new ThemePalette('test')),
                 'test-session',
                 new PromptEditor(),
             ),

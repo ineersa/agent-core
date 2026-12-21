@@ -9,7 +9,7 @@ use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Symfony\AI\Platform\Message\Template;
 use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
 
@@ -48,7 +48,7 @@ use Symfony\AI\Platform\Message\TemplateRenderer\StringTemplateRenderer;
  * Uses SettingsPathResolver for home-directory resolution (shared with
  * other Hatfield config loading) instead of its own environment sniffing.
  *
- * This class lives in CodingAgent because it depends on ToolRegistryInterface
+ * This class lives in CodingAgent because it depends on ToolRegistry
  * (CodingAgent-owned). AgentCore and TUI must not depend on it.
  */
 final readonly class SystemPromptBuilder
@@ -68,7 +68,7 @@ TEXT;
     private string $projectDir;
 
     public function __construct(
-        private ToolRegistryInterface $toolRegistry,
+        private ToolRegistry $toolRegistry,
         private SettingsPathResolver $pathResolver,
         private StringTemplateRenderer $templateRenderer,
         private AppConfig $appConfig,

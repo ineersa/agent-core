@@ -136,7 +136,7 @@ final class SessionIdCompletionProviderTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('Session 1032', $text);
             $this->assertStringNotContainsString('NONMATCHING TITLE', $text);
             $harness->sendInput("\t");
-            $this->assertSame('/resume 1033 ', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('/resume 1033 ', $harness->screen()->promptEditor()->getWidget()->getText());
         } finally {
             $harness->stopInputLoop();
         }

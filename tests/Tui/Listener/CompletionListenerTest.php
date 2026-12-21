@@ -25,16 +25,16 @@ use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\CompletionListener;
 use Ineersa\Tui\Listener\CompletionMenu;
 use Ineersa\Tui\Listener\FooterStateSegmentProvider;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -54,6 +54,8 @@ use Symfony\Component\Tui\Tui;
 final class CompletionListenerTest extends TestCase
 {
     use TuiRuntimeContextBuilderTrait;
+
+    use TuiSessionSwitchServiceTrait;
     private PromptEditor $editor;
     private TuiSessionState $state;
     private ChatScreen $screen;
@@ -65,7 +67,7 @@ final class CompletionListenerTest extends TestCase
         $this->editor = new PromptEditor();
         $this->state = new TuiSessionState('test-session');
 
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $this->screen = new ChatScreen($theme, 'test-session', $this->editor);
         $this->tui = new Tui();
         $this->screen->mount($this->tui);
@@ -87,7 +89,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput($sequence);
 
         // Editor text must be unchanged (menu open, not yet accepted)
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -98,7 +100,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\t");
 
         // Editor text unchanged — no completion triggered
-        $this->assertSame('hello', $this->editor->getText());
+        $this->assertSame('hello', $this->editor->getWidget()->getText());
     }
 
     // ── Tab accepts selected suggestion ───────────────────────────
@@ -110,11 +112,11 @@ final class CompletionListenerTest extends TestCase
 
         // First Tab: open menu
         $this->tui->handleInput("\t");
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
 
         // Second Tab: accept selected (first = /help)
         $this->tui->handleInput("\t");
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -133,7 +135,7 @@ final class CompletionListenerTest extends TestCase
 
         // Built-in /h commands sorted alphabetically: /help, /history, /hotkeys
         // Down twice = index 2 = /hotkeys
-        $this->assertSame('/hotkeys ', $this->editor->getText());
+        $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -150,7 +152,7 @@ final class CompletionListenerTest extends TestCase
         // Accept
         $this->tui->handleInput("\t");
 
-        $this->assertSame('/hotkeys ', $this->editor->getText());
+        $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
     }
 
     // ── Multiline: slash after newline does not trigger ────────────
@@ -167,9 +169,9 @@ final class CompletionListenerTest extends TestCase
 
         // Editor should contain the literal tab inserted by the editor,
         // not a completed suggestion.
-        $this->assertStringNotContainsString('/exit', $this->editor->getText());
-        $this->assertStringNotContainsString('/clear', $this->editor->getText());
-        $this->assertStringNotContainsString('/help', $this->editor->getText());
+        $this->assertStringNotContainsString('/exit', $this->editor->getWidget()->getText());
+        $this->assertStringNotContainsString('/clear', $this->editor->getWidget()->getText());
+        $this->assertStringNotContainsString('/help', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -183,7 +185,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\t");
 
         // Editor should contain literal tab, not "/exit ".
-        $this->assertStringNotContainsString('/exit', $this->editor->getText());
+        $this->assertStringNotContainsString('/exit', $this->editor->getWidget()->getText());
     }
 
     // ── Escape closes completion ──────────────────────────────────
@@ -201,7 +203,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput($sequence);
 
         // Editor text unchanged — menu was closed without clearing
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -213,7 +215,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b");
 
         // Editor text unchanged (Escape passed through to editor)
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
     // ── Up/Down navigation ────────────────────────────────────────
@@ -233,7 +235,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\t");
         // Built-in /h commands alphabetical: /help (0), /history (1), /hotkeys (2)
         // Down once = index 1 = /history
-        $this->assertSame('/history ', $this->editor->getText());
+        $this->assertSame('/history ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -250,7 +252,7 @@ final class CompletionListenerTest extends TestCase
         // Accept — wraps to last (/hotkeys)
         $this->tui->handleInput("\t");
 
-        $this->assertSame('/hotkeys ', $this->editor->getText());
+        $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -267,7 +269,7 @@ final class CompletionListenerTest extends TestCase
         // Accept — index 1 = /history
         $this->tui->handleInput("\t");
 
-        $this->assertSame('/history ', $this->editor->getText());
+        $this->assertSame('/history ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -291,7 +293,7 @@ final class CompletionListenerTest extends TestCase
         // Re-register listener against the expanded registry.
         $this->tui = new Tui();
         $this->editor = new PromptEditor();
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $this->screen = new ChatScreen($theme, 'test-session', $this->editor);
         $this->screen->mount($this->tui);
         $this->registerListener();
@@ -305,7 +307,7 @@ final class CompletionListenerTest extends TestCase
         }
 
         $this->tui->handleInput("\t");
-        $accepted = $this->editor->getText();
+        $accepted = $this->editor->getWidget()->getText();
         $this->assertNotSame('/clear ', $accepted, 'Selection must leave the first item after 10 downs');
         $this->assertMatchesRegularExpression('#^/[a-z0-9]+ $#', $accepted);
         // With alphabetical slash suggestions, index 10 should not be /clear.
@@ -324,7 +326,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b[A");
 
         // Editor text unchanged (Up handled by editor cursor movement or history)
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -335,7 +337,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b[B");
 
         // Editor text unchanged
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
     // ── Shift+Tab not stolen ──────────────────────────────────────
@@ -357,7 +359,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b[Z");
 
         // Editor text unchanged
-        $this->assertSame('/', $this->editor->getText());
+        $this->assertSame('/', $this->editor->getWidget()->getText());
     }
 
     // ── Live completion opens on slash typing ─────────────────────
@@ -371,7 +373,7 @@ final class CompletionListenerTest extends TestCase
         // Editor must still receive the '/' character.
         $this->tui->handleInput('/');
 
-        $this->assertSame('/', $this->editor->getText());
+        $this->assertSame('/', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -385,11 +387,11 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('h');
 
         // Editor has '/h' inserted naturally.
-        $this->assertSame('/h', $this->editor->getText());
+        $this->assertSame('/h', $this->editor->getWidget()->getText());
 
         // Tab should accept the first suggestion /help.
         $this->tui->handleInput("\t");
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -401,11 +403,11 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('/');
         $this->tui->handleInput('e');
 
-        $this->assertSame('/e', $this->editor->getText());
+        $this->assertSame('/e', $this->editor->getWidget()->getText());
 
         // Tab accepts the first matching suggestion.
         $this->tui->handleInput("\t");
-        $this->assertSame('/exit ', $this->editor->getText());
+        $this->assertSame('/exit ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -425,7 +427,7 @@ final class CompletionListenerTest extends TestCase
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
 
         $editor = new PromptEditor();
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), 'autocomplete-viewport', $editor);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test')), 'autocomplete-viewport', $editor);
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen->mount($tui);
 
@@ -510,11 +512,11 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('h');
         $this->tui->handleInput('e');
 
-        $this->assertSame('he', $this->editor->getText());
+        $this->assertSame('he', $this->editor->getWidget()->getText());
 
         // Tab on non-slash text must not trigger completion.
         $this->tui->handleInput("\t");
-        $this->assertSame('he', $this->editor->getText());
+        $this->assertSame('he', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -526,12 +528,12 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('/');
         $this->tui->handleInput('h');
 
-        $this->assertSame('/h', $this->editor->getText());
+        $this->assertSame('/h', $this->editor->getWidget()->getText());
 
         // Backspace removes 'h' — predicted text is '/' which still matches.
         $this->tui->handleInput("\x7f");
 
-        $this->assertSame('/', $this->editor->getText());
+        $this->assertSame('/', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -541,16 +543,16 @@ final class CompletionListenerTest extends TestCase
 
         // Type '/' — live completion opens.
         $this->tui->handleInput('/');
-        $this->assertSame('/', $this->editor->getText());
+        $this->assertSame('/', $this->editor->getWidget()->getText());
 
         // Backspace to empty — predicted text '' has no slash context,
         // overlay must close.
         $this->tui->handleInput("\x7f");
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
 
         // Verify completion is closed: Tab on empty does nothing.
         $this->tui->handleInput("\t");
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -566,11 +568,11 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('p');
 
         // Editor has '/help' exactly as typed — not '/help '.
-        $this->assertSame('/help', $this->editor->getText());
+        $this->assertSame('/help', $this->editor->getWidget()->getText());
 
         // Tab still accepts and inserts trailing space.
         $this->tui->handleInput("\t");
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -588,7 +590,7 @@ final class CompletionListenerTest extends TestCase
 
         // Tab accepts the navigated (not first) suggestion.
         $this->tui->handleInput("\t");
-        $this->assertSame('/history ', $this->editor->getText());
+        $this->assertSame('/history ', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -604,7 +606,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('x');
 
         // Text should be "/x" (cursor was after '/' from natural typing)
-        $this->assertSame('/x', $this->editor->getText());
+        $this->assertSame('/x', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -621,7 +623,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\t");
 
         // Editor text unchanged after Tab (no suggestions for "/x")
-        $this->assertSame('/x', $this->editor->getText());
+        $this->assertSame('/x', $this->editor->getWidget()->getText());
     }
 
     // ── Alias acceptance inserts canonical ────────────────────────
@@ -638,7 +640,7 @@ final class CompletionListenerTest extends TestCase
         // Accept first suggestion (should be /exit)
         $this->tui->handleInput("\t");
 
-        $this->assertSame('/exit ', $this->editor->getText());
+        $this->assertSame('/exit ', $this->editor->getWidget()->getText());
     }
 
     // ── Enter accepts + submits ───────────────────────────────────
@@ -660,7 +662,7 @@ final class CompletionListenerTest extends TestCase
 
         // Tab: open menu
         $this->tui->handleInput("\t");
-        $this->assertSame('/he', $this->editor->getText());
+        $this->assertSame('/he', $this->editor->getWidget()->getText());
 
         // Enter: accept first suggestion (/help) + let Enter propagate to
         // EditorWidget → submit fires.
@@ -669,7 +671,7 @@ final class CompletionListenerTest extends TestCase
         // Editor text was set to '/help ' by completion acceptance.
         // SubmitListener would normally extract() and clear, but in this
         // fixture only EditorWidget's raw SubmitEvent fires.
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
 
         // onSubmit callback received the completed command text.
         $this->assertSame('/help ', $submittedText);
@@ -699,7 +701,7 @@ final class CompletionListenerTest extends TestCase
         // Enter: accept /hotkeys + submit
         $this->tui->handleInput("\r");
 
-        $this->assertSame('/hotkeys ', $this->editor->getText());
+        $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
         $this->assertSame('/hotkeys ', $submittedText);
     }
 
@@ -721,7 +723,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\r");
 
         // Completion has no menu open — Enter passes through.
-        $this->assertSame('hello', $this->editor->getText());
+        $this->assertSame('hello', $this->editor->getWidget()->getText());
         $this->assertSame('hello', $submittedText);
     }
 
@@ -740,14 +742,14 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b[B"); // down → /hotkeys
         $this->tui->handleInput("\t");   // accept
 
-        $this->assertSame('/hotkeys ', $this->editor->getText());
+        $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
 
         // Type additional arguments — must appear AFTER the command.
         $this->tui->handleInput('f');
         $this->tui->handleInput('o');
         $this->tui->handleInput('o');
 
-        $this->assertSame('/hotkeys foo', $this->editor->getText());
+        $this->assertSame('/hotkeys foo', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -763,14 +765,14 @@ final class CompletionListenerTest extends TestCase
         // Enter: accept /exit + submit propagates
         $this->tui->handleInput("\r");
 
-        $this->assertSame('/exit ', $this->editor->getText());
+        $this->assertSame('/exit ', $this->editor->getWidget()->getText());
 
         // Type args after Enter-submit acceptance
         $this->tui->handleInput('a');
         $this->tui->handleInput('r');
         $this->tui->handleInput('g');
 
-        $this->assertSame('/exit arg', $this->editor->getText());
+        $this->assertSame('/exit arg', $this->editor->getWidget()->getText());
     }
 
     // ── Command execution not invoked on Tab ──────────────────────
@@ -798,7 +800,7 @@ final class CompletionListenerTest extends TestCase
         // Isolated TUI + screen — does NOT reuse setUp's listener.
         $isolatedTui = new Tui();
         $isolatedEditor = new PromptEditor();
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
         $isolatedScreen->mount($isolatedTui);
         $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -830,7 +832,7 @@ final class CompletionListenerTest extends TestCase
             screen: $isolatedScreen,
             sessionStore: $sessionStore,
             ticks: new TuiTickDispatcher(),
-            switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+            switch: $this->sessionSwitch(),
             lifecycle: new TuiSessionLifecycleDispatcher(),
             historyProvider: $this->createStub(HistoryProviderInterface::class),
             sessionServices: $this->createSessionServices(),
@@ -844,7 +846,7 @@ final class CompletionListenerTest extends TestCase
         $isolatedTui->handleInput("\t");
 
         $this->assertFalse($callCount->called, 'Slash command handler must not be invoked via Tab completion.');
-        $this->assertSame('/testcmd ', $isolatedEditor->getText());
+        $this->assertSame('/testcmd ', $isolatedEditor->getWidget()->getText());
     }
 
     // ── Ctrl+C / Ctrl+D tears down completion overlay ────────────
@@ -955,7 +957,7 @@ final class CompletionListenerTest extends TestCase
         // Accept: should still work and insert /help
         $this->tui->handleInput("\t");
 
-        $this->assertSame('/help ', $this->editor->getText());
+        $this->assertSame('/help ', $this->editor->getWidget()->getText());
 
         // Close should still work after acceptance
         // (no-op since already closed, but shouldn't throw)
@@ -963,7 +965,7 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\t");
         $this->tui->handleInput("\x1b");
 
-        $this->assertSame('/', $this->editor->getText());
+        $this->assertSame('/', $this->editor->getWidget()->getText());
     }
 
     // ── @ file mention completion ──────────────────────────────────
@@ -992,7 +994,7 @@ final class CompletionListenerTest extends TestCase
             // Create fresh TUI and editor to avoid interference from setUp.
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1015,7 +1017,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1029,7 +1031,7 @@ final class CompletionListenerTest extends TestCase
             // Tab again should accept the first suggestion.
             $isolatedTui->handleInput("\t");
 
-            $this->assertStringStartsWith('@src/', $isolatedEditor->getText());
+            $this->assertStringStartsWith('@src/', $isolatedEditor->getWidget()->getText());
         } finally {
             @unlink($indexPath);
             @rmdir($tmpDir);
@@ -1055,7 +1057,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1078,7 +1080,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1092,7 +1094,7 @@ final class CompletionListenerTest extends TestCase
 
             // Tab should accept.
             $isolatedTui->handleInput("\t");
-            $this->assertStringStartsWith('@my-file.php', $isolatedEditor->getText());
+            $this->assertStringStartsWith('@my-file.php', $isolatedEditor->getWidget()->getText());
         } finally {
             @unlink($indexPath);
             @rmdir($tmpDir);
@@ -1114,7 +1116,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1137,7 +1139,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1150,7 +1152,7 @@ final class CompletionListenerTest extends TestCase
 
             // Escape closes without clearing.
             $isolatedTui->handleInput("\x1b");
-            $this->assertSame('@', $isolatedEditor->getText());
+            $this->assertSame('@', $isolatedEditor->getWidget()->getText());
         } finally {
             @unlink($indexPath);
             @rmdir($tmpDir);
@@ -1178,7 +1180,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1201,7 +1203,7 @@ final class CompletionListenerTest extends TestCase
                 screen: $isolatedScreen,
                 sessionStore: $sessionStore,
                 ticks: new TuiTickDispatcher(),
-                switch: $this->createStub(TuiSessionSwitchServiceInterface::class),
+                switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
                 historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
@@ -1217,10 +1219,10 @@ final class CompletionListenerTest extends TestCase
             $isolatedTui->handleInput("\t");
 
             // Editor must retain the preceding multiline content.
-            $this->assertStringContainsString('Hello', $isolatedEditor->getText());
-            $this->assertStringContainsString('@src/', $isolatedEditor->getText());
+            $this->assertStringContainsString('Hello', $isolatedEditor->getWidget()->getText());
+            $this->assertStringContainsString('@src/', $isolatedEditor->getWidget()->getText());
             // The editor must NOT be empty or collapsed to a single line.
-            $this->assertStringNotContainsString('Hello@', $isolatedEditor->getText());
+            $this->assertStringNotContainsString('Hello@', $isolatedEditor->getWidget()->getText());
         } finally {
             @unlink($indexPath);
             @rmdir($tmpDir);
@@ -1282,7 +1284,7 @@ final class CompletionListenerTest extends TestCase
             $harness->screen()->promptEditor()->typeText('/');
             $harness->sendInput("\t");
             $harness->sendInput("\t");
-            $this->assertStringStartsWith('/agents-live', $harness->screen()->promptEditor()->getText());
+            $this->assertStringStartsWith('/agents-live', $harness->screen()->promptEditor()->getWidget()->getText());
         } finally {
             $harness->stopInputLoop();
         }

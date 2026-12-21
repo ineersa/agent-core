@@ -31,16 +31,4 @@ final readonly class BashToolConfig
         public int $logTailChars = 20000,
     ) {
     }
-
-    /**
-     * DI factory — extract bash tool settings from AppConfig entity.
-     *
-     * Used by the Symfony container via services.yaml factory definition
-     * so that autowired consumers receive the same instance that lives
-     * inside AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->tools->bash;
-    }
 }

@@ -37,7 +37,6 @@ use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\PromptHistory;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
@@ -47,14 +46,13 @@ use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
 use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -79,15 +77,15 @@ use Symfony\Component\Tui\Tui;
 trait TuiSessionServicesFactoryTrait
 {
     /**
-     * @param TuiSessionSwitchServiceInterface|null $switch optional override;
-     *                                                      defaults to a real per-iteration switch service
+     * @param TuiSessionSwitchService|null $switch optional override;
+     *                                             defaults to a real per-iteration switch service
      */
     public function createSessionServices(
         ?Tui $tui = null,
         ?ChatScreen $screen = null,
         ?TuiSessionState $state = null,
         ?AgentSessionClient $client = null,
-        ?TuiSessionSwitchServiceInterface $switch = null,
+        ?TuiSessionSwitchService $switch = null,
         ?SlashCommandCatalog $catalog = null,
         ?TranscriptProjectorInterface $parentProjector = null,
         ?TranscriptProjectorInterface $childProjector = null,
@@ -107,7 +105,7 @@ trait TuiSessionServicesFactoryTrait
         $tui ??= new Tui();
         $state ??= new TuiSessionState('test-session');
         $screen ??= new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $state->sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -159,7 +157,6 @@ trait TuiSessionServicesFactoryTrait
         $promptHistory->seedFrom($state->transcript);
 
         $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $modelResolver, $appConfig, new NullLogger());
-        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, $modelResolver, new NullLogger());
         $sessionPicker = new SessionPickerController($tui, $screen, $sessionStore, $switch);
         $historyPicker = new HistoryPickerController(
             $tui,
@@ -192,7 +189,6 @@ trait TuiSessionServicesFactoryTrait
             questionController: $questionController,
             promptHistory: $promptHistory,
             modelPicker: $modelPicker,
-            favoritePicker: $favoritePicker,
             sessionPicker: $sessionPicker,
             historyPicker: $historyPicker,
             subagentLivePicker: $subagentLivePicker,

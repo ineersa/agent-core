@@ -7,27 +7,14 @@ namespace Ineersa\CodingAgent\Tests\Tool;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\CodingAgent\Tool\CodingAgentToolSetResolver;
-use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
 
 final class CodingAgentToolSetResolverTest extends TestCase
 {
     public function testResolveReturnsAllToolNamesFromRegistry(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->once())
-            ->method('activeToolNames')
-            ->willReturn(['read', 'write', 'bash']);
-        $registry->expects($this->once())
-            ->method('activeToolDefinitions')
-            ->willReturn([
-                $this->makeDefinition('read'),
-                $this->makeDefinition('write'),
-                $this->makeDefinition('bash'),
-            ]);
-
-        $resolver = new CodingAgentToolSetResolver($registry);
+        $resolver = new CodingAgentToolSetResolver($this->registry('read', 'write', 'bash'));
         $result = $resolver->resolve('toolset:run:abc:turn:1');
 
         $this->assertInstanceOf(ActiveToolSet::class, $result);
@@ -41,15 +28,7 @@ final class CodingAgentToolSetResolverTest extends TestCase
 
     public function testResolveReturnsEmptySetWhenNoToolsRegistered(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->once())
-            ->method('activeToolNames')
-            ->willReturn([]);
-        $registry->expects($this->once())
-            ->method('activeToolDefinitions')
-            ->willReturn([]);
-
-        $resolver = new CodingAgentToolSetResolver($registry);
+        $resolver = new CodingAgentToolSetResolver(new ToolRegistry());
         $result = $resolver->resolve('toolset:run:abc:turn:1');
 
         $this->assertSame([], $result->toolNames);
@@ -59,15 +38,7 @@ final class CodingAgentToolSetResolverTest extends TestCase
 
     public function testResolveIgnoresTurnNoAndRunId(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->once())
-            ->method('activeToolNames')
-            ->willReturn(['read']);
-        $registry->expects($this->once())
-            ->method('activeToolDefinitions')
-            ->willReturn([$this->makeDefinition('read')]);
-
-        $resolver = new CodingAgentToolSetResolver($registry);
+        $resolver = new CodingAgentToolSetResolver($this->registry('read'));
         $result = $resolver->resolve('toolset:run:x:turn:5', turnNo: 5, runId: 'x');
 
         $this->assertSame(['read'], $result->toolNames);
@@ -75,47 +46,20 @@ final class CodingAgentToolSetResolverTest extends TestCase
 
     public function testResolveWithDifferentToolsRefStillReturnsSameSnapshot(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->exactly(2))
-            ->method('activeToolNames')
-            ->willReturn(['read']);
-        $registry->expects($this->exactly(2))
-            ->method('activeToolDefinitions')
-            ->willReturn([$this->makeDefinition('read')]);
-
-        $resolver = new CodingAgentToolSetResolver($registry);
+        $resolver = new CodingAgentToolSetResolver($this->registry('read'));
 
         $result1 = $resolver->resolve('toolset:run:a:turn:1');
         $result2 = $resolver->resolve('toolset:run:b:turn:2');
 
+        $this->assertSame(['read'], $result1->toolNames);
         $this->assertSame($result1->toolNames, $result2->toolNames);
     }
 
     public function testResolveIncludesExecutionModesFromToolDefinitions(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->once())
-            ->method('activeToolNames')
-            ->willReturn(['seq_tool', 'par_tool']);
-        $registry->expects($this->once())
-            ->method('activeToolDefinitions')
-            ->willReturn([
-                new ToolDefinitionDTO(
-                    name: 'seq_tool',
-                    description: 'Sequential tool',
-                    parametersJsonSchema: [],
-                    handler: $this->dummyHandler(),
-                    promptLine: 'seq_tool: Sequential',
-                ),
-                new ToolDefinitionDTO(
-                    name: 'par_tool',
-                    description: 'Parallel tool',
-                    parametersJsonSchema: [],
-                    handler: $this->dummyHandler(),
-                    promptLine: 'par_tool: Parallel',
-                    executionMode: ToolExecutionMode::Parallel,
-                ),
-            ]);
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'seq_tool', description: 'Sequential tool', handler: $this->dummyHandler(), promptLine: 'seq_tool: Sequential', parametersJsonSchema: []);
+        $registry->registerTool(name: 'par_tool', description: 'Parallel tool', handler: $this->dummyHandler(), promptLine: 'par_tool: Parallel', parametersJsonSchema: [], executionMode: ToolExecutionMode::Parallel);
 
         $resolver = new CodingAgentToolSetResolver($registry);
         $result = $resolver->resolve('toolset:run:abc:turn:1');
@@ -128,29 +72,9 @@ final class CodingAgentToolSetResolverTest extends TestCase
 
     public function testResolveIncludesTimeoutSecondsFromToolDefinitions(): void
     {
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->once())
-            ->method('activeToolNames')
-            ->willReturn(['timed_tool', 'untimed_tool']);
-        $registry->expects($this->once())
-            ->method('activeToolDefinitions')
-            ->willReturn([
-                new ToolDefinitionDTO(
-                    name: 'timed_tool',
-                    description: 'Timed',
-                    parametersJsonSchema: [],
-                    handler: $this->dummyHandler(),
-                    promptLine: 'timed_tool: Timed',
-                    timeoutSeconds: 75,
-                ),
-                new ToolDefinitionDTO(
-                    name: 'untimed_tool',
-                    description: 'Untimed',
-                    parametersJsonSchema: [],
-                    handler: $this->dummyHandler(),
-                    promptLine: 'untimed_tool: Untimed',
-                ),
-            ]);
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'timed_tool', description: 'Timed', handler: $this->dummyHandler(), promptLine: 'timed_tool: Timed', parametersJsonSchema: [], timeoutSeconds: 75);
+        $registry->registerTool(name: 'untimed_tool', description: 'Untimed', handler: $this->dummyHandler(), promptLine: 'untimed_tool: Untimed', parametersJsonSchema: []);
 
         $resolver = new CodingAgentToolSetResolver($registry);
         $result = $resolver->resolve('toolset:run:abc:turn:1');
@@ -158,15 +82,14 @@ final class CodingAgentToolSetResolverTest extends TestCase
         $this->assertSame(['timed_tool' => 75], $result->timeoutSeconds);
     }
 
-    private function makeDefinition(string $name): ToolDefinitionDTO
+    private function registry(string ...$names): ToolRegistry
     {
-        return new ToolDefinitionDTO(
-            name: $name,
-            description: $name,
-            parametersJsonSchema: [],
-            handler: $this->dummyHandler(),
-            promptLine: $name.': '.$name,
-        );
+        $registry = new ToolRegistry();
+        foreach ($names as $name) {
+            $registry->registerTool(name: $name, description: $name, handler: $this->dummyHandler(), promptLine: $name.': '.$name, parametersJsonSchema: []);
+        }
+
+        return $registry;
     }
 
     private function dummyHandler(): object

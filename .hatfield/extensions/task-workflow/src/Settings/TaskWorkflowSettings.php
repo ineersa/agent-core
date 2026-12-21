@@ -31,4 +31,18 @@ final readonly class TaskWorkflowSettings
             hooks: $settings['hooks'] ?? [],
         );
     }
+
+    /** GitHub host of the configured `[HOST/]OWNER/REPO`; `github.com` when it names none. */
+    public function repositoryHost(): string
+    {
+        $parts = explode('/', $this->repository);
+
+        return 3 === \count($parts) ? $parts[0] : 'github.com';
+    }
+
+    /** `OWNER/REPO` of the configured repository, without its host. */
+    public function repositoryPath(): string
+    {
+        return implode('/', \array_slice(explode('/', $this->repository), -2));
+    }
 }

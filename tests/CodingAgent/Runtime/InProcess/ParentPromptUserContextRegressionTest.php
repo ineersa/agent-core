@@ -46,7 +46,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -80,7 +80,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $container->set('agent.command.bus', $bus);
         $filters = new ToolFilterRuntimeConfig();
         $container->set(ToolFilterRuntimeConfig::class, $filters);
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         foreach (['fixture', 'specialist'] as $server) {
             if (str_contains($allowed.','.$excluded, $server.'_read')) {
                 $registry->addDynamicTool(name: $server.'_read', description: 'Read fixture', parametersJsonSchema: ['type' => 'object', 'properties' => []], handler: new McpToolHandler($server, 'read', $container->get(McpToolInvoker::class)));
@@ -95,7 +95,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
             'fixture' => ['command' => 'not-launched', 'description' => 'Fixture capability'],
             'specialist' => ['command' => 'not-launched', 'availability' => 'specific', 'description' => 'Private capability'],
         ]], \JSON_THROW_ON_ERROR));
-        $container->set(McpContextBuilder::class, new McpContextBuilder($container->get(McpConfigLoader::class), new NullLogger(), $filters, $container->get(ToolRegistryInterface::class)));
+        $container->set(McpContextBuilder::class, new McpContextBuilder($container->get(McpConfigLoader::class), new NullLogger(), $filters, $container->get(ToolRegistry::class)));
         $run = $container->get(HatfieldSessionStore::class)->createSession('configured MCP');
         $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest('Use the fixture', $run));
         $canonical = $this->pipelineRunner->lastStartInput->messages;
@@ -137,7 +137,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
     {
         $container = self::getContainer();
         $filters = $container->get(ToolFilterRuntimeConfig::class);
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         $start = function (string $task) use ($container): array {
             $run = $container->get(HatfieldSessionStore::class)->createSession($task);
             $container->get(InProcessAgentSessionClient::class)->start(new StartRunRequest($task, $run));
@@ -201,7 +201,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         // The set the run's requests declare, once the run exists. This runner
         // does not project, so record the run's state as the projection would.
         $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($run, RunStatus::Running));
-        $registry = $container->get(ToolRegistryInterface::class);
+        $registry = $container->get(ToolRegistry::class);
         $provider = array_values(array_filter(
             $container->get(ToolSetResolverInterface::class)->resolve('registered', null, $run)->toolNames,
             static fn (string $name): bool => !$registry->toolDefinition($name)?->handler instanceof McpToolHandler,
@@ -258,7 +258,7 @@ final class ParentPromptUserContextRegressionTest extends PerMethodIsolatedKerne
         $this->assertStringContainsString('gf05-test-skill', $providerMessages[1]['text']);
         $this->assertStringContainsString('gf05-test-agent', $providerMessages[2]['text']);
 
-        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        $registry = self::getContainer()->get(ToolRegistry::class);
         $active = $registry->activeToolNames();
         $this->assertNotEmpty($active);
         $providerTools = $capture->capturedProviderToolSchemas();

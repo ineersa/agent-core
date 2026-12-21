@@ -83,11 +83,6 @@ final readonly class CompactionConfig
     ) {
     }
 
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->compaction;
-    }
-
     /**
      * Resolve effective compaction runtime settings for a specific active
      * model, applying provider and model overrides on top of global defaults.

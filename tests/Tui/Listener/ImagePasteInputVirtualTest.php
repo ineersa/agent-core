@@ -98,7 +98,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         $harness->startInputLoop();
 
         $harness->sendInput($sequence);
-        $this->assertStringContainsString('[Image #1]', $harness->screen()->promptEditor()->getText());
+        $this->assertStringContainsString('[Image #1]', $harness->screen()->promptEditor()->getWidget()->getText());
         $this->assertSame(1, $state->pastedImagePasteInProgressIndex);
         $this->assertArrayNotHasKey(1, $state->pastedImagePendingByIndex);
 
@@ -162,8 +162,8 @@ final class ImagePasteInputVirtualTest extends TestCase
 
         $harness->sendInput("\x1b[200~bracket_paste_ok\x1b[201~");
 
-        $this->assertStringContainsString('bracket_paste_ok', $harness->screen()->promptEditor()->getText());
-        $this->assertStringNotContainsString('[Image #', $harness->screen()->promptEditor()->getText());
+        $this->assertStringContainsString('bracket_paste_ok', $harness->screen()->promptEditor()->getWidget()->getText());
+        $this->assertStringNotContainsString('[Image #', $harness->screen()->promptEditor()->getWidget()->getText());
     }
 
     #[Test]
@@ -195,7 +195,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         $harness->startInputLoop();
 
         $harness->sendInput("\x16");
-        $harness->screen()->promptEditor()->setText('');
+        $harness->screen()->promptEditor()->getWidget()->setText('');
         $this->dispatchTicks($ticks, 8);
 
         $this->assertArrayNotHasKey(1, $state->pastedImagePendingByIndex);
@@ -278,7 +278,7 @@ final class ImagePasteInputVirtualTest extends TestCase
             $harness->sendInput("\x1b[200~  ".$source);
             $this->assertSame([], $state->pastedImagePendingByIndex);
             $harness->sendInput(" \n\x1b[201~");
-            $this->assertSame('[Image #1]', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('[Image #1]', $harness->screen()->promptEditor()->getWidget()->getText());
             $staged = $state->pastedImagePendingByIndex[1]->stagedPath;
             $this->assertNotSame($source, $staged);
             $this->assertFileEquals($source, $staged);
@@ -319,7 +319,7 @@ final class ImagePasteInputVirtualTest extends TestCase
             $this->assertStringContainsString('Completions — arrows move', $harness->plainScreenText());
             $this->assertStringContainsString('/help', $harness->plainScreenText());
             $harness->sendInput("\x1b[200~lp\x1b[201~");
-            $this->assertSame('/help', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('/help', $harness->screen()->promptEditor()->getWidget()->getText());
             $this->assertStringNotContainsString('Completions — arrows move', $harness->plainScreenText());
             $harness->sendInput("\r");
             $this->assertSame('/help', $submitted);
@@ -336,7 +336,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         foreach (['ordinary text', $nonImage, $this->tempDir.'/missing.png', 'prefix '.$nonImage] as $text) {
             [$harness, $state] = $this->pathPasteHarness();
             $harness->sendInput("\x1b[200~".$text."\x1b[201~");
-            $this->assertSame($text, $harness->screen()->promptEditor()->getText());
+            $this->assertSame($text, $harness->screen()->promptEditor()->getWidget()->getText());
             $this->assertSame([], $state->pastedImagePendingByIndex);
         }
         $this->assertFileExists($nonImage);
@@ -372,7 +372,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         try {
             $harness->sendInput("\x1b[200~".$source."\x1b[201~");
             $this->assertSame($source, $other->getValue());
-            $this->assertSame('', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('', $harness->screen()->promptEditor()->getWidget()->getText());
             $this->assertSame([], $state->pastedImagePendingByIndex);
             $this->assertSame(1, $state->nextPastedImageIndex);
             $this->assertFileExists($source);
@@ -389,7 +389,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         [$harness, $state] = $this->pathPasteHarness(new ImageToolConfig(maxBytes: 1));
         $harness->sendInput("\x1b[200~".$source."\x1b[201~");
         $this->assertSame([], $state->pastedImagePendingByIndex);
-        $this->assertSame('', $harness->screen()->promptEditor()->getText());
+        $this->assertSame('', $harness->screen()->promptEditor()->getWidget()->getText());
         $this->assertStringContainsString('exceeds maximum size', $harness->plainScreenText());
         $this->assertFileExists($source);
     }
@@ -402,7 +402,7 @@ final class ImagePasteInputVirtualTest extends TestCase
         [$harness, $state] = $this->pathPasteHarness();
         $harness->sendInput("\x1b[200~".$source."\x1b[201~");
         $this->assertSame([], $state->pastedImagePendingByIndex);
-        $this->assertSame('', $harness->screen()->promptEditor()->getText());
+        $this->assertSame('', $harness->screen()->promptEditor()->getWidget()->getText());
         $this->assertStringContainsString('Failed to read pasted image dimensions', $harness->plainScreenText());
         $this->assertSame('GIF89a', file_get_contents($source));
     }

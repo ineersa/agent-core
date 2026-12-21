@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Skills\SkillsConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
@@ -57,15 +56,11 @@ final class AgentStartupTest extends TestCase
         $skills = new SkillsConfig();
         $promptTemplates = new PromptTemplatesRuntimeConfig();
         $toolFilter = new ToolFilterRuntimeConfig();
-        $registry = $this->createStub(ToolRegistryInterface::class);
-        $allowed = null;
-        $excluded = null;
-        $registry->method('setAllowedToolNames')->willReturnCallback(static function (array $names) use (&$allowed): void {
-            $allowed = $names;
-        });
-        $registry->method('setExcludedToolNames')->willReturnCallback(static function (array $names) use (&$excluded): void {
-            $excluded = $names;
-        });
+        $registry = new ToolRegistry();
+        // grep is in neither list: only the allowlist hides it.
+        foreach (['read', 'write', 'bash', 'edit', 'grep'] as $name) {
+            $registry->registerTool($name, $name, new class {}, $name);
+        }
         $startup = new AgentStartup($skills, $promptTemplates, $toolFilter, new ProjectGitignoreInitializer(), $registry);
 
         try {
@@ -92,9 +87,10 @@ final class AgentStartupTest extends TestCase
             $this->assertSame(['templates/path'], $promptTemplates->promptTemplatePaths);
             $this->assertSame('read,write', $toolFilter->tools);
             $this->assertSame('bash,edit', $toolFilter->toolsExcluded);
-            $this->assertSame(['read', 'write'], $allowed);
-            $this->assertContains('bash', $excluded ?? [], 'The excluded tools did not reach the registry.');
-            $this->assertContains('edit', $excluded ?? [], 'The excluded tools did not reach the registry.');
+            $this->assertSame(['read', 'write'], $registry->activeToolNames(), 'The allowlist did not reach the registry.');
+            // With the allowlist cleared, only the excluded tools stay hidden.
+            $registry->setAllowedToolNames([]);
+            $this->assertSame(['read', 'write', 'grep'], $registry->activeToolNames(), 'The excluded tools did not reach the registry.');
         } finally {
             TestDirectoryIsolation::removeDirectory($project);
         }
@@ -153,19 +149,19 @@ final class AgentStartupTest extends TestCase
     public function testADirectoryThatDoesNotExistIsRefusedBeforeTheProjectIsPrepared(): void
     {
         $project = TestDirectoryIsolation::createProjectTempDir('agent-startup');
-        $registry = $this->createMock(ToolRegistryInterface::class);
-        $registry->expects($this->never())->method('setExcludedToolNames');
         $startup = new AgentStartup(
             new SkillsConfig(),
             new PromptTemplatesRuntimeConfig(),
             new ToolFilterRuntimeConfig(),
             new ProjectGitignoreInitializer(),
-            $registry,
+            new ToolRegistry(),
         );
         $missing = $project.'/missing';
 
         try {
-            $startup($missing, false, [], [], false, [], '', '');
+            // The excluded name is unknown to the empty registry: had the filters reached it,
+            // it would have refused the name instead of the directory.
+            $startup($missing, false, [], [], false, [], '', 'unknown_tool');
 
             $this->fail('A directory that does not exist was accepted.');
         } catch (\RuntimeException $e) {

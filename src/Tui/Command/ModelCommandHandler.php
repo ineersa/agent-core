@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
@@ -35,7 +34,6 @@ final class ModelCommandHandler implements SlashCommandHandler
         private readonly AppConfig $appConfig,
         private readonly TuiSessionState $state,
         private readonly ModelPickerController $pickerController,
-        private readonly FavoritePickerController $favPickerController,
         private readonly LoggerInterface $logger,
         private readonly ?ChatScreen $screen = null,
         private readonly bool $isFavourites = false,
@@ -60,10 +58,6 @@ final class ModelCommandHandler implements SlashCommandHandler
         if ('' === $args) {
             $this->pickerController->open();
 
-            if (!$this->pickerController->isOpen()) {
-                return $this->buildModelListMessage();
-            }
-
             return new NoOp();
         }
 
@@ -75,13 +69,9 @@ final class ModelCommandHandler implements SlashCommandHandler
     private function handleFavourites(string $args): CommandResult
     {
         if ('' === $args) {
-            $this->favPickerController->open();
+            $this->pickerController->openFavorites();
 
-            if ($this->favPickerController->isOpen()) {
-                return new NoOp();
-            }
-
-            return $this->buildFavoritesListMessage();
+            return new NoOp();
         }
 
         return $this->toggleFavorite($args);
@@ -164,101 +154,5 @@ final class ModelCommandHandler implements SlashCommandHandler
 
             return new TranscriptMessage($e->getMessage(), 'system', 'muted');
         }
-    }
-
-    // ── Model list formatting ───────────────────────────────────────
-
-    private function buildModelListMessage(): TranscriptMessage
-    {
-        $fetchError = null;
-
-        try {
-            $ordered = $this->modelService->getOrderedModels();
-        } catch (\Throwable $e) {
-            $this->logger->warning('Failed to get ordered models', [
-                'exception' => $e,
-            ]);
-            $ordered = [];
-            $fetchError = $e;
-        }
-
-        if ([] === $ordered) {
-            if (null !== $fetchError) {
-                return new TranscriptMessage(
-                    \sprintf('Failed to load AI models: %s. Check your AI settings in .hatfield/settings.yaml.', $fetchError->getMessage()),
-                    'system',
-                    'muted',
-                );
-            }
-
-            return new TranscriptMessage(
-                'No AI models configured. Check your AI settings in .hatfield/settings.yaml.',
-                'system',
-                'muted',
-            );
-        }
-
-        $favorites = $this->modelService->getFavoriteModels();
-        $favSet = array_flip($favorites);
-        $currentModel = $this->modelResolver->getCurrentModel($this->state->sessionId);
-        $currentStr = null !== $currentModel ? $currentModel->toString() : null;
-
-        $lines = ['Available models:', ''];
-
-        foreach ($ordered as $i => $ref) {
-            $refStr = $ref->toString();
-            $isFav = isset($favSet[$refStr]);
-            $isCurrent = $refStr === $currentStr;
-
-            $n = \sprintf('%2d.', $i + 1);
-            $star = $isFav ? '★' : ' ';
-            $current = $isCurrent ? ' (current)' : '';
-
-            $lines[] = \sprintf(
-                '  %s %s %s%s',
-                $isCurrent ? '❯' : ' ',
-                $n,
-                $star,
-                $refStr.$current,
-            );
-        }
-
-        $lines[] = '';
-        $lines[] = 'Type /model <provider/modelname> to select a model.';
-        $lines[] = 'Type /model-favourites <provider/modelname> to toggle a favourite.';
-
-        return new TranscriptMessage(implode("\n", $lines), 'system');
-    }
-
-    // ── Favorites list formatting ────────────────────────────────────
-
-    /**
-     * Build a textual favourites list (fallback when picker can't open).
-     */
-    private function buildFavoritesListMessage(): TranscriptMessage
-    {
-        $all = $this->modelResolver->getAvailableModels();
-        $favorites = $this->modelService->getFavoriteModels();
-        $favSet = array_flip($favorites);
-
-        if ([] === $all) {
-            return new TranscriptMessage(
-                'No AI models configured. Check your AI settings in .hatfield/settings.yaml.',
-                'system',
-                'muted',
-            );
-        }
-
-        $lines = ['Favourite models (* = favourite):', ''];
-        foreach ($all as $i => $ref) {
-            $refStr = $ref->toString();
-            $isFav = isset($favSet[$refStr]);
-            $marker = $isFav ? '*' : ' ';
-            $lines[] = \sprintf('  %2d. %s %s', $i + 1, $marker, $refStr);
-        }
-        $lines[] = '';
-        $lines[] = 'Type /model-favourites <provider/modelname> to toggle a favourite.';
-
-        return new TranscriptMessage(implode("\n", $lines), 'system');
     }
 }

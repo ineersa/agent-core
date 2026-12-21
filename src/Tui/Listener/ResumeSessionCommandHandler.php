@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandHandler;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Picker\SessionPickerController;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 
 /**
  * Handles the /resume slash command.
@@ -26,7 +26,7 @@ use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 final class ResumeSessionCommandHandler implements SlashCommandHandler
 {
     public function __construct(
-        private readonly TuiSessionSwitchServiceInterface $switch,
+        private readonly TuiSessionSwitchService $switch,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly SessionPickerController $pickerController,
     ) {

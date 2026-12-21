@@ -51,7 +51,7 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldCliClient;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\Support\TestExtensionApi;
@@ -156,7 +156,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $accessor = $container->get(StackToolExecutionContextAccessor::class);
         $marker = $this->probeMarker;
         $release = $this->probeRelease;
-        $container->get(ToolRegistryInterface::class)->registerTool(
+        $container->get(ToolRegistry::class)->registerTool(
             name: self::PROBE,
             description: 'Probe the CLI call context. Second sentence.',
             handler: new class($accessor, $marker, $release) {
@@ -367,7 +367,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     public function testBundledTaskSchemasExposeSnakeCaseFlagsWithoutCamelCaseAliases(): void
     {
         $workspace = new WorkspaceFixture();
-        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        $registry = self::getContainer()->get(ToolRegistry::class);
         try {
             // The installer must not resolve through symlinks to real settings/skills.
             $this->assertSame($workspace->directory, realpath($workspace->directory));
@@ -467,7 +467,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             default => ['content' => [['type' => 'text', 'text' => 'first part'], ['type' => 'text', 'text' => 'second part']], 'isError' => false],
         });
         $invoker = new McpToolInvoker($servers, $container->get(StackToolExecutionContextAccessor::class), $container->get(McpResultMapper::class), new NullLogger());
-        $container->get(ToolRegistryInterface::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['queryText' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
+        $container->get(ToolRegistry::class)->addDynamicTool(name: 'fixture_lookup', description: 'Look up.', parametersJsonSchema: ['type' => 'object', 'properties' => ['queryText' => ['type' => 'string']]], handler: new McpToolHandler('fixture', 'lookup', $invoker));
         $toolSets = $this->createStub(ToolSetResolverInterface::class);
         $toolSets->method('resolve')->willReturn(new ActiveToolSet(toolNames: ['bash'], allowListNames: ['bash', 'fixture_lookup']));
         try {
@@ -482,7 +482,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 'echo "<<<"; "$HATFIELD_CLI" mcp fixture_lookup --queryText error 2>&1 >/dev/null; echo ">>> $?"',
             ]), toolSets: $toolSets));
         } finally {
-            $container->get(ToolRegistryInterface::class)->removeDynamicTool('fixture_lookup');
+            $container->get(ToolRegistry::class)->removeDynamicTool('fixture_lookup');
         }
 
         $this->assertSame([0, '{"total":2,"ids":["a","b"]}'], [$sections[0]['exit'], trim($sections[0]['text'])]);
@@ -863,7 +863,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $container->get(StackToolExecutionContextAccessor::class),
             $container->get(NestedToolExecutor::class),
             $toolSets ?? $container->get(ToolSetResolverInterface::class),
-            $container->get(ToolRegistryInterface::class),
+            $container->get(ToolRegistry::class),
             $container->get(RegistryBackedToolbox::class),
             $container->get(McpDiscoveryService::class),
             $container->get(McpContextBuilder::class),

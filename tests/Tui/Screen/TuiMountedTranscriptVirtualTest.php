@@ -37,9 +37,9 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\StreamingMarkdownTranscriptWidget;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\ToolExchangeTranscriptWidget;
@@ -251,7 +251,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         $this->assertStringContainsString('Grok Build usage balance exhausted', $logger->records[0]['context']['reason']);
 
         $tui = new Tui(terminal: new VirtualTerminal(columns: 160, rows: 20));
-        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('errors', [])), displayState: new TranscriptDisplayState(compactGroups: false));
+        $transcript = new TranscriptMountedWidget(theme: new TuiTheme(new ThemePalette('errors', [])), displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new RunLifecycleProjectionSubscriber());
@@ -273,7 +273,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
         Clock::set($clock);
         $terminal = new VirtualTerminal(columns: 100, rows: 40);
         $tui = new Tui(terminal: $terminal);
-        $transcript = new TranscriptMountedWidget(theme: new DefaultTheme(new ThemePalette('timers', [])), displayState: new TranscriptDisplayState(compactGroups: false));
+        $transcript = new TranscriptMountedWidget(theme: new TuiTheme(new ThemePalette('timers', [])), displayState: new TranscriptDisplayState(compactGroups: false));
         $tui->add($transcript);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new ToolProjectionSubscriber(
@@ -375,7 +375,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
             ThemeColorEnum::MarkdownQuote->value => 'bright_blue',
             ThemeColorEnum::MarkdownHr->value => 'bright_white',
         ]);
-        $theme = new DefaultTheme($palette);
+        $theme = new TuiTheme($palette);
         $terminal = new VirtualTerminal(columns: 100, rows: 30);
         $tui = new Tui(terminal: $terminal);
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($palette));
@@ -932,7 +932,7 @@ final class TuiMountedTranscriptVirtualTest extends TestCase
      */
     private function attachedTranscript(): array
     {
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $terminal = new VirtualTerminal(columns: 100, rows: 40);
         $tui = new Tui(terminal: $terminal);
         $transcript = new TranscriptMountedWidget(theme: $theme, displayState: new TranscriptDisplayState(compactGroups: false));

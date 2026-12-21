@@ -47,7 +47,7 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 
@@ -175,7 +175,7 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
         PipelineCapturingAgentRunner $childRunner,
         ?ExecuteToolCall $prepare = null,
     ): SubagentExecutionService {
-        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        $registry = self::getContainer()->get(ToolRegistry::class);
         $policy = new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig());
 
         return Support\SubagentExecutionServiceFactory::build([
@@ -208,7 +208,7 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
-            'toolRegistry' => self::getContainer()->get(ToolRegistryInterface::class),
+            'toolRegistry' => self::getContainer()->get(ToolRegistry::class),
         ], $prepare);
     }
 

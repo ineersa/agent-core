@@ -19,7 +19,7 @@ use Ineersa\Tui\Setup\ExtensionsSetupScreen;
 use Ineersa\Tui\Setup\SetupScreen;
 use Ineersa\Tui\Setup\UnifiedSetupScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
@@ -80,7 +80,7 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame($this->isolatedHome().'/.hatfield', realpath(\dirname($userPath)));
         $this->assertFalse(is_link($userPath));
         $originalUser = is_file($userPath) ? file_get_contents($userPath) : null;
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $provider = null;
         $agentDir = $cwd.'/.hatfield/agents';
         $agent = $agentDir.'/fixture.md';
@@ -285,7 +285,7 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $pane = new ContainerWidget();
         $tui->add($pane);
         $flow = ProvidersSetupFlow::for($container->get(AiCatalog::class), $writer, $container->get(AppConfig::class));
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $container->get(CoreSettingsScreen::class)->mount($tui, $pane, SettingsLayerEnum::User, $flow, $tui->stop(...), static fn (string $text) => new TextWidget($text), $theme, static fn () => null);
         $tui->start();
         try {
@@ -402,7 +402,7 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $pane = new ContainerWidget();
         $tui->add($pane);
         $flow = ProvidersSetupFlow::for($container->get(AiCatalog::class), $writer, $container->get(AppConfig::class));
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $container->get(CoreSettingsScreen::class)->mount($tui, $pane, $scope, $flow, $tui->stop(...), static fn (string $text) => new TextWidget($text), $theme, static fn () => null);
         $tui->start();
         try {
@@ -448,7 +448,7 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $pane = new ContainerWidget();
         $tui->add($pane);
         $flow = ProvidersSetupFlow::for($container->get(AiCatalog::class), $writer, $container->get(AppConfig::class));
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $container->get(CoreSettingsScreen::class)->mount($tui, $pane, SettingsLayerEnum::Project, $flow, $tui->stop(...), static fn (string $text) => new TextWidget($text), $theme, static fn () => null);
         $tui->start();
         try {

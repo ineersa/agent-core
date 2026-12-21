@@ -35,7 +35,7 @@ final readonly class RuntimeEventCallbacks
         private readonly string $eventType,
         ?callable $onHumanInputRequested = null,
     ) {
-        $this->onHumanInputRequested = self::toClosure($onHumanInputRequested);
+        $this->onHumanInputRequested = null !== $onHumanInputRequested ? \Closure::fromCallable($onHumanInputRequested) : null;
     }
 
     /**
@@ -43,8 +43,23 @@ final readonly class RuntimeEventCallbacks
      */
     public function dispatch(RuntimeEvent $event, string $runId): void
     {
-        if (null !== $this->onHumanInputRequested && RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
-            $this->invoke($this->onHumanInputRequested, $event, $runId, 'onHumanInputRequested');
+        if (null === $this->onHumanInputRequested || RuntimeEventTypeEnum::HumanInputRequested->value !== $event->type) {
+            return;
+        }
+
+        try {
+            ($this->onHumanInputRequested)($event);
+        } catch (\Throwable $e) {
+            $this->logger->warning($this->logMessage, [
+                'component' => $this->component,
+                'event_type' => $this->eventType,
+                'run_id' => $runId,
+                'callback' => 'onHumanInputRequested',
+                'runtime_event_type' => $event->type,
+                'seq' => $event->seq,
+                'exception_class' => $e::class,
+                'exception_message' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -62,31 +77,5 @@ final readonly class RuntimeEventCallbacks
         }
 
         return $events;
-    }
-
-    /**
-     * @param \Closure(RuntimeEvent): void $callback
-     */
-    private function invoke(\Closure $callback, RuntimeEvent $event, string $runId, string $callbackName): void
-    {
-        try {
-            $callback($event);
-        } catch (\Throwable $e) {
-            $this->logger->warning($this->logMessage, [
-                'component' => $this->component,
-                'event_type' => $this->eventType,
-                'run_id' => $runId,
-                'callback' => $callbackName,
-                'runtime_event_type' => $event->type,
-                'seq' => $event->seq,
-                'exception_class' => $e::class,
-                'exception_message' => $e->getMessage(),
-            ]);
-        }
-    }
-
-    private static function toClosure(?callable $callback): ?\Closure
-    {
-        return null !== $callback ? \Closure::fromCallable($callback) : null;
     }
 }

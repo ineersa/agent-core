@@ -41,7 +41,7 @@ use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\Clock\NativeClock;
 
@@ -132,8 +132,8 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
 
     private function defaultPolicyResolver(): AgentToolPolicyResolver
     {
-        $registry = $this->createStub(ToolRegistryInterface::class);
-        $registry->method('activeToolNames')->willReturn(['read']);
+        $registry = new ToolRegistry();
+        $registry->registerTool('read', 'read', new \stdClass(), '');
 
         return new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig());
     }
@@ -175,7 +175,7 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
             'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
-            'toolRegistry' => self::getContainer()->get(ToolRegistryInterface::class),
+            'toolRegistry' => self::getContainer()->get(ToolRegistry::class),
         ];
 
         return SubagentExecutionServiceFactory::build(array_merge($defaults, $overrides));

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
+use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandHandler;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 
 /**
  * Handles the /temporary slash command.
@@ -19,7 +19,7 @@ use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 final class TemporarySessionCommandHandler implements SlashCommandHandler
 {
     public function __construct(
-        private readonly TuiSessionSwitchServiceInterface $switch,
+        private readonly TuiSessionSwitchService $switch,
     ) {
     }
 

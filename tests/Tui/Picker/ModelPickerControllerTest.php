@@ -18,11 +18,9 @@ use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -125,7 +123,7 @@ class ModelPickerControllerTest extends TestCase
     {
         $service = $this->buildService(['favorite_models' => ['llama_cpp/flash']]);
 
-        $items = FavoritePickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
+        $items = ModelPickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
 
         $this->assertGreaterThanOrEqual(2, \count($items));
 
@@ -144,7 +142,7 @@ class ModelPickerControllerTest extends TestCase
     {
         $service = $this->buildService();
 
-        $items = FavoritePickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
+        $items = ModelPickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
 
         $this->assertGreaterThanOrEqual(2, \count($items));
 
@@ -216,6 +214,34 @@ class ModelPickerControllerTest extends TestCase
         $this->assertTrue($modelService->isFavorite($model));
     }
 
+    #[Test]
+    public function favouritesPickerSpaceTogglesAndEnterClosesWithoutSwitchingModel(): void
+    {
+        $modelService = $this->buildService();
+        $favorite = new AiModelReference('deepseek', 'deepseek-v4-pro');
+        $this->assertFalse($modelService->isFavorite($favorite));
+        $harness = new VirtualTuiHarness(sessionId: 'picker');
+        $state = new TuiSessionState('picker');
+        $controller = new ModelPickerController($harness->tui(), $harness->screen(), $state, $modelService, $this->modelResolver, $this->appConfig, new NullLogger());
+        $current = $this->modelResolver->getCurrentModel('picker')?->toString();
+        $items = ModelPickerController::buildFavoritesItems($modelService, $this->modelResolver, $this->createTheme());
+
+        $controller->openFavorites();
+        $list = $harness->tui()->getFocus();
+        $this->assertInstanceOf(SelectListWidget::class, $list);
+        $list->setSelectedIndex(ModelPickerController::findItemIndex($items, $favorite->toString()) ?? -1);
+        $list->handleInput(' ');
+        $this->assertTrue($modelService->isFavorite($favorite));
+
+        $list->setSelectedIndex(ModelPickerController::findItemIndex($items, 'llama_cpp/flash') ?? -1);
+        $list->handleInput("\r");
+
+        $this->assertFalse($controller->isOpen());
+        $this->assertNotSame('llama_cpp/flash', $current);
+        $this->assertSame($current, $this->modelResolver->getCurrentModel('picker')?->toString());
+        $this->assertSame('', $state->footerModel);
+    }
+
     // ── Helpers ──
 
     public function testLongModelAndFavoriteItemsOccupyOneRowAfterToggle(): void
@@ -232,10 +258,8 @@ class ModelPickerControllerTest extends TestCase
         foreach ([40, 80, 200] as $columns) {
             foreach ([false, true] as $favorites) {
                 $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'picker');
-                $picker = $favorites
-                    ? new FavoritePickerController($harness->tui(), $harness->screen(), $service, $this->modelResolver, new NullLogger())
-                    : new ModelPickerController($harness->tui(), $harness->screen(), new TuiSessionState('picker'), $service, $this->modelResolver, $this->appConfig, new NullLogger());
-                $picker->open();
+                $picker = new ModelPickerController($harness->tui(), $harness->screen(), new TuiSessionState('picker'), $service, $this->modelResolver, $this->appConfig, new NullLogger());
+                $favorites ? $picker->openFavorites() : $picker->open();
                 $list = $harness->tui()->getFocus();
                 $this->assertInstanceOf(SelectListWidget::class, $list);
                 $this->assertCount(11, $list->render(new RenderContext($columns, 1000)));
@@ -254,7 +278,7 @@ class ModelPickerControllerTest extends TestCase
      */
     private function createTheme(): TuiTheme
     {
-        return new DefaultTheme(new ThemePalette(name: 'test', colors: []));
+        return new TuiTheme(new ThemePalette(name: 'test', colors: []));
     }
 
     private function buildService(array $aiOverrides = []): ModelSelectionService

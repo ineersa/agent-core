@@ -16,8 +16,8 @@ use Ineersa\Tui\Setup\DefinitionSetupScreen;
 use Ineersa\Tui\Setup\ExtensionsSetupScreen;
 use Ineersa\Tui\Setup\SetupScreen;
 use Ineersa\Tui\Setup\UnifiedSetupScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
+use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
@@ -50,7 +50,7 @@ final readonly class SetupCommand
             return Command::FAILURE;
         }
         $layer = $project ? SettingsLayerEnum::Project : SettingsLayerEnum::User;
-        $theme = new DefaultTheme($this->themes->getOrThrow($this->config->tui->theme));
+        $theme = new TuiTheme($this->themes->getOrThrow($this->config->tui->theme));
         $tui = new Tui();
         (new UnifiedSetupScreen($theme))->mount($tui, $layer, function (SettingsLayerEnum $scope) use ($theme): array {
             $app = $this->settingsService->loadConfig($scope);

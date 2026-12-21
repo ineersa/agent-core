@@ -17,7 +17,7 @@ use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
-use Ineersa\CodingAgent\Tool\ToolRegistryInterface;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Yaml\Yaml;
@@ -116,7 +116,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         $this->assertSame(4, $catalog->generation, 'A new generation, so readers see the change.');
         // What the tool-set resolver registers for the session's requests from now on.
         self::getContainer()->get(McpToolRegistrar::class)->registerUsingCatalogFrom($sessionId, $sessionId);
-        $registry = self::getContainer()->get(ToolRegistryInterface::class);
+        $registry = self::getContainer()->get(ToolRegistry::class);
         $this->assertNotNull($registry->toolDefinition('kept_lookup'));
         $this->assertNull($registry->toolDefinition('gone_lookup'));
     }

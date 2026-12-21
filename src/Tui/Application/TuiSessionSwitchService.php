@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadIntentDTO;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
-use Ineersa\Tui\Runtime\Contract\TuiSessionSwitchServiceInterface;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Psr\Log\LoggerInterface;
@@ -32,7 +31,7 @@ use Symfony\Component\Tui\Tui;
  * QuestionController, and transcript projector instances, so no
  * reset choreography is needed here.
  */
-class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
+final class TuiSessionSwitchService
 {
     // ── Pending switch state (consumed after event loop exits) ──
     private ?string $pendingResumeSessionId = null;
@@ -149,6 +148,18 @@ class TuiSessionSwitchService implements TuiSessionSwitchServiceInterface
         return $target;
     }
 
+    /**
+     * Select a user prompt or final assistant answer in linear history.
+     *
+     * Cancels the current run, then dispatches a select_history_turn command
+     * via AgentSessionClient::send(). The controller subprocess appends
+     * a history_position_set event, rebuilds RunState, and emits run.history_position_changed.
+     *
+     * Unlike requestResume/requestNewDraft, this does NOT stop the event
+     * loop — the history position change is observed reactively via RuntimeEventPoller.
+     *
+     * @throws \RuntimeException if there is no active session or run handle
+     */
     public function selectHistoryTurn(int $targetTurnNo, string $role = 'user'): void
     {
         if (null === $this->state->handle) {
