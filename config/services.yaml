@@ -81,9 +81,6 @@ services:
     Ineersa\AgentCore\Contract\Hook\TransformContextHookInterface:
       tags: ['agent_core.transform_context_hook']
 
-    Ineersa\CodingAgent\Compaction\BeforeCompactionHookInterface:
-      tags: ['coding_agent.before_compaction_hook']
-
     # Built-in tool providers are auto-collected by ToolRegistry
     # for permanent registration during registry construction.
     Ineersa\CodingAgent\Tool\HatfieldToolProviderInterface:
@@ -1148,10 +1145,6 @@ services:
   Ineersa\AgentCore\Application\Handler\HookDispatcher:
     arguments:
       $subscribers: !tagged_iterator agent_core.hook_subscriber
-
-  Ineersa\CodingAgent\Compaction\CompactionHookDispatcher:
-    arguments:
-      $hooks: !tagged_iterator coding_agent.before_compaction_hook
 
   Symfony\Component\Clock\MonotonicClock: ~
 

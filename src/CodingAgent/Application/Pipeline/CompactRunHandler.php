@@ -20,12 +20,11 @@ use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Infrastructure\RunLogContext;
-use Ineersa\CodingAgent\Compaction\CompactionHookContextDTO;
-use Ineersa\CodingAgent\Compaction\CompactionHookDispatcher;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\CompactionRuntimeSettingsDTO;
 use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
+use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -47,7 +46,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         private CompactionServiceInterface $compactionService,
         private AppConfig $appConfig,
         private EventFactory $eventFactory,
-        private CompactionHookDispatcher $hookDispatcher,
         private ExtensionCompactionHookDispatcher $extensionHookDispatcher,
         private RunRelationshipReaderInterface $relationshipReader,
         private NormalizerInterface $normalizer,
@@ -209,10 +207,14 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
 
         // ── Before-compaction hooks ──
         // Build safe scalar context — no raw AgentMessage lists exposed.
-        $hookContext = new CompactionHookContextDTO(
+        // Hooks receive the session-global required coverage watermark
+        // 1..RunState.lastSeq captured under this lock.
+        $hookResult = $this->extensionHookDispatcher->dispatchForCompactRun(new BeforeCompactionHookContextDTO(
             runId: $runId,
             turnNo: $state->turnNo,
             trigger: $message->trigger,
+            requiredStartSeq: 1,
+            requiredEndSeq: $state->lastSeq,
             tokenEstimateBefore: $preparation->tokenEstimateBefore,
             messagesCompacted: $preparation->messagesCompacted,
             messagesRetained: $preparation->messagesRetained,
@@ -221,15 +223,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             customInstructions: $message->customInstructions,
             resolvedModel: $resolvedModel,
             thinkingLevel: $thinkingLevel,
-        );
-
-        // Public extension hooks receive the session-global required coverage
-        // watermark 1..RunState.lastSeq captured under this lock.
-        $hookResult = $this->extensionHookDispatcher->dispatchForCompactRun(
-            internalContext: $hookContext,
-            requiredStartSeq: 1,
-            requiredEndSeq: $state->lastSeq,
-        );
+        ));
 
         // Hook cancel: emit context_compaction_failed, no worker dispatch.
         if ($hookResult->cancels()) {
@@ -241,8 +235,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
                 'hook_reason' => $hookResult->cancelReason,
             ]);
 
-            $sanitisedCancelMetadata = $this->hookDispatcher->sanitiseMetadata($hookResult->metadata);
-
             $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, [[
                 'type' => RunEventTypeEnum::ContextCompactionFailed->value,
                 'payload' => [
@@ -251,7 +243,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
                     'messages_replaced' => false,
                     'trigger' => $message->trigger,
                     'cancelled' => true,
-                    'hook_metadata' => $sanitisedCancelMetadata,
+                    'hook_metadata' => $hookResult->metadata,
                     'operation_idempotency_key' => $message->idempotencyKey(),
                 ],
             ]]);
@@ -275,8 +267,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         }
 
         // Replacement summary: skip LLM, build compacted messages directly.
-        // Sanitise metadata before it enters event payloads even in the
-        // replacement path (no transport, but event payload is persisted).
         if ($hookResult->hasReplacementSummary()) {
             return $this->handleReplacementSummary(
                 runId: $runId,
@@ -286,15 +276,12 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
                 replacementSummary: $hookResult->replacementSummary,
                 thinkingLevel: $thinkingLevel,
                 resolvedModel: $resolvedModel,
-                hookMetadata: $this->hookDispatcher->sanitiseMetadata($hookResult->metadata),
+                hookMetadata: $hookResult->metadata,
                 runtimeSettings: $runtimeSettings,
             );
         }
 
         // ── Normal async LLM path ──
-
-        // Sanitise hook metadata before it enters transport/event payloads.
-        $sanitisedHookMetadata = $this->hookDispatcher->sanitiseMetadata($hookResult->metadata);
 
         $summarizationMessages = $this->compactionService->buildSummarizationMessages(
             $preparation,
@@ -329,7 +316,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             tokenEstimateBefore: $preparation->tokenEstimateBefore,
             trigger: $message->trigger,
             continueAfterCompaction: $message->continueAfterCompaction,
-            hookMetadata: [] !== $sanitisedHookMetadata ? $sanitisedHookMetadata : null,
+            hookMetadata: [] !== $hookResult->metadata ? $hookResult->metadata : null,
         );
         $startedEvents = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, [[
             'type' => RunEventTypeEnum::ContextCompactionStarted->value,
@@ -348,7 +335,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
                 'messages_retained' => $preparation->messagesRetained,
                 'first_retained_index' => $preparation->firstRetainedIndex,
                 'prior_summary_present' => $preparation->priorSummaryPresent,
-                'hook_metadata' => $sanitisedHookMetadata,
+                'hook_metadata' => $hookResult->metadata,
                 'worker_request' => $this->normalizer->normalize($workerRequest),
             ],
         ]]);

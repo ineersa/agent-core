@@ -5,20 +5,18 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Compaction;
 
 /**
- * Result from a single {@see BeforeCompactionHookInterface::beforeCompaction()} call.
+ * Merged result of the public before-compaction extension hooks.
  *
- * Aggregated (mutably merged) by {@see CompactionHookDispatcher} across all
- * registered hooks.  The DTO is also the mutable aggregation container itself —
- * the dispatcher instantiates one empty instance and merges each hook result
- * into it.
+ * `ExtensionCompactionHookDispatcher` instantiates one empty instance and
+ * merges each hook result into it.
  *
  * Semantics:
  *  - cancelReason: non-null → stop iterating, emit context_compaction_failed.
  *  - replacementSummary: non-empty non-null → skip LLM, use this text as summary;
  *    only the first non-empty replacement is kept.
  *  - additionalInstructions: appended to existing custom instructions.
- *  - metadata: shallow-merged across hooks; must be JSON-safe (scalar/list/map)
- *    after passing through {@see CompactionHookDispatcher::sanitiseMetadata()}.
+ *  - metadata: shallow-merged across hooks; JSON-safe (scalar/list/map) once
+ *    the dispatcher returns it.
  */
 final class CompactionHookResultDTO
 {

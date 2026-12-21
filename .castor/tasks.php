@@ -63,7 +63,6 @@ use Symfony\Component\Lock\LockInterface;
 use function CastorTasks\acquire_castor_check_lock;
 use function CastorTasks\assert_castor_check_lane_artifacts_integrity;
 use function CastorTasks\assert_castor_check_run_no_process_leaks;
-use function CastorTasks\castor_check_lane_spawn;
 use function CastorTasks\castor_check_lock_enabled;
 use function CastorTasks\castor_check_lock_handle;
 use function CastorTasks\castor_cli_executable;
