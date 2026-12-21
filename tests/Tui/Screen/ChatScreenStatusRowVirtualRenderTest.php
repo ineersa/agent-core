@@ -37,7 +37,7 @@ final class ChatScreenStatusRowVirtualRenderTest extends TestCase
         $screen->setTranscriptBlocks([
             (new TranscriptBlockFactory())->system(runId: self::SESSION_ID, text: 'anchor transcript', seq: 1),
         ]);
-        $screen->promptEditor()->setText('editor anchor');
+        $screen->promptEditor()->getWidget()->setText('editor anchor');
 
         $harness->render();
         $emptyText = $harness->plainScreenText();

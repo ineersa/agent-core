@@ -138,7 +138,7 @@ final class SubmitListenerReasoningNoticeClearTest extends TestCase
         $tui = $harness->tui();
         $this->registerSubmitListener($client, $state, $screen, $tui);
 
-        $screen->promptEditor()->setText('next turn');
+        $screen->promptEditor()->getWidget()->setText('next turn');
         $this->fireSubmit($screen, $tui);
 
         $this->assertSame('minimal', $state->footerReasoning);
@@ -168,7 +168,7 @@ final class SubmitListenerReasoningNoticeClearTest extends TestCase
         $tui = $harness->tui();
         $this->registerSubmitListener($client, $state, $screen, $tui);
 
-        $screen->promptEditor()->setText('describe [Image #1]');
+        $screen->promptEditor()->getWidget()->setText('describe [Image #1]');
         $this->fireSubmit($screen, $tui, 'describe [Image #1]');
 
         $this->assertArrayHasKey('reasoning', $this->statusEntries($screen));

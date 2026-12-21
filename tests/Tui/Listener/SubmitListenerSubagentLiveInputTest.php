@@ -237,7 +237,7 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
         $theme = new DefaultTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $this->state->sessionId, $promptEditor);
-        $promptEditor->setText($text);
+        $promptEditor->getWidget()->setText($text);
 
         $context = $this->buildTuiContext()
             ->withTui($tui)

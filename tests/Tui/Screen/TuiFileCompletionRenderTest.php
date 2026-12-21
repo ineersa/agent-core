@@ -76,7 +76,7 @@ final class TuiFileCompletionRenderTest extends TestCase
 
             $harness->sendInput("\t");
 
-            $acceptedText = $harness->screen()->promptEditor()->getText();
+            $acceptedText = $harness->screen()->promptEditor()->getWidget()->getText();
             $this->assertStringContainsString('@home/testfiles', $acceptedText, 'Second Tab should insert accepted @ path');
 
             $afterAcceptScreen = $harness->plainScreenText();

@@ -63,7 +63,7 @@ final class PickerOverlayTest extends TestCase
             text: implode("\n", array_map(static fn (int $i): string => 'Transcript sentinel '.$i, range(1, $lineCount))),
             seq: 1,
         )]);
-        $screen->promptEditor()->replaceText('Draft sentinel');
+        $screen->promptEditor()->typeText('Draft sentinel');
         $tui->setFocus($screen->editorWidget());
         $tui->requestRender();
         $tui->processRender();

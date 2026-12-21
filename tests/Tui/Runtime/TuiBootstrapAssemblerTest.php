@@ -114,7 +114,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $oldRequest = $state->handle->bootstrapRequestId;
             $oldMounts = $mounts;
             $localInput = $state->queuedFollowUps = ['Locally queued input'];
-            $harness->screen()->promptEditor()->replaceText('Preserved editor draft');
+            $harness->screen()->promptEditor()->typeText('Preserved editor draft');
             $client->send('42', new UserCommand(UserCommandTypeEnum::FollowUp, 'exit-controller'));
             $this->awaitPeerExit($client);
             // No explicit attach, fake client, or recovery callback: ordinary
@@ -183,7 +183,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $context->sessionServices->questionCoordinator->enqueue(new QuestionRequest(
                 'child-question', QuestionKind::Confirm,
                 'Child question', runId: 'child-42'));
-            $harness->screen()->promptEditor()->replaceText('Preserved draft');
+            $harness->screen()->promptEditor()->typeText('Preserved draft');
             $state->queuedFollowUps = ['Local parent input'];
             (new Filesystem())->dumpFile($directory.'/child-run', 'child-42');
             (new Filesystem())->dumpFile($directory.'/suffix-type', RuntimeEventTypeEnum::RunCancelled->value);
@@ -203,7 +203,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $this->assertSame([], $state->queuedFollowUps);
             $this->assertExactAck($directory);
             static::getContainer()->get(SubmitListener::class)->register($context);
-            $harness->screen()->promptEditor()->replaceText('Ordinary parent submission');
+            $harness->screen()->promptEditor()->typeText('Ordinary parent submission');
             $harness->tui()->setFocus($harness->screen()->editorWidget());
             $harness->tui()->handleInput("\r");
             $wait(static fn (): bool => str_contains($harness->plainScreenText(), 'Ordinary parent submission'));
@@ -222,7 +222,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         [$state, $harness, $poller] = $this->scope();
         [$cut, $available, $frame, $end] = $this->transfer(status: $status);
         $state->queuedFollowUps = ['Deferred first', 'Deferred second'];
-        $harness->screen()->promptEditor()->replaceText('Fresh draft');
+        $harness->screen()->promptEditor()->typeText('Fresh draft');
         $events = [$available, $frame, $end];
         $client = $this->createMock(AgentSessionClient::class);
         $client->method('events')->willReturnCallback(static function () use (&$events): array {
@@ -395,7 +395,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $command = new SlashCommand('reload', '', '/reload');
         $this->assertInstanceOf(TranscriptMessage::class, $reload->handle($command));
         $this->assertNull($switch->consumePendingReload());
-        $harness->screen()->promptEditor()->replaceText('');
+        $harness->screen()->promptEditor()->typeText('');
         $this->assertInstanceOf(NoOp::class, $reload->handle($command));
         $this->assertSame('42', $switch->consumePendingReload()?->sessionId);
     }
@@ -688,7 +688,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $tick();
             $tick();
             $this->assertSame(1, \count(array_filter($this->submittedTexts($directory), static fn (string $text): bool => 'Startup follow-up' === $text)));
-            $harness->screen()->promptEditor()->replaceText('Ordinary user input');
+            $harness->screen()->promptEditor()->typeText('Ordinary user input');
             $harness->tui()->setFocus($harness->screen()->editorWidget());
             $harness->tui()->handleInput("\r");
             $this->pumpUntil($client, $state, $harness, $poller,
@@ -929,7 +929,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $services->commandRegistry->bind('reload', new ReloadCommandHandler($switch, $state, $harness->screen(), $questions));
         $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())->withState($state)->withClient($client)->withSessionServices($services)->build();
         static::getContainer()->get(SubmitListener::class)->register($context);
-        $harness->screen()->promptEditor()->replaceText('/reload');
+        $harness->screen()->promptEditor()->typeText('/reload');
         $harness->tui()->setFocus($harness->screen()->editorWidget());
         $harness->tui()->handleInput("\r");
         $intent = $switch->consumePendingReload();

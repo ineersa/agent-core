@@ -135,7 +135,7 @@ final class SessionPickerController
                 // before closing so the cursor lands on the space
                 // after the session id, ready for the new name.
                 $screen = $this->screen;
-                $screen->promptEditor()->replaceText('/rename '.$sessionId.' ');
+                $screen->promptEditor()->typeText('/rename '.$sessionId.' ');
                 $screen->requestRender();
 
                 $this->closePicker();

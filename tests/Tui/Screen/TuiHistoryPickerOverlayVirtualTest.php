@@ -135,7 +135,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         unset($oldTui, $oldState, $oldTicks, $oldClient);
         gc_collect_cycles();
         [$freshTui, $freshState, $freshTicks, $freshClient] = $this->virtualSession($run);
-        $freshTui->screen()->promptEditor()->replaceText('LOCAL_DRAFT');
+        $freshTui->screen()->promptEditor()->typeText('LOCAL_DRAFT');
         $freshState->handle = $freshClient->attach($run);
         $freshState->beginBootstrapAttach();
         $this->consumeMaintenance();

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Editor;
 
-use Symfony\Component\Tui\Input\Keybindings;
 use Symfony\Component\Tui\Widget\EditorWidget;
 
 /**
@@ -27,70 +26,13 @@ final class PromptEditor
         $this->widget = new EditorWidget();
     }
 
-    // ─── Configuration ────────────────────────────────────────────
-
-    /**
-     * @return $this
-     */
-    public function setMinVisibleLines(int $lines): self
-    {
-        $this->widget->setMinVisibleLines($lines);
-
-        return $this;
-    }
-
-    /**
-     * @return $this
-     */
-    public function setMaxVisibleLines(?int $lines): self
-    {
-        $this->widget->setMaxVisibleLines($lines);
-
-        return $this;
-    }
-
-    /**
-     * Apply custom keybindings to the underlying EditorWidget.
-     *
-     * Widget-level keybindings override EditorWidget defaults for the
-     * same action names. To add a keybinding without removing the
-     * default keys for an action, include both the new and default
-     * key identifiers in the binding list.
-     *
-     * @return $this
-     */
-    public function setKeybindings(Keybindings $keybindings): self
-    {
-        $this->widget->setKeybindings($keybindings);
-
-        return $this;
-    }
-
     // ─── Text access ────────────────────────────────────────────
-
-    public function getText(): string
-    {
-        return $this->widget->getText();
-    }
-
-    /**
-     * Set editor text with cursor at (0,0).
-     *
-     * Prefer {@see typeText()} when the editor should behave as
-     * if the user typed the content — it places the cursor at the
-     * end of the text, which is the state assumed by completion
-     * providers (cursor-at-end).
-     */
-    public function setText(string $text): void
-    {
-        $this->widget->setText($text);
-    }
 
     /**
      * Set editor text with the cursor at the end — the state
      * assumed by completion providers (cursor-at-end).
      *
-     * Uses {@see setText()} to set the content, then navigates
+     * Uses {@see EditorWidget::setText()} to set the content, then navigates
      * to the end of the text using normal keyboard operations
      * (DOWN for each line, then END).  No clearing, reinserting,
      * or bracketed paste is involved.
@@ -112,7 +54,7 @@ final class PromptEditor
      * using only normal editor editing operations
      * ({@see EditorWidget::handleInput()}).
      *
-     * Does NOT clear the editor, does NOT use {@see setText()},
+     * Does NOT clear the editor, does NOT use {@see EditorWidget::setText()},
      * and does NOT use bracketed paste — this keeps the editor's
      * internal state (lines, cursor, undo/kill ring, viewport)
      * fully intact through the completion edit.
@@ -186,40 +128,7 @@ final class PromptEditor
         }
     }
 
-    /**
-     * Replace all editor text and leave the cursor at the end.
-     *
-     * Delegates to {@see typeText()}: {@see EditorWidget::handleInput()}
-     * rejects control characters (including "\n" via
-     * StringUtils::hasControlChars), so inserting multiline text through
-     * the character-input path would silently drop newlines. typeText()
-     * sets the buffer directly (preserving "\n") and navigates to the
-     * end with the documented synthetic DOWN/END keystrokes.
-     *
-     * EditorWidget exposes no public cursor-position API and the task
-     * policy forbids private access, so the synthetic-navigation
-     * workaround stays until an upstream cursor API exists.
-     *
-     * Prefer {@see acceptCompletion()} for completion acceptance —
-     * it preserves multi-line content and respects the editor's
-     * undo/line-structure invariants.  This method remains for
-     * full-editor replacement callers (e.g. single-line command
-     * insertion at replacementStart 0).
-     */
-    public function replaceText(string $text): void
-    {
-        $this->typeText($text);
-    }
-
     // ─── Lifecycle ───────────────────────────────────────────────
-
-    /**
-     * Clear the editor, resetting to empty text.
-     */
-    public function clear(): void
-    {
-        $this->widget->setText('');
-    }
 
     /**
      * Extract the current text and clear the editor.
@@ -240,8 +149,9 @@ final class PromptEditor
      * Expose the underlying Symfony TUI widget for wiring into the
      * TUI layout and listener registration.
      *
-     * Callers must not mutate text through this reference directly —
-     * use the PromptEditor lifecycle methods for that.
+     * Plain text reads and writes go through this widget; use
+     * {@see typeText()}, {@see acceptCompletion()} and {@see extract()}
+     * when the cursor or undo history must follow the edit.
      */
     public function getWidget(): EditorWidget
     {

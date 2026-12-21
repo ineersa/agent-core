@@ -222,7 +222,7 @@ final class SubagentLivePickerControllerTest extends TestCase
         $this->assertStringNotContainsString('Agents live', $buffer->getScreen());
         $this->assertStringContainsString('Retained transcript sentinel', $buffer->getScreen());
         $harness->tui()->handleInput('editor-ready');
-        $this->assertSame('editor-ready', $harness->screen()->promptEditor()->getText());
+        $this->assertSame('editor-ready', $harness->screen()->promptEditor()->getWidget()->getText());
     }
 
     #[Test]

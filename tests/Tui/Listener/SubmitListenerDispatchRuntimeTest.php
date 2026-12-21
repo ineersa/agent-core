@@ -143,7 +143,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $harness = new VirtualTuiHarness(sessionId: 'test-session');
         foreach (['A typed prompt', '/review pending', '!pwd'] as $text) {
             $this->dispatchSubmit($text, screen: $harness->screen());
-            $this->assertSame($text, $harness->screen()->promptEditor()->getText());
+            $this->assertSame($text, $harness->screen()->promptEditor()->getWidget()->getText());
             $this->assertSame([], $commands);
         }
         $this->state->sessionReady = true;
@@ -193,7 +193,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $this->dispatchSubmit($text, router: new SubmissionRouter(new CommandParser(), $registry), screen: $harness->screen());
 
         $this->assertSame([$text], $handled);
-        $this->assertSame('', $harness->screen()->promptEditor()->getText());
+        $this->assertSame('', $harness->screen()->promptEditor()->getWidget()->getText());
     }
 
     #[Test]
@@ -853,7 +853,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $harness->startInputLoop();
         try {
             $this->dispatchSubmit('/probe fail', screen: $harness->screen(), tui: $harness->tui());
-            $harness->screen()->promptEditor()->setText('/probe');
+            $harness->screen()->promptEditor()->getWidget()->setText('/probe');
             $harness->sendInput("\r");
             $after = self::paintedScreen($harness);
             $this->assertCount(1, $this->state->transcript);
@@ -879,11 +879,11 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         try {
             $submit = new \Fiber(fn () => $this->dispatchSubmit('/silent', screen: $harness->screen(), tui: $harness->tui()));
             $submit->start();
-            $harness->screen()->promptEditor()->setText('/missing-first');
+            $harness->screen()->promptEditor()->getWidget()->setText('/missing-first');
             $harness->sendInput("\r");
             $this->assertMatchesRegularExpression('~Running /silent.*Unknown command: /missing-first~s', self::paintedScreen($harness));
             $submit->resume();
-            $harness->screen()->promptEditor()->setText('/missing-second');
+            $harness->screen()->promptEditor()->getWidget()->setText('/missing-second');
             $harness->sendInput("\r");
             $this->assertMatchesRegularExpression('~Unknown command: /missing-first.*Unknown command: /missing-second~s', self::paintedScreen($harness));
             $this->assertCount(2, $this->state->transcript);
@@ -913,7 +913,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
             $submit->start();
             $this->assertStringContainsString('Running /probe', self::paintedScreen($harness));
             if ('clear' === $action) {
-                $harness->screen()->promptEditor()->setText('/clear');
+                $harness->screen()->promptEditor()->getWidget()->setText('/clear');
                 $harness->sendInput("\r");
             } elseif ('child' === $action) {
                 $this->state->subagentLiveView->active = true;
@@ -1063,7 +1063,7 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         }
 
         // Set the text in the editor (will be extracted by SubmitListener)
-        $promptEditor->setText($text);
+        $promptEditor->getWidget()->setText($text);
 
         $builder = $this->buildTuiContext()
             ->withTui($tui)

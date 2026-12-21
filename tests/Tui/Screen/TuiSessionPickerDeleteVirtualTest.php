@@ -150,7 +150,7 @@ final class TuiSessionPickerDeleteVirtualTest extends IsolatedKernelTestCase
             $delta = $harness->terminal()->consumeOutput();
             $this->assertStringNotContainsString('Retained session transcript', $delta);
             $this->assertStringNotContainsString("\x1b[2J", $delta);
-            $this->assertSame('/rename '.$selectedId.' ', $harness->screen()->promptEditor()->getText());
+            $this->assertSame('/rename '.$selectedId.' ', $harness->screen()->promptEditor()->getWidget()->getText());
         } finally {
             $harness->stopInputLoop();
         }

@@ -55,8 +55,8 @@ final class PromptHistoryListenerTest extends TestCase
         // Send Up arrow (cursor_up) when editor is empty
         $this->editor->getWidget()->handleInput("\x1b[A");
 
-        $this->assertSame('second prompt', $this->editor->getText());
-        $this->assertNotSame('', $this->editor->getText());
+        $this->assertSame('second prompt', $this->editor->getWidget()->getText());
+        $this->assertNotSame('', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -73,19 +73,19 @@ final class PromptHistoryListenerTest extends TestCase
 
         // First Up — newest
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('newest prompt', $this->editor->getText());
+        $this->assertSame('newest prompt', $this->editor->getWidget()->getText());
 
         // Second Up — middle
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('middle prompt', $this->editor->getText());
+        $this->assertSame('middle prompt', $this->editor->getWidget()->getText());
 
         // Third Up — oldest
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('oldest prompt', $this->editor->getText());
+        $this->assertSame('oldest prompt', $this->editor->getWidget()->getText());
 
         // Fourth Up — nothing older, stays at oldest
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('oldest prompt', $this->editor->getText());
+        $this->assertSame('oldest prompt', $this->editor->getWidget()->getText());
     }
 
     // ─── Down walks forward / clears at end ───────────────────
@@ -107,7 +107,7 @@ final class PromptHistoryListenerTest extends TestCase
         // Down to go forward
         $this->editor->getWidget()->handleInput("\x1b[B"); // prompt 2
 
-        $this->assertSame('prompt 2', $this->editor->getText());
+        $this->assertSame('prompt 2', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -121,12 +121,12 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Up to recall
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('only prompt', $this->editor->getText());
+        $this->assertSame('only prompt', $this->editor->getWidget()->getText());
 
         // Down past newest — clears
         $this->editor->getWidget()->handleInput("\x1b[B");
-        $this->assertSame('', $this->editor->getText());
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -140,13 +140,13 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Recall via Up
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('second prompt', $this->editor->getText());
+        $this->assertSame('second prompt', $this->editor->getWidget()->getText());
 
         // The recalled text must leave the cursor at the END so subsequent
         // typing appends (raw EditorWidget::setText would leave the cursor
         // at (0,0) and insert at the start).
         $this->editor->getWidget()->handleInput('!');
-        $this->assertSame('second prompt!', $this->editor->getText());
+        $this->assertSame('second prompt!', $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -159,11 +159,11 @@ final class PromptHistoryListenerTest extends TestCase
         $this->registerListener();
 
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame("multi\nline prompt", $this->editor->getText());
+        $this->assertSame("multi\nline prompt", $this->editor->getWidget()->getText());
 
         // Cursor must be on the last line at the end.
         $this->editor->getWidget()->handleInput('!');
-        $this->assertSame("multi\nline prompt!", $this->editor->getText());
+        $this->assertSame("multi\nline prompt!", $this->editor->getWidget()->getText());
     }
 
     #[Test]
@@ -176,8 +176,8 @@ final class PromptHistoryListenerTest extends TestCase
         // Down on empty editor with no history — falls through to editor
         $this->editor->getWidget()->handleInput("\x1b[B");
 
-        $this->assertSame('', $this->editor->getText());
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     // ─── Typing normal input exits history mode ───────────────
@@ -193,24 +193,24 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Up to recall
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('previous prompt', $this->editor->getText());
+        $this->assertSame('previous prompt', $this->editor->getWidget()->getText());
 
         // Type a character while the recalled history text is still in the
         // editor.  The onInput callback sees a non-Up/Down key and exits
         // navigation.  Then the editor widget handles the key normally,
         // inserting it.  Editor now has "previous promptx".
         $this->editor->getWidget()->handleInput('x');
-        $this->assertStringContainsString('previous prompt', $this->editor->getText());
+        $this->assertStringContainsString('previous prompt', $this->editor->getWidget()->getText());
 
         // Now press Up again while editor is NOT empty — should NOT
         // recall history (navigation was exited).
-        $beforeUp = $this->editor->getText();
+        $beforeUp = $this->editor->getWidget()->getText();
         $this->editor->getWidget()->handleInput("\x1b[A");
         // Text should be unchanged because Up was handled as cursor
         // movement within the editor, not as history navigation.
         // In a real TUI, the cursor would move up a line (within the editor).
         // In this test without a real render context, the text stays the same.
-        $this->assertSame($beforeUp, $this->editor->getText());
+        $this->assertSame($beforeUp, $this->editor->getWidget()->getText());
     }
 
     // ─── Up does not intercept when editor has content ────────
@@ -225,7 +225,7 @@ final class PromptHistoryListenerTest extends TestCase
         $this->registerListener();
 
         // Type some text in the editor
-        $this->editor->setText('hello');
+        $this->editor->getWidget()->setText('hello');
 
         // Press Up — should NOT recall history (editor has content)
         $this->editor->getWidget()->handleInput("\x1b[A");
@@ -233,7 +233,7 @@ final class PromptHistoryListenerTest extends TestCase
         // Text should be unchanged — the up was handled by the editor's
         // cursor movement (which in a test without real TUI may not visibly
         // change text, but it shouldn't have been consumed by history)
-        $this->assertSame('hello', $this->editor->getText());
+        $this->assertSame('hello', $this->editor->getWidget()->getText());
     }
 
     // ─── No user blocks means no history ──────────────────────
@@ -250,7 +250,7 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->editor->getWidget()->handleInput("\x1b[A");
 
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     // ─── Down variant escape sequence ─────────────────────────
@@ -265,11 +265,11 @@ final class PromptHistoryListenerTest extends TestCase
         $this->registerListener();
 
         $this->editor->getWidget()->handleInput("\x1b[A"); // recall
-        $this->assertSame('a prompt', $this->editor->getText());
+        $this->assertSame('a prompt', $this->editor->getWidget()->getText());
 
         // Alternate down sequence \x1bOB
         $this->editor->getWidget()->handleInput("\x1bOB");
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     // ─── Up with alternate escape sequence ────────────────────
@@ -286,7 +286,7 @@ final class PromptHistoryListenerTest extends TestCase
         // Alternate up sequence \x1bOA
         $this->editor->getWidget()->handleInput("\x1bOA");
 
-        $this->assertSame('my prompt', $this->editor->getText());
+        $this->assertSame('my prompt', $this->editor->getWidget()->getText());
     }
 
     // ─── Up at oldest multiline prompt is consumed as no-op ──
@@ -303,12 +303,12 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Recall the only (and oldest) prompt
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame($multiline, $this->editor->getText());
+        $this->assertSame($multiline, $this->editor->getWidget()->getText());
 
         // Press Up again — at oldest, should be consumed as no-op
         // (not let through to editor cursor movement within multiline text)
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame($multiline, $this->editor->getText());
+        $this->assertSame($multiline, $this->editor->getWidget()->getText());
     }
 
     // ─── Multiline prompts are preserved ──────────────────────
@@ -325,7 +325,7 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->editor->getWidget()->handleInput("\x1b[A");
 
-        $this->assertSame($multiline, $this->editor->getText());
+        $this->assertSame($multiline, $this->editor->getWidget()->getText());
     }
 
     // ─── Resume: history seeded from transcript blocks ─────────
@@ -344,11 +344,11 @@ final class PromptHistoryListenerTest extends TestCase
 
         // First Up — newest user message
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('another old prompt', $this->editor->getText());
+        $this->assertSame('another old prompt', $this->editor->getWidget()->getText());
 
         // Second Up — older user message
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('prompt from before', $this->editor->getText());
+        $this->assertSame('prompt from before', $this->editor->getWidget()->getText());
     }
 
     // ─── History survival across transcript updates ───────────
@@ -365,10 +365,10 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Recall it
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('initial prompt', $this->editor->getText());
+        $this->assertSame('initial prompt', $this->editor->getWidget()->getText());
 
         // Exit navigation
-        $this->editor->clear();
+        $this->editor->getWidget()->setText('');
         $this->editor->getWidget()->handleInput('x');
 
         // Live submit appends to history (transcript poller is not the append path)
@@ -376,9 +376,9 @@ final class PromptHistoryListenerTest extends TestCase
 
         // Up should now start from the newest (new prompt)
         // But first, the editor needs to be empty for Up to intercept.
-        $this->editor->clear();
+        $this->editor->getWidget()->setText('');
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('new prompt', $this->editor->getText());
+        $this->assertSame('new prompt', $this->editor->getWidget()->getText());
     }
 
     // ─── Helpers ────────────────────────────────────────────────
@@ -390,7 +390,7 @@ final class PromptHistoryListenerTest extends TestCase
         $this->registerListener();
 
         $this->editor->getWidget()->handleInput("\x1b[A");
-        $this->assertSame('', $this->editor->getText());
+        $this->assertSame('', $this->editor->getWidget()->getText());
     }
 
     #[Test]

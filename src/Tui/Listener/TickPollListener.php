@@ -263,15 +263,15 @@ final class TickPollListener implements TuiListenerRegistrar
                 // Local input since attach wins over bootstrap restore/clear.
                 // Live /history selection clears editorChangedSinceAttach first.
                 if (!$state->editorChangedSinceAttach) {
-                    $screen->promptEditor()->replaceText($state->pendingEditorPromptText);
+                    $screen->promptEditor()->typeText($state->pendingEditorPromptText);
                 }
                 $state->pendingEditorPromptText = null;
             }
 
             if (!$liveActive && null !== $state->pendingEditorRestoreText) {
                 $editor = $screen->promptEditor();
-                $draft = $editor->getText();
-                $editor->replaceText($state->pendingEditorRestoreText.('' !== $draft ? "\n\n".$draft : ''));
+                $draft = $editor->getWidget()->getText();
+                $editor->typeText($state->pendingEditorRestoreText.('' !== $draft ? "\n\n".$draft : ''));
                 $state->pendingEditorRestoreText = null;
             }
 

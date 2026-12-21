@@ -631,7 +631,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 90, rows: 30);
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [
             ['kind' => 'agent', 'label' => 'scout [⚠ needs input, backgrounded] 2% 4.5k/272k model', 'status' => ''],
             ['kind' => 'fork', 'label' => 'fork [⚠ needs input, backgrounded]', 'status' => ''],
@@ -678,7 +678,7 @@ class ChatScreenTest extends TestCase
         $screen->insertOverlayBeforeEditor($question);
         $screen->compactHeaderWidget()->setSnapshot(new CompactHeaderSnapshot(skills: ['testing']));
         foreach (['EDITOR_ANCHOR', "EDITOR_ANCHOR\nsecond line"] as $draft) {
-            $screen->promptEditor()->setText($draft);
+            $screen->promptEditor()->getWidget()->setText($draft);
             $text = $harness->plainScreenText();
             $this->assertStringContainsString('QUESTION_ANCHOR', $text);
             $this->assertStringContainsString('ANSWER_ANCHOR', $text);
@@ -693,7 +693,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness();
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('UNCHANGED_EDITOR');
+        $screen->promptEditor()->getWidget()->setText('UNCHANGED_EDITOR');
         $rows = [['kind' => 'fork', 'label' => 'fork 7% 19.3k/272k model', 'status' => '']];
         $screen->setBackgroundRows($rows);
         $harness->render();
@@ -716,7 +716,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 30, sessionId: 'overlay');
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [];
         foreach (range(1, 4) as $index) {
             $rows[] = ['kind' => 'agent', 'label' => 'ACTIVE_'.$index, 'status' => 'running'];
@@ -750,7 +750,7 @@ class ChatScreenTest extends TestCase
     {
         $harness = new VirtualTuiHarness(columns: 48, rows: 20);
         $screen = $harness->screen();
-        $screen->promptEditor()->setText('EDITOR_ANCHOR');
+        $screen->promptEditor()->getWidget()->setText('EDITOR_ANCHOR');
         $rows = [];
         foreach (['agent', 'fork', 'bash', 'code_mode'] as $kind) {
             $rows[] = ['kind' => $kind, 'label' => $kind.' '.str_repeat('long label ', 20), 'status' => 'running'];

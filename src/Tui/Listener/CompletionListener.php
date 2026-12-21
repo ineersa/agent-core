@@ -127,7 +127,7 @@ final class CompletionListener implements TuiListenerRegistrar
                     }
 
                     // Menu closed: query provider, open if suggestions.
-                    $text = $editor->getText();
+                    $text = $editor->getWidget()->getText();
                     $ctx = CompletionContext::forCursorAtEnd($text);
                     $suggestions = $provider->getSuggestions($ctx);
 
@@ -193,7 +193,7 @@ final class CompletionListener implements TuiListenerRegistrar
                 }
 
                 // ── Live completion on typing ─────────────────────────
-                $predictedText = self::predictNextText($editor->getText(), $data);
+                $predictedText = self::predictNextText($editor->getWidget()->getText(), $data);
 
                 if (null !== $predictedText) {
                     $ctx = CompletionContext::forCursorAtEnd($predictedText);

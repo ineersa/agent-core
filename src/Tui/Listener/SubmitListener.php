@@ -108,7 +108,7 @@ final class SubmitListener implements TuiListenerRegistrar
                 return;
             }
             if (!$state->sessionReady && !\in_array($router->resolveSlashCommandName($text), self::RESTORE_ALLOWED_COMMANDS, true)) {
-                $screen->promptEditor()->replaceText($text);
+                $screen->promptEditor()->typeText($text);
                 $screen->setWorkingMessage($state->bootstrapError ?? 'Restoring session. Input is not ready yet.');
 
                 return;

@@ -57,13 +57,13 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
         $initial = $harness->plainScreenText();
         $this->assertStringContainsString('QUESTION_HEADER', $initial);
 
-        $screen->promptEditor()->replaceText("First line\nSecond line\nThird line\nLast line");
+        $screen->promptEditor()->typeText("First line\nSecond line\nThird line\nLast line");
         $grown = $harness->plainScreenText();
         $this->assertStringContainsString('QUESTION_HEADER', $grown);
         $this->assertStringContainsString('Last line', $grown);
         $this->assertStringContainsString('session question-resize', $grown);
 
-        $screen->promptEditor()->replaceText('');
+        $screen->promptEditor()->typeText('');
         $this->assertSame($initial, $harness->plainScreenText(), 'Shrinking the editor must restore the question budget');
     }
 
@@ -403,7 +403,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
             skills: ['castor', 'testing'],
             agentNames: ['reviewer'],
         ));
-        $screen->promptEditor()->replaceText('Draft sentinel');
+        $screen->promptEditor()->typeText('Draft sentinel');
 
         $tui->requestRender(true);
         $tui->processRender();

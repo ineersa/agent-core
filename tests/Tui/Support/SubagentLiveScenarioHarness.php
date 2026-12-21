@@ -327,7 +327,7 @@ final class SubagentLiveScenarioHarness
 
     public function submit(string $text): void
     {
-        $this->promptEditor->setText($text);
+        $this->promptEditor->getWidget()->setText($text);
         $listeners = $this->tui->getEventDispatcher()->getListeners(SubmitEvent::class);
         if ([] === $listeners) {
             throw new \RuntimeException('SubmitEvent listener not registered');

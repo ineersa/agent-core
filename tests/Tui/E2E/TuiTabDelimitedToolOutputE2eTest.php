@@ -99,7 +99,7 @@ final class TuiTabDelimitedToolOutputE2eTest extends TestCase
         ]);
         $harness->screen()->setWorkingVisible(true);
         $harness->screen()->setWorkingMessage('Working...');
-        $harness->screen()->promptEditor()->setText('prompt anchor');
+        $harness->screen()->promptEditor()->getWidget()->setText('prompt anchor');
 
         $ansiFrame = $harness->ansiOutput();
         $expectedFrame = trim($harness->plainScreenText());
