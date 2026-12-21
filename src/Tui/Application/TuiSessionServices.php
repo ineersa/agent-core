@@ -8,7 +8,6 @@ use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\Command\SlashCommandRegistry;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Listener\PromptHistory;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
 use Ineersa\Tui\Picker\McpPickerController;
 use Ineersa\Tui\Picker\ModelPickerController;
@@ -41,7 +40,6 @@ final readonly class TuiSessionServices
         public QuestionController $questionController,
         public PromptHistory $promptHistory,
         public ModelPickerController $modelPicker,
-        public FavoritePickerController $favoritePicker,
         public SessionPickerController $sessionPicker,
         public HistoryPickerController $historyPicker,
         public SubagentLivePickerController $subagentLivePicker,

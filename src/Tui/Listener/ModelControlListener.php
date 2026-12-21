@@ -51,14 +51,13 @@ final class ModelControlListener implements TuiListenerRegistrar
         $appConfig = $this->appConfig;
         $commandRegistry = $services->commandRegistry;
         $pickerController = $services->modelPicker;
-        $favPickerController = $services->favoritePicker;
 
         // ── Bind /model slash command to the session handler ──
-        $modelHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen);
+        $modelHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $this->logger, $screen);
         $commandRegistry->bind('model', $modelHandler);
 
         // ── Bind /model-favourites slash command ──
-        $favCmdHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen, isFavourites: true);
+        $favCmdHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $this->logger, $screen, isFavourites: true);
         $commandRegistry->bind('model-favourites', $favCmdHandler);
 
         // ── Register Ctrl+P — cycle favorite models ──

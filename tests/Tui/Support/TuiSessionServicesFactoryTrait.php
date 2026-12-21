@@ -37,7 +37,6 @@ use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\PromptHistory;
-use Ineersa\Tui\Picker\FavoritePickerController;
 use Ineersa\Tui\Picker\HistoryPickerController;
 use Ineersa\Tui\Picker\McpAuthProcess;
 use Ineersa\Tui\Picker\McpCredentialActions;
@@ -158,7 +157,6 @@ trait TuiSessionServicesFactoryTrait
         $promptHistory->seedFrom($state->transcript);
 
         $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $modelResolver, $appConfig, new NullLogger());
-        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, $modelResolver, new NullLogger());
         $sessionPicker = new SessionPickerController($tui, $screen, $sessionStore, $switch);
         $historyPicker = new HistoryPickerController(
             $tui,
@@ -191,7 +189,6 @@ trait TuiSessionServicesFactoryTrait
             questionController: $questionController,
             promptHistory: $promptHistory,
             modelPicker: $modelPicker,
-            favoritePicker: $favoritePicker,
             sessionPicker: $sessionPicker,
             historyPicker: $historyPicker,
             subagentLivePicker: $subagentLivePicker,

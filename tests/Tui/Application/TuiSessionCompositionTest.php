@@ -139,7 +139,6 @@ final class TuiSessionCompositionTest extends TestCase
         $this->assertNotSame($scope1->questionController, $scope2->questionController);
         $this->assertNotSame($scope1->promptHistory, $scope2->promptHistory);
         $this->assertNotSame($scope1->modelPicker, $scope2->modelPicker);
-        $this->assertNotSame($scope1->favoritePicker, $scope2->favoritePicker);
         $this->assertNotSame($scope1->sessionPicker, $scope2->sessionPicker);
         $this->assertNotSame($scope1->historyPicker, $scope2->historyPicker);
         $this->assertNotSame($scope1->subagentLivePicker, $scope2->subagentLivePicker);
