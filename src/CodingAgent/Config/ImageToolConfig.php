@@ -61,16 +61,4 @@ final readonly class ImageToolConfig
         public int $jpegMinQuality = self::DEFAULT_JPEG_MIN_QUALITY,
     ) {
     }
-
-    /**
-     * DI factory — extract image settings from AppConfig entity.
-     *
-     * Used by the Symfony container via services.yaml factory definition
-     * so that autowired consumers receive the same instance that lives
-     * inside AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->tools->image;
-    }
 }

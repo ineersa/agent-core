@@ -228,27 +228,20 @@ services:
   Ineersa\CodingAgent\Config\AppConfig:
     factory: ['Ineersa\CodingAgent\Config\AppConfig', 'fromContainer']
     arguments:
-      $loader: '@Ineersa\CodingAgent\Config\AppConfigLoader'
-      $resources: '@Ineersa\CodingAgent\Config\AppResourceLocator'
-      $denormalizer: '@Symfony\Component\Serializer\SerializerInterface'
       $cwd: '%app.cwd%'
 
   Ineersa\CodingAgent\Config\CompactionConfig:
-    factory: ['Ineersa\CodingAgent\Config\CompactionConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").compaction'
 
   # ─── Prompt Templates ───
 
   Ineersa\CodingAgent\Config\PromptsConfig:
-    factory: ['Ineersa\CodingAgent\Config\PromptsConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").prompts'
 
   # ─── Agent Definitions ───
 
   Ineersa\CodingAgent\Config\AgentsConfig:
-    factory: ['Ineersa\CodingAgent\Config\AgentsConfig', 'fromAppConfig']
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").agents'
 
   Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDiscovery:
     arguments:
@@ -259,8 +252,6 @@ services:
 
   Ineersa\CodingAgent\PromptTemplate\PromptTemplateLoader:
     arguments:
-      $promptsConfig: '@Ineersa\CodingAgent\Config\PromptsConfig'
-      $runtimeConfig: '@Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig'
       $cwd: '%app.cwd%'
 
   # ─── Extension wiring ───
@@ -332,9 +323,7 @@ services:
 
   # LoggingConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\LoggingConfig:
-    factory: ['Ineersa\CodingAgent\Config\LoggingConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").logging'
 
   Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO:
     arguments:
@@ -375,28 +364,20 @@ services:
 
   # OutputCapConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\OutputCapConfig:
-    factory: ['Ineersa\CodingAgent\Config\OutputCapConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.outputCap'
 
   # ImageToolConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\ImageToolConfig:
-    factory: ['Ineersa\CodingAgent\Config\ImageToolConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.image'
 
   # BackgroundProcessConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\BackgroundProcessConfig:
-    factory: ['Ineersa\CodingAgent\Config\BackgroundProcessConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.backgroundProcess'
 
 
   # BashToolConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\BashToolConfig:
-    factory: ['Ineersa\CodingAgent\Config\BashToolConfig', 'fromAppConfig']
-    arguments:
-      - '@Ineersa\CodingAgent\Config\AppConfig'
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").tools.bash'
 
   # The tool surface starts from the tools.surface setting; a launch's own processes inherit its surface instead.
   Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig:
@@ -405,12 +386,8 @@ services:
 
   # BackgroundProcess store — uses Doctrine ORM EntityManager,
   # no custom normalizer. Schema is managed by Doctrine migrations.
-  # ProcessStore and ProcessLifecycle are autowired by Symfony DI.
+  # ProcessStore, ProcessLifecycle and BackgroundProcessConfig are autowired by Symfony DI.
   Ineersa\CodingAgent\Tool\BackgroundProcessManager:
-    arguments:
-      $store: '@Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore'
-      $lifecycle: '@Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle'
-      $config: '@Ineersa\CodingAgent\Config\BackgroundProcessConfig'
     calls:
       - registerShutdownHandler: []
 
@@ -419,9 +396,7 @@ services:
   # doctrine:migrations:migrate console command to avoid phar:// filesystem
   # scanning issues inside the PHAR. Dev doctrine:migrations commands are
   # still available from the source checkout.
-  Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor:
-    arguments:
-      $connection: '@doctrine.dbal.default_connection'
+  Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor: ~
 
   # Explicit outer SQLite transactions reserve the writer slot before reading so
   # busy_timeout can serialize concurrent app-state writers on state.sqlite.
@@ -838,7 +813,7 @@ services:
 
   # Context-budget wrap-up reminder thresholds (CodingAgent after-turn hook).
   Ineersa\CodingAgent\Config\ContextBudgetReminderConfig:
-    factory: ['Ineersa\CodingAgent\Config\ContextBudgetReminderConfig', 'fromAppConfig']
+    factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").contextBudgetReminders'
 
   # Reminder and auto-compaction preparation are auto-tagged through
   # EssentialAfterTurnHookInterface. Their captured actions use the command bus.
@@ -901,9 +876,6 @@ services:
   Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader:
     arguments:
       $eventStore: '@Ineersa\AgentCore\Contract\EventStoreInterface'
-
-  Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface:
-    alias: Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader
 
   Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface:
     alias: Ineersa\CodingAgent\Repository\RunRelationshipReader

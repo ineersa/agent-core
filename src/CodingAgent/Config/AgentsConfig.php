@@ -97,14 +97,6 @@ final readonly class AgentsConfig
     }
 
     /**
-     * Extract from the resolved AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->agents;
-    }
-
-    /**
      * @param array<string, mixed> $raw
      */
     private static function resolveSubagentToolTimeoutSeconds(array $raw): int

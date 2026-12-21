@@ -29,16 +29,4 @@ final readonly class BackgroundProcessConfig
         public int $logTailChars = 5000,
     ) {
     }
-
-    /**
-     * DI factory — extract background-process settings from AppConfig entity.
-     *
-     * Used by the Symfony container via services.yaml factory definition
-     * so that autowired consumers receive the same instance that lives
-     * inside AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->tools->backgroundProcess;
-    }
 }

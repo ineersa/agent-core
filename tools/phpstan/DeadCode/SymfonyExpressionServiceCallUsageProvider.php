@@ -9,14 +9,16 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Config\ToolsConfig;
 use ShipMonk\PHPStan\DeadCode\Provider\ReflectionBasedMemberUsageProvider;
 use ShipMonk\PHPStan\DeadCode\Provider\VirtualUsageData;
 
 /**
- * Marks members referenced from Symfony DIC ExpressionLanguage arguments.
+ * Marks members referenced from Symfony DIC ExpressionLanguage arguments and factories.
  *
  * ShipMonk's Symfony provider reads constructors/calls/factories from container
- * XML, but ignores {@code <argument type="expression">...</argument>} bodies.
+ * XML, but ignores {@code <argument type="expression">...</argument>} bodies and
+ * {@code <factory function="@=..."/>} expression factories.
  *
  * This provider parses those expressions and maps known Hatfield config-graph
  * chains onto exact owning classes (no namespace blankets).
@@ -38,9 +40,21 @@ final class SymfonyExpressionServiceCallUsageProvider extends ReflectionBasedMem
             'getHomeDir' => null,
         ],
         AppConfig::class => [
+            'agents' => null,
             'ai' => AiConfig::class,
             'catalog' => null,
+            'compaction' => null,
+            'contextBudgetReminders' => null,
             'cwd' => null,
+            'logging' => null,
+            'prompts' => null,
+            'tools' => ToolsConfig::class,
+        ],
+        ToolsConfig::class => [
+            'backgroundProcess' => null,
+            'bash' => null,
+            'image' => null,
+            'outputCap' => null,
         ],
         LoggingConfig::class => [
             'logDir' => null,
@@ -85,12 +99,12 @@ final class SymfonyExpressionServiceCallUsageProvider extends ReflectionBasedMem
             throw new \RuntimeException(\sprintf('ShipMonk expression usage provider could not read Symfony container XML at %s.', self::CONTAINER_XML));
         }
 
-        if (!preg_match_all('/<argument type="expression">(.*?)<\\/argument>/s', $xml, $matches)) {
+        if (!preg_match_all('/<argument type="expression">(.*?)<\\/argument>|<factory function="@=([^"]*)"\\/>/s', $xml, $matches)) {
             return $this->memberIndex;
         }
 
-        $note = VirtualUsageData::withNote('Referenced from Symfony DIC ExpressionLanguage argument');
-        foreach ($matches[1] as $expression) {
+        $note = VirtualUsageData::withNote('Referenced from Symfony DIC ExpressionLanguage argument or factory');
+        foreach (array_map(static fn (string $argument, string $factory): string => $argument.$factory, $matches[1], $matches[2]) as $expression) {
             $expression = html_entity_decode($expression, \ENT_QUOTES | \ENT_XML1);
             foreach ($this->extractMembers($expression) as [$class, $member, $isMethod]) {
                 $key = $class.'::'.$member.($isMethod ? '()' : '');

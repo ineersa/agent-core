@@ -29,9 +29,4 @@ final readonly class ContextBudgetReminderConfig
         public bool $disableForSubagents = false,
     ) {
     }
-
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->contextBudgetReminders;
-    }
 }

@@ -66,9 +66,4 @@ final readonly class PromptsConfig
 
         return $value;
     }
-
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->prompts;
-    }
 }

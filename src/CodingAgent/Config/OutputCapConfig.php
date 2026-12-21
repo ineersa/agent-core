@@ -30,16 +30,4 @@ final readonly class OutputCapConfig
         public int $retentionSeconds = 86400,
     ) {
     }
-
-    /**
-     * DI factory — extract output-cap settings from AppConfig entity.
-     *
-     * Used by the Symfony container via services.yaml factory definition
-     * so that autowired consumers receive the same instance that lives
-     * inside AppConfig.
-     */
-    public static function fromAppConfig(AppConfig $appConfig): self
-    {
-        return $appConfig->tools->outputCap;
-    }
 }

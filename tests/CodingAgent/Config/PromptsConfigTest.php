@@ -4,13 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Config\Tests;
 
-use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
-use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
-use Ineersa\CodingAgent\Config\ToolsConfig;
-use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
 
@@ -71,20 +67,6 @@ final class PromptsConfigTest extends TestCase
     {
         $config = PromptsConfig::fromRaw(['  padded.md  ', 'valid.md']);
         $this->assertSame(['  padded.md  ', 'valid.md'], $config->paths);
-    }
-
-    public function testFromAppConfig(): void
-    {
-        $promptsConfig = new PromptsConfig(['a.md', 'b.md']);
-        $appConfig = new AppConfig(
-            tui: new TuiConfig('cyberpunk', []),
-            logging: new LoggingConfig('.hatfield/logs', 'info', 14),
-            tools: new ToolsConfig(),
-            prompts: $promptsConfig,
-        );
-
-        $derived = PromptsConfig::fromAppConfig($appConfig);
-        $this->assertSame(['a.md', 'b.md'], $derived->paths);
     }
 
     public function testPathResolutionViaAppConfigLoader(): void

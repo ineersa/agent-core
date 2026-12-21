@@ -12,7 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Tests for AgentsConfig covering defaults, fromRaw, and fromAppConfig.
+ * Tests for AgentsConfig covering defaults and fromRaw.
  *
  * Test thesis: AgentsConfig correctly reads settings from YAML config data
  * including enabled flag and path resolution via AppConfigLoader.
