@@ -46,7 +46,7 @@ declare(strict_types=1);
  *   helpers.php  — CastorTasks namespace (PHAR, QA isolation, reports)
  *   shared.php   — widely-used global helpers (fail_quality, etc.)
  *   process.php  — process management (run_commands_parallel, session
- *                   cleanup, timeout-hardstop smoke proof)
+ *                   cleanup)
  *   phpunit.php  — PHPUnit tasks (test, ParaTest, sequential builders)
  *   e2e.php      — E2E tasks (test:tui, test:controller-replay)
  *   phar.php     — PHAR packaging tasks

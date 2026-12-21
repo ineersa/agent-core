@@ -1582,7 +1582,7 @@ function phar_materialize_session_copy(string $pharPath, ?string $sessionsDir = 
 
 // ─── Full QA gate (castor check) cross-worktree lock ───────────────────
 
-/** Default maximum wait to acquire the full-check Symfony Lock (seconds). */
+/** Maximum wait to acquire the full-check Symfony Lock (seconds). */
 const CASTOR_CHECK_LOCK_ACQUIRE_TIMEOUT_S = 60;
 
 /** Heartbeat interval while waiting for another check (seconds). */
@@ -1591,25 +1591,13 @@ const CASTOR_CHECK_LOCK_WAIT_HEARTBEAT_S = 15;
 /**
  * Resolved lock acquire timeout for `castor check` (seconds).
  *
- * Override with `HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT` (positive number, max 3600).
  * When `$checkWallDeadline` is set (absolute hrtime-seconds from check() entry),
  * the acquire wait is also clamped so lock waiting cannot push total check
  * invocation past the absolute 210s wall.
  */
 function castor_check_lock_acquire_timeout_seconds(?float $checkWallDeadline = null): float
 {
-    $raw = getenv('HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT');
-    if (false === $raw || '' === trim((string) $raw)) {
-        $seconds = (float) CASTOR_CHECK_LOCK_ACQUIRE_TIMEOUT_S;
-    } else {
-        if (!is_numeric($raw)) {
-            throw new \RuntimeException('HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT must be a positive number of seconds (got: '.$raw.')');
-        }
-        $seconds = (float) $raw;
-        if ($seconds <= 0.0 || $seconds > 3600.0) {
-            throw new \RuntimeException('HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT must be between 0 (exclusive) and 3600 (got: '.$raw.')');
-        }
-    }
+    $seconds = (float) CASTOR_CHECK_LOCK_ACQUIRE_TIMEOUT_S;
 
     if (null !== $checkWallDeadline) {
         $remaining = $checkWallDeadline - (hrtime(true) / 1e9);
@@ -1679,16 +1667,9 @@ function castor_check_lock_enabled(): bool
 
 /**
  * Stable identity for sibling worktrees of the same git repository.
- *
- * Override with `HATFIELD_CASTOR_CHECK_LOCK_IDENTITY` (tests / smoke only).
  */
 function castor_check_repo_lock_identity(string $projectRoot): string
 {
-    $override = getenv('HATFIELD_CASTOR_CHECK_LOCK_IDENTITY');
-    if (false !== $override && '' !== trim((string) $override)) {
-        return trim((string) $override);
-    }
-
     $gitCommon = trim((string) shell_exec(
         'git -C '.escapeshellarg($projectRoot).' rev-parse --git-common-dir 2>/dev/null'
     ));
@@ -1854,7 +1835,7 @@ function clear_castor_check_lock_meta(string $projectRoot): void
 
 /**
  * Acquire Symfony Lock for the full QA gate. Waits up to {@see CASTOR_CHECK_LOCK_ACQUIRE_TIMEOUT_S}
- * seconds (override: `HATFIELD_CASTOR_CHECK_LOCK_TIMEOUT`) with periodic heartbeats.
+ * seconds with periodic heartbeats.
  *
  * Sibling worktrees of the same repository share the lock resource name.
  * When `$checkWallDeadline` is provided, acquire wait is also bounded by remaining
@@ -1935,32 +1916,6 @@ function release_castor_check_lock(LockInterface $lock, string $projectRoot): vo
 {
     $lock->release();
     clear_castor_check_lock_meta($projectRoot);
-}
-
-/**
- * True when another process holds the castor check Symfony Lock.
- */
-function castor_check_lock_is_busy(string $projectRoot): bool
-{
-    $factory = create_castor_check_lock_factory();
-    $lock = $factory->createLock(castor_check_lock_resource_name($projectRoot), null, true);
-    if ($lock->acquire(blocking: false)) {
-        $lock->release();
-
-        return false;
-    }
-
-    return true;
-}
-
-function castor_check_lock_smoke_hold(string $projectRoot, float $holdSeconds): void
-{
-    $lock = acquire_castor_check_lock($projectRoot);
-    try {
-        usleep((int) max(0, $holdSeconds * 1_000_000));
-    } finally {
-        release_castor_check_lock($lock, $projectRoot);
-    }
 }
 
 const HATFIELD_PHAR_AUTOLOADER_SUFFIX = 'HatfieldPharBuild';
