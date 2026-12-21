@@ -9,6 +9,7 @@ use Ineersa\AcpSdk\Schema\SessionConfigOption\Select;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionConfigSelectOption;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 
 /**
@@ -29,6 +30,7 @@ final class AcpConfigOptionMapper
 
     public function __construct(
         private readonly ModelSelectionService $selection,
+        private readonly ModelResolver $resolver,
     ) {
     }
 
@@ -37,10 +39,10 @@ final class AcpConfigOptionMapper
      */
     public function for(string $sessionId): array
     {
-        $model = $this->selection->getCurrentModel($sessionId);
+        $model = $this->resolver->getCurrentModel($sessionId);
         // The levels the runtime keeps for that model, and the stored level as the runtime keeps it: one of them.
-        $efforts = $this->selection->getOfferedReasoningLevels($sessionId);
-        $effort = $this->selection->getDisplayReasoning($sessionId);
+        $efforts = $this->resolver->getSettableReasoningLevels($sessionId);
+        $effort = $this->resolver->getDisplayReasoning($sessionId);
 
         return [
             new Select(

@@ -43,6 +43,7 @@ class ModelCommandHandlerTest extends TestCase
     private string $tempDir;
     private string $homeDir;
     private ModelSelectionService $modelService;
+    private ModelResolver $modelResolver;
     private HatfieldSessionStore $sessionMetaStore;
     private TuiSessionState $state;
 
@@ -79,7 +80,8 @@ class ModelCommandHandlerTest extends TestCase
         $this->sessionMetaStore = $hatfieldSessionStore;
 
         $appConfig = $this->makeAppConfig($this->standardAiData());
-        $this->modelService = new ModelSelectionService($appConfig, new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger()), $homeWriter, $this->sessionMetaStore);
+        $this->modelResolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
+        $this->modelService = new ModelSelectionService($appConfig, $this->modelResolver, $homeWriter, $this->sessionMetaStore);
 
         $this->state = new TuiSessionState('test-session');
     }
@@ -100,9 +102,9 @@ class ModelCommandHandlerTest extends TestCase
         // No-arg /model opens the interactive picker overlay (constructor-bound
         // controller) and yields control to the UI — it does not print a list.
         $appConfig = $this->makeAppConfig($this->standardAiData());
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
-        $handler = new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
+        $handler = new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
 
         $result = $handler->handle($this->slash('model'));
 
@@ -155,9 +157,9 @@ class ModelCommandHandlerTest extends TestCase
     public function testFavouritesWithoutArgsOpensPickerAndReturnsNoOp(): void
     {
         $appConfig = $this->makeAppConfig($this->standardAiData());
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
-        $handler = new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
+        $handler = new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
 
         $result = $handler->handle($this->slash('model-favourites'));
 
@@ -183,10 +185,11 @@ class ModelCommandHandlerTest extends TestCase
         $appConfig = $this->makeAppConfig($aiData);
         $pathResolver = new SettingsPathResolver($this->tempDir, $this->homeDir);
         $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
-        $this->modelService = new ModelSelectionService($appConfig, new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger()), $homeWriter, $this->sessionMetaStore);
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
-        $handler = new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
+        $this->modelResolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
+        $this->modelService = new ModelSelectionService($appConfig, $this->modelResolver, $homeWriter, $this->sessionMetaStore);
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
+        $handler = new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
 
         $result = $handler->handle($this->slash('model-favourites', 'deepseek/deepseek-v4-pro'));
 
@@ -279,9 +282,9 @@ class ModelCommandHandlerTest extends TestCase
         // No-arg /model opens the picker; its header must not contain
         // Ctrl+P/Shift+Tab prose (those are hotkeys, not picker hints).
         $appConfig = $this->makeAppConfig($this->standardAiData());
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
-        $handler = new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
+        $handler = new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
 
         $result = $handler->handle($this->slash('model'));
         $this->assertInstanceOf(NoOp::class, $result);
@@ -373,20 +376,20 @@ class ModelCommandHandlerTest extends TestCase
     {
         $appConfig = $this->makeAppConfig([] !== $aiData ? $aiData : $this->standardAiData());
 
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
 
-        return new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
+        return new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger());
     }
 
     private function makeFavHandler(array $aiData = []): ModelCommandHandler
     {
         $appConfig = $this->makeAppConfig([] !== $aiData ? $aiData : $this->standardAiData());
 
-        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $appConfig, new NullLogger());
-        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, new NullLogger());
+        $pickerController = new ModelPickerController($this->pickerTui(), $this->pickerScreen(), $this->state, $this->modelService, $this->modelResolver, $appConfig, new NullLogger());
+        $favPickerController = new FavoritePickerController($this->pickerTui(), $this->pickerScreen(), $this->modelService, $this->modelResolver, new NullLogger());
 
-        return new ModelCommandHandler($this->modelService, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
+        return new ModelCommandHandler($this->modelService, $this->modelResolver, $appConfig, $this->state, $pickerController, $favPickerController, new NullLogger(), isFavourites: true);
     }
 
     private function pickerTui(): Tui

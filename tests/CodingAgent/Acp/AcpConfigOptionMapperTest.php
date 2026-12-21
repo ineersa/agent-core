@@ -220,8 +220,11 @@ final class AcpConfigOptionMapperTest extends PerMethodIsolatedKernelTestCase
             new Filesystem(),
         );
 
+        $resolver = new ModelResolver($appConfig, $this->store(), new NullLogger());
+
         return new AcpConfigOptionMapper(
-            new ModelSelectionService($appConfig, new ModelResolver($appConfig, $this->store(), new NullLogger()), $writer, $this->store()),
+            new ModelSelectionService($appConfig, $resolver, $writer, $this->store()),
+            $resolver,
         );
     }
 

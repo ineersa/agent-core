@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Acp\AcpSessionFactory;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
@@ -87,7 +87,7 @@ final class AcpSessionFactoryTest extends IsolatedKernelTestCase
         $this->assertFalse($store->isResumable($temporary->sessionId()));
         // Without the options a session is kept, as before, and its draft holds what the draft of the TUI holds:
         // the selection a session of the user starts on, from the first prompt on.
-        $selection = self::getContainer()->get(ModelSelectionService::class);
+        $selection = self::getContainer()->get(ModelResolver::class);
         $row = $store->findSession($kept->sessionId());
         $defaultModel = $selection->resolveInitialModel();
         $this->assertFalse($row->temporary);
@@ -143,7 +143,7 @@ final class AcpSessionFactoryTest extends IsolatedKernelTestCase
             new AcpHistoryReplayer(),
             $this->createMock(SessionTranscriptProviderInterface::class),
             new NullLogger(),
-            self::getContainer()->get(ModelSelectionService::class),
+            self::getContainer()->get(ModelResolver::class),
         );
     }
 

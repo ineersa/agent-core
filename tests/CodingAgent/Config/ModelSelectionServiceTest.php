@@ -50,6 +50,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
     private EntityManagerInterface $entityManager;
     /** Session ID from auto-increment entity created in setUp. */
     private string $sessionId;
+    private ModelResolver $resolver;
 
     protected function setUp(): void
     {
@@ -100,7 +101,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
         $this->writeSessionMetadata($this->sessionId, ['model' => 'llama_cpp/flash']);
 
-        $result = $service->resolveInitialModel(null, $this->sessionId);
+        $result = $this->resolver->resolveInitialModel(null, $this->sessionId);
 
         $this->assertNotNull($result);
         $this->assertSame('llama_cpp', $result->providerId);
@@ -112,7 +113,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
 
         // Empty session ID triggers fallthrough to default/first-available
-        $result = $service->resolveInitialModel(null, '');
+        $result = $this->resolver->resolveInitialModel(null, '');
 
         $this->assertNotNull($result);
         $this->assertSame('deepseek/deepseek-v4-pro', $result->toString());
@@ -123,7 +124,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
         $this->writeSessionMetadata($this->sessionId, ['model' => 'nonexistent/model']);
 
-        $result = $service->resolveInitialModel(null, $this->sessionId);
+        $result = $this->resolver->resolveInitialModel(null, $this->sessionId);
 
         // Falls through to default model
         $this->assertNotNull($result);
@@ -135,7 +136,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
         $this->writeSessionMetadata($this->sessionId, ['reasoning' => 'high']);
 
-        $result = $service->resolveInitialReasoning(null, $this->sessionId);
+        $result = $this->resolver->resolveInitialReasoning(null, $this->sessionId);
 
         $this->assertSame('high', $result);
     }
@@ -145,7 +146,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
         $this->writeSessionMetadata($this->sessionId, ['model' => 'llama_cpp/flash']);
 
-        $result = $service->getCurrentModel($this->sessionId);
+        $result = $this->resolver->getCurrentModel($this->sessionId);
 
         $this->assertNotNull($result);
         $this->assertSame('llama_cpp/flash', $result->toString());
@@ -156,7 +157,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($this->standardAiData());
         $this->writeSessionMetadata($this->sessionId, ['reasoning' => 'high']);
 
-        $result = $service->getCurrentReasoning($this->sessionId);
+        $result = $this->resolver->getCurrentReasoning($this->sessionId);
 
         $this->assertSame('high', $result);
     }
@@ -291,7 +292,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service->changeReasoning('high', $this->sessionId, writeDefaults: false);
 
         $this->assertSame('high', $this->findSessionEntity($this->sessionId)?->reasoning);
-        $this->assertSame('high', $service->getCurrentReasoning($this->sessionId));
+        $this->assertSame('high', $this->resolver->getCurrentReasoning($this->sessionId));
         $this->assertSame($settingsBefore, file_get_contents($this->homeSettingsPath()));
         $this->assertSame($aiBefore, $appConfig->ai);
     }
@@ -552,7 +553,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service = $this->buildService($aiData);
 
         // Before: default model resolves to 'deepseek/deepseek-v4-pro'
-        $before = $service->resolveInitialModel(null, '');
+        $before = $this->resolver->resolveInitialModel(null, '');
         $this->assertNotNull($before);
         $this->assertSame('deepseek/deepseek-v4-pro', $before->toString());
 
@@ -562,7 +563,7 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $service->changeModel($next, $this->sessionId);
 
         // After: default model resolves to the cycled-to model
-        $after = $service->resolveInitialModel(null, '');
+        $after = $this->resolver->resolveInitialModel(null, '');
         $this->assertNotNull($after);
         $this->assertSame('llama_cpp/flash', $after->toString());
     }
@@ -649,20 +650,20 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         [$service, $appConfig] = $this->buildServiceWithConfig($aiData);
 
         // Before switch: display returns xhigh (deepseek supports it)
-        $this->assertSame('xhigh', $service->getDisplayReasoning($this->sessionId));
+        $this->assertSame('xhigh', $this->resolver->getDisplayReasoning($this->sessionId));
 
         // Switch to z.ai (only supports up to high)
         $service->changeModel(new AiModelReference('zai', 'glm-5.1'), $this->sessionId);
 
         // After switch: display must clamp to high
-        $this->assertSame('high', $service->getDisplayReasoning($this->sessionId));
+        $this->assertSame('high', $this->resolver->getDisplayReasoning($this->sessionId));
 
         // Persisted reasoning must also be clamped
-        $this->assertSame('high', $service->getCurrentReasoning($this->sessionId));
+        $this->assertSame('high', $this->resolver->getCurrentReasoning($this->sessionId));
 
         // AppConfig in-memory must reflect the clamp
         $this->assertNotNull($appConfig->ai);
-        $this->assertSame('high', $service->resolveInitialReasoning(null, $this->sessionId));
+        $this->assertSame('high', $this->resolver->resolveInitialReasoning(null, $this->sessionId));
     }
 
     public function testBundledMistralOffersOnlySupportedReasoningChoices(): void
@@ -676,9 +677,9 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         ];
         foreach ($expected as $id => $levels) {
             $service->changeModel(new AiModelReference('mistral', $id), $this->sessionId);
-            $this->assertSame($levels, $service->getSupportedReasoningLevels($this->sessionId), $id);
+            $this->assertSame($levels, $this->resolver->getSupportedReasoningLevels($this->sessionId), $id);
             $service->changeReasoning('off', $this->sessionId);
-            $this->assertSame('off', $service->getCurrentReasoning($this->sessionId));
+            $this->assertSame('off', $this->resolver->getCurrentReasoning($this->sessionId));
         }
     }
 
@@ -687,18 +688,18 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         [$service, $appConfig] = $this->buildServiceWithConfig($this->bundledProviderAiData('mistral'));
         $service->changeModel(new AiModelReference('mistral', 'zai-glm-5-3-flash'), $this->sessionId);
         $service->changeReasoning('max', $this->sessionId);
-        $this->assertSame('max', $service->getDisplayReasoning($this->sessionId));
+        $this->assertSame('max', $this->resolver->getDisplayReasoning($this->sessionId));
 
         $large = new AiModelReference('mistral', 'mistral-large-4');
         $service->changeModel($large, $this->sessionId);
 
-        $this->assertSame('high', $service->getDisplayReasoning($this->sessionId));
-        $this->assertSame('high', $service->getCurrentReasoning($this->sessionId));
+        $this->assertSame('high', $this->resolver->getDisplayReasoning($this->sessionId));
+        $this->assertSame('high', $this->resolver->getCurrentReasoning($this->sessionId));
         $this->assertSame('high', $this->findSessionEntity($this->sessionId)?->reasoning);
         $this->assertSame('high', $appConfig->ai?->defaultReasoning);
         $this->assertNotNull($appConfig->catalog);
         $options = new ReasoningOptionsResolver($appConfig->catalog);
-        $this->assertSame(['reasoning_effort' => 'high'], $options->resolve($large, $service->getCurrentReasoning($this->sessionId)));
+        $this->assertSame(['reasoning_effort' => 'high'], $options->resolve($large, $this->resolver->getCurrentReasoning($this->sessionId)));
     }
 
     public function testBundledZaiForcedThinkingModelOffersSupportedLevelsOnlyAndRunsOffAtLow(): void
@@ -707,16 +708,16 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $glm = new AiModelReference('zai', 'glm-5.4');
         $service->changeModel($glm, $this->sessionId);
 
-        $this->assertSame(['low', 'high', 'max'], $service->getSupportedReasoningLevels($this->sessionId));
+        $this->assertSame(['low', 'high', 'max'], $this->resolver->getSupportedReasoningLevels($this->sessionId));
 
         // "off" can still be configured, but display, request options and cycling never use it.
         $service->changeReasoning('off', $this->sessionId);
-        $this->assertSame('low', $service->getDisplayReasoning($this->sessionId));
+        $this->assertSame('low', $this->resolver->getDisplayReasoning($this->sessionId));
         $this->assertNotNull($appConfig->catalog);
         $options = new ReasoningOptionsResolver($appConfig->catalog);
         $this->assertSame(
             ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
-            $options->resolve($glm, $service->getDisplayReasoning($this->sessionId)),
+            $options->resolve($glm, $this->resolver->getDisplayReasoning($this->sessionId)),
         );
 
         $service->changeReasoning('max', $this->sessionId);
@@ -753,9 +754,9 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $appConfig = $this->makeAppConfig($aiData);
         $pathResolver = new SettingsPathResolver($this->tempDir, $this->homeDir);
         $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
-        $resolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
+        $this->resolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
 
-        return new ModelSelectionService($appConfig, $resolver, $homeWriter, $this->sessionMetaStore);
+        return new ModelSelectionService($appConfig, $this->resolver, $homeWriter, $this->sessionMetaStore);
     }
 
     private function makeAppConfig(array $aiData): AppConfig
@@ -830,10 +831,10 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $appConfig = $this->makeAppConfig($aiData);
         $pathResolver = new SettingsPathResolver($this->tempDir, $this->homeDir);
         $homeWriter = new SettingsOverrideWriter($pathResolver, PropertyAccess::createPropertyAccessor(), new Filesystem());
-        $resolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
+        $this->resolver = new ModelResolver($appConfig, $this->sessionMetaStore, new NullLogger());
 
         return [
-            new ModelSelectionService($appConfig, $resolver, $homeWriter, $this->sessionMetaStore),
+            new ModelSelectionService($appConfig, $this->resolver, $homeWriter, $this->sessionMetaStore),
             $appConfig,
         ];
     }

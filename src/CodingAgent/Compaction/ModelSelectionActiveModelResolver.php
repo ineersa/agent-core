@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Compaction;
 
 use Ineersa\AgentCore\Contract\Model\RunModelResolverInterface;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 
 /**
  * Session/default model lookup for configuration surfaces (UI, compaction config).
@@ -17,13 +17,13 @@ use Ineersa\CodingAgent\Config\ModelSelectionService;
 final readonly class ModelSelectionActiveModelResolver implements RunModelResolverInterface
 {
     public function __construct(
-        private ModelSelectionService $modelSelectionService,
+        private ModelResolver $modelResolver,
     ) {
     }
 
     public function resolveActiveModel(string $runId): ?string
     {
-        return $this->modelSelectionService->resolveInitialModel(
+        return $this->modelResolver->resolveInitialModel(
             explicitModel: null,
             sessionId: $runId,
         )?->toString();

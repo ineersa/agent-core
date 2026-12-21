@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Listener;
 
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Command\BuiltInSlashCommands;
 use Ineersa\Tui\Command\ModelCommandHandler;
@@ -33,6 +34,7 @@ final class ModelControlListener implements TuiListenerRegistrar
 {
     public function __construct(
         private readonly ModelSelectionService $modelService,
+        private readonly ModelResolver $modelResolver,
         private readonly AppConfig $appConfig,
         private readonly LoggerInterface $logger,
     ) {
@@ -45,22 +47,23 @@ final class ModelControlListener implements TuiListenerRegistrar
         $tui = $context->tui;
         $screen = $context->screen;
         $modelService = $this->modelService;
+        $modelResolver = $this->modelResolver;
         $appConfig = $this->appConfig;
         $commandRegistry = $services->commandRegistry;
         $pickerController = $services->modelPicker;
         $favPickerController = $services->favoritePicker;
 
         // ── Bind /model slash command to the session handler ──
-        $modelHandler = new ModelCommandHandler($modelService, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen);
+        $modelHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen);
         $commandRegistry->bind('model', $modelHandler);
 
         // ── Bind /model-favourites slash command ──
-        $favCmdHandler = new ModelCommandHandler($modelService, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen, isFavourites: true);
+        $favCmdHandler = new ModelCommandHandler($modelService, $modelResolver, $appConfig, $state, $pickerController, $favPickerController, $this->logger, $screen, isFavourites: true);
         $commandRegistry->bind('model-favourites', $favCmdHandler);
 
         // ── Register Ctrl+P — cycle favorite models ──
         $tui->addListener(static function (InputEvent $event) use (
-            $modelService, $state, $appConfig, $screen,
+            $modelService, $modelResolver, $state, $appConfig, $screen,
         ): void {
             $keys = $screen->editorWidget()->getKeybindings();
             if (!$keys->matches($event->getData(), 'cycle_favorite_model')) {
@@ -78,7 +81,7 @@ final class ModelControlListener implements TuiListenerRegistrar
             // Update footer state for immediate refresh.
             // getDisplayReasoning returns 'off' for non-thinking models so
             // the diamond/model colour resets correctly.
-            FooterStateInitializer::applyModelSelection($state, $nextRef, $modelService, $appConfig);
+            FooterStateInitializer::applyModelSelection($state, $nextRef, $modelResolver, $appConfig);
 
             // Apply editor border colour matching the new reasoning level.
             $screen->applyEditorBorderColor($state->footerReasoning);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Picker;
 
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -36,6 +37,7 @@ final class FavoritePickerController
         private readonly Tui $tui,
         private readonly ChatScreen $screen,
         private readonly ModelSelectionService $modelService,
+        private readonly ModelResolver $modelResolver,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -71,10 +73,11 @@ final class FavoritePickerController
 
         // ── Space toggles favorite ──
         $modelService = $this->modelService;
+        $modelResolver = $this->modelResolver;
         $logger = $this->logger;
 
         $listWidget->onInput(static function (string $data) use (
-            $modelService, $listWidget, $screen, $logger, $tui,
+            $modelService, $modelResolver, $listWidget, $screen, $logger, $tui,
         ): bool {
             // Space toggles favorite; match through the list's shared parser.
             if (!$listWidget->getKeybindings()->matches($data, 'toggle_favorite_space')) {
@@ -106,7 +109,7 @@ final class FavoritePickerController
             }
 
             // Rebuild items with updated favorite markers
-            $newItems = FavoritePickerController::buildFavoritesItems($modelService, $screen->theme());
+            $newItems = FavoritePickerController::buildFavoritesItems($modelService, $modelResolver, $screen->theme());
             $newItems = PickerListLabelFormatter::formatItems($newItems, $tui->getTerminal()->getColumns());
             $listWidget->setItems($newItems);
 
@@ -161,9 +164,9 @@ final class FavoritePickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildFavoritesItems(ModelSelectionService $modelService, TuiTheme $theme): array
+    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiTheme $theme): array
     {
-        $all = $modelService->getAvailableModels();
+        $all = $modelResolver->getAvailableModels();
         $favorites = $modelService->getFavoriteModels();
         $favSet = array_flip($favorites);
 
@@ -200,6 +203,6 @@ final class FavoritePickerController
      */
     private function buildItems(): array
     {
-        return self::buildFavoritesItems($this->modelService, $this->screen->theme());
+        return self::buildFavoritesItems($this->modelService, $this->modelResolver, $this->screen->theme());
     }
 }

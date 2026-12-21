@@ -13,7 +13,7 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\ReasoningOptionsFeatureShaper;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ZaiToolStreamFeatureShaper;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ReasoningOptionsResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -23,7 +23,7 @@ use Symfony\Component\Uid\UuidV7;
 /**
  * Production model resolver backed by Hatfield model/reasoning selection services.
  *
- * Uses {@see ModelSelectionService} to resolve the per-turn model and reasoning
+ * Uses {@see ModelResolver} to resolve the per-turn model and reasoning
  * level following the documented priority (explicit → session → default → first
  * available). The resolved provider-qualified model lets Symfony AI route through
  * provider-aware projected catalogs without separate control metadata.
@@ -34,7 +34,7 @@ use Symfony\Component\Uid\UuidV7;
 final class SessionAwareModelResolver implements ModelResolverInterface
 {
     public function __construct(
-        private readonly ModelSelectionService $selectionService,
+        private readonly ModelResolver $selectionResolver,
         private readonly HatfieldModelCatalog $catalog,
         private readonly HatfieldSessionStore $sessionMetadataStore,
         private readonly DeferredSubagentChildRepository $childRepository,
@@ -77,12 +77,12 @@ final class SessionAwareModelResolver implements ModelResolverInterface
             }
         }
 
-        $modelRef = $this->selectionService->resolveInitialModel(
+        $modelRef = $this->selectionResolver->resolveInitialModel(
             explicitModel: $explicitModel,
             sessionId: $sessionId,
         );
 
-        $reasoning = $this->selectionService->resolveInitialReasoning(
+        $reasoning = $this->selectionResolver->resolveInitialReasoning(
             explicitReasoning: $explicitReasoning,
             sessionId: $sessionId,
         );
@@ -91,7 +91,7 @@ final class SessionAwareModelResolver implements ModelResolverInterface
             // Clamp the reasoning level to the model's supported levels.
             // A persisted xhigh for a model that only supports up to high
             // must be resolved to high so z.ai thinking options are honoured.
-            $reasoning = $this->selectionService->clampReasoningLevel($reasoning, $modelRef);
+            $reasoning = $this->selectionResolver->clampReasoningLevel($reasoning, $modelRef);
 
             $compatFeatures = $this->resolveCompatFeatures($modelRef);
             $reasoningOptions = $this->resolveReasoningOptions($modelRef, $reasoning);

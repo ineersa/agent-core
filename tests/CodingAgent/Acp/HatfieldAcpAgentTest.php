@@ -60,6 +60,7 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
@@ -338,15 +339,16 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 new AcpHistoryReplayer(),
                 $transcripts,
                 new NullLogger(),
-                self::getContainer()->get(ModelSelectionService::class),
+                self::getContainer()->get(ModelResolver::class),
             ),
             $store,
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
             self::getContainer()->get(ToolRegistryInterface::class),
             new AcpPromptRequestMapper(),
             // Folded into the agent when the container is compiled: it is built as the container would.
-            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class)),
+            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class), self::getContainer()->get(ModelResolver::class)),
             self::getContainer()->get(ModelSelectionService::class),
+            self::getContainer()->get(ModelResolver::class),
             new NullLogger(),
             mcpConfigLoader: self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: self::getContainer()->get(PromptTemplateService::class),
@@ -1174,15 +1176,16 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 new AcpHistoryReplayer(),
                 $transcripts,
                 $logger,
-                self::getContainer()->get(ModelSelectionService::class),
+                self::getContainer()->get(ModelResolver::class),
             ),
             $store,
             self::getContainer()->get(ToolFilterRuntimeConfig::class),
             self::getContainer()->get(ToolRegistryInterface::class),
             new AcpPromptRequestMapper(),
             // Folded into the agent when the container is compiled: it is built as the container would.
-            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class)),
+            new AcpConfigOptionMapper(self::getContainer()->get(ModelSelectionService::class), self::getContainer()->get(ModelResolver::class)),
             self::getContainer()->get(ModelSelectionService::class),
+            self::getContainer()->get(ModelResolver::class),
             $logger,
             $mcpConfigLoader ?? self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: $promptTemplates ?? self::getContainer()->get(PromptTemplateService::class),

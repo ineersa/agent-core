@@ -126,9 +126,10 @@ trait TuiSessionServicesFactoryTrait
             $appConfig,
             $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $modelResolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
         $modelService = new ModelSelectionService(
             $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
+            $modelResolver,
             new SettingsOverrideWriter(
                 new SettingsPathResolver('/tmp'),
                 PropertyAccess::createPropertyAccessor(),
@@ -157,8 +158,8 @@ trait TuiSessionServicesFactoryTrait
         $promptHistory ??= new PromptHistory();
         $promptHistory->seedFrom($state->transcript);
 
-        $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $appConfig, new NullLogger());
-        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, new NullLogger());
+        $modelPicker = new ModelPickerController($tui, $screen, $state, $modelService, $modelResolver, $appConfig, new NullLogger());
+        $favoritePicker = new FavoritePickerController($tui, $screen, $modelService, $modelResolver, new NullLogger());
         $sessionPicker = new SessionPickerController($tui, $screen, $sessionStore, $switch);
         $historyPicker = new HistoryPickerController(
             $tui,

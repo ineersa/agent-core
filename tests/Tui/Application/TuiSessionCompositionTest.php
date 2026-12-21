@@ -87,9 +87,10 @@ final class TuiSessionCompositionTest extends TestCase
             $appConfig,
             $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $modelResolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
         $modelService = new ModelSelectionService(
             $appConfig,
-            new ModelResolver($appConfig, $sessionStore, new NullLogger()),
+            $modelResolver,
             new SettingsOverrideWriter(
                 new SettingsPathResolver('/tmp'),
                 PropertyAccess::createPropertyAccessor(),
@@ -108,6 +109,7 @@ final class TuiSessionCompositionTest extends TestCase
             boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             sessionTranscriptProvider: $this->createStub(SessionTranscriptProviderInterface::class),
             modelService: $modelService,
+            modelResolver: $modelResolver,
             appConfig: $appConfig,
             logger: new NullLogger(),
             sessionStore: $sessionStore,

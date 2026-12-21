@@ -13,8 +13,8 @@ use Ineersa\Hatfield\ExtensionApi\Agent\ThinkingLevelEnum;
 /**
  * Central model/reasoning selection with four-tier priority and persistence.
  *
- * Coordinates pure resolution ({@see ModelResolver}) with write/persist
- * ownership and favorites management with in-process caching.
+ * Owns model/reasoning writes, persistence and favorites management with
+ * in-process caching. Read-only resolution lives in {@see ModelResolver}.
  */
 final class ModelSelectionService
 {
@@ -39,44 +39,6 @@ final class ModelSelectionService
     }
 
     // ──────────────────────────────────────────────
-    //  Model resolution (delegated)
-    // ──────────────────────────────────────────────
-
-    /**
-     * Resolve the initial model for a session.
-     */
-    public function resolveInitialModel(
-        ?string $explicitModel = null,
-        string $sessionId = '',
-    ): ?AiModelReference {
-        return $this->resolver->resolveInitialModel($explicitModel, $sessionId);
-    }
-
-    /**
-     * Get all available model references.
-     *
-     * @return list<AiModelReference>
-     */
-    public function getAvailableModels(): array
-    {
-        return $this->resolver->getAvailableModels();
-    }
-
-    // ──────────────────────────────────────────────
-    //  Reasoning resolution (delegated)
-    // ──────────────────────────────────────────────
-
-    /**
-     * Resolve the initial reasoning level for a session.
-     */
-    public function resolveInitialReasoning(
-        ?string $explicitReasoning = null,
-        string $sessionId = '',
-    ): string {
-        return $this->resolver->resolveInitialReasoning($explicitReasoning, $sessionId);
-    }
-
-    // ──────────────────────────────────────────────
     //  Persistence (model)
     // ──────────────────────────────────────────────
 
@@ -98,11 +60,6 @@ final class ModelSelectionService
         }
 
         return $ref;
-    }
-
-    public function effectiveDisplayReasoning(string $level, ?AiModelReference $model): string
-    {
-        return $this->resolver->effectiveDisplayReasoning($level, $model);
     }
 
     /**
@@ -134,8 +91,8 @@ final class ModelSelectionService
         // Without this, a previously-persisted xhigh survives for a model
         // that only supports up to high, causing the footer/API to show
         // xhigh with no reasoning-options effect (e.g. thinking.type, reasoning_effort).
-        $currentReasoning = $this->getCurrentReasoning($sessionId);
-        $clamped = $this->effectiveDisplayReasoning($currentReasoning, $model);
+        $currentReasoning = $this->resolver->getCurrentReasoning($sessionId);
+        $clamped = $this->resolver->effectiveDisplayReasoning($currentReasoning, $model);
         if ($clamped !== $currentReasoning) {
             $this->changeReasoning($clamped, $sessionId, $writeDefaults);
         }
@@ -300,14 +257,6 @@ final class ModelSelectionService
     // ──────────────────────────────────────────────
 
     /**
-     * Get the currently active model for the session.
-     */
-    public function getCurrentModel(string $sessionId): ?AiModelReference
-    {
-        return $this->resolver->getCurrentModel($sessionId);
-    }
-
-    /**
      * Compute the next favorite model without persisting.
      *
      * Callers persist via {@see changeModel()}.
@@ -319,7 +268,7 @@ final class ModelSelectionService
             return null;
         }
 
-        $current = $this->getCurrentModel($sessionId);
+        $current = $this->resolver->getCurrentModel($sessionId);
         $currentStr = null !== $current ? $current->toString() : null;
 
         $pos = null !== $currentStr ? array_search($currentStr, $favorites, true) : false;
@@ -341,14 +290,14 @@ final class ModelSelectionService
      */
     public function nextReasoningLevel(string $sessionId): ?string
     {
-        if (!$this->supportsThinkingLevelsForSession($sessionId)) {
+        if (!$this->resolver->supportsThinkingLevelsForSession($sessionId)) {
             return null;
         }
 
         // Cycle from the level the model runs at: a persisted level the model does not
         // offer ("off" or an unsupported one on a model that always thinks) is not in the list.
-        $current = $this->getDisplayReasoning($sessionId);
-        $levels = $this->getSupportedReasoningLevels($sessionId);
+        $current = $this->resolver->getDisplayReasoning($sessionId);
+        $levels = $this->resolver->getSupportedReasoningLevels($sessionId);
 
         $pos = array_search($current, $levels, true);
         if (false === $pos) {
@@ -356,66 +305,6 @@ final class ModelSelectionService
         }
 
         return $levels[($pos + 1) % \count($levels)];
-    }
-
-    /**
-     * Does the current session's model support reasoning-level cycling?
-     */
-    public function supportsThinkingLevelsForSession(string $sessionId): bool
-    {
-        return $this->resolver->supportsThinkingLevelsForSession($sessionId);
-    }
-
-    /**
-     * Get the currently active reasoning level for the session.
-     */
-    public function getCurrentReasoning(string $sessionId): string
-    {
-        return $this->resolver->getCurrentReasoning($sessionId);
-    }
-
-    /**
-     * Get the effective reasoning level for display.
-     *
-     * Clamps to the model's supported levels so that a persisted xhigh
-     * becomes high when the active model only supports up to high.
-     */
-    public function getDisplayReasoning(string $sessionId): string
-    {
-        return $this->resolver->getDisplayReasoning($sessionId);
-    }
-
-    /**
-     * Clamp a reasoning level to the model's supported levels.
-     *
-     * An unsupported level takes the nearest supported one, the next level up
-     * first; see {@see ModelResolver::clampReasoningLevel()}.
-     */
-    public function clampReasoningLevel(string $level, AiModelReference $model): string
-    {
-        return $this->resolver->clampReasoningLevel($level, $model);
-    }
-
-    /**
-     * Get the reasoning levels supported by the current session's model.
-     *
-     * @return list<string>
-     */
-    public function getSupportedReasoningLevels(string $sessionId): array
-    {
-        return $this->resolver->getSupportedReasoningLevels($sessionId);
-    }
-
-    /**
-     * The reasoning levels a client can set the session to: those the runtime keeps for its model, and "off" alone
-     * when it does not run with thinking levels ({@see ModelResolver::getSettableReasoningLevels()}). The level the
-     * session is shown at is one of them, so a client never sets a level other than the one it shows.
-     *
-     * @return list<string>
-     */
-    public function getOfferedReasoningLevels(string $sessionId): array
-    {
-        return $this->resolver->getSettableReasoningLevels($sessionId);
     }
 
     // ──────────────────────────────────────────────

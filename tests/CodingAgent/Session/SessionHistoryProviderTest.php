@@ -38,8 +38,6 @@ use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Config\ModelSelectionService;
-use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
@@ -151,8 +149,7 @@ final class SessionHistoryProviderTest extends IsolatedKernelTestCase
     {
         $catalog = new HatfieldModelCatalog(new AiConfig(defaultModel: 'openai-codex/gpt-5.5', providers: ['openai-codex' => new AiProviderConfig('openai-codex', type: 'chatgpt', models: ['gpt-5.5' => new AiModelDefinition('gpt-5.5', toolCalling: true, reasoning: true)])]));
         $config = new AppConfig(new TuiConfig('default'), new LoggingConfig(), catalog: $catalog);
-        $selection = new ModelSelectionService($config, new ModelResolver($config, $sessions, new NullLogger()), self::getContainer()->get(SettingsOverrideWriter::class), $sessions);
-        $resolver = new SessionAwareModelResolver($selection, $catalog, $sessions, self::getContainer()->get(DeferredSubagentChildRepository::class));
+        $resolver = new SessionAwareModelResolver(new ModelResolver($config, $sessions, new NullLogger()), $catalog, $sessions, self::getContainer()->get(DeferredSubagentChildRepository::class));
         $record = ChatGPTAuthFixture::record();
         $storage = $this->createStub(AuthStorageInterface::class);
         $storage->method('update')->willReturnCallback(static fn (callable $update) => $update($record));

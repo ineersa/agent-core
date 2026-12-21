@@ -45,6 +45,7 @@ class ModelPickerControllerTest extends TestCase
     private string $tempDir;
     private string $homeDir;
     private AppConfig $appConfig;
+    private ModelResolver $modelResolver;
 
     protected function setUp(): void
     {
@@ -71,7 +72,7 @@ class ModelPickerControllerTest extends TestCase
         ]);
         $state = new TuiSessionState('test');
 
-        $items = ModelPickerController::buildItemsStatic($service, $state, $this->createTheme());
+        $items = ModelPickerController::buildItemsStatic($service, $this->modelResolver, $state, $this->createTheme());
 
         // At least 2 models configured
         $this->assertGreaterThanOrEqual(2, \count($items));
@@ -89,7 +90,7 @@ class ModelPickerControllerTest extends TestCase
         $service = $this->buildService();
         $state = new TuiSessionState('test');
 
-        $items = ModelPickerController::buildItemsStatic($service, $state, $this->createTheme());
+        $items = ModelPickerController::buildItemsStatic($service, $this->modelResolver, $state, $this->createTheme());
 
         // Current model (default) should have ❯ marker (visual only, no description)
         $currentFound = false;
@@ -108,7 +109,7 @@ class ModelPickerControllerTest extends TestCase
         $service = $this->buildService();
         $state = new TuiSessionState('test');
 
-        $items = ModelPickerController::buildItemsStatic($service, $state, $this->createTheme());
+        $items = ModelPickerController::buildItemsStatic($service, $this->modelResolver, $state, $this->createTheme());
 
         // No item should carry a description key — visual distinction is
         // handled by coloured markers, not textual metadata.
@@ -124,7 +125,7 @@ class ModelPickerControllerTest extends TestCase
     {
         $service = $this->buildService(['favorite_models' => ['llama_cpp/flash']]);
 
-        $items = FavoritePickerController::buildFavoritesItems($service, $this->createTheme());
+        $items = FavoritePickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
 
         $this->assertGreaterThanOrEqual(2, \count($items));
 
@@ -143,7 +144,7 @@ class ModelPickerControllerTest extends TestCase
     {
         $service = $this->buildService();
 
-        $items = FavoritePickerController::buildFavoritesItems($service, $this->createTheme());
+        $items = FavoritePickerController::buildFavoritesItems($service, $this->modelResolver, $this->createTheme());
 
         $this->assertGreaterThanOrEqual(2, \count($items));
 
@@ -202,6 +203,7 @@ class ModelPickerControllerTest extends TestCase
             $harness->screen(),
             new TuiSessionState('picker'),
             $modelService,
+            $this->modelResolver,
             $this->appConfig,
             new NullLogger(),
         );
@@ -231,8 +233,8 @@ class ModelPickerControllerTest extends TestCase
             foreach ([false, true] as $favorites) {
                 $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'picker');
                 $picker = $favorites
-                    ? new FavoritePickerController($harness->tui(), $harness->screen(), $service, new NullLogger())
-                    : new ModelPickerController($harness->tui(), $harness->screen(), new TuiSessionState('picker'), $service, $this->appConfig, new NullLogger());
+                    ? new FavoritePickerController($harness->tui(), $harness->screen(), $service, $this->modelResolver, new NullLogger())
+                    : new ModelPickerController($harness->tui(), $harness->screen(), new TuiSessionState('picker'), $service, $this->modelResolver, $this->appConfig, new NullLogger());
                 $picker->open();
                 $list = $harness->tui()->getFocus();
                 $this->assertInstanceOf(SelectListWidget::class, $list);
@@ -286,7 +288,9 @@ class ModelPickerControllerTest extends TestCase
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $sessionMetaStore = $hatfieldSessionStore;
 
-        return new ModelSelectionService($appConfig, new ModelResolver($appConfig, $sessionMetaStore, new NullLogger()), $homeWriter, $sessionMetaStore);
+        $this->modelResolver = new ModelResolver($appConfig, $sessionMetaStore, new NullLogger());
+
+        return new ModelSelectionService($appConfig, $this->modelResolver, $homeWriter, $sessionMetaStore);
     }
 
     private function standardAiData(): array
