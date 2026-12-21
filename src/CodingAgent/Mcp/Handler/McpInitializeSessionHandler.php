@@ -93,7 +93,6 @@ final class McpInitializeSessionHandler
             $clientServers = $this->clientServersOf($message, $config);
             $config = new McpConfigDTO(servers: [...$config->servers, ...$clientServers]);
             $enabledCount = \count($config->servers);
-            $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
             $nextGeneration = (null !== $previous ? $previous->generation : 0) + 1;
 
@@ -102,7 +101,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            $catalog = $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration, $clientServers);
+            $catalog = $this->discoverCatalog($message->runId, $config, $nextGeneration, $clientServers);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -177,12 +176,11 @@ final class McpInitializeSessionHandler
                 throw McpRefreshRefusedException::unknownServer($serverName);
             }
 
-            $configHash = $this->catalogBuilder->computeConfigHash($config);
             $previous = $this->catalogStore->read($message->runId);
             $nextGeneration = ($previous->generation ?? 0) + 1;
             $catalog = null !== $serverName && null !== $previous
-                ? $this->discoverTarget($message->runId, $config, $configHash, $nextGeneration, $previous, $serverName)
-                : $this->discoverCatalog($message->runId, $config, $configHash, $nextGeneration);
+                ? $this->discoverTarget($message->runId, $config, $nextGeneration, $previous, $serverName)
+                : $this->discoverCatalog($message->runId, $config, $nextGeneration);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -219,7 +217,7 @@ final class McpInitializeSessionHandler
         }
     }
 
-    private function discoverTarget(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
+    private function discoverTarget(string $runId, McpConfigDTO $config, int $nextGeneration, McpToolCatalogDTO $previous, string $serverName): McpToolCatalogDTO
     {
         $servers = $previous->servers;
         $otherServers = $servers;
@@ -232,7 +230,6 @@ final class McpInitializeSessionHandler
         $entry = $this->catalogBuilder->build(
             $config,
             $runId,
-            $configHash,
             [$serverName => $result],
             $nextGeneration,
             $otherServers,
@@ -242,11 +239,8 @@ final class McpInitializeSessionHandler
         $servers[$serverName] = $entry->servers[$serverName];
 
         return new McpToolCatalogDTO(
-            schemaVersion: $previous->schemaVersion,
             runId: $runId,
-            generatedAt: $entry->generatedAt,
             generation: $nextGeneration,
-            configHash: $previous->configHash,
             servers: $servers,
         );
     }
@@ -254,17 +248,17 @@ final class McpInitializeSessionHandler
     /**
      * @param array<string, McpServerDefinitionDTO> $clientServers The servers the client of the session gave, connected after the configured ones
      */
-    private function discoverCatalog(string $runId, McpConfigDTO $config, string $configHash, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
+    private function discoverCatalog(string $runId, McpConfigDTO $config, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
     {
         if ([] === $config->servers) {
-            return McpToolCatalogDTO::empty($runId, $nextGeneration, $configHash);
+            return McpToolCatalogDTO::empty($runId, $nextGeneration);
         }
 
         // Every write marks the client's servers, partial ones too: which servers are the client's is known only here.
         $clientServerNames = array_map(strval(...), array_keys($clientServers));
         // Publish each partial catalog so successes are visible before slow/failing servers finish.
-        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $configHash, $nextGeneration, $clientServerNames): void {
-            $partial = $this->catalogBuilder->build($config, $runId, $configHash, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $nextGeneration, $clientServerNames): void {
+            $partial = $this->catalogBuilder->build($config, $runId, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
             $this->catalogStore->write($runId, $partial);
 
             $this->logger->debug('MCP partial catalog written', [
@@ -280,7 +274,7 @@ final class McpInitializeSessionHandler
         };
         $results = $this->connectionManager->discover($runId, $onServerDiscovered, $clientServers);
 
-        return $this->catalogBuilder->build($config, $runId, $configHash, $results, $nextGeneration, clientServers: $clientServerNames);
+        return $this->catalogBuilder->build($config, $runId, $results, $nextGeneration, clientServers: $clientServerNames);
     }
 
     /**

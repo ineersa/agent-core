@@ -105,8 +105,6 @@ final class McpParentAvailabilityToolSetResolverTest extends TestCase
 
         $catalog = new McpToolCatalogDTO(
             runId: $parentRunId,
-            generatedAt: 't',
-            configHash: 'h',
             servers: [
                 'context7' => new McpServerCatalogEntryDTO('context7', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
                     new McpToolDefinitionDTO('context7_resolve', 'context7', 'resolve', 'd', ['type' => 'object']),

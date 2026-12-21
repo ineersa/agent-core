@@ -87,9 +87,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
 
         $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
         $store->write('mcp-virtual', new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: 'mcp-virtual',
-            generatedAt: '2026-08-18T00:00:00Z',
             generation: 1,
             servers: [
                 'browser' => new McpServerCatalogEntryDTO(

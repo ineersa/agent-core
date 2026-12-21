@@ -151,7 +151,7 @@ final class AgentToolPolicyResolverTest extends TestCase
                 new McpToolDefinitionDTO('websearch_search', 'websearch', 'search', 'd', ['type' => 'object']),
             ]);
         }
-        $catalog = new McpToolCatalogDTO(runId: 'run-1', generatedAt: 't', configHash: 'h', servers: $servers);
+        $catalog = new McpToolCatalogDTO(runId: 'run-1', servers: $servers);
         $catalogStore = $this->createStub(McpToolCatalogStoreInterface::class);
         $catalogStore->method('read')->willReturn($catalog);
         $config = new McpConfigDTO(servers: [

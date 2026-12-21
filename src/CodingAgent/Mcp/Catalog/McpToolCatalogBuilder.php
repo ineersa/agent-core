@@ -11,7 +11,7 @@ use Psr\Log\LoggerInterface;
  * Builds MCP tool catalogs from raw discovery results.
  *
  * Owns the catalog-construction policy: tool name mapping, include/exclude
- * filters, cross-server duplicate detection, and config hashing. The
+ * filters and cross-server duplicate detection. The
  * lifecycle handler keeps discovery, partial/final store writes, failure
  * invalidation, and logging.
  */
@@ -36,7 +36,6 @@ final class McpToolCatalogBuilder
     public function build(
         McpConfigDTO $config,
         string $runId,
-        string $configHash,
         array $discoveryResults,
         int $generation = 1,
         array $unchangedServers = [],
@@ -84,68 +83,10 @@ final class McpToolCatalogBuilder
         }
 
         return new McpToolCatalogDTO(
-            schemaVersion: 1,
             runId: $runId,
-            generatedAt: (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z'),
             generation: max(1, $generation),
-            configHash: $configHash,
             servers: $servers,
         );
-    }
-
-    /**
-     * Compute a short hash of the merged MCP config for catalog invalidation.
-     *
-     * Includes all discovery-affecting fields so that URL, command, args,
-     * cwd, excludeTools, and env/header keys changes produce a new hash.
-     *
-     * Env/header keys are included for change detection, but values are
-     * hashed (SHA-256) before inclusion to avoid storing raw env values
-     * in the catalog.  The hash itself is a one-way digest — it reveals
-     * no secrets even if stored in plain text.
-     */
-    public function computeConfigHash(McpConfigDTO $config): string
-    {
-        $serversHash = [];
-
-        foreach ($config->servers as $name => $server) {
-            $fields = [
-                'name' => $server->name,
-                'enabled' => $server->enabled,
-                'transport' => $server->transportType?->value,
-                'command' => $server->command,
-                'args' => $server->args,
-                'cwd' => $server->cwd,
-                'url' => $server->url,
-                'timeoutMs' => $server->timeoutMs,
-                'startupTimeoutMs' => $server->startupTimeoutMs,
-                'excludeTools' => $server->excludeTools,
-                'description' => trim($server->description ?? ''),
-                'oauthHash' => null === $server->oauth ? null : hash('sha256', json_encode($server->oauth, \JSON_THROW_ON_ERROR)),
-                // Include keys only (not values) for change detection
-                // on env/headers — values are hashed separately.
-                'envKeys' => array_keys($server->env),
-                'envValuesHash' => [] !== $server->env
-                    ? hash('sha256', json_encode($server->env, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES))
-                    : null,
-                'headerKeys' => array_keys($server->headers),
-                'headerValuesHash' => [] !== $server->headers
-                    ? hash('sha256', json_encode($server->headers, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES))
-                    : null,
-            ];
-
-            $serversHash[$name] = hash(
-                'sha256',
-                json_encode($fields, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES),
-            );
-        }
-
-        // Sort by key for deterministic hash
-        ksort($serversHash);
-
-        // Failures (e.g. JsonException on malformed UTF-8) propagate to
-        // McpInitializeSessionHandler, which logs once and writes an empty catalog.
-        return hash('sha256', json_encode($serversHash, \JSON_THROW_ON_ERROR));
     }
 
     /**
