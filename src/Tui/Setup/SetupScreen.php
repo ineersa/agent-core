@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Setup;
 
 use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Tui\Event\CancelEvent;
@@ -81,7 +81,7 @@ final class SetupScreen
     public function __construct(
         private readonly ProvidersSetupFlow $flow,
         private readonly LoggerInterface $logger = new NullLogger(),
-        private readonly ?DefaultTheme $theme = null,
+        private readonly ?TuiTheme $theme = null,
     ) {
         $this->titleWidget = new TextWidget('');
         $this->titleWidget->setStyle(new Style(bold: true));

@@ -8,8 +8,8 @@ use Ineersa\Tui\Completion\CompletionState;
 use Ineersa\Tui\Completion\CompletionSuggestion;
 use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Symfony\Component\Tui\Event\SelectionChangeEvent;
 use Symfony\Component\Tui\Terminal\TerminalInterface;
@@ -46,7 +46,7 @@ final class CompletionMenu
     private ?SelectListWidget $listWidget = null;
 
     public function __construct(
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
     ) {
     }
 
@@ -134,7 +134,7 @@ final class CompletionMenu
      */
     private static function buildItems(
         array $suggestions,
-        DefaultTheme $theme,
+        TuiTheme $theme,
         int $selectedIndex,
         int $columns,
     ): array {

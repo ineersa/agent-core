@@ -15,7 +15,7 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowConfiguration;
 use Ineersa\Tui\Setup\ExtensionsSetupScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Tui\Terminal\VirtualTerminal;
@@ -44,7 +44,7 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $terminal = new VirtualTerminal(columns: 150, rows: 40);
         $tui = new Tui(terminal: $terminal);
         $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
-        $screen = new ExtensionsSetupScreen($flow, new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
         $panel = new ContainerWidget();
         $notice = new TextWidget('');
         foreach (['tui' => $tui, 'panel' => $panel, 'notice' => $notice] as $property => $value) {
@@ -77,7 +77,7 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
         $terminal = new VirtualTerminal(columns: 120, rows: 40);
         $tui = new Tui(terminal: $terminal);
-        $screen = new ExtensionsSetupScreen($flow, new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
         $panel = new ContainerWidget();
         $notice = new TextWidget('');
         // Mount the existing private screen wiring without introducing a test-only production API.
@@ -137,7 +137,7 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse(is_link($path));
         $terminal = new VirtualTerminal(columns: 120, rows: 40);
         $tui = new Tui(terminal: $terminal);
-        $screen = new ExtensionsSetupScreen($flow, new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
         $pane = new ContainerWidget();
         $tui->add($pane);
         $screen->mount($tui, $pane, $tui->stop(...));

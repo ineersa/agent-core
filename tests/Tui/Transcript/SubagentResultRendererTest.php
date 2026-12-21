@@ -18,8 +18,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Tests\Support\ChildContextStatisticsFixture;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\MarkdownRenderSupport;
 use Ineersa\Tui\Transcript\SubagentResultRenderer;
 use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
@@ -662,9 +662,9 @@ final class SubagentResultRendererTest extends TestCase
         return (new Renderer())->renderFrame($root, max($width, 1), 24)->toArray();
     }
 
-    private function theme(): DefaultTheme
+    private function theme(): TuiTheme
     {
-        return new DefaultTheme(new ThemePalette('test', [
+        return new TuiTheme(new ThemePalette('test', [
             'accent' => 'cyan',
             'success' => 'green',
             'warning' => 'yellow',

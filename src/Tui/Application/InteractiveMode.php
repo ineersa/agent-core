@@ -23,8 +23,8 @@ use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Psr\Log\LoggerInterface;
@@ -119,7 +119,7 @@ final readonly class InteractiveMode
             return $shutdownSignal;
         };
 
-        $theme = new DefaultTheme($this->themeRegistry->getOrThrow($this->appConfig->tui->theme));
+        $theme = new TuiTheme($this->themeRegistry->getOrThrow($this->appConfig->tui->theme));
 
         // ── Session switch loop ──
         // Each iteration builds fresh TUI/session objects for the

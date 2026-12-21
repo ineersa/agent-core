@@ -25,8 +25,8 @@ use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Picker\ModelPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -393,7 +393,7 @@ class ModelCommandHandlerTest extends TestCase
     private function pickerScreen(): ChatScreen
     {
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'test-session',
             new PromptEditor(),
         );

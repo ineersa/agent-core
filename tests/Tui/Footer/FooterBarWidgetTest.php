@@ -6,8 +6,8 @@ namespace Ineersa\Tui\Tests\Footer;
 
 use Ineersa\Tui\Footer\FooterBarWidget;
 use Ineersa\Tui\Footer\FooterSegment;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -127,10 +127,10 @@ final class FooterBarWidgetTest extends TestCase
         return $widget;
     }
 
-    private function theme(): DefaultTheme
+    private function theme(): TuiTheme
     {
         // Empty palette matches the previous constructor default theme.
-        return new DefaultTheme(new ThemePalette('test', []));
+        return new TuiTheme(new ThemePalette('test', []));
     }
 
     /** @return string[] */

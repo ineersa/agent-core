@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\SettingItem;
 use Symfony\Component\Tui\Widget\SettingsListWidget;
@@ -15,7 +15,7 @@ final class ScopedSettingsListWidget extends SettingsListWidget
     private array $local = [];
 
     /** @param list<SettingItem> $rows */
-    public function __construct(private readonly array $rows, private readonly DefaultTheme $theme)
+    public function __construct(private readonly array $rows, private readonly TuiTheme $theme)
     {
         parent::__construct($rows, maxVisible: 12);
     }

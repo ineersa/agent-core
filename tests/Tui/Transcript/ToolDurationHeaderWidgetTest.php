@@ -6,9 +6,9 @@ namespace Ineersa\Tui\Tests\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ToolDurationHeaderWidget;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -28,7 +28,7 @@ final class ToolDurationHeaderWidgetTest extends TestCase
                 meta: ['duration_ms' => $milliseconds, 'started_at' => $start->format(\DATE_ATOM)],
                 streaming: $streaming,
             ),
-            new DefaultTheme(new ThemePalette('test', [])),
+            new TuiTheme(new ThemePalette('test', [])),
             ThemeColorEnum::Dim,
             clock: new MockClock($start->modify($milliseconds.' milliseconds')),
         );

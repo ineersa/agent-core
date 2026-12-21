@@ -6,8 +6,8 @@ namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Tui\Widget\ScheduledTickTrait;
@@ -24,7 +24,7 @@ final class ToolDurationHeaderWidget extends TextWidget
     public function __construct(
         private readonly string $header,
         private readonly TranscriptBlock $result,
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
         private readonly ThemeColorEnum $color,
         private readonly string $suffix = '',
         private readonly ClockInterface $clock = new Clock(),

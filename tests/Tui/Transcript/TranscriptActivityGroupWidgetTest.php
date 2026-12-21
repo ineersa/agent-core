@@ -8,8 +8,8 @@ use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptThinkingConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptActivityGroupWidget;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptVisualNode;
@@ -202,7 +202,7 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
     private function widget(array $blocks, TuiTranscriptConfig $config = new TuiTranscriptConfig()): TranscriptActivityGroupWidget
     {
         $projector = new TranscriptVisualProjector($config, new TranscriptDisplayState(compactGroups: true));
-        $widget = new TranscriptActivityGroupWidget($projector->factory(), new DefaultTheme(new ThemePalette('test', [])));
+        $widget = new TranscriptActivityGroupWidget($projector->factory(), new TuiTheme(new ThemePalette('test', [])));
         $widget->apply($projector->replaceAll($blocks)->nodes[0]);
 
         return $widget;

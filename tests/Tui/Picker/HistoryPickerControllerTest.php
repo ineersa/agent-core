@@ -29,8 +29,8 @@ use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\RecordingAgentSessionClient;
 use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -57,7 +57,7 @@ final class HistoryPickerControllerTest extends TestCase
         $this->tui = new Tui();
         $promptEditor = new PromptEditor();
         $this->screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'test-session',
             $promptEditor,
         );
@@ -107,7 +107,7 @@ final class HistoryPickerControllerTest extends TestCase
     public function testBuildItemsRendersProviderUserPrompts(): void
     {
         $history = $this->createUserPromptHistory();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $items = HistoryPickerController::buildItems($history, $theme);
 
         $this->assertCount(2, $items);
@@ -132,7 +132,7 @@ final class HistoryPickerControllerTest extends TestCase
     public function testBuildItemsEmptyHistory(): void
     {
         $history = new HistoryView(entries: [], selectedAnchor: 0);
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $this->assertSame([], HistoryPickerController::buildItems($history, $theme));
     }
 

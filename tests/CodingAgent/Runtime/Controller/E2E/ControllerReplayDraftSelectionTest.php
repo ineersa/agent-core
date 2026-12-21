@@ -13,7 +13,7 @@ use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFix
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Picker\ModelPickerController;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -39,7 +39,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
             ($container->get(StartupDatabaseMigrator::class))();
             $state = $container->get(SessionInitializer::class)->initializeDraft(new StartRunRequest('', model: 'selected_provider/chosen', reasoning: 'high'));
             $store = $container->get(HatfieldSessionStore::class);
-            $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $container->get(ModelResolver::class), $state, new DefaultTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
+            $items = ModelPickerController::buildItemsStatic($container->get(ModelSelectionService::class), $container->get(ModelResolver::class), $state, new TuiTheme($container->get(ThemeRegistry::class)->getOrThrow('cyberpunk')));
             $container->get(FooterStateInitializer::class)->initialize($state);
             $reasoning = $store->findSession($state->sessionId)?->reasoning;
             $store->promoteDraft($state->sessionId, 'Check selection.');

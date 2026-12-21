@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Widget\TextWidget;
 
 /**
@@ -21,7 +21,7 @@ final readonly class EditToolCallDiffRenderer
 
     public function buildPatchBodyWidget(
         string $patch,
-        DefaultTheme $theme,
+        TuiTheme $theme,
         TuiTranscriptConfig $displayConfig,
         TranscriptDisplayState $displayState,
     ): ?TextWidget {

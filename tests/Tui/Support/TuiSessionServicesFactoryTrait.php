@@ -51,8 +51,8 @@ use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -105,7 +105,7 @@ trait TuiSessionServicesFactoryTrait
         $tui ??= new Tui();
         $state ??= new TuiSessionState('test-session');
         $screen ??= new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $state->sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),

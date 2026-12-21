@@ -9,7 +9,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
 use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Symfony\Component\Tui\Event\CancelEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
@@ -113,7 +113,7 @@ final class HistoryPickerController
     /**
      * @return list<array{value: string, label: string}>
      */
-    public static function buildItems(HistoryView $history, DefaultTheme $theme): array
+    public static function buildItems(HistoryView $history, TuiTheme $theme): array
     {
         $items = [];
         if (null !== $history->olderBefore) {

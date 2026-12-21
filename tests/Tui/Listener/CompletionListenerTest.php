@@ -33,8 +33,8 @@ use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -67,7 +67,7 @@ final class CompletionListenerTest extends TestCase
         $this->editor = new PromptEditor();
         $this->state = new TuiSessionState('test-session');
 
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $this->screen = new ChatScreen($theme, 'test-session', $this->editor);
         $this->tui = new Tui();
         $this->screen->mount($this->tui);
@@ -293,7 +293,7 @@ final class CompletionListenerTest extends TestCase
         // Re-register listener against the expanded registry.
         $this->tui = new Tui();
         $this->editor = new PromptEditor();
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $this->screen = new ChatScreen($theme, 'test-session', $this->editor);
         $this->screen->mount($this->tui);
         $this->registerListener();
@@ -427,7 +427,7 @@ final class CompletionListenerTest extends TestCase
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
 
         $editor = new PromptEditor();
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), 'autocomplete-viewport', $editor);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test')), 'autocomplete-viewport', $editor);
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen->mount($tui);
 
@@ -800,7 +800,7 @@ final class CompletionListenerTest extends TestCase
         // Isolated TUI + screen — does NOT reuse setUp's listener.
         $isolatedTui = new Tui();
         $isolatedEditor = new PromptEditor();
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
         $isolatedScreen->mount($isolatedTui);
         $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -994,7 +994,7 @@ final class CompletionListenerTest extends TestCase
             // Create fresh TUI and editor to avoid interference from setUp.
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1057,7 +1057,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1116,7 +1116,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());
@@ -1180,7 +1180,7 @@ final class CompletionListenerTest extends TestCase
 
             $isolatedTui = new Tui();
             $isolatedEditor = new PromptEditor();
-            $theme = new DefaultTheme(new ThemePalette('default'));
+            $theme = new TuiTheme(new ThemePalette('default'));
             $isolatedScreen = new ChatScreen($theme, 'test-session', $isolatedEditor);
             $isolatedScreen->mount($isolatedTui);
             $isolatedTui->setFocus($isolatedScreen->editorWidget());

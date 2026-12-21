@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Setup;
 use Ineersa\CodingAgent\CLI\Setup\DefinitionSetupService;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Utility\CommaSeparatedListParser;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\MultiSelectEvent;
 use Symfony\Component\Tui\Event\SelectEvent;
@@ -39,7 +39,7 @@ final class DefinitionSetupScreen
         private readonly DefinitionSetupService $service,
         private readonly SettingsLayerEnum $scope,
         private readonly LoggerInterface $logger,
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
         private readonly bool $skill,
     ) {
     }

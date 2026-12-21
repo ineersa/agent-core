@@ -45,8 +45,8 @@ use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\SessionEventsExportServiceFactory;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -109,7 +109,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         );
 
         $tui = new Tui();
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), $parentRun, new PromptEditor(), new TuiTranscriptConfig(), new TranscriptDisplayState());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test')), $parentRun, new PromptEditor(), new TuiTranscriptConfig(), new TranscriptDisplayState());
         $screen->setTranscriptBlocks($state->subagentLiveView->childTranscript());
 
         $services = $this->createSessionServices(
@@ -189,7 +189,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         );
 
         $tui = new Tui();
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), $parentRun, new PromptEditor(), new TuiTranscriptConfig(), new TranscriptDisplayState());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test')), $parentRun, new PromptEditor(), new TuiTranscriptConfig(), new TranscriptDisplayState());
         $screen->setTranscriptBlocks($state->subagentLiveView->childTranscript());
 
         $services = $this->createSessionServices(

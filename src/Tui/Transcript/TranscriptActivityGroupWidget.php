@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\LiveTextWidget;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Tui\Render\RenderContext;
@@ -42,7 +42,7 @@ final class TranscriptActivityGroupWidget extends ContainerWidget implements Mut
 
     public function __construct(
         private readonly TranscriptBlockWidgetFactory $factory,
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
     ) {
         $this->setStyle(new Style(padding: new Padding(0, 0, 0, 2)));
     }

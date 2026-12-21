@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Tests\Picker;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Picker\PickerOverlay;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -56,7 +56,7 @@ final class PickerOverlayTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'picker-paint', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'picker-paint', new PromptEditor());
         $screen->mount($tui);
         $screen->setTranscriptBlocks([(new TranscriptBlockFactory())->system(
             runId: 'picker-paint',
@@ -122,7 +122,7 @@ final class PickerOverlayTest extends TestCase
     {
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test', [])),
+            new TuiTheme(new ThemePalette('test', [])),
             'test-session',
             $promptEditor,
         );

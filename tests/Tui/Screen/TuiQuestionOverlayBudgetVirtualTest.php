@@ -15,8 +15,8 @@ use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Question\QuestionRequest;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -379,7 +379,7 @@ final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
 
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('question-paint', [])),
+            new TuiTheme(new ThemePalette('question-paint', [])),
             'question-paint',
             new PromptEditor(),
         );

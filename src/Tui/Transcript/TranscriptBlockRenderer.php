@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Padding;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -50,7 +50,7 @@ final readonly class TranscriptBlockRenderer
     /**
      * Build a single widget for one non-tool/non-subagent transcript block.
      */
-    public function buildWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
+    public function buildWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         $producer = $block->meta['producer_metadata'] ?? [];
         if (\is_array($producer) && (\is_array($producer['agent_communication'] ?? null)
@@ -98,7 +98,7 @@ final readonly class TranscriptBlockRenderer
      * Uses meta['prompt'] and meta['answer'] when present so answered blocks do not treat
      * the projection's appended " → answer" suffix as prompt markdown.
      */
-    private function buildQuestionWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
+    private function buildQuestionWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         $status = \is_string($block->meta['status'] ?? null) ? $block->meta['status'] : 'pending';
         $prompt = \is_string($block->meta['prompt'] ?? null) && '' !== $block->meta['prompt']
@@ -140,7 +140,7 @@ final readonly class TranscriptBlockRenderer
      * Inset body. A $firstLinePrefix, such as a message glyph, is drawn in a gutter beside the
      * Markdown instead of inside it. An omitted theme color leaves the native terminal foreground unchanged.
      */
-    private function buildInsetMarkdownWidget(string $markdown, DefaultTheme $theme, ThemeColorEnum $color, string $firstLinePrefix = ''): MarkdownWidget
+    private function buildInsetMarkdownWidget(string $markdown, TuiTheme $theme, ThemeColorEnum $color, string $firstLinePrefix = ''): MarkdownWidget
     {
         $mdWidget = $this->markdown->create($markdown, $firstLinePrefix);
         $mdWidget->setStyle(new Style(color: $theme->getPalette()->get($color), padding: Padding::from([0, 0, 0, 2])));
@@ -167,7 +167,7 @@ final readonly class TranscriptBlockRenderer
         return $text;
     }
 
-    private function buildSystemWidget(TranscriptBlock $block, DefaultTheme $theme): TextWidget
+    private function buildSystemWidget(TranscriptBlock $block, TuiTheme $theme): TextWidget
     {
         $prefix = $this->systemPrefixFor($block);
         $displayText = StringUtils::stripControlBytes(StringUtils::sanitizeUtf8($this->displayTextFor($block)));
@@ -308,7 +308,7 @@ final readonly class TranscriptBlockRenderer
      * paragraph text. Left padding on the widget replaces the flat renderer's two leading spaces
      * because CommonMark strips leading whitespace from paragraph text.
      */
-    private function buildMarkdownWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
+    private function buildMarkdownWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         // Local command Markdown has no message glyph or streaming suffix.
         $system = TranscriptBlockKindEnum::System === $block->kind;

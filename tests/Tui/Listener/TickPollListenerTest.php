@@ -49,8 +49,8 @@ use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\RecordingAgentSessionClient;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
@@ -762,7 +762,7 @@ final class TickPollListenerTest extends TestCase
         $this->assertTrue($coordinator->actionRequired());
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $state = new TuiSessionState('run-guard');
         $state->activity = RunActivityStateEnum::Running;
@@ -841,7 +841,7 @@ final class TickPollListenerTest extends TestCase
         $state = new TuiSessionState('run-orphan');
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, 'run-orphan', $promptEditor);
 
@@ -916,7 +916,7 @@ final class TickPollListenerTest extends TestCase
             $applier = new TuiRuntimeEventApplier(new TranscriptProjector($dispatcher, new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null);
             $state = new TuiSessionState('timer');
             $state->handle = new RunHandle('timer');
-            $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test')), 'timer', new PromptEditor());
+            $screen = new ChatScreen(new TuiTheme(new ThemePalette('test')), 'timer', new PromptEditor());
             $tick = $this->registerTickHandler($this->createTickPollListener(), $state, screen: $screen);
             $applier->apply($state, new RuntimeEvent('run.started', 'timer', 1, ['started_at' => $clock->now()->getTimestamp()]));
             $clock->modify('+1 minute');
@@ -948,7 +948,7 @@ final class TickPollListenerTest extends TestCase
         $state->handle = new RunHandle($runId);
         $state->activity = RunActivityStateEnum::Running;
 
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $runId, $promptEditor);
         $screen->setWorkingVisible(true);
@@ -1259,7 +1259,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1349,7 +1349,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1444,7 +1444,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1533,7 +1533,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1618,7 +1618,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1705,7 +1705,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1780,7 +1780,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1853,7 +1853,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -1932,7 +1932,7 @@ final class TickPollListenerTest extends TestCase
         );
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, $state->sessionId, $promptEditor);
         $services = $this->createSessionServices(
@@ -2053,7 +2053,7 @@ final class TickPollListenerTest extends TestCase
         ?ChatScreen $screen = null,
     ): callable {
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen ??= new ChatScreen($theme, $state->sessionId, $promptEditor);
 

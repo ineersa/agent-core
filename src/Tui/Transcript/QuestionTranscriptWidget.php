@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\ContainerWidget;
 
@@ -19,7 +19,7 @@ final class QuestionTranscriptWidget extends ContainerWidget implements MutableT
 
     public function __construct(
         private readonly TranscriptBlockWidgetFactory $factory,
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
     ) {
     }
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Transcript;
 
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 
@@ -14,7 +14,7 @@ use Symfony\Component\Tui\Widget\AbstractWidget;
 final class TurnSeparatorWidget extends AbstractWidget
 {
     public function __construct(
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
     ) {
     }
 

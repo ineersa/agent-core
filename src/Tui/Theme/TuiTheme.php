@@ -17,7 +17,7 @@ use Symfony\Component\Tui\Style\Style;
  * which maps {@see ThemeColorEnum} enum values to CSS-ish color specs.
  * This class translates those specs to ANSI via {@see Style::apply()}.
  */
-final class DefaultTheme
+final class TuiTheme
 {
     /** @var array<string, Style> Cache of built Style objects keyed by ThemeColorEnum->value */
     private array $styleCache = [];

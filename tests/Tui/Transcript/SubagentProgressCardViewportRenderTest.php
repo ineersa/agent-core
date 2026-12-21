@@ -10,8 +10,8 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -42,7 +42,7 @@ final class SubagentProgressCardViewportRenderTest extends TestCase
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
 
         $tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'compact-progress', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'compact-progress', new PromptEditor());
         $screen->mount($tui);
         $transcript = (new TranscriptBlockFactory())->system(
             runId: 'compact-progress',

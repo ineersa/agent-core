@@ -31,9 +31,9 @@ use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptMountedWidget;
 use PHPUnit\Framework\Attributes\Test;
@@ -76,7 +76,7 @@ class ChatScreenTest extends TestCase
         $this->tui = new Tui(terminal: $terminal, eventDispatcher: $dispatcher);
 
         // An empty palette leaves every color token unstyled.
-        $theme = new DefaultTheme(new ThemePalette(name: 'test', colors: []));
+        $theme = new TuiTheme(new ThemePalette(name: 'test', colors: []));
 
         $this->screen = new ChatScreen(
             theme: $theme,
@@ -94,7 +94,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: new TranscriptDisplayState(compactGroups: true));
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: new TranscriptDisplayState(compactGroups: true));
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $dispatcher = new EventDispatcher();
@@ -146,7 +146,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -213,7 +213,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -267,7 +267,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('showCursor')->willReturnCallback($output->showCursor(...));
         $terminal->method('hideCursor')->willReturnCallback($output->hideCursor(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'split', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);
@@ -377,7 +377,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
         $state = new TranscriptDisplayState(compactGroups: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 24);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -439,7 +439,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
         $state = new TranscriptDisplayState(compactGroups: true);
-        $screen = new ChatScreen(new DefaultTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
+        $screen = new ChatScreen(new TuiTheme(new ThemePalette('test', [])), 'split', new PromptEditor(), displayState: $state);
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 24);
         $render = static function () use ($tui, $output, $buffer): string {
@@ -513,7 +513,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'SHORT_SESSION_FOOTER', new PromptEditor());
         $screen->mount($tui);
         $screen->setFooterSegments(static fn (): array => [new FooterSegment(text: 'session SHORT_SESSION_FOOTER', priority: 110)]);
@@ -566,7 +566,7 @@ class ChatScreenTest extends TestCase
         $terminal->method('getEventDispatcher')->willReturn(new EventDispatcher());
         $terminal->method('write')->willReturnCallback($output->write(...));
         $tui = new SessionTui(terminal: $terminal, committedRegions: true);
-        $theme = new DefaultTheme(new ThemePalette('test', []));
+        $theme = new TuiTheme(new ThemePalette('test', []));
         $screen = new ChatScreen($theme, 'interrupted', new PromptEditor());
         $screen->mount($tui);
         $buffer = new ScreenBuffer(width: 100, height: 30);

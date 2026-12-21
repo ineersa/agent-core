@@ -8,9 +8,9 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBodyPreviewWidget;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptLinePreviewService;
@@ -65,7 +65,7 @@ final class TuiTabDelimitedToolOutputE2eTest extends TestCase
             prependBlankLine: false,
             displayState: $displayState,
             linePreviewService: new TranscriptLinePreviewService(),
-            theme: new DefaultTheme(new ThemePalette('tab-output', [])),
+            theme: new TuiTheme(new ThemePalette('tab-output', [])),
             color: ThemeColorEnum::ToolOutput,
         );
         $renderedRows = $widget->render(new RenderContext(220, 60));

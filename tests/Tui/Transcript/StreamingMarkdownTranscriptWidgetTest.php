@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Tests\Transcript;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\MarkdownRenderSupport;
 use Ineersa\Tui\Transcript\StreamingMarkdownTranscriptWidget;
 use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
@@ -35,7 +35,7 @@ final class StreamingMarkdownTranscriptWidgetTest extends TestCase
         $environment->addEventListener(DocumentPreParsedEvent::class, static function (DocumentPreParsedEvent $event) use (&$parsed): void {
             $parsed[] = $event->getMarkdown()->getContent();
         });
-        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(markdown: $support), new DefaultTheme(new ThemePalette('test', [])));
+        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(markdown: $support), new TuiTheme(new ThemePalette('test', [])));
         $source = "Frozen paragraph\n\nTail\n";
         foreach ([$source, "Frozen paragraph\n\nTail extended\n\nNext\n", "Frozen paragraph\n\nTail extended\n\nNext token\n"] as $text) {
             $block = new TranscriptBlock('live', TranscriptBlockKindEnum::AssistantMessage, 'run', 1, $text, streaming: true);
@@ -47,7 +47,7 @@ final class StreamingMarkdownTranscriptWidgetTest extends TestCase
     #[DataProvider('progressiveDocuments')]
     public function testCommittedRowsMatchCanonicalBytes(TranscriptBlockKindEnum $kind, string $phase, int $width, array $parts, bool $tokenwise): void
     {
-        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(), new DefaultTheme(new ThemePalette('test', [])));
+        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(), new TuiTheme(new ThemePalette('test', [])));
         $tui = new Tui(terminal: new VirtualTerminal(columns: $width, rows: 24));
         $tui->add($widget);
         // The first part opens the document: the chunk that shows the glyph may be a leading block.
@@ -83,7 +83,7 @@ final class StreamingMarkdownTranscriptWidgetTest extends TestCase
     public function testStreamedMessageShowsItsGlyphOnceBesideALeadingBlock(): void
     {
         $tui = new Tui(terminal: new VirtualTerminal(columns: 40, rows: 24));
-        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(), new DefaultTheme(new ThemePalette('test', [])));
+        $widget = new StreamingMarkdownTranscriptWidget(new TranscriptBlockWidgetFactory(), new TuiTheme(new ThemePalette('test', [])));
         $tui->add($widget);
         $glyph = trim(TranscriptGlyphs::GLYPH_ASSISTANT_MESSAGE);
         $padding = '  ';

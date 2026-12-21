@@ -15,8 +15,8 @@ use Ineersa\Tui\Picker\HistoryPickerController;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -66,7 +66,7 @@ final class HistoryCommandHandlerTest extends TestCase
         $switcher = $this->sessionSwitch();
         $tui = new Tui();
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'test-session',
             new PromptEditor(),
         );

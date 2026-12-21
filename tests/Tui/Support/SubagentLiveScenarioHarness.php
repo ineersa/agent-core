@@ -52,8 +52,8 @@ use Ineersa\Tui\Runtime\TuiSessionLifecycleDispatcher;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
@@ -118,7 +118,7 @@ final class SubagentLiveScenarioHarness
         $questionCoordinator = new QuestionCoordinator();
 
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('scenario'));
+        $theme = new TuiTheme(new ThemePalette('scenario'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen(
             $theme,

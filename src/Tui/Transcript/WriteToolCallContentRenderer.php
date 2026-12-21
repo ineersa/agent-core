@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Transcript;
 
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Padding;
 use Symfony\Component\Tui\Style\Style;
 use Symfony\Component\Tui\Widget\AbstractWidget;
@@ -35,7 +35,7 @@ final readonly class WriteToolCallContentRenderer
     public function buildContentBodyWidgets(
         string $content,
         string $path,
-        DefaultTheme $theme,
+        TuiTheme $theme,
         TuiTranscriptConfig $displayConfig,
         TranscriptDisplayState $displayState,
     ): array {
@@ -69,7 +69,7 @@ final readonly class WriteToolCallContentRenderer
     /**
      * @param list<string> $lines
      */
-    private function buildPlaintextBodyWidget(array $lines, DefaultTheme $theme): ?TextWidget
+    private function buildPlaintextBodyWidget(array $lines, TuiTheme $theme): ?TextWidget
     {
         if ([] === $lines) {
             return null;
@@ -83,7 +83,7 @@ final readonly class WriteToolCallContentRenderer
         return new TextWidget(implode("\n", $coloredLines));
     }
 
-    private function buildMarkdownPreviewWidget(string $previewText, DefaultTheme $theme): MarkdownWidget
+    private function buildMarkdownPreviewWidget(string $previewText, TuiTheme $theme): MarkdownWidget
     {
         $mdWidget = $this->markdown->create($previewText);
         $mdWidget->setStyle(new Style(color: $theme->getPalette()->get(ThemeColorEnum::ToolOutput), padding: Padding::from([0, 0, 0, 4])));

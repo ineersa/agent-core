@@ -16,8 +16,8 @@ use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\TestCase;
 
@@ -44,7 +44,7 @@ final class SubagentLiveAttentionTest extends TestCase
         ]));
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -67,7 +67,7 @@ final class SubagentLiveAttentionTest extends TestCase
         ]));
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -93,7 +93,7 @@ final class SubagentLiveAttentionTest extends TestCase
         ]));
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -112,7 +112,7 @@ final class SubagentLiveAttentionTest extends TestCase
         $this->assertFalse($state->subagentLiveView->active);
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -135,7 +135,7 @@ final class SubagentLiveAttentionTest extends TestCase
         $this->assertFalse($state->subagentLiveView->active);
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -168,7 +168,7 @@ final class SubagentLiveAttentionTest extends TestCase
         ));
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'parent-session',
             new PromptEditor(),
             new TuiTranscriptConfig(),

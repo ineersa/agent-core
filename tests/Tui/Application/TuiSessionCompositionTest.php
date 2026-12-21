@@ -47,8 +47,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Command\FixedMessageTestHandler;
 use Ineersa\Tui\Tests\Support\SessionEventsExportServiceFactory;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -194,7 +194,7 @@ final class TuiSessionCompositionTest extends TestCase
     private function screen(string $sessionId): ChatScreen
     {
         return new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),

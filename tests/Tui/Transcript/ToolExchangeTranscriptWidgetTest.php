@@ -6,8 +6,8 @@ namespace Ineersa\Tui\Tests\Transcript;
 
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ToolExchangeTranscriptWidget;
 use Ineersa\Tui\Transcript\TranscriptBlockWidgetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
@@ -42,7 +42,7 @@ final class ToolExchangeTranscriptWidgetTest extends TestCase
     {
         $state = new TranscriptDisplayState();
         $factory = new TranscriptBlockWidgetFactory(displayState: $state);
-        $widget = new ToolExchangeTranscriptWidget($factory, new DefaultTheme(new ThemePalette('test', [])));
+        $widget = new ToolExchangeTranscriptWidget($factory, new TuiTheme(new ThemePalette('test', [])));
         $source = new TranscriptBlock('source', $kind, 'isolated-widget', 1, 'before text', $meta, true);
         $node = new TranscriptVisualNode('key', TranscriptVisualNode::KIND_TOOL_EXCHANGE, $source, null, 0);
         $widget->apply($node);

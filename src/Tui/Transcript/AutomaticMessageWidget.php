@@ -7,8 +7,8 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Style\Padding;
@@ -30,7 +30,7 @@ final class AutomaticMessageWidget extends AbstractWidget implements ParentInter
     public function __construct(
         TranscriptBlock $block,
         private readonly TranscriptDisplayState $displayState,
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
         MarkdownRenderSupport $markdown,
     ) {
         $this->body = new ContainerWidget();

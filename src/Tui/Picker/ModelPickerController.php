@@ -11,8 +11,8 @@ use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Tui\Event\CancelEvent;
@@ -65,7 +65,7 @@ final class ModelPickerController
             '' !== $this->state->footerModel ? $this->screen->theme()->muted($text) : $text,
             // cursor_right is unbound so Ctrl+F is not stolen by page-right.
             Key::ctrl('f'),
-            static fn (DefaultTheme $theme): array => ModelPickerController::buildItemsStatic($modelService, $modelResolver, $state, $theme),
+            static fn (TuiTheme $theme): array => ModelPickerController::buildItemsStatic($modelService, $modelResolver, $state, $theme),
             static function (AiModelReference $ref) use ($controller): void {
                 $controller->applySelectEffect($ref);
             },
@@ -84,7 +84,7 @@ final class ModelPickerController
         $this->openList(
             $this->screen->theme()->muted('Favorite models — arrows move, Space toggles favorite, Enter saves, Esc cancels'),
             Key::SPACE,
-            static fn (DefaultTheme $theme): array => ModelPickerController::buildFavoritesItems($modelService, $modelResolver, $theme),
+            static fn (TuiTheme $theme): array => ModelPickerController::buildFavoritesItems($modelService, $modelResolver, $theme),
             null,
         );
     }
@@ -107,7 +107,7 @@ final class ModelPickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildItemsStatic(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiSessionState $state, DefaultTheme $theme): array
+    public static function buildItemsStatic(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiSessionState $state, TuiTheme $theme): array
     {
         $ordered = $modelService->getOrderedModels();
         $favorites = $modelService->getFavoriteModels();
@@ -218,7 +218,7 @@ final class ModelPickerController
      *
      * @return list<array{value: string, label: string}>
      */
-    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, DefaultTheme $theme): array
+    public static function buildFavoritesItems(ModelSelectionService $modelService, ModelResolver $modelResolver, TuiTheme $theme): array
     {
         $favSet = array_flip($modelService->getFavoriteModels());
 
@@ -246,8 +246,8 @@ final class ModelPickerController
      * Mount a model list with a favourite toggle on $favoriteKey. Enter runs
      * $onConfirm (when given) on the selected model, then closes the picker.
      *
-     * @param \Closure(DefaultTheme): list<array{value: string, label: string}> $buildItems
-     * @param (\Closure(AiModelReference): void)|null                           $onConfirm
+     * @param \Closure(TuiTheme): list<array{value: string, label: string}> $buildItems
+     * @param (\Closure(AiModelReference): void)|null                       $onConfirm
      */
     private function openList(string $headerText, string $favoriteKey, \Closure $buildItems, ?\Closure $onConfirm): void
     {

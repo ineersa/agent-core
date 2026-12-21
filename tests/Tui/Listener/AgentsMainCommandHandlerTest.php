@@ -17,8 +17,8 @@ use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -84,7 +84,7 @@ final class AgentsMainCommandHandlerTest extends TestCase
 
     private function screen(): ChatScreen
     {
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
 
         return new ChatScreen($theme, 'parent-1', new PromptEditor());
     }

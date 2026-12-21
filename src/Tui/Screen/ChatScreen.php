@@ -15,8 +15,8 @@ use Ineersa\Tui\Footer\FooterSegment;
 use Ineersa\Tui\Listener\FooterStateSegmentProvider;
 use Ineersa\Tui\Startup\LoadedResourcesWidget;
 use Ineersa\Tui\Status\StatusPanelWidget;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptGlyphs;
@@ -114,7 +114,7 @@ ASCII;
     private array $inputOverlays = [];
 
     public function __construct(
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
         private string $sessionId,
         private readonly PromptEditor $promptEditor,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
@@ -258,7 +258,7 @@ ASCII;
      * Expose the active theme for listeners/controllers that need theme-aware
      * rendering (e.g. picker controllers colouring labels or headers).
      */
-    public function theme(): DefaultTheme
+    public function theme(): TuiTheme
     {
         return $this->theme;
     }

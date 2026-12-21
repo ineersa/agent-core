@@ -26,8 +26,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -537,7 +537,7 @@ class CancelListenerTest extends TestCase
 
         // Create a QuestionController with awaitingFreeForm=true
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen = new ChatScreen($theme, 'test-session', $promptEditor);
         $qc = new QuestionController(new QuestionCoordinator(), $screen);
@@ -586,7 +586,7 @@ class CancelListenerTest extends TestCase
         ?ChatScreen $screen = null,
     ): ChatScreen {
         $tui = new Tui();
-        $theme = new DefaultTheme(new ThemePalette('test'));
+        $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
         $screen ??= new ChatScreen($theme, 'test-session', $promptEditor);
 

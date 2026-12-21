@@ -7,7 +7,7 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
 
@@ -118,7 +118,7 @@ final readonly class TranscriptBlockWidgetFactory
     /**
      * Build a single widget for one transcript block.
      */
-    public function buildWidget(TranscriptBlock $block, DefaultTheme $theme): AbstractWidget
+    public function buildWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         // Structured subagent result blocks stay on the dedicated renderer before generic ToolResult cards.
         if ($this->subagentRenderer->supports($block)) {
@@ -151,7 +151,7 @@ final readonly class TranscriptBlockWidgetFactory
      * {@see TranscriptMountedWidget}
      * pairs by tool_call_id and skips the standalone ToolResult row when consumed here.
      */
-    public function buildToolExchangeWidget(TranscriptBlock $callBlock, TranscriptBlock $resultBlock, DefaultTheme $theme): AbstractWidget
+    public function buildToolExchangeWidget(TranscriptBlock $callBlock, TranscriptBlock $resultBlock, TuiTheme $theme): AbstractWidget
     {
         if ($this->subagentRenderer->supports($resultBlock)) {
             return $this->buildWidget($callBlock, $theme);

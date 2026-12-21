@@ -28,8 +28,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\Attributes\Test;
@@ -211,7 +211,7 @@ final class PastedImageSubmissionServiceTest extends IsolatedKernelTestCase
         );
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -259,7 +259,7 @@ final class PastedImageSubmissionServiceTest extends IsolatedKernelTestCase
         );
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -304,7 +304,7 @@ final class PastedImageSubmissionServiceTest extends IsolatedKernelTestCase
         );
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             '',
             new PromptEditor(),
             new TuiTranscriptConfig(),
@@ -347,7 +347,7 @@ final class PastedImageSubmissionServiceTest extends IsolatedKernelTestCase
         );
 
         $screen = new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             $sessionId,
             new PromptEditor(),
             new TuiTranscriptConfig(),

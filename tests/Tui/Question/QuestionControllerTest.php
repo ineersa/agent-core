@@ -12,9 +12,9 @@ use Ineersa\Tui\Question\QuestionOption;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Question\QuestionRequest;
 use Ineersa\Tui\Screen\ChatScreen;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -112,7 +112,7 @@ class QuestionControllerTest extends TestCase
                 ThemeColorEnum::Muted->value => 'gray',
             ],
         );
-        $screen = new ChatScreen(new DefaultTheme($palette), 'test-session', new PromptEditor());
+        $screen = new ChatScreen(new TuiTheme($palette), 'test-session', new PromptEditor());
         $controller = new QuestionController(new QuestionCoordinator(), $screen);
 
         $ctrlRef = new \ReflectionClass($controller);
@@ -168,7 +168,7 @@ class QuestionControllerTest extends TestCase
                 ThemeColorEnum::Text->value => 'white',
             ],
         );
-        $theme = new DefaultTheme($palette);
+        $theme = new TuiTheme($palette);
         $tui = new Tui();
         $screen = new ChatScreen($theme, 'choice-style-session', new PromptEditor());
         $screen->mount($tui);
@@ -450,7 +450,7 @@ class QuestionControllerTest extends TestCase
         $this->assertStringContainsString("\u{2713}", $items[0]['label'], 'Confirm Yes must include checkmark icon');
         $this->assertStringContainsString("\u{2717}", $items[1]['label'], 'Confirm No must include cross icon');
 
-        // Create a real DefaultTheme with a test palette to verify the
+        // Create a real TuiTheme with a test palette to verify the
         // theme color integration works for confirm items.
         $palette = new ThemePalette(
             name: 'test',
@@ -459,7 +459,7 @@ class QuestionControllerTest extends TestCase
                 ThemeColorEnum::Error->value => 'red',
             ],
         );
-        $theme = new DefaultTheme($palette);
+        $theme = new TuiTheme($palette);
 
         // Verify success wraps Yes with the marker and color
         $styledYes = $theme->color(ThemeColorEnum::Success, "\u{2713} Yes");
@@ -486,7 +486,7 @@ class QuestionControllerTest extends TestCase
                 ThemeColorEnum::Error->value => 'red',
             ],
         );
-        $theme = new DefaultTheme($palette);
+        $theme = new TuiTheme($palette);
 
         // Constructor-valid controller bound to a real screen carrying the
         // test theme.
@@ -676,7 +676,7 @@ class QuestionControllerTest extends TestCase
     private function makeScreen(): ChatScreen
     {
         return new ChatScreen(
-            new DefaultTheme(new ThemePalette('test')),
+            new TuiTheme(new ThemePalette('test')),
             'test-session',
             new PromptEditor(),
         );

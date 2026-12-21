@@ -12,8 +12,8 @@ use Ineersa\Tui\Listener\PromptHistoryListener;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -34,7 +34,7 @@ final class PromptHistoryListenerTest extends TestCase
         $this->editor = new PromptEditor();
         $this->state = new TuiSessionState('test-session');
 
-        $theme = new DefaultTheme(new ThemePalette('default'));
+        $theme = new TuiTheme(new ThemePalette('default'));
         $this->screen = new ChatScreen($theme, 'test-session', $this->editor);
         $this->history = new PromptHistory();
     }

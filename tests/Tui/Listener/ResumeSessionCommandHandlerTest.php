@@ -15,8 +15,8 @@ use Ineersa\Tui\Listener\ResumeSessionCommandHandler;
 use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use Symfony\Component\Tui\Tui;
@@ -112,7 +112,7 @@ final class ResumeSessionCommandHandlerTest extends IsolatedKernelTestCase
         $pickerController = new SessionPickerController(
             new Tui(),
             new ChatScreen(
-                new DefaultTheme(new ThemePalette('test')),
+                new TuiTheme(new ThemePalette('test')),
                 'test-session',
                 new PromptEditor(),
             ),

@@ -12,8 +12,8 @@ use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\Tui\Setup\DefinitionSetupScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
@@ -39,7 +39,7 @@ final class DefinitionSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse(is_link($dir));
         (new Filesystem())->dumpFile($path, "---\nname: scout\ndescription: Fixture\n---\nBody\n");
         $container = self::getContainer();
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         $terminal = new VirtualTerminal(columns: 120, rows: 30);
         $tui = new Tui(terminal: $terminal);
         $pane = new ContainerWidget();
@@ -109,7 +109,7 @@ final class DefinitionSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $tui = new Tui(terminal: $terminal);
         $pane = new ContainerWidget();
         $tui->add($pane);
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         (new DefinitionSetupScreen($service, SettingsLayerEnum::User, new NullLogger(), $theme, skill: false))->mount($tui, $pane, $tui->stop(...));
         $tui->start();
         try {
@@ -161,7 +161,7 @@ final class DefinitionSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $tui = new Tui(terminal: $terminal);
         $pane = new ContainerWidget();
         $tui->add($pane);
-        $theme = new DefaultTheme(VirtualTuiHarness::defaultVirtualPalette());
+        $theme = new TuiTheme(VirtualTuiHarness::defaultVirtualPalette());
         (new DefinitionSetupScreen($service, SettingsLayerEnum::User, new NullLogger(), $theme, skill: false))->mount($tui, $pane, $tui->stop(...));
         $tui->start();
         try {

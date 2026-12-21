@@ -7,7 +7,7 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
-use Ineersa\Tui\Theme\DefaultTheme;
+use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Style\Direction;
 use Symfony\Component\Tui\Style\Style;
@@ -48,7 +48,7 @@ final class TranscriptMountedWidget extends ContainerWidget
     private bool $renderedFinalNodes = false;
 
     public function __construct(
-        private readonly DefaultTheme $theme,
+        private readonly TuiTheme $theme,
         TuiTranscriptConfig $displayConfig = new TuiTranscriptConfig(),
         TranscriptDisplayState $displayState = new TranscriptDisplayState(),
     ) {

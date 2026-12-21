@@ -6,8 +6,8 @@ namespace Ineersa\Tui\Setup;
 
 use Ineersa\CodingAgent\CLI\Extensions\Exception\ExtensionSetupRefusalException;
 use Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemeColorEnum;
+use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Config\Definition\ArrayNode;
 use Symfony\Component\Config\Definition\BaseNode;
@@ -35,7 +35,7 @@ final class ExtensionsSetupScreen
 
     private \Closure $back;
 
-    public function __construct(private readonly ExtensionsSetupFlow $flow, private readonly DefaultTheme $theme, private readonly LoggerInterface $logger)
+    public function __construct(private readonly ExtensionsSetupFlow $flow, private readonly TuiTheme $theme, private readonly LoggerInterface $logger)
     {
     }
 

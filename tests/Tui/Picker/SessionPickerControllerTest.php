@@ -16,8 +16,8 @@ use Ineersa\Tui\Picker\SessionPickerController;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiSessionSwitchServiceTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Theme\DefaultTheme;
 use Ineersa\Tui\Theme\ThemePalette;
+use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -72,9 +72,9 @@ final class SessionPickerControllerTest extends IsolatedKernelTestCase
         $this->assertSame('42', $switch->consumePendingSwitch()?->sessionId);
     }
 
-    private function createTheme(): DefaultTheme
+    private function createTheme(): TuiTheme
     {
-        return new DefaultTheme(new ThemePalette('test'));
+        return new TuiTheme(new ThemePalette('test'));
     }
 
     private function tui(): Tui
