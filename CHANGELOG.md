@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.4.1 (2026-12-21)
 
 ### Added
 
@@ -19,6 +19,9 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Changed
 
+- **Bash output:** when output is cut, the notice shows the start and end of the
+  output by lines, the exact range of omitted bytes, and a command that reads
+  the omitted part from the saved file.
 - **Hatfield 360 and system prompt:** when the user authorizes repeated actions
   for a named task, such as updating its issue and resubmitting its pull
   request, agents are told not to ask again for each repeat on the same
