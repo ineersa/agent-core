@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Runtime;
 
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
-use Ineersa\Tui\Picker\PickerListLabelFormatter;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 
 /**
@@ -72,34 +71,5 @@ final class BridgeTuiExtensionContext implements TuiExtensionContextInterface
     public function formatMuted(string $text): string
     {
         return $this->runtime->screen->theme()->muted($text);
-    }
-
-    public function formatRolePrefix(string $displayRole): string
-    {
-        return PickerListLabelFormatter::formatRolePrefix($this->runtime->screen->theme(), $displayRole);
-    }
-
-    public function turnRowsInDisplayOrder(string $sessionId): array
-    {
-        $rows = [];
-        // The published ExtensionApi returns a complete array. Keep that explicit
-        // request separate from the native /history picker's bounded page lifetime.
-        $after = 0;
-        do {
-            $history = $this->runtime->historyProvider->forSession($sessionId, after: $after);
-            foreach ($history->entries as $prompt) {
-                if ('user' !== $prompt->role) {
-                    continue;
-                }
-                $title = PickerListLabelFormatter::sanitizeTitle($this->runtime->historyProvider->promptText($sessionId, $prompt->turnNo));
-                if ('' === $title) {
-                    $title = 'Turn '.$prompt->turnNo;
-                }
-                $rows[] = ['turnNo' => $prompt->turnNo, 'title' => $title, 'displayRole' => 'user'];
-            }
-            $after = $history->newerAfter;
-        } while (null !== $after);
-
-        return $rows;
     }
 }

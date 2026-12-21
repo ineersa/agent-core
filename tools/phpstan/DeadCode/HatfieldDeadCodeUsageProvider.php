@@ -92,7 +92,7 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
 
         // External extensions consume these exact public TUI methods even when
         // no bundled extension calls them; keep internal methods analyzable.
-        if (\in_array($method->getName(), ['setExtensionWarning', 'formatMuted', 'formatRolePrefix', 'turnRowsInDisplayOrder', 'setStatus', 'onTick'], true)
+        if (\in_array($method->getName(), ['setExtensionWarning', 'formatMuted', 'setStatus', 'onTick'], true)
             && $method->getDeclaringClass()->implementsInterface(TuiExtensionContextInterface::class)) {
             return VirtualUsageData::withNote('Published TuiExtensionContextInterface method with no current extension callers');
         }

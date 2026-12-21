@@ -13,11 +13,9 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -108,7 +106,6 @@ final class SubagentLiveScenarioHarness
         string $parentRunId = 'parent-run-1',
         ?EntityManagerInterface $entityManager = null,
         ?TuiSessionSwitchService $switchService = null,
-        ?HistoryProviderInterface $historyProvider = null,
     ): self {
         $state = new TuiSessionState($parentSessionId);
         $state->handle = new RunHandle($parentRunId);
@@ -180,7 +177,6 @@ final class SubagentLiveScenarioHarness
             ticks: new TuiTickDispatcher(),
             switch: $switchService,
             lifecycle: new TuiSessionLifecycleDispatcher(),
-            historyProvider: $historyProvider ?? self::emptyHistoryProvider(),
             sessionServices: $services,
         );
 
@@ -359,21 +355,6 @@ final class SubagentLiveScenarioHarness
         $items = SubagentLivePickerController::buildItems($children);
 
         return array_map(static fn (array $row): string => $row['label'], $items);
-    }
-
-    private static function emptyHistoryProvider(): HistoryProviderInterface
-    {
-        return new class implements HistoryProviderInterface {
-            public function forSession(string $runId, ?int $before = null, ?int $after = null): HistoryView
-            {
-                return new HistoryView(entries: [], selectedAnchor: 0);
-            }
-
-            public function promptText(string $runId, int $turnNo): string
-            {
-                throw new \RuntimeException('This scenario has no selectable prompts.');
-            }
-        };
     }
 
     private function runtimeQuestionHandler(): RuntimeQuestionEventHandler

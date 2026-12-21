@@ -21,10 +21,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
     `Tool\ToolResultDecisionDTO` and `Tool\ToolResultDecisionKindEnum`.
     Result hooks only observed results; a replacement never reached the
     model.
+  - `Tui\TuiExtensionContextInterface::formatRolePrefix()` and
+    `turnRowsInDisplayOrder()`.
 
   Unchanged: `Agent\ThinkingLevelEnum`, the asynchronous extension-agent
   jobs, tool-call hooks with approvals, and argument rewrite hooks
-  (`registerToolCallRewriteHook()`).
+  (`registerToolCallRewriteHook()`), and the TUI context's `setStatus()`,
+  `setExtensionWarning()` and `formatMuted()`.
 
 ## 0.3.13 (2026-12-20)
 

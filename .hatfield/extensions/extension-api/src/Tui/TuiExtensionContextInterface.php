@@ -63,16 +63,4 @@ interface TuiExtensionContextInterface
 
     /** Muted transcript-style text using the active Hatfield theme. */
     public function formatMuted(string $text): string;
-
-    /** Role prefix styling (user:, assistant:, etc.) for picker rows. */
-    public function formatRolePrefix(string $displayRole): string;
-
-    /**
-     * Retained user-prompt history rows for interactive pickers (linear order).
-     *
-     * Assistant/tool-cycle turns are internal context and are not included.
-     *
-     * @return list<array{turnNo:int,title:string,displayRole:string}>
-     */
-    public function turnRowsInDisplayOrder(string $sessionId): array;
 }

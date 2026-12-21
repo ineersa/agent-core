@@ -49,15 +49,13 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     {
         yield 'extension warnings' => [BridgeTuiExtensionContext::class, 'setExtensionWarning', true];
         yield 'muted formatting' => [BridgeTuiExtensionContext::class, 'formatMuted', true];
-        yield 'role formatting' => [BridgeTuiExtensionContext::class, 'formatRolePrefix', true];
-        yield 'full history rows' => [BridgeTuiExtensionContext::class, 'turnRowsInDisplayOrder', true];
         yield 'status' => [BridgeTuiExtensionContext::class, 'setStatus', true];
         yield 'tick callback' => [BridgeTuiExtensionContext::class, 'onTick', true];
         yield 'internal status method' => [ChatScreen::class, 'setStatus', false];
         yield 'other implementor method' => [BridgeTuiExtensionContext::class, 'requestRender', false];
         yield 'internal warning method' => [ChatScreen::class, 'setExtensionWarning', false];
         yield 'internal role formatter' => [PickerListLabelFormatter::class, 'formatRolePrefix', false];
-        yield 'internal history interface' => [HistoryProviderInterface::class, 'promptText', false];
+        yield 'internal history interface' => [HistoryProviderInterface::class, 'forSession', false];
     }
 
     /** @param class-string $class */

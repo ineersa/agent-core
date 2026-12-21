@@ -644,7 +644,6 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             blockFactory: new TranscriptBlockFactory(),
             logger: new NullLogger(),
             appConfig: $appConfig,
-            historyProvider: $historyProvider,
             commandCatalog: new SlashCommandCatalog(),
             catalogRegistrars: [],
             compositionFactory: $composition,

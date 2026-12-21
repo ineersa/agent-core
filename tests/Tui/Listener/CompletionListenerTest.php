@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\CommandResult;
@@ -834,7 +833,6 @@ final class CompletionListenerTest extends TestCase
             ticks: new TuiTickDispatcher(),
             switch: $this->sessionSwitch(),
             lifecycle: new TuiSessionLifecycleDispatcher(),
-            historyProvider: $this->createStub(HistoryProviderInterface::class),
             sessionServices: $this->createSessionServices(),
         );
         $listener->register($isolatedContext);
@@ -1019,7 +1017,6 @@ final class CompletionListenerTest extends TestCase
                 ticks: new TuiTickDispatcher(),
                 switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
-                historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
             );
             $listener->register($context);
@@ -1082,7 +1079,6 @@ final class CompletionListenerTest extends TestCase
                 ticks: new TuiTickDispatcher(),
                 switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
-                historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
             );
             $listener->register($context);
@@ -1141,7 +1137,6 @@ final class CompletionListenerTest extends TestCase
                 ticks: new TuiTickDispatcher(),
                 switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
-                historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
             );
             $listener->register($context);
@@ -1205,7 +1200,6 @@ final class CompletionListenerTest extends TestCase
                 ticks: new TuiTickDispatcher(),
                 switch: $this->sessionSwitch(),
                 lifecycle: new TuiSessionLifecycleDispatcher(),
-                historyProvider: $this->createStub(HistoryProviderInterface::class),
                 sessionServices: $this->createSessionServices(),
             );
             $listener->register($context);
