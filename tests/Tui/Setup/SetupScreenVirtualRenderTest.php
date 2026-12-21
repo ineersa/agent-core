@@ -590,13 +590,19 @@ final class SetupScreenVirtualRenderTest extends TestCase
     #[Test]
     public function removeCustomConfirmNoWritesNothingYesDeletes(): void
     {
-        $flow = $this->flow([
+        $providers = [
             'runpod' => [
                 'base_url' => 'https://abc.proxy.runpod.net',
                 'enabled' => true,
                 'models' => ['m' => ['name' => 'm']],
             ],
-        ]);
+        ];
+        // The user settings file holds the provider, so removing it must delete it from there.
+        $this->assertStringStartsWith($this->tmpDir.'/', $this->settingsPath());
+        file_put_contents($this->settingsPath(), Yaml::dump(['ai' => ['providers' => $providers]], 6));
+        $seeded = file_get_contents($this->settingsPath());
+        $this->assertArrayHasKey('runpod', $this->savedProviders());
+        $flow = $this->flow($providers);
         [$screen, $terminal] = $this->mount($flow);
 
         $this->selectValue($screen, 'custom');
@@ -608,6 +614,7 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $this->selectValue($screen, 'no');
         $this->assertSame('servers', $this->phase($screen));
         $this->assertFalse($flow->wroteSomething());
+        $this->assertSame($seeded, file_get_contents($this->settingsPath()));
         $this->assertNotEmpty($flow->customProviderRows());
 
         $this->selectValue($screen, 'runpod');
