@@ -853,18 +853,7 @@ final class RuntimeEventMapper
      */
     private function extractTextFromContent(mixed $content): string
     {
-        if (!\is_array($content) || [] === $content) {
-            return '';
-        }
-
-        $parts = [];
-        foreach ($content as $block) {
-            if (\is_array($block) && isset($block['text']) && ('text' === ($block['type'] ?? null))) {
-                $parts[] = (string) $block['text'];
-            }
-        }
-
-        return implode('', $parts);
+        return \is_array($content) ? MessageContentText::joinTextParts($content, '') : '';
     }
 
     /**

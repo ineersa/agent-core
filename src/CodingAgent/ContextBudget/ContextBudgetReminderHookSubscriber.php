@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -198,18 +199,8 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
         }
 
         $content = $message['content'] ?? null;
-        if (!\is_array($content)) {
-            return '';
-        }
 
-        $parts = [];
-        foreach ($content as $block) {
-            if (\is_array($block) && isset($block['text']) && ('text' === ($block['type'] ?? null))) {
-                $parts[] = (string) $block['text'];
-            }
-        }
-
-        return implode('', $parts);
+        return \is_array($content) ? MessageContentText::joinTextParts($content, '') : '';
     }
 
     private function remindersDisabledForRun(?RunStartedMetadataDTO $metadata): bool

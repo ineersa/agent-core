@@ -39,4 +39,11 @@ final class MessageContentTextTest extends TestCase
         $this->assertSame('', MessageContentText::join([], textPartsOnly: true));
         $this->assertSame('', MessageContentText::join([['type' => 'text', 'text' => '']], textPartsOnly: false));
     }
+
+    public function testJoinTextPartsKeepsEmptyTextPartsWithTheirSeparator(): void
+    {
+        $this->assertSame("first\n\n42\nlast", MessageContentText::joinTextParts(self::CONTENT, "\n"));
+        $this->assertSame('first42last', MessageContentText::joinTextParts(self::CONTENT, ''));
+        $this->assertSame('', MessageContentText::joinTextParts([], "\n"));
+    }
 }

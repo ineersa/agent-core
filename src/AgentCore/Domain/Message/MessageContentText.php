@@ -31,6 +31,24 @@ final class MessageContentText
     }
 
     /**
+     * Text of every `text` part, joined with $separator. Unlike {@see self::join()}, empty
+     * text parts are kept, so the separators still mark their place.
+     *
+     * @param array<mixed> $content
+     */
+    public static function joinTextParts(array $content, string $separator): string
+    {
+        $parts = [];
+        foreach ($content as $block) {
+            if (\is_array($block) && isset($block['text']) && ('text' === ($block['type'] ?? null))) {
+                $parts[] = (string) $block['text'];
+            }
+        }
+
+        return implode($separator, $parts);
+    }
+
+    /**
      * Model-facing JSON text for a structured tool value. An empty array is the
      * empty map that structured results have always encoded as an object.
      */

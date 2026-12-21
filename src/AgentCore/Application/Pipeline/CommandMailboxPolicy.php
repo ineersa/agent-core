@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
@@ -201,7 +202,8 @@ final readonly class CommandMailboxPolicy
      * Text parts are joined with a newline, matching the other
      * content-part extraction paths (normalizer, tool-result transcript,
      * provider conversion) so multi-part messages render consistently in
-     * canonical agent_command_applied payloads and transcript text.
+     * canonical agent_command_applied payloads and transcript text. Empty
+     * text parts are kept, so their newlines stay in the text.
      *
      * @param array<string, mixed> $messageArray
      */
@@ -212,13 +214,6 @@ final readonly class CommandMailboxPolicy
             return '';
         }
 
-        $parts = [];
-        foreach ($content as $block) {
-            if (\is_array($block) && isset($block['text']) && ('text' === ($block['type'] ?? null))) {
-                $parts[] = (string) $block['text'];
-            }
-        }
-
-        return implode("\n", $parts);
+        return MessageContentText::joinTextParts($content, "\n");
     }
 }
