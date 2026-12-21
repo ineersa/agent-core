@@ -26,7 +26,6 @@ final readonly class RunState
         public int $version = 0,
         public int $turnNo = 0,
         public int $lastSeq = 0,
-        public bool $isStreaming = false,
         public array $pendingToolCalls = [],
         /** @var array<string, bool> Current direct-shell tool call ids only; never a receipt history. */
         public array $pendingShellToolCalls = [],
@@ -84,7 +83,6 @@ final readonly class RunState
      *     version?: int,
      *     turnNo?: int,
      *     lastSeq?: int,
-     *     isStreaming?: bool,
      *     pendingToolCalls?: array<string, bool>,
      *     pendingShellToolCalls?: array<string, bool>,
      *     currentToolCalls?: list<CurrentToolCallDTO>,

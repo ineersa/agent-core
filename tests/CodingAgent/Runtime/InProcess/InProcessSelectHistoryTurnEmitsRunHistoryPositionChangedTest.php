@@ -162,18 +162,18 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
     public function testSynchronousRepairReturnsHandledResultAndEmitsRefusalWithoutExceptionDetails(): void
     {
         $repair = $this->createMock(SessionRepairServiceInterface::class);
-        $result = new RepairResult(true, false, 'refused', SessionRepairRefusalReasonEnum::ActiveStreaming);
+        $result = new RepairResult(true, false, 'refused', SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
         $repair->expects($this->once())->method('repair')->with(self::RUN_ID, false)->willReturn($result);
         $sink = new InMemoryRuntimeEventSink();
         $registry = new TestActiveRunContext();
-        $registry->loadRecovered(new RunState(self::RUN_ID, RunStatus::Running, isStreaming: true));
+        $registry->loadRecovered(new RunState(self::RUN_ID, RunStatus::Running));
         $client = $this->client(new InMemoryEventStore(), $this->createStub(HistorySelectionServiceInterface::class), $sink, $registry, $repair);
         $this->assertSame($result, $client->repair(self::RUN_ID, false));
         $events = iterator_to_array($sink->drain(self::RUN_ID));
         $this->assertCount(1, $events);
         $this->assertSame('session.repair.completed', $events[0]->type);
         $this->assertSame('completed', $events[0]->payload['status']);
-        $this->assertSame('active_streaming', $events[0]->payload['refusal_reason']);
+        $this->assertSame('ambiguous_pending_work', $events[0]->payload['refusal_reason']);
         $this->assertArrayNotHasKey('exception_class', $events[0]->payload);
         $this->assertArrayNotHasKey('exception_message', $events[0]->payload);
     }

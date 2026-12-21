@@ -328,18 +328,12 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
     /**
      * Whether cancel must wait for in-flight work before AgentEnd(cancelled).
      *
-     * An in-flight LLM currentOperation counts as work even when isStreaming is
-     * false — production never arms isStreaming while the LLM worker is in
-     * flight. Standalone shell currentOperation must not wait: its result path
+     * An in-flight LLM currentOperation counts as work. Standalone shell currentOperation must not wait: its result path
      * does not honor Cancelling. A non-null activeStepId alone is not work once
      * pending tool calls are resolved and no LLM operation remains.
      */
     private static function hasActiveCancellationWork(RunState $state): bool
     {
-        if ($state->isStreaming) {
-            return true;
-        }
-
         $operation = $state->currentOperation;
         if (null !== $operation && !$state->isPendingStandaloneShellOperation($operation)) {
             return true;
@@ -955,7 +949,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             'status' => RunStatus::Cancelled,
             'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $eventCount,
-            'isStreaming' => false,
             'pendingToolCalls' => [],
             'currentToolCalls' => [],
             'pendingHumanInputRequests' => [],

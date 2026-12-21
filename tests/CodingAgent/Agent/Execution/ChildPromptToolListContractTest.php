@@ -192,7 +192,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     {
         $rebuilder = $this->createStub(RunStateRebuilderInterface::class);
         $rebuilder->method('rebuildIfStale')->willReturn(RunStateReplayResult::rebuilt(new RunState(
-            runId: self::PARENT, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0, isStreaming: false,
+            runId: self::PARENT, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0,
             pendingToolCalls: [], errorMessage: null, messages: [], activeStepId: 'parent-step', model: 'test-model',
         )));
 

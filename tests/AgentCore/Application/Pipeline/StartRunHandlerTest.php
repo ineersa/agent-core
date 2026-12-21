@@ -32,7 +32,6 @@ final class StartRunHandlerTest extends TestCase
             ->withVersion(4)
             ->withTurnNo(3)
             ->withLastSeq(9)
-            ->withIsStreaming(true)
             ->withPendingToolCalls(['legacy-call' => true])
             ->withErrorMessage('old error')
             ->withMessages([new AgentMessage(role: 'assistant', content: [])])
@@ -59,7 +58,6 @@ final class StartRunHandlerTest extends TestCase
         $this->assertSame(0, $result->nextState->turnNo);
         $this->assertSame(10, $result->nextState->lastSeq);
         $this->assertSame('start-step-1', $result->nextState->activeStepId);
-        $this->assertFalse($result->nextState->isStreaming);
         $this->assertSame([], $result->nextState->pendingToolCalls);
         $this->assertNull($result->nextState->errorMessage);
 

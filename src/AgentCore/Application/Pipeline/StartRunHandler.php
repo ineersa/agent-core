@@ -72,7 +72,6 @@ final readonly class StartRunHandler implements RunMessageHandler
             version: $state->version + 1,
             turnNo: 0,
             lastSeq: $state->lastSeq + 1,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: null,
             messages: $messages,

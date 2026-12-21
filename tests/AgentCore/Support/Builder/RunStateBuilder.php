@@ -13,7 +13,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
  * Builder for RunState value objects in tests.
  *
  * Defaults: runId="run-test", status=Queued, version=0, turnNo=0, lastSeq=0,
- * isStreaming=false, pendingToolCalls=[],
+ * pendingToolCalls=[],
  * errorMessage=null, messages=[], activeStepId=null,
  * pendingHumanInputRequests=[].
  *
@@ -28,7 +28,6 @@ final class RunStateBuilder
     private int $version = 0;
     private int $turnNo = 0;
     private int $lastSeq = 0;
-    private bool $isStreaming = false;
 
     /** @var PendingToolCalls */
     private array $pendingToolCalls = [];
@@ -105,13 +104,6 @@ final class RunStateBuilder
         return $this;
     }
 
-    public function withIsStreaming(bool $isStreaming): self
-    {
-        $this->isStreaming = $isStreaming;
-
-        return $this;
-    }
-
     /**
      * @param PendingToolCalls $pendingToolCalls
      */
@@ -171,7 +163,6 @@ final class RunStateBuilder
             version: $this->version,
             turnNo: $this->turnNo,
             lastSeq: $this->lastSeq,
-            isStreaming: $this->isStreaming,
             pendingToolCalls: $this->pendingToolCalls,
             errorMessage: $this->errorMessage,
             messages: $this->messages,

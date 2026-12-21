@@ -69,7 +69,6 @@ final readonly class RunStateReducer
 
         // Copy mutable collections back into a new RunState with final values.
         return $state->with([
-            'isStreaming' => false,
             'pendingToolCalls' => $pendingToolCalls,
             'messages' => $messages,
         ]);
@@ -199,7 +198,6 @@ final readonly class RunStateReducer
             version: $state->version,
             turnNo: 0,
             lastSeq: $event->seq,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: null,
             messages: $state->messages, // placeholder; actual messages in $messages by-ref
@@ -465,7 +463,6 @@ final readonly class RunStateReducer
 
         return $state->with([
             'status' => RunStatus::Failed,
-            'isStreaming' => false,
             'pendingToolCalls' => [],
             'currentToolCalls' => [],
             'currentOperation' => null,
@@ -615,7 +612,6 @@ final readonly class RunStateReducer
 
         return $state->with([
             'status' => $status,
-            'isStreaming' => false,
             'pendingToolCalls' => [],
             'pendingHumanInputRequests' => [],
             'activeStepId' => null,

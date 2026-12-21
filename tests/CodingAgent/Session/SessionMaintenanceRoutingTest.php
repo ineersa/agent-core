@@ -91,7 +91,6 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Runtime\InProcess\InMemoryRuntimeEventSink;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Messenger\FiberMessageExecutionStrategy;
@@ -907,23 +906,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertStringNotContainsString('Late child response.', $messages);
     }
 
-    public function testDeferredRepairRefusesStreamingChild(): void
-    {
-        [$run, , $children] = $this->seedDeferredRepair(1);
-        $container = self::getContainer();
-        $initializer = $container->get(OwnerRunInitializationMiddleware::class);
-        $initializer->initializeForOwner($children[0], $this->repairCommand($children[0], false, 'initialize'));
-        $registry = $container->get(ActiveRunContextInterface::class);
-        $registry->replaceCurrent($registry->requireLoaded($children[0])->with(['isStreaming' => true]));
-        $bus = $container->get('agent.command.bus');
-        $repair = $bus->dispatch($this->repairCommand($run, true, 'streaming-child'));
-        $handled = $bus->dispatch($repair->with(new ReceivedStamp('run_control')));
-        $this->assertSame(SessionRepairRefusalReasonEnum::ActiveStreaming, $handled->last(HandledStamp::class)->getResult()->refusalReason);
-        $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
-        $this->assertCount(1, $container->get('messenger.transport.agent')->getSent(), 'Refusal must not requeue the child.');
-    }
-
-    /** @return iterable<string, array{string}> */
     public function testDeferredRepairPreviewLeavesHumanWaitAndCompletedSiblingUntouched(): void
     {
         [$run, $batchId, $childIds] = $this->seedDeferredRepair(3, true);

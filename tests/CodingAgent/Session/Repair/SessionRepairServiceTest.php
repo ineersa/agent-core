@@ -535,35 +535,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertSame($before, $this->readRawLines($runId));
     }
 
-    public function testActiveStreamingProducesRefusal(): void
-    {
-        $runId = 'stream';
-        $factory = new EventFactory();
-        $this->persistRunEvents($runId, $factory->eventsFromSpecs($runId, 1, 1, [
-            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => []],
-            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => 1, 'step_id' => 'llm-1']],
-        ]));
-
-        $runStore = new TestActiveRunContext();
-        $runStore->loadRecovered(new RunState(
-            runId: $runId,
-            status: RunStatus::Running,
-            version: 1,
-            turnNo: 1,
-            lastSeq: 2,
-            isStreaming: true,
-            activeStepId: 'llm-1',
-            model: 'test-model'));
-
-        $service = $this->createService($runStore);
-        $before = $this->readRawLines($runId);
-        $result = $service->repair($runId, true, Uuid::v4()->toRfc4122());
-
-        $this->assertSame(SessionRepairRefusalReasonEnum::ActiveStreaming, $result->refusalReason);
-        $this->assertStringContainsStringIgnoringCase('active streaming', $result->message);
-        $this->assertSame($before, $this->readRawLines($runId));
-    }
-
     public function testAbandonedAllocationGapIsAcceptedByRepair(): void
     {
         $runId = 'abandoned-allocation';

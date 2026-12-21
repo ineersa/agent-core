@@ -743,7 +743,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 8,
             turnNo: 2,
             lastSeq: 40,
-            isStreaming: false,
             pendingToolCalls: [],
             messages: [new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'prior']])],
             activeStepId: null,
@@ -1139,7 +1138,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 5,
             turnNo: 2,
             lastSeq: 8,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: null,
             messages: [
@@ -1168,7 +1166,6 @@ final class ApplyCommandHandlerTest extends TestCase
             'Cancel from idle Running must terminalize to Cancelled, not Cancelling');
         $this->assertNull($result->nextState->activeStepId);
         $this->assertNull($result->nextState->currentOperation);
-        $this->assertFalse($result->nextState->isStreaming);
 
         $this->assertSame([], $result->nextState->pendingToolCalls);
         $this->assertSame([], $result->nextState->currentToolCalls);
@@ -1208,7 +1205,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 10,
             turnNo: 3,
             lastSeq: 12,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: 'Run cancelled by command.',
             messages: [
@@ -1266,7 +1262,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 20,
             turnNo: 15,
             lastSeq: 200,
-            isStreaming: false,
             pendingToolCalls: [
                 'call_00' => true,
                 'call_01' => true,
@@ -1320,7 +1315,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 7,
             turnNo: 4,
             lastSeq: 40,
-            isStreaming: false,
             pendingToolCalls: [],
             messages: [],
             activeStepId: 'follow_up-18906669744370',
@@ -1382,7 +1376,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 3,
             turnNo: 2,
             lastSeq: 8,
-            isStreaming: false,
             pendingToolCalls: [],
             pendingShellToolCalls: [$shellToolCallId => true],
             messages: [],
@@ -1431,7 +1424,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 3,
             turnNo: 2,
             lastSeq: 10,
-            isStreaming: false,
             pendingToolCalls: ['call_00' => false],
             messages: [],
             activeStepId: 'step-tools',
@@ -1537,7 +1529,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertSame($deferred ? ['completed' => true, 'waiting' => false] : ['completed' => true], $state->pendingToolCalls);
         $this->assertCount($deferred ? 2 : 1, $state->currentToolCalls);
         $this->assertCount($deferred ? 1 : 0, $state->pendingHumanInputRequests);
-        $this->assertFalse($state->isStreaming);
         $this->assertNull($state->currentOperation);
         $this->assertSame($stepId, $state->activeStepId);
 
@@ -1570,7 +1561,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertSame([], $live->pendingHumanInputRequests);
         $this->assertNull($live->activeStepId);
         $this->assertNull($live->currentOperation);
-        $this->assertFalse($live->isStreaming);
         $this->assertSame($deferred ? ['user', 'assistant', 'tool', 'tool'] : ['user', 'assistant'], array_column($live->messages, 'role'));
     }
 
@@ -1626,7 +1616,6 @@ final class ApplyCommandHandlerTest extends TestCase
             version: 4,
             turnNo: 1,
             lastSeq: 9,
-            isStreaming: false,
             pendingToolCalls: ['call-d' => false],
             messages: [$assistant],
             activeStepId: 'step-d',

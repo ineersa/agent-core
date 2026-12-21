@@ -222,7 +222,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             version: 1,
             turnNo: 0,
             lastSeq: 1,
-            isStreaming: false,
             pendingToolCalls: [],
             errorMessage: null,
             messages: $messages,
