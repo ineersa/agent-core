@@ -506,14 +506,15 @@ final class ProcessLifecycle
             }
         }
 
+        $withheldTrailingBytes = 0;
         if (!$final) {
             // The live writer may be between bytes of one character. Withhold
             // only a legal incomplete suffix, including UTF-8's constrained
             // second-byte ranges. Subsequent reads see the suffix again.
             // mb_strcut cannot distinguish invalid source from incomplete input.
-            $suffixLength = $this->incompleteSuffixLength($content);
-            if ($suffixLength > 0) {
-                $content = substr($content, 0, -$suffixLength);
+            $withheldTrailingBytes = $this->incompleteSuffixLength($content);
+            if ($withheldTrailingBytes > 0) {
+                $content = substr($content, 0, -$withheldTrailingBytes);
             }
         }
 
@@ -522,6 +523,7 @@ final class ProcessLifecycle
             content: $this->displayLogText($content),
             truncated: $offset > 0,
             totalBytes: $totalBytes,
+            withheldTrailingBytes: $withheldTrailingBytes,
         );
     }
 

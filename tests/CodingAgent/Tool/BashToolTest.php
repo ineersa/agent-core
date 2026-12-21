@@ -92,6 +92,7 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Validator\ConstraintValidatorFactory;
 use Symfony\Component\Validator\ValidatorBuilder;
 
@@ -789,10 +790,21 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertSame($map['output'], $result->details['retained_log']['expanded_tail']);
         $this->assertFileExists($map['output_path']);
         $this->assertSame($totalBytes, filesize($map['output_path']));
+        $text = $result->content[0]['text'];
         $this->assertStringStartsWith($readBound < $totalBytes
             ? "[Bash output truncated: {$totalBytes} bytes > {$readBound}-byte read bound]\nFull output saved for inspection:\n{$map['output_path']}\n"
-            : "[Output capped: {$totalBytes} chars (~5250 tokens) > 20000-char cap]\nSaved full output: {$map['output_path']}\n", $result->content[0]['text']);
-        $this->assertStringNotContainsString('read path=', $result->content[0]['text']);
+            : "[Output capped: {$totalBytes} chars (~5250 tokens) > 20000-char cap]\nSaved full output: {$map['output_path']}\n", $text);
+        $this->assertStringNotContainsString('read path=', $text);
+        $omittedBytes = $totalBytes - 768;
+        $omittedEnd = $totalBytes - 512;
+        $expectedChunk = min($omittedBytes, $readBound, 4096);
+        $this->assertStringContainsString(
+            \sprintf('Read omitted bytes: tail -c +257 %s | head -c %d', escapeshellarg($map['output_path']), $expectedChunk),
+            $text,
+        );
+        $this->assertStringContainsString('Head (bytes 1-256, partial line):', $text);
+        $this->assertStringContainsString(\sprintf('[... %d bytes omitted (bytes 257-%d) ...]', $omittedBytes, $omittedEnd), $text);
+        $this->assertStringContainsString(\sprintf('Tail (bytes %d-%d, partial line):', $omittedEnd + 1, $totalBytes), $text);
 
         $call = ToolCallBuilder::create($result->toolCallId)->withToolName('bash')->withRunId($this->sessionId)->build();
         $this->assertSame($result, self::getContainer()->get(OutputCapToolResultProcessor::class)->process($result, $call));
@@ -804,28 +816,297 @@ final class BashToolTest extends IsolatedKernelTestCase
         }
     }
 
-    #[TestWith(['界', false])]
-    #[TestWith(['\0', true])]
-    public function testReadBoundNoticeShowsOnlyReadableTails(string $unit, bool $binary): void
+    #[TestWith(['界', false, false], 'readable with NUL only in omitted middle')]
+    #[TestWith(['\0', true, false], 'NUL in tail sample')]
+    #[TestWith(['x', false, true], 'NUL in head sample still shows readable tail')]
+    public function testReadBoundNoticeShowsOnlyReadableTails(string $unit, bool $binary, bool $nulInHead): void
     {
         $this->bashConfig = new BashToolConfig(logTailChars: 1024);
         $this->createManager();
-        // A NUL inside the read window but outside the displayed sample must not hide a readable suffix.
-        $command = \sprintf('php -r \'echo str_repeat("x", 1024), "\0", str_repeat("%s", 300), "END";\'', $unit);
+        // A NUL inside the read window but outside the displayed tail sample must not hide a readable tail.
+        $command = $nulInHead
+            ? 'php -r \'echo "HEAD\0", str_repeat("x", 1500), "END";\''
+            : \sprintf('php -r \'echo str_repeat("x", 1024), "\0", str_repeat("%s", 300), "END";\'', $unit);
         $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
         $text = $result->content[0]['text'];
         $this->assertStringContainsString($result->structuredContent['output_path'], $text);
         $this->assertStringNotContainsString("\0", $text);
         if ($binary) {
-            $this->assertStringContainsString('od -An -tx1 -N64', $text);
+            $this->assertStringContainsString('od -An -tx1 -N64 '.escapeshellarg($result->structuredContent['output_path']), $text);
             $this->assertStringNotContainsString('END', $text);
+            $this->assertStringNotContainsString('Head (', $text);
+            $this->assertStringNotContainsString('Tail (', $text);
+        } elseif ($nulInHead) {
+            $this->assertStringNotContainsString('hex', $text);
+            $this->assertStringContainsString('[Head not shown: it contains bytes that are not readable text.]', $text);
+            $this->assertStringNotContainsString('Head (', $text);
+            $this->assertStringContainsString('Read omitted bytes: tail -c +1 '.escapeshellarg($result->structuredContent['output_path']).' | head -c 996', $text);
+            $this->assertStringContainsString('[... 996 bytes omitted (bytes 1-996) ...]', $text);
+            $this->assertStringContainsString("Tail (bytes 997-1508, partial line):\n", $text);
+            $this->assertStringEndsWith('END', $text);
         } else {
-            $this->assertStringContainsString("sed -n '1,80p'", $text);
+            $this->assertStringContainsString('Read omitted bytes: tail -c +257 '.escapeshellarg($result->structuredContent['output_path']).' | head -c 1024', $text);
+            $this->assertStringNotContainsString("sed -n '1,80p'", $text);
             $this->assertStringNotContainsString('hex', $text);
             $this->assertTrue(mb_check_encoding($text, 'UTF-8'));
             $this->assertStringEndsWith('界END', $text);
-            $this->assertLessThan(1024, \strlen(explode("Tail:\n", $text)[1]));
+            $this->assertMatchesRegularExpression('/Tail \(bytes (\d+)-(\d+), partial line\):\n/s', $text);
+            [, $tailSample] = explode("Tail (bytes 1419-1928, partial line):\n", $text, 2);
+            $this->assertSame(510, \strlen($tailSample));
         }
+    }
+
+    /**
+     * Deterministic coverage for multi-line omitted middle, boundary-sized output
+     * (readBound + 1), and nonzero exit codes. Executes the printed retrieval
+     * command and proves it returns the exact omitted bytes.
+     */
+    #[TestWith([2000, 100, 0], 'multi-line output with omitted middle')]
+    #[TestWith([1024, 41, 0], 'boundary-sized output (readBound + 1)')]
+    #[TestWith([2000, 100, 7], 'nonzero exit with truncated multi-line output')]
+    public function testTruncatedPreviewIsLineAwareAndRetrievesExactOmittedBytes(int $readBound, int $lineCount, int $exitCode): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: $readBound);
+        $this->createManager();
+
+        $lines = [];
+        for ($i = 1; $i <= $lineCount; ++$i) {
+            $lines[] = \sprintf("line-%03d: payload-%03d---\n", $i, $i);
+        }
+        $expectedFull = implode('', $lines);
+        if (41 === $lineCount) {
+            // Exact boundary: 41 * 25 = 1025 bytes = readBound (1024) + 1.
+            $this->assertSame($readBound + 1, \strlen($expectedFull));
+        }
+
+        $command = \sprintf(
+            'php -r \'for ($i = 1; $i <= %d; ++$i) { printf("line-%%03d: payload-%%03d---\n", $i, $i); } exit(%d);\'',
+            $lineCount,
+            $exitCode,
+        );
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(command: $command)));
+
+        $map = $result->structuredContent;
+        $this->assertSame(0 !== $exitCode, $result->isError);
+        $this->assertSame($exitCode, $map['exit_code']);
+        $this->assertTrue($map['output_truncated']);
+        $this->assertSame($expectedFull, file_get_contents($map['output_path']));
+        $this->assertSame(mb_strcut($expectedFull, -768, null, 'UTF-8'), $map['output']);
+
+        $text = $result->content[0]['text'];
+        $totalBytes = \strlen($expectedFull);
+        $expectedHeader = \sprintf(
+            "[Bash output truncated: %d bytes > %d-byte read bound]\nFull output saved for inspection:\n%s\n\n",
+            $totalBytes,
+            $readBound,
+            $map['output_path'],
+        );
+        if (0 !== $exitCode) {
+            $this->assertStringStartsWith(\sprintf("Command failed with exit code %d.\n\nOutput:\n%s", $exitCode, $expectedHeader), $text);
+        } else {
+            $this->assertStringStartsWith($expectedHeader, $text);
+        }
+
+        $this->assertStringNotContainsString('partial line', $text);
+        $this->assertSame(1, preg_match('/^Read omitted bytes: (.+)$/m', $text, $cmdMatch));
+        $this->assertSame(1, preg_match('/^Head \(bytes 1-(\d+)\):\n(.*?)\n\n\[\.\.\. (\d+) bytes? omitted \(bytes (\d+)-(\d+)\) \.\.\.\]\n\nTail \(bytes (\d+)-(\d+)\):\n(.*)$/ms', $text, $parts));
+
+        $headEnd = (int) $parts[1];
+        $headDisplay = $parts[2];
+        $omittedCount = (int) $parts[3];
+        $omittedStart = (int) $parts[4];
+        $omittedEnd = (int) $parts[5];
+        $tailStart = (int) $parts[6];
+        $tailEnd = (int) $parts[7];
+        $tailDisplay = $parts[8];
+
+        $this->assertLessThanOrEqual(256, $headEnd);
+        $this->assertLessThanOrEqual(512, $tailEnd - $tailStart + 1);
+        $this->assertLessThanOrEqual(768, $headEnd + ($tailEnd - $tailStart + 1));
+        $this->assertSame($headEnd + 1, $omittedStart);
+        $this->assertSame($tailStart - 1, $omittedEnd);
+        $this->assertSame($omittedEnd - $omittedStart + 1, $omittedCount);
+        $this->assertSame($totalBytes, $tailEnd);
+        $this->assertSame($headDisplay."\n", substr($expectedFull, 0, $headEnd));
+        $this->assertSame($tailDisplay, substr($expectedFull, $tailStart - 1));
+        $this->assertStringStartsWith('line-001: payload-001---', $headDisplay);
+        $this->assertStringEndsWith(\sprintf("line-%03d: payload-%03d---\n", $lineCount, $lineCount), $tailDisplay);
+
+        // Execute the exact printed retrieval command and verify it returns the exact omitted bytes.
+        $retrieved = Process::fromShellCommandline($cmdMatch[1])->mustRun()->getOutput();
+        $this->assertSame(substr($expectedFull, $omittedStart - 1, $omittedCount), $retrieved);
+        $this->assertSame($expectedFull, ($headDisplay."\n").$retrieved.$tailDisplay);
+    }
+
+    public function testTruncatedPreviewMarksSingleVeryLongLineAsPartial(): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 1500);
+        $this->createManager();
+
+        $longLine = str_repeat('A', 2000)."\n";
+        $longResult = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(
+            command: 'php -r \'echo str_repeat("A", 2000), "\n";\'',
+        )));
+        $longText = $longResult->content[0]['text'];
+        $this->assertStringContainsString('Head (bytes 1-256, partial line):', $longText);
+        $this->assertStringContainsString('[... 1233 bytes omitted (bytes 257-1489) ...]', $longText);
+        $this->assertStringContainsString('Tail (bytes 1490-2001, partial line):', $longText);
+        $this->assertSame(1, preg_match('/^Read omitted bytes: (.+)$/m', $longText, $longCmd));
+        $this->assertSame(substr($longLine, 256, 1233), Process::fromShellCommandline($longCmd[1])->mustRun()->getOutput());
+    }
+
+    public function testTruncatedPreviewPreservesUtf8BoundariesAtBothCuts(): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 1500);
+        $this->createManager();
+
+        // Multibyte UTF-8 characters straddling both the 256-byte head cut (4-byte emoji at bytes 254..257)
+        // and the 512-byte tail cut (3-byte CJK char straddling totalBytes - 512).
+        $headPrefix = str_repeat('h', 254);
+        $emoji = "\u{1F680}"; // 4 bytes: occupies 0-based 254..257, cut at 256
+        $middle = str_repeat('m', 1200);
+        $tailBlock = str_repeat('界', 171).'Z'; // 514 bytes; last 512 bytes starts inside the 1st '界' (byte 2 of 3)
+        $multibyteFull = $headPrefix.$emoji.$middle.$tailBlock;
+        $totalBytes = \strlen($multibyteFull);
+
+        $multiResult = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(
+            command: 'php -r \'echo str_repeat("h", 254), "\u{1F680}", str_repeat("m", 1200), str_repeat("界", 171), "Z";\'',
+        )));
+        $multiText = $multiResult->content[0]['text'];
+        $this->assertTrue(mb_check_encoding($multiText, 'UTF-8'));
+        $this->assertSame(1, preg_match('/^Head \(bytes 1-(\d+), partial line\):\n(.*?)\n\n\[\.\.\. (\d+) bytes omitted \(bytes (\d+)-(\d+)\) \.\.\.\]\n\nTail \(bytes (\d+)-(\d+), partial line\):\n(.*)$/ms', $multiText, $parts));
+
+        $headEnd = (int) $parts[1];
+        $headShown = $parts[2];
+        $omittedCount = (int) $parts[3];
+        $omittedStart = (int) $parts[4];
+        $omittedEnd = (int) $parts[5];
+        $tailStart = (int) $parts[6];
+        $tailShown = $parts[8];
+
+        $this->assertSame(254, $headEnd);
+        $this->assertSame($headPrefix, $headShown);
+        $this->assertSame(511, \strlen($tailShown)); // 170 * 3 + 1 = 511 <= 512
+        $this->assertSame(str_repeat('界', 170).'Z', $tailShown);
+        $this->assertSame(255, $omittedStart);
+        $this->assertSame($totalBytes - 511, $omittedEnd);
+        $this->assertSame($omittedEnd - $omittedStart + 1, $omittedCount);
+        $this->assertSame($tailStart, $omittedEnd + 1);
+        $omittedSlice = substr($multibyteFull, $omittedStart - 1, $omittedCount);
+        $this->assertStringStartsWith($emoji, $omittedSlice);
+        $this->assertStringEndsWith('界', $omittedSlice);
+        $this->assertSame($multibyteFull, $headShown.$omittedSlice.$tailShown);
+    }
+
+    #[TestWith([0], 'exit 0')]
+    #[TestWith([7], 'nonzero exit')]
+    public function testTruncatedPreviewKeepsResultWhenHeadHasInvalidUtf8(int $exitCode): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 1500);
+        $this->createManager();
+
+        $lines = ["caf\xE9\n"];
+        for ($i = 1; $i <= 80; ++$i) {
+            $lines[] = \sprintf("line-%03d: payload-%03d---\n", $i, $i);
+        }
+        $expectedFull = implode('', $lines);
+
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool())(new BashArgumentsDTO(
+            command: \sprintf(
+                'php -r \'echo "caf\xE9\n"; for ($i = 1; $i <= 80; ++$i) { printf("line-%%03d: payload-%%03d---\n", $i, $i); } exit(%d);\'',
+                $exitCode,
+            ),
+        )));
+
+        $map = $result->structuredContent;
+        $this->assertSame(0 !== $exitCode, $result->isError);
+        $this->assertSame($exitCode, $map['exit_code']);
+        $this->assertTrue($map['output_truncated']);
+        $this->assertSame($expectedFull, file_get_contents($map['output_path']));
+
+        $text = $result->content[0]['text'];
+        $this->assertTrue(mb_check_encoding($text, 'UTF-8'));
+        if (0 !== $exitCode) {
+            $this->assertStringStartsWith(\sprintf("Command failed with exit code %d.\n\nOutput:\n[Bash output truncated: ", $exitCode), $text);
+        } else {
+            $this->assertStringStartsWith('[Bash output truncated: ', $text);
+        }
+        $this->assertStringContainsString('[Head not shown: it contains bytes that are not readable text.]', $text);
+        $this->assertStringNotContainsString('Head (', $text);
+        $this->assertSame(1, preg_match('/^Read omitted bytes: (tail -c \+1 .+)$/m', $text, $cmdMatch));
+        $this->assertSame(1, preg_match('/\[\.\.\. (\d+) bytes omitted \(bytes 1-(\d+)\) \.\.\.\]\n\nTail \(bytes (\d+)-(\d+)\):\n(.*)$/ms', $text, $parts));
+
+        $omittedCount = (int) $parts[1];
+        $this->assertSame($omittedCount, (int) $parts[2]);
+        $this->assertSame($omittedCount + 1, (int) $parts[3]);
+        $this->assertSame(\strlen($expectedFull), (int) $parts[4]);
+        $this->assertStringEndsWith("line-080: payload-080---\n", $parts[5]);
+        $this->assertSame(
+            substr($expectedFull, 0, min($omittedCount, 1500)),
+            Process::fromShellCommandline($cmdMatch[1])->mustRun()->getOutput(),
+        );
+    }
+
+    public function testModelCapNoticeOmitsPreviewWhenItWouldExceedSmallDefaultCap(): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 20_000);
+        $this->createManager();
+        $cap = new OutputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 1000), new LockFactory(new FlockStore($this->tmpDir)), $this->logger, $this->toolRuntime);
+
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool($cap))(new BashArgumentsDTO(
+            command: 'php -r \'echo str_repeat("X", 1500);\'',
+        )));
+
+        $text = $result->content[0]['text'];
+        $this->assertStringStartsWith("[Output capped: 1500 chars (~375 tokens) > 1000-char cap]\nSaved full output: ", $text);
+        $this->assertStringNotContainsString('Read omitted bytes:', $text);
+        $this->assertTrue($cap->fitsDefaultOutput($text));
+    }
+
+    public function testTruncatedPreviewQuotesRetainedPathSafelyForRetrieval(): void
+    {
+        $this->bashConfig = new BashToolConfig(logTailChars: 1500);
+        $this->createManager();
+
+        $quotedDir = $this->tmpDir."/dir with 'quote' and \$HOME";
+        $this->assertTrue(mkdir($quotedDir, 0750, true));
+        $retainedPath = $quotedDir.'/saved log.txt';
+
+        $payloads = $this->createStub(ToolPayloadStoreInterface::class);
+        $payloads->method('saveAttachment')->willReturnCallback(
+            static function (string $runId, string $toolCallId, callable $write) use ($retainedPath): string {
+                $handle = fopen($retainedPath, 'wb');
+                if (false === $handle) {
+                    throw new \RuntimeException('Failed to open quoted fixture path.');
+                }
+                try {
+                    $write($handle);
+                } finally {
+                    fclose($handle);
+                }
+
+                return $retainedPath;
+            },
+        );
+
+        $lines = [];
+        for ($i = 1; $i <= 80; ++$i) {
+            $lines[] = \sprintf("entry-%02d: value-%02d-------\n", $i, $i);
+        }
+        $expectedFull = implode('', $lines);
+
+        $result = $this->withContext($this->sessionId, fn () => ($this->makeBashTool(payloads: $payloads))(new BashArgumentsDTO(
+            command: 'php -r \'for ($i = 1; $i <= 80; ++$i) { printf("entry-%02d: value-%02d-------\n", $i, $i); }\'',
+        )));
+
+        $text = $result->content[0]['text'];
+        $this->assertSame($retainedPath, $result->structuredContent['output_path']);
+        $this->assertStringContainsString(escapeshellarg($retainedPath), $text);
+        $this->assertSame(1, preg_match('/^Read omitted bytes: (.+)$/m', $text, $cmdMatch));
+        $this->assertSame(1, preg_match('/\[\.\.\. (\d+) bytes omitted \(bytes (\d+)-(\d+)\) \.\.\.\]/', $text, $omittedMatch));
+
+        $retrieved = Process::fromShellCommandline($cmdMatch[1])->mustRun()->getOutput();
+        $this->assertSame(substr($expectedFull, (int) $omittedMatch[2] - 1, (int) $omittedMatch[1]), $retrieved);
     }
 
     /* ── Registry exposure ── */
@@ -1271,14 +1552,14 @@ final class BashToolTest extends IsolatedKernelTestCase
     /**
      * Create a BashTool with the configured dependencies.
      */
-    private function makeBashTool(?OutputCap $cap = null): BashTool
+    private function makeBashTool(?OutputCap $cap = null, ?ToolPayloadStoreInterface $payloads = null): BashTool
     {
         return new BashTool(
             manager: $this->manager,
             contextAccessor: $this->contextAccessor,
             toolRuntime: $this->toolRuntime,
             logger: $this->logger,
-            payloads: self::getContainer()->get(ToolPayloadStoreInterface::class),
+            payloads: $payloads ?? self::getContainer()->get(ToolPayloadStoreInterface::class),
             outputCap: $cap ?? self::getContainer()->get(OutputCap::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
             cli: self::getContainer()->get(HatfieldCliClient::class),

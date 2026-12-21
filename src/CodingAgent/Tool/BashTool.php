@@ -35,6 +35,10 @@ final class BashTool implements HatfieldToolProviderInterface
 
     public const string DESCRIPTION_TEMPLATE = 'Execute bash -c and wait, or with backgrounded=true start a tracked job and return; only its completion is reported, and bg_status shows or stops it by PID. Processes detached with nohup or & are untracked. Default timeout %d seconds. Output is capped; full output is saved to a file.';
 
+    private const int HEAD_SAMPLE_BYTES = 256;
+    private const int TAIL_SAMPLE_BYTES = 512;
+    private const int RETRIEVAL_CHUNK_BYTES = 4096;
+
     public function __construct(
         private readonly BackgroundProcessManager $manager,
         private readonly StackToolExecutionContextAccessor $contextAccessor,
@@ -464,7 +468,12 @@ final class BashTool implements HatfieldToolProviderInterface
         }
         if (!$tail->truncated) {
             // The read fit, but the output exceeds the model cap.
-            return $this->outputCap->cappedNotice($tail->content, $path);
+            $notice = $this->outputCap->cappedNotice($tail->content, $path);
+            $preview = $this->outputPreview($tail, $path, $readBound, fromMemory: true);
+
+            return null !== $preview && $this->outputCap->fitsDefaultOutput($notice."\n\n".$preview)
+                ? $notice."\n\n".$preview
+                : $notice;
         }
 
         $notice = \sprintf(
@@ -473,12 +482,112 @@ final class BashTool implements HatfieldToolProviderInterface
             $readBound,
             $path,
         );
-        $sample = mb_strcut($tail->content, -768, null, 'UTF-8');
-        if (str_contains($sample, "\0")) {
-            return $notice.'The tail contains NUL bytes. Inspect a small hex sample: od -An -tx1 -N64 '.escapeshellarg($path);
+
+        return $notice.($this->outputPreview($tail, $path, $readBound, fromMemory: false) ?? '');
+    }
+
+    private function outputPreview(LogTailResult $tail, string $path, int $readBound, bool $fromMemory): ?string
+    {
+        $totalBytes = $tail->totalBytes;
+        $tailEnd = $totalBytes - $tail->withheldTrailingBytes;
+        if ($fromMemory && $totalBytes <= self::HEAD_SAMPLE_BYTES + self::TAIL_SAMPLE_BYTES) {
+            return null;
+        }
+        $sampleBudget = $fromMemory ? self::HEAD_SAMPLE_BYTES + self::TAIL_SAMPLE_BYTES : min(self::HEAD_SAMPLE_BYTES + self::TAIL_SAMPLE_BYTES, $readBound);
+        $headBudget = min(self::HEAD_SAMPLE_BYTES, intdiv($sampleBudget, 3));
+        $tailBudget = min(self::TAIL_SAMPLE_BYTES, $sampleBudget - $headBudget);
+
+        $tailContent = $tail->content;
+        $tailAvailable = \strlen($tailContent);
+        $effectiveTailBudget = min($tailBudget, $tailAvailable, max(0, $tailEnd - $headBudget - 1));
+        $tailSlice = $effectiveTailBudget > 0 ? substr($tailContent, -$effectiveTailBudget) : '';
+        if (str_contains($tailSlice, "\0")) {
+            return 'The tail contains NUL bytes. Inspect a small hex sample: od -An -tx1 -N64 '.escapeshellarg($path);
+        }
+        // Step forward past leading UTF-8 continuation bytes so the tail slice
+        // stays valid UTF-8 and strictly within its byte budget (mb_strcut with
+        // a negative offset snaps backward and can exceed the budget).
+        $skip = 0;
+        while ($skip < \strlen($tailSlice) && (\ord($tailSlice[$skip]) & 0xC0) === 0x80) {
+            ++$skip;
+        }
+        $tailSlice = $skip > 0 ? substr($tailSlice, $skip) : $tailSlice;
+
+        // The head is optional: unreadable bytes in the head must not lose the
+        // validated tail, exit status, or retained path.
+        $headRaw = $headBudget <= 0 ? '' : ($fromMemory ? substr($tailContent, 0, $headBudget + 1) : @file_get_contents($path, false, null, 0, $headBudget + 1));
+        if (false === $headRaw) {
+            $this->logger->warning('bash_tool.head_preview_read_failed', [
+                'component' => 'tool.bash',
+                'event_type' => 'bash_tool.head_preview_read_failed',
+                'path' => $path,
+                'error' => error_get_last()['message'] ?? 'Read failed.',
+            ]);
+            $headRaw = '';
+            $headUnreadable = true;
+            $headText = '';
+        } else {
+            $headCut = mb_strcut($headRaw, 0, $headBudget, 'UTF-8');
+            $headUnreadable = str_contains($headCut, "\0") || !mb_check_encoding($headCut, 'UTF-8');
+            $headText = $headUnreadable ? '' : $headCut;
+        }
+        $headPartial = false;
+        if ('' !== $headText) {
+            $lastNewline = strrpos($headText, "\n");
+            if (false !== $lastNewline) {
+                $headText = substr($headText, 0, $lastNewline + 1);
+            } elseif ("\n" !== ($headRaw[\strlen($headText)] ?? '')) {
+                $headPartial = true;
+            }
+        }
+        $headEnd = \strlen($headText);
+
+        $tailPartial = false;
+        if ('' !== $tailSlice) {
+            $tailSliceLen = \strlen($tailSlice);
+            $tailSliceStart = $tailEnd - $tailSliceLen;
+            $tailWindowStart = $tailEnd - $tailAvailable;
+            $startsAtLineBoundary = $tailSliceStart > $tailWindowStart && "\n" === $tailContent[$tailSliceStart - $tailWindowStart - 1];
+            if (!$startsAtLineBoundary) {
+                $firstNewline = strpos($tailSlice, "\n");
+                if (false !== $firstNewline && $firstNewline + 1 < $tailSliceLen) {
+                    $tailSlice = substr($tailSlice, $firstNewline + 1);
+                } else {
+                    $tailPartial = true;
+                }
+            }
+        }
+        $tailStart = $tailEnd - \strlen($tailSlice);
+        $omittedBytes = $tailStart - $headEnd;
+
+        $parts = [];
+        if ($omittedBytes > 0) {
+            $chunkBytes = min($omittedBytes, $readBound, self::RETRIEVAL_CHUNK_BYTES);
+            $parts[] = \sprintf('Read omitted bytes: tail -c +%d %s | head -c %d', $headEnd + 1, escapeshellarg($path), $chunkBytes);
+        }
+        if ($headUnreadable) {
+            $parts[] = '[Head not shown: it contains bytes that are not readable text.]';
+        } elseif ($headEnd > 0) {
+            $headLabel = \sprintf('Head (bytes 1-%d%s):', $headEnd, $headPartial ? ', partial line' : '');
+            $parts[] = $headLabel."\n".(str_ends_with($headText, "\n") ? substr($headText, 0, -1) : $headText);
+        }
+        if ($omittedBytes > 0) {
+            $parts[] = \sprintf('[... %d %s omitted (bytes %d-%d) ...]', $omittedBytes, 1 === $omittedBytes ? 'byte' : 'bytes', $headEnd + 1, $tailStart);
+        }
+        if ('' !== $tailSlice) {
+            $parts[] = \sprintf("Tail (bytes %d-%d%s):\n%s", $tailStart + 1, $tailEnd, $tailPartial ? ', partial line' : '', $tailSlice);
+        }
+        if ($tail->withheldTrailingBytes > 0) {
+            $parts[] = \sprintf(
+                '[... %d trailing incomplete UTF-8 %s withheld (bytes %d-%d) ...]',
+                $tail->withheldTrailingBytes,
+                1 === $tail->withheldTrailingBytes ? 'byte' : 'bytes',
+                $tailEnd + 1,
+                $totalBytes,
+            );
         }
 
-        return $notice."Read a line range: sed -n '1,80p' ".escapeshellarg($path)."\n\nTail:\n".$sample;
+        return implode("\n\n", $parts);
     }
 
     private function backgroundAcknowledgment(int $pid): ToolResult
