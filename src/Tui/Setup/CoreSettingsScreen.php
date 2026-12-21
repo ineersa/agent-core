@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
-use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlowInterface;
+use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsResolutionDTO;
 use Ineersa\CodingAgent\Config\SettingsValueDTO;
@@ -36,7 +36,7 @@ final class CoreSettingsScreen
     ) {
     }
 
-    public function mount(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, ProvidersSetupFlowInterface $providers, \Closure $back, \Closure $heading, TuiTheme $theme, \Closure $removeHint): void
+    public function mount(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, ProvidersSetupFlow $providers, \Closure $back, \Closure $heading, TuiTheme $theme, \Closure $removeHint): void
     {
         $groups = $this->settings->inventory();
         $menu = function () use ($tui, $pane, $layer, $groups, $back, $heading, $providers, $theme, $removeHint, &$menu): void {
@@ -54,7 +54,7 @@ final class CoreSettingsScreen
     }
 
     /** @param array<string, array{sample: mixed, help: string}> $fields */
-    private function section(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, string $group, array $fields, \Closure $menu, \Closure $heading, ProvidersSetupFlowInterface $providers, TuiTheme $theme, \Closure $removeHint): void
+    private function section(Tui $tui, ContainerWidget $pane, SettingsLayerEnum $layer, string $group, array $fields, \Closure $menu, \Closure $heading, ProvidersSetupFlow $providers, TuiTheme $theme, \Closure $removeHint): void
     {
         $snapshot = $this->settings->load();
         $items = [];

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
-use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlowInterface;
+use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
 use Psr\Log\LoggerInterface;
@@ -28,7 +28,7 @@ use Symfony\Component\Tui\Widget\TextWidget;
  * Providers pane of the setup TUI — not coupled to ChatScreen / InteractiveMode.
  *
  * Mounted by the unified setup application into its pane, with the closure that
- * leaves setup, against a {@see ProvidersSetupFlowInterface} implementation.
+ * leaves setup, against {@see ProvidersSetupFlow}.
  */
 final class SetupScreen
 {
@@ -79,7 +79,7 @@ final class SetupScreen
     private string $customSection = 'connection';
 
     public function __construct(
-        private readonly ProvidersSetupFlowInterface $flow,
+        private readonly ProvidersSetupFlow $flow,
         private readonly LoggerInterface $logger = new NullLogger(),
         private readonly ?TuiTheme $theme = null,
     ) {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
-use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlowInterface;
+use Ineersa\CodingAgent\CLI\Providers\ProvidersSetupFlow;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -27,7 +27,7 @@ final readonly class UnifiedSetupScreen
     {
     }
 
-    /** @param \Closure(SettingsLayerEnum): array{string, CoreSettingsScreen, ProvidersSetupFlowInterface, SetupScreen, ExtensionsSetupScreen, DefinitionSetupScreen, DefinitionSetupScreen} $build */
+    /** @param \Closure(SettingsLayerEnum): array{string, CoreSettingsScreen, ProvidersSetupFlow, SetupScreen, ExtensionsSetupScreen, DefinitionSetupScreen, DefinitionSetupScreen} $build */
     public function mount(Tui $tui, SettingsLayerEnum $layer, \Closure $build): void
     {
         $body = new ContainerWidget();
