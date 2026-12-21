@@ -7,9 +7,6 @@ namespace Ineersa\Tui\Tests\Command;
 use Ineersa\Tui\Command\ClearTranscript;
 use Ineersa\Tui\Command\CommandMetadata;
 use Ineersa\Tui\Command\ExitApplication;
-use Ineersa\Tui\Command\Hotkey\HotkeyBindingDTO;
-use Ineersa\Tui\Command\Hotkey\HotkeyRegistry;
-use Ineersa\Tui\Command\Hotkey\HotkeyTableData;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Command\SlashCommandCatalog;
@@ -208,76 +205,6 @@ final class SlashCommandRegistryTest extends TestCase
         $result = $this->registry->execute(new SlashCommand('help', '', '/help'));
 
         $this->assertSame('CUSTOM HELP OUTPUT', $result->text);
-    }
-
-    // ─── Built-in: /hotkeys table ────────────────────────────────────
-
-    #[Test]
-    public function executeHotkeysReturnsHotkeyTableDataForEmptyRegistry(): void
-    {
-        // Default catalog has an empty HotkeyRegistry.
-        $result = $this->registry->execute(new SlashCommand('hotkeys', '', '/hotkeys'));
-
-        $this->assertInstanceOf(
-            HotkeyTableData::class,
-            $result,
-        );
-        $this->assertSame([], $result->groups);
-    }
-
-    #[Test]
-    public function executeHotkeysReturnsHotkeyTableDataWithGroupedBindings(): void
-    {
-        $hotkeyReg = new HotkeyRegistry();
-        $hotkeyReg->add(new HotkeyBindingDTO(
-            context: 'Global',
-            keys: ['ctrl+c'],
-            action: 'Clear editor / cancel',
-            description: 'Clear or double-exit',
-            priority: 10,
-        ));
-        $hotkeyReg->add(new HotkeyBindingDTO(
-            context: 'Editor',
-            keys: ['enter'],
-            action: 'Submit prompt',
-            description: 'Send editor content',
-            priority: 10,
-        ));
-        $hotkeyReg->add(new HotkeyBindingDTO(
-            context: 'Editor',
-            keys: ['ctrl+j', 'shift+enter'],
-            action: 'Insert newline',
-            description: 'Start a new line',
-            priority: 20,
-        ));
-
-        $reg = new SlashCommandRegistry(new SlashCommandCatalog($hotkeyReg));
-        $result = $reg->execute(new SlashCommand('hotkeys', '', '/hotkeys'));
-
-        $this->assertInstanceOf(
-            HotkeyTableData::class,
-            $result,
-        );
-
-        $this->assertNotSame([], $result->groups);
-
-        $groups = $result->groups;
-        $this->assertArrayHasKey('Global', $groups);
-        $this->assertArrayHasKey('Editor', $groups);
-
-        // Check representative hotkey data is present in the groups
-        $globalBindings = $groups['Global'];
-        $this->assertCount(1, $globalBindings);
-        $this->assertSame('Clear editor / cancel', $globalBindings[0]->action);
-
-        $editorBindings = $groups['Editor'];
-        $this->assertCount(2, $editorBindings);
-        $actions = array_map(
-            static fn (HotkeyBindingDTO $b): string => $b->action,
-            $editorBindings,
-        );
-        $this->assertContains('Submit prompt', $actions);
-        $this->assertContains('Insert newline', $actions);
     }
 
     // ─── Built-in: /clear ────────────────────────────────────────────

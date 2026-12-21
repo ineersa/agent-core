@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Command;
 
-use Ineersa\Tui\Command\Hotkey\HotkeyRegistry;
-
 /**
  * Process-scoped slash command catalog.
  *
@@ -39,9 +37,8 @@ final class SlashCommandCatalog
     /** @var array<string, string> alias → canonical name */
     private array $aliasMap = [];
 
-    public function __construct(
-        private readonly HotkeyRegistry $hotkeyRegistry = new HotkeyRegistry(),
-    ) {
+    public function __construct()
+    {
         // Built-in /help — metadata only; handle is built-in to execute()
         $this->addMetadata(
             new CommandMetadata(
@@ -52,7 +49,7 @@ final class SlashCommandCatalog
             ),
         );
 
-        // Built-in /hotkeys — metadata only; handle is built-in to execute()
+        // Built-in /hotkeys — metadata only; each session binds a handler that reads the live editor keymap
         $this->addMetadata(
             new CommandMetadata(
                 name: 'hotkeys',
@@ -161,20 +158,12 @@ final class SlashCommandCatalog
      * Get the process-owned default handler for a canonical command name.
      *
      * @return SlashCommandHandler|null handler, or null when the command
-     *                                  has metadata only (built-in help/hotkeys or
+     *                                  has metadata only (built-in help or
      *                                  per-session-bound built-ins)
      */
     public function defaultHandler(string $canonical): ?SlashCommandHandler
     {
         return $this->handlers[$canonical] ?? null;
-    }
-
-    /**
-     * The hotkey catalog backing the built-in /hotkeys command.
-     */
-    public function hotkeyRegistry(): HotkeyRegistry
-    {
-        return $this->hotkeyRegistry;
     }
 
     // ── Internal ────────────────────────────────────────────────────

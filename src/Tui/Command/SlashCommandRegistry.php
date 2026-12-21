@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Command;
 
-use Ineersa\Tui\Command\Hotkey\HotkeyTableData;
 use Ineersa\Tui\Extension\ExtensionSlashCommandHandler;
 use Ineersa\Tui\Listener\TuiListenerRegistrar;
 
@@ -15,7 +14,7 @@ use Ineersa\Tui\Listener\TuiListenerRegistrar;
  * and completion data live in the process-scoped {@see SlashCommandCatalog};
  * this registry owns only the session-local handler bindings and the
  * execution rules (session handler → catalog default handler → built-in
- * help/hotkeys → unknown command).
+ * help → unknown command).
  *
  * Registrars bind their per-session handlers via {@see bind()} during
  * {@see TuiListenerRegistrar::register()}.  Extension
@@ -104,11 +103,6 @@ final class SlashCommandRegistry
         // Built-in help (only if no custom handler registered)
         if ('help' === $canonical) {
             return $this->buildHelpMessage($command->args);
-        }
-
-        // Built-in hotkeys (reads from live HotkeyRegistry)
-        if ('hotkeys' === $canonical) {
-            return new HotkeyTableData($this->catalog->hotkeyRegistry()->grouped());
         }
 
         // Unknown command → friendly typed result

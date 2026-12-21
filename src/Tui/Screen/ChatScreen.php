@@ -201,7 +201,6 @@ ASCII;
         // Install themed widget stylesheets before mounting transcript children so
         // attached widgets resolve Hatfield theme tokens.
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createMarkdown($this->theme->getPalette()));
-        $tui->addStyleSheet((new ThemeStyleSheetFactory())->createHotkeyTable($this->theme->getPalette()));
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createSubagentProgressCard($this->theme->getPalette()));
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createQuestionChoiceList($this->theme->getPalette()));
 

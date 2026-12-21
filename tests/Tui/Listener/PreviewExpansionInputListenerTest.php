@@ -21,16 +21,15 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
-use Ineersa\Tui\Command\Hotkey\HotkeyRegistry;
-use Ineersa\Tui\Listener\AppHotkeyRegistrar;
+use Ineersa\Tui\Command\SlashCommand;
+use Ineersa\Tui\Command\TranscriptMessage;
+use Ineersa\Tui\Listener\HotkeysCommandHandler;
 use Ineersa\Tui\Listener\PreviewExpansionInputListener;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
-use Ineersa\Tui\Transcript\HotkeyTableWidget;
-use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use Ineersa\Tui\Transcript\TranscriptDisplayState;
 use Ineersa\Tui\Transcript\TranscriptGlyphs;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -39,8 +38,6 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Tui\Render\Renderer;
-use Symfony\Component\Tui\Widget\ContainerWidget;
 
 /**
  * Test thesis: Ctrl+O (\x0f) through the real TUI input loop toggles
@@ -233,41 +230,14 @@ final class PreviewExpansionInputListenerTest extends TestCase
     }
 
     #[Test]
-    public function appHotkeyRegistrarListsCtrlOForHotkeyCatalog(): void
+    public function hotkeysListCtrlOAsThePreviewToggle(): void
     {
         $harness = new VirtualTuiHarness();
-        $state = new TuiSessionState('hotkey-session');
-        $hotkeyRegistry = new HotkeyRegistry();
+        $result = (new HotkeysCommandHandler($harness->screen()->promptEditor()))->handle(new SlashCommand('hotkeys', '', '/hotkeys'));
 
-        $context = $this->buildTuiContext()
-            ->withTui($harness->tui())
-            ->withState($state)
-            ->withScreen($harness->screen())
-            ->build();
-
-        (new AppHotkeyRegistrar($hotkeyRegistry))->register($context);
-
-        $groups = $hotkeyRegistry->grouped();
-        $found = false;
-        foreach ($groups['Global'] ?? [] as $binding) {
-            if (\in_array('ctrl+o', $binding->keys, true)) {
-                $found = true;
-                $this->assertStringContainsString('preview', strtolower($binding->action));
-                break;
-            }
-        }
-        $this->assertTrue($found, 'Hotkey catalog must include ctrl+o binding');
-
-        $widget = new HotkeyTableWidget($groups);
-        $root = new ContainerWidget();
-        $root->add($widget);
-        $lines = (new Renderer(
-            (new ThemeStyleSheetFactory())->createHotkeyTable($harness->screen()->theme()->getPalette()),
-        ))->renderFrame($root, 100, 40)->toArray();
-        $styled = implode("\n", $lines);
-        $this->assertStringContainsString('Ctrl+O', $styled);
-        $this->assertStringContainsString('Ctrl+G', $styled);
-        $this->assertStringContainsString('Keyboard shortcuts', $styled);
+        $this->assertInstanceOf(TranscriptMessage::class, $result);
+        $this->assertStringContainsString('| Ctrl+O | Toggle transcript previews |', $result->text);
+        $this->assertStringContainsString('| Ctrl+G | Toggle compact transcript |', $result->text);
     }
 
     #[Test]

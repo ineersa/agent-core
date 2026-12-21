@@ -7,7 +7,6 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\Tui\Command\Hotkey\HotkeyBindingDTO;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Style\Padding;
@@ -22,7 +21,7 @@ use Symfony\Component\Tui\Widget\Util\StringUtils;
  * Non-tool block rendering for the transcript widget tree.
  *
  * Owns hidden/visible thinking and markdown paths, question transcript records,
- * system markdown / hotkey table / severity lifecycle lines, and the generic
+ * system markdown / severity lifecycle lines, and the generic
  * flat TextWidget fallback (glyphs, theme colors, fallback display text).
  *
  * User / assistant / visible thinking → {@see MarkdownWidget}.
@@ -31,8 +30,8 @@ use Symfony\Component\Tui\Widget\Util\StringUtils;
  * Hidden thinking → compact placeholder from {@see TuiTranscriptConfig} only,
  * not {@see TranscriptBlock::$collapsed}.
  * Question blocks → compact markdown prompt/answer transcript record (HITL).
- * System blocks → severity/lifecycle prefix + color, optional markdown or
- * hotkey-table style. All other kinds → {@see TextWidget} flat line.
+ * System blocks → severity/lifecycle prefix + color, optional markdown
+ * style. All other kinds → {@see TextWidget} flat line.
  *
  * ToolCall/ToolResult cards and tool exchanges are rendered by
  * {@see TranscriptToolRenderer}; pairing/suppression facts live in
@@ -80,10 +79,7 @@ final readonly class TranscriptBlockRenderer
         }
 
         if (TranscriptBlockKindEnum::System === $block->kind) {
-            return match (true) {
-                'hotkey-table' === ($block->meta['style'] ?? null) => $this->buildHotkeyTableWidget($block),
-                default => $this->buildSystemWidget($block, $theme),
-            };
+            return $this->buildSystemWidget($block, $theme);
         }
 
         // All remaining kinds → existing TextWidget path.
@@ -180,22 +176,6 @@ final readonly class TranscriptBlockRenderer
         $color = $this->systemColorFor($block);
 
         return new TextWidget($theme->color($color, $line));
-    }
-
-    private function buildHotkeyTableWidget(TranscriptBlock $block): HotkeyTableWidget
-    {
-        $groups = $block->meta['hotkey_groups'] ?? [];
-        if (!\is_array($groups)) {
-            $groups = [];
-        }
-
-        /** @var array<string, list<HotkeyBindingDTO>> $groups */
-        $emptyMessage = $block->meta['empty_message'] ?? '';
-        if (!\is_string($emptyMessage)) {
-            $emptyMessage = '';
-        }
-
-        return new HotkeyTableWidget($groups, $emptyMessage);
     }
 
     private function systemStreamingSuffix(TranscriptBlock $block): string

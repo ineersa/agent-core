@@ -43,6 +43,7 @@ final readonly class BuiltInSlashCommandBinder implements TuiListenerRegistrar
         $registry->bind('copy', new CopyCommandHandler($state, $this->clipboard));
         $registry->bind('export', new ExportCommandHandler($state, $context->sessionStore, $this->exportService));
         $registry->bind('history', new HistoryCommandHandler($services->historyPicker));
+        $registry->bind('hotkeys', new HotkeysCommandHandler($context->screen->promptEditor()));
         $registry->bind('repair', new RepairCommandHandler($context->client, $state, $this->logger));
         $registry->bind('settings-show', $this->settingsShow);
         $registry->bind('usage', new UsageCommandHandler($this->quotaProbe, $state, $context->screen, $context->tui, $this->logger));

@@ -24,7 +24,7 @@ final class BuiltInSlashCommandBinderTest extends TestCase
     use TuiRuntimeContextBuilderTrait;
 
     private const array SESSION_COMMANDS = [
-        'agents-live', 'agents-main', 'bg', 'compact', 'copy', 'export', 'history', 'mcp',
+        'agents-live', 'agents-main', 'bg', 'compact', 'copy', 'export', 'history', 'hotkeys', 'mcp',
         'new', 'reload', 'rename', 'repair', 'resume', 'settings-show', 'temporary', 'usage',
     ];
 
