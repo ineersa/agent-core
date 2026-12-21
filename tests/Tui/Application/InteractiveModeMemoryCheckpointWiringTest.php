@@ -25,6 +25,7 @@ use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInter
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -610,7 +611,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             ]),
             commandCatalog: new SlashCommandCatalog(),
             denormalizer: SubagentProgressSerializerTestSupport::denormalizer(),
-            boundary: new RuntimeExceptionBoundary(new EventDispatcher()),
+            boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             sessionTranscriptProvider: $this->createStub(SessionTranscriptProviderInterface::class),
             modelService: $modelService,
             appConfig: $appConfig,

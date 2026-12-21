@@ -20,6 +20,7 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -146,7 +147,7 @@ trait TuiSessionServicesFactoryTrait
         $parentPoller ??= new RuntimeEventPoller(
             $parentApplier,
             new NullLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
         $childPoller ??= new SubagentLiveChildViewPoller($childProjector, new NullLogger(), $denormalizer);

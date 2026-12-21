@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
+use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
@@ -58,7 +59,6 @@ use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Tui;
 
@@ -118,7 +118,7 @@ final class TickPollListenerTest extends TestCase
         $controller->open($question);
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
-            new NullLogger(), new RuntimeExceptionBoundary(new EventDispatcher()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $childPoller,
             questionCoordinator: $coordinator, questionController: $controller, subagentLivePicker: $this->closedSubagentLivePicker());
@@ -166,7 +166,7 @@ final class TickPollListenerTest extends TestCase
         );
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
-            new NullLogger(), new RuntimeExceptionBoundary(new EventDispatcher()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $this->createIsolatedSubagentLiveChildPoller(),
             subagentLivePicker: $this->closedSubagentLivePicker());
@@ -238,7 +238,7 @@ final class TickPollListenerTest extends TestCase
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),
             AttributeSerializerValidatorTestFactory::create(true)[0], null),
-            new NullLogger(), new RuntimeExceptionBoundary(new EventDispatcher()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $this->createIsolatedSubagentLiveChildPoller(),
             subagentLivePicker: $this->closedSubagentLivePicker());
@@ -1163,7 +1163,7 @@ final class TickPollListenerTest extends TestCase
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
         $poller->poll($state, $client);
@@ -1254,7 +1254,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1344,7 +1344,7 @@ final class TickPollListenerTest extends TestCase
         $poller = new RuntimeEventPoller(
             $eventApplier,
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1439,7 +1439,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1528,7 +1528,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1613,7 +1613,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1700,7 +1700,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1775,7 +1775,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1848,7 +1848,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1927,7 +1927,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary($this->createStub(EventDispatcherInterface::class)),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
 
@@ -1980,7 +1980,7 @@ final class TickPollListenerTest extends TestCase
                 null,
             ),
             new NullLogger(),
-            new RuntimeExceptionBoundary(new EventDispatcher()),
+            new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->createStub(SessionTranscriptProviderInterface::class),
         );
     }
