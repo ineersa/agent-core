@@ -7,6 +7,7 @@ namespace Ineersa\Tui\Transcript;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
+use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\Tui\Footer\ContextUsageFormatter;
 use Symfony\Component\Tui\Ansi\AnsiUtils;
 use Symfony\Component\Tui\Render\RenderContext;
@@ -114,8 +115,7 @@ final class SubagentProgressCardWidget extends AbstractWidget
         $lines[] = null === $progress->agentId ? $artifact : 'agent_id '.$progress->agentId.' · '.$artifact;
         $lines[] = $activity;
 
-        $footer = $this->formatFooter($progress);
-        $lines[] = $footer;
+        $lines[] = SubagentProgressDisplayFormatter::footer($progress, ' · ');
 
         $contextLine = $this->formatContextUsageLine($progress);
         $lines[] = $contextLine ?? '';
@@ -158,7 +158,7 @@ final class SubagentProgressCardWidget extends AbstractWidget
             if ($progress->toolCount > 0) {
                 $parts[] = \sprintf('%d tools', $progress->toolCount);
             }
-            $tok = $this->formatTokenCompact($progress);
+            $tok = SubagentProgressDisplayFormatter::compactTokens($progress);
             if (null !== $tok) {
                 $parts[] = $tok;
             }
@@ -282,72 +282,6 @@ final class SubagentProgressCardWidget extends AbstractWidget
     private function needsLiveHint(string $status): bool
     {
         return \in_array($status, [RunStatus::Running->value, RunStatus::WaitingHuman->value], true);
-    }
-
-    private function formatFooter(SubagentProgressSnapshotDTO $data): string
-    {
-        if (
-            0 === $data->inputTokens
-            && 0 === $data->outputTokens
-            && 0 === $data->reasoningTokens
-            && $data->llmStepCount <= 0
-            && (null === $data->cost || $data->cost <= 0.0)
-        ) {
-            return '';
-        }
-
-        $parts = [];
-        if ($data->llmStepCount > 0) {
-            $parts[] = 1 === $data->llmStepCount
-                ? '1 LLM step'
-                : \sprintf('%d LLM steps', $data->llmStepCount);
-        }
-        if ($data->inputTokens > 0 || $data->outputTokens > 0 || $data->reasoningTokens > 0) {
-            $tokPart = \sprintf(
-                'in:%s out:%s',
-                $this->formatTokenCount($data->inputTokens),
-                $this->formatTokenCount($data->outputTokens),
-            );
-            if ($data->reasoningTokens > 0) {
-                $tokPart .= ' R'.$this->formatTokenCount($data->reasoningTokens);
-            }
-            $parts[] = $tokPart;
-        }
-        if (null !== $data->cost && $data->cost > 0.0) {
-            $parts[] = '$'.number_format($data->cost, 4, '.', '');
-        }
-        if ('' !== $data->model) {
-            $parts[] = '' !== $data->reasoning
-                ? $data->model.' (reasoning: '.$data->reasoning.')'
-                : $data->model;
-        }
-
-        return implode(' · ', $parts);
-    }
-
-    private function formatTokenCompact(SubagentProgressSnapshotDTO $data): ?string
-    {
-        if ($data->totalTokens > 0) {
-            return $this->formatTokenCount($data->totalTokens).' tok';
-        }
-        $sum = $data->inputTokens + $data->outputTokens + $data->reasoningTokens;
-        if ($sum <= 0) {
-            return null;
-        }
-
-        return $this->formatTokenCount($sum).' tok';
-    }
-
-    private function formatTokenCount(int $n): string
-    {
-        if ($n >= 1_000_000) {
-            return rtrim(rtrim(number_format($n / 1_000_000, 1, '.', ''), '0'), '.').'M';
-        }
-        if ($n >= 1000) {
-            return rtrim(rtrim(number_format($n / 1000, 1, '.', ''), '0'), '.').'k';
-        }
-
-        return (string) $n;
     }
 
     private function formatContextUsageLine(SubagentProgressSnapshotDTO $progress): ?string
