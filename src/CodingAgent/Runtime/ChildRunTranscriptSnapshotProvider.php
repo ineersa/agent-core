@@ -6,8 +6,7 @@ namespace Ineersa\CodingAgent\Runtime;
 
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 
 /**
@@ -15,12 +14,12 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
  *
  * Does not apply retained-history filtering (unlike SessionTranscriptProvider).
  */
-final readonly class ChildRunTranscriptSnapshotProvider implements ChildRunTranscriptSnapshotProviderInterface
+final readonly class ChildRunTranscriptSnapshotProvider
 {
     public function __construct(
         private EventStoreInterface $eventStore,
         private RuntimeEventMapper $eventMapper,
-        private TranscriptProjectorInterface $transcriptProjector,
+        private TranscriptProjector $transcriptProjector,
     ) {
     }
 

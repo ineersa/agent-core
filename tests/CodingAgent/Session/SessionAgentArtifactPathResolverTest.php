@@ -8,7 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -19,7 +18,7 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 
 /**
- * The shared session resolver fulfills the picker contract for canonical child events paths.
+ * The shared session resolver locates canonical child events paths for the picker.
  */
 final class SessionAgentArtifactPathResolverTest extends TestCase
 {
@@ -51,10 +50,9 @@ final class SessionAgentArtifactPathResolverTest extends TestCase
     }
 
     #[Test]
-    public function resolvesCanonicalChildEventsPathThroughRuntimeContract(): void
+    public function resolvesCanonicalChildEventsPath(): void
     {
         $runtime = new SessionAgentArtifactPathResolver($this->hatfieldSessionStore);
-        $this->assertInstanceOf(ChildAgentEventsPathResolverInterface::class, $runtime);
 
         $parent = 'parent-run-abc';
         $artifact = 'artifact-scout-1';

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Picker;
 
+use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\Tui\Export\SessionEventsExportService;
 use Ineersa\Tui\Export\SessionExportOutcomeEnum;
 use Ineersa\Tui\Footer\ContextUsageFormatter;
@@ -51,8 +51,8 @@ final class SubagentLivePickerController
         private readonly TuiSessionState $state,
         private readonly AgentSessionClient $client,
         private readonly SubagentLiveChildViewPoller $childPoller,
-        private readonly ChildRunTranscriptSnapshotProviderInterface $childSnapshotProvider,
-        private readonly ChildAgentEventsPathResolverInterface $childEventsPathResolver,
+        private readonly ChildRunTranscriptSnapshotProvider $childSnapshotProvider,
+        private readonly SessionAgentArtifactPathResolver $childEventsPathResolver,
         private readonly SessionEventsExportService $exportService,
         private readonly QuestionCoordinator $questionCoordinator,
         private readonly QuestionController $questionController,

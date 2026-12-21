@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceConflictDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceItemDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourceSectionDTO;
 use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ThemeLoadedResourcesProviderInterface;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\SystemPrompt\AgentsContextDiscovery;
 
@@ -27,20 +26,29 @@ final readonly class LoadedResourcesSummaryBuilder
         private SkillDiscovery $skillDiscovery,
         private PromptTemplateLoader $promptTemplateLoader,
         private AgentDefinitionDiscovery $agentDefinitionDiscovery,
-        private ThemeLoadedResourcesProviderInterface $themeLoadedResourcesProvider,
         private ExtensionManager $extensionManager,
         private ?AiCatalog $aiCatalog = null,
         private ?AppConfig $appConfig = null,
     ) {
     }
 
-    public function build(): LoadedResourcesSummaryDTO
+    /**
+     * The TUI owns theme loading, so its caller supplies the theme results.
+     *
+     * @param list<LoadedResourceItemDTO>     $themeItems
+     * @param list<LoadedResourceConflictDTO> $themeConflicts
+     */
+    public function build(array $themeItems, array $themeConflicts): LoadedResourcesSummaryDTO
     {
         $sections = [
             $this->buildContextSection(),
             $this->buildSkillsSection(),
             $this->buildPromptsSection(),
-            $this->buildThemesSection(),
+            new LoadedResourceSectionDTO(
+                label: 'Themes',
+                items: $themeItems,
+                conflicts: $themeConflicts,
+            ),
             $this->buildAgentsSection(),
             $this->buildExtensionsSection(),
         ];
@@ -178,15 +186,6 @@ final readonly class LoadedResourcesSummaryBuilder
             label: 'Prompts',
             items: $items,
             conflicts: $conflicts,
-        );
-    }
-
-    private function buildThemesSection(): LoadedResourceSectionDTO
-    {
-        return new LoadedResourceSectionDTO(
-            label: 'Themes',
-            items: $this->themeLoadedResourcesProvider->getLoadedThemeResourceItems(),
-            conflicts: $this->themeLoadedResourcesProvider->getThemeResourceConflicts(),
         );
     }
 

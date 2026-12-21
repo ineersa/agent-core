@@ -11,20 +11,19 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\RunLifecycleProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapDescriptorDTO;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Editor\PromptEditor;
@@ -118,7 +117,7 @@ final class TickPollListenerTest extends TestCase
         $controller->open($question);
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
-            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $childPoller,
             questionCoordinator: $coordinator, questionController: $controller, subagentLivePicker: $this->closedSubagentLivePicker());
@@ -166,7 +165,7 @@ final class TickPollListenerTest extends TestCase
         );
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), SubagentProgressSerializerTestSupport::denormalizer(), null),
-            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $this->createIsolatedSubagentLiveChildPoller(),
             subagentLivePicker: $this->closedSubagentLivePicker());
@@ -238,7 +237,7 @@ final class TickPollListenerTest extends TestCase
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier(
             new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),
             AttributeSerializerValidatorTestFactory::create(true)[0], null),
-            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), $this->createStub(SessionTranscriptProviderInterface::class));
+            new NullLogger(), new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()), SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
             client: $client, parentPoller: $poller, childPoller: $this->createIsolatedSubagentLiveChildPoller(),
             subagentLivePicker: $this->closedSubagentLivePicker());
@@ -748,7 +747,7 @@ final class TickPollListenerTest extends TestCase
         $eventApplier = (new \ReflectionClass(TuiRuntimeEventApplier::class))->newInstanceWithoutConstructor();
         $logger = $this->createStub(LoggerInterface::class);
         $boundary = (new \ReflectionClass(RuntimeExceptionBoundary::class))->newInstanceWithoutConstructor();
-        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, $this->createStub(SessionTranscriptProviderInterface::class));
+        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
 
         $coordinator = new QuestionCoordinator();
         $coordinator->enqueue(
@@ -820,7 +819,7 @@ final class TickPollListenerTest extends TestCase
         $eventApplier = (new \ReflectionClass(TuiRuntimeEventApplier::class))->newInstanceWithoutConstructor();
         $logger = $this->createStub(LoggerInterface::class);
         $boundary = (new \ReflectionClass(RuntimeExceptionBoundary::class))->newInstanceWithoutConstructor();
-        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, $this->createStub(SessionTranscriptProviderInterface::class));
+        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
 
         $coordinator = new QuestionCoordinator();
         $coordinator->enqueue(
@@ -992,7 +991,7 @@ final class TickPollListenerTest extends TestCase
         $eventApplier = (new \ReflectionClass(TuiRuntimeEventApplier::class))->newInstanceWithoutConstructor();
         $logger = $this->createStub(LoggerInterface::class);
         $boundary = (new \ReflectionClass(RuntimeExceptionBoundary::class))->newInstanceWithoutConstructor();
-        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, $this->createStub(SessionTranscriptProviderInterface::class));
+        $poller = new RuntimeEventPoller($eventApplier, $logger, $boundary, SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)));
 
         $coordinator = new QuestionCoordinator();
         $client = new RecordingAgentSessionClient();
@@ -1158,13 +1157,12 @@ final class TickPollListenerTest extends TestCase
             [new RuntimeEvent('run.failed', $runId, 10, ['reason' => 'provider_failure'])],
             [new RuntimeEvent('compaction.started', $runId, 11, ['trigger' => 'manual']), new RuntimeEvent('compaction.completed', $runId, 12)],
         );
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
         $poller->poll($state, $client);
         $this->assertSame(RunActivityStateEnum::Failed, $state->activity);
@@ -1242,11 +1240,7 @@ final class TickPollListenerTest extends TestCase
             ->method('events')
             ->willReturn([]);
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1255,7 +1249,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1325,11 +1319,7 @@ final class TickPollListenerTest extends TestCase
                 [],
             );
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $eventApplier = new TuiRuntimeEventApplier(
             $projector,
             SubagentProgressSerializerTestSupport::denormalizer(),
@@ -1339,7 +1329,7 @@ final class TickPollListenerTest extends TestCase
             $eventApplier,
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1435,11 +1425,7 @@ final class TickPollListenerTest extends TestCase
                 [],
             );
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1448,7 +1434,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1522,11 +1508,7 @@ final class TickPollListenerTest extends TestCase
                 ),
             );
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1535,7 +1517,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1607,11 +1589,7 @@ final class TickPollListenerTest extends TestCase
                 ),
             );
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1620,7 +1598,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1694,11 +1672,7 @@ final class TickPollListenerTest extends TestCase
                 ),
             ]);
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1707,7 +1681,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1769,11 +1743,7 @@ final class TickPollListenerTest extends TestCase
                 ),
             ]);
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1782,7 +1752,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1841,11 +1811,7 @@ final class TickPollListenerTest extends TestCase
                 ),
             ]);
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1854,7 +1820,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1920,11 +1886,7 @@ final class TickPollListenerTest extends TestCase
                 [],
             );
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('accept');
-        $projector->method('reset');
-        $projector->method('blocks')->willReturn([]);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier(
                 $projector,
@@ -1933,7 +1895,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $tui = new Tui();
@@ -1990,7 +1952,7 @@ final class TickPollListenerTest extends TestCase
             ),
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
     }
 

@@ -8,9 +8,9 @@ use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -28,7 +28,7 @@ final class AcpSessionFactory
         private readonly AcpEventUpdateMapper $mapper,
         private readonly AcpQuestionMapper $questionMapper,
         private readonly AcpHistoryReplayer $replayer,
-        private readonly SessionTranscriptProviderInterface $transcripts,
+        private readonly SessionTranscriptProvider $transcripts,
         private readonly LoggerInterface $logger,
         private readonly ModelResolver $modelResolver,
     ) {

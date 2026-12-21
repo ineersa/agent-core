@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Picker;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Picker\SubagentLivePickerController;
@@ -66,9 +66,7 @@ final class SubagentLivePickerObservationLifecycleTest extends TestCase
         ));
 
         $spy = new ObservingSpyClient();
-        $snapshotProvider = new FixedChildRunTranscriptSnapshotProvider(
-            new ChildRunTranscriptSnapshotDTO([], [], 0),
-        );
+        $snapshotProvider = SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class));
 
         $questionCoordinator = new QuestionCoordinator();
         $questionController = new QuestionController($questionCoordinator, $harness->screen());
@@ -79,7 +77,7 @@ final class SubagentLivePickerObservationLifecycleTest extends TestCase
             $spy,
             new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer()),
             $snapshotProvider,
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            new SessionAgentArtifactPathResolver(ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp')),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,
@@ -133,31 +131,6 @@ final class SubagentLivePickerObservationLifecycleTest extends TestCase
             ],
         ));
 
-        $hitlEvent = new RuntimeEvent(
-            type: RuntimeEventTypeEnum::HumanInputRequested->value,
-            runId: $childRunId,
-            seq: 5,
-            payload: [
-                'question_id' => 'q_reentry',
-                'ui_kind' => 'text',
-                'prompt' => 'Which path should the scout inspect?',
-                'schema' => ['type' => 'string'],
-            ],
-        );
-        $snapshot = new ChildRunTranscriptSnapshotDTO(
-            transcriptBlocks: [
-                new TranscriptBlock(
-                    'b-hitl',
-                    TranscriptBlockKindEnum::Progress,
-                    $childRunId,
-                    5,
-                    'Which path should the scout inspect?',
-                ),
-            ],
-            replayEvents: [$hitlEvent],
-            maxSeq: 5,
-        );
-
         $coordinator = new QuestionCoordinator();
         $handler = new RuntimeQuestionEventHandler();
         $client = new ObservingSpyClient();
@@ -166,11 +139,17 @@ final class SubagentLivePickerObservationLifecycleTest extends TestCase
         };
         $controller = new QuestionController($coordinator, $harness->screen());
 
-        $snapshotProvider = $this->createMock(ChildRunTranscriptSnapshotProviderInterface::class);
-        $snapshotProvider->expects($this->exactly(3))->method('snapshot')->willReturnMap([
-            [$childRunId, $snapshot],
-            ['child-other', new ChildRunTranscriptSnapshotDTO([], [], 0)],
+        $events = $this->createMock(EventStoreInterface::class);
+        $events->expects($this->exactly(3))->method('allFor')->willReturnMap([
+            [$childRunId, [new RunEvent($childRunId, 5, 1, 'waiting_human', [
+                'question_id' => 'q_reentry',
+                'ui_kind' => 'text',
+                'prompt' => 'Which path should the scout inspect?',
+                'schema' => ['type' => 'string'],
+            ])]],
+            ['child-other', []],
         ]);
+        $snapshotProvider = SessionProviderTestFactory::childSnapshots($events);
         $poller = new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
         $picker = new SubagentLivePickerController(
             $harness->tui(),
@@ -179,7 +158,7 @@ final class SubagentLivePickerObservationLifecycleTest extends TestCase
             $client,
             $poller,
             $snapshotProvider,
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            new SessionAgentArtifactPathResolver(ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp')),
             SessionEventsExportServiceFactory::create(),
             $coordinator,
             $controller,
@@ -323,21 +302,5 @@ final class ObservingSpyClient implements AgentSessionClient
 
     public function compact(string $runId, ?string $customInstructions = null): void
     {
-    }
-}
-
-final class FixedChildRunTranscriptSnapshotProvider implements ChildRunTranscriptSnapshotProviderInterface
-{
-    public int $calls = 0;
-
-    public function __construct(private readonly ChildRunTranscriptSnapshotDTO $snapshot)
-    {
-    }
-
-    public function snapshot(string $childRunId): ChildRunTranscriptSnapshotDTO
-    {
-        ++$this->calls;
-
-        return $this->snapshot;
     }
 }

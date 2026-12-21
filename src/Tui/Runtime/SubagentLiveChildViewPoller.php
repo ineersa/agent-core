@@ -6,9 +6,9 @@ namespace Ineersa\Tui\Runtime;
 
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Psr\Log\LoggerInterface;
@@ -37,7 +37,7 @@ final class SubagentLiveChildViewPoller
     private bool $projectionReplaced = false;
 
     public function __construct(
-        private readonly TranscriptProjectorInterface $projector,
+        private readonly TranscriptProjector $projector,
         private readonly LoggerInterface $logger,
         DenormalizerInterface $denormalizer,
     ) {

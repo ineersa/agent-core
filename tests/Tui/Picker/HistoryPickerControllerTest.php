@@ -9,7 +9,6 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryEntryView;
@@ -17,7 +16,9 @@ use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\RunHistoryIndex;
 use Ineersa\CodingAgent\Session\SessionHistoryProvider;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Application\TuiSessionSwitchService;
 use Ineersa\Tui\Command\SlashCommand;
@@ -50,10 +51,12 @@ final class HistoryPickerControllerTest extends TestCase
     private Tui $tui;
     private ChatScreen $screen;
     private TuiSessionState $state;
+    private string $directory;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->directory = TestDirectoryIsolation::createProjectTempDir('history-picker');
         $this->tui = new Tui();
         $promptEditor = new PromptEditor();
         $this->screen = new ChatScreen(
@@ -68,10 +71,16 @@ final class HistoryPickerControllerTest extends TestCase
         );
     }
 
+    protected function tearDown(): void
+    {
+        TestDirectoryIsolation::removeDirectory($this->directory);
+        parent::tearDown();
+    }
+
     #[Test]
     public function testIsOpenIsFalseInitially(): void
     {
-        $provider = $this->createStub(HistoryProviderInterface::class);
+        $provider = $this->historyProvider();
         $switcher = $this->sessionSwitch();
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
 
@@ -80,14 +89,18 @@ final class HistoryPickerControllerTest extends TestCase
 
     public function testLongMultilineHistoryItemsOccupyOneRow(): void
     {
+        $provider = $this->historyProvider(array_merge(...array_map(
+            static fn (int $id): array => self::promptEvents('test-session', $id, 'Prompt '.$id.' '.str_repeat("界 long\ntext\t", 60)),
+            range(1, 12),
+        )));
+        $entries = $provider->forSession('test-session')->entries;
+        $this->assertCount(12, $entries);
+        foreach ($entries as $entry) {
+            $this->assertStringContainsString("界 long\ntext\t", $entry->text);
+            $this->assertGreaterThan(200, mb_strwidth($entry->text), 'The fixture must exceed the widest terminal.');
+        }
         foreach ([40, 80, 200] as $columns) {
             $harness = new VirtualTuiHarness(columns: $columns);
-            $history = new HistoryView(entries: array_map(
-                static fn (int $id): HistoryEntryView => new HistoryEntryView($id, 'Prompt '.$id.' '.str_repeat("界 long\ntext\t", 60), $id),
-                range(1, 12),
-            ), selectedAnchor: 1);
-            $provider = $this->createStub(HistoryProviderInterface::class);
-            $provider->method('forSession')->willReturn($history);
             $picker = new HistoryPickerController($harness->tui(), $harness->screen(), $this->state, $provider, $this->sessionSwitch());
             $picker->open();
             $list = $harness->tui()->getFocus();
@@ -139,9 +152,10 @@ final class HistoryPickerControllerTest extends TestCase
     #[Test]
     public function testOpenMountsOverlayWithHistory(): void
     {
-        $history = $this->createUserPromptHistory();
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($history);
+        $provider = $this->historyProvider([
+            ...self::promptEvents('test-session', 1, 'Hello'),
+            ...self::promptEvents('test-session', 3, 'Follow-up'),
+        ]);
         $switcher = $this->sessionSwitch();
 
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
@@ -155,9 +169,7 @@ final class HistoryPickerControllerTest extends TestCase
     #[Test]
     public function testOpenShowsStatusWhenEmpty(): void
     {
-        $history = new HistoryView(entries: [], selectedAnchor: 0);
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($history);
+        $provider = $this->historyProvider();
         $switcher = $this->sessionSwitch();
 
         $controller = new HistoryPickerController($this->tui, $this->screen, $this->state, $provider, $switcher);
@@ -169,9 +181,10 @@ final class HistoryPickerControllerTest extends TestCase
     #[Test]
     public function testOnSelectCallsSelectHistoryTurnForSelectedPrompt(): void
     {
-        $history = $this->createUserPromptHistory();
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($history);
+        $provider = $this->historyProvider([
+            ...self::promptEvents('test-session', 1, 'Hello'),
+            ...self::promptEvents('test-session', 3, 'Follow-up'),
+        ]);
 
         $client = new RecordingAgentSessionClient();
         $switcher = $this->historySwitch($client);
@@ -197,8 +210,7 @@ final class HistoryPickerControllerTest extends TestCase
     {
         $sessionId = 'history-overlay-session';
         $harness = new VirtualTuiHarness(sessionId: $sessionId);
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($this->sampleHistory());
+        $provider = $this->historyProvider(self::sampleEvents($sessionId));
         $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->sessionSwitch());
 
         (new HistoryCommandHandler($picker))->handle(new SlashCommand('history', '', '/history'));
@@ -216,8 +228,7 @@ final class HistoryPickerControllerTest extends TestCase
     {
         $sessionId = 'history-remount-session';
         $harness = new VirtualTuiHarness(sessionId: $sessionId);
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($this->sampleHistory());
+        $provider = $this->historyProvider(self::sampleEvents($sessionId));
         $picker = new HistoryPickerController($harness->tui(), $harness->screen(), new TuiSessionState($sessionId), $provider, $this->sessionSwitch());
 
         (new HistoryCommandHandler($picker))->handle(new SlashCommand('history', '', '/history'));
@@ -295,16 +306,33 @@ final class HistoryPickerControllerTest extends TestCase
         return $turns;
     }
 
-    private function sampleHistory(): HistoryView
+    /** @param list<RunEvent> $events */
+    private function historyProvider(array $events = []): SessionHistoryProvider
     {
-        return new HistoryView(
-            entries: [
-                new HistoryEntryView(1, 'hello', 1),
-                new HistoryEntryView(2, 'Can you create file', 2),
-                new HistoryEntryView(2, 'Done! Created file', 2, 'assistant'),
-            ],
-            selectedAnchor: 2,
+        return SessionProviderTestFactory::history(
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), $this->directory),
+            $events,
         );
+    }
+
+    /** @return list<RunEvent> */
+    private static function promptEvents(string $sessionId, int $turnNo, string $text): array
+    {
+        return [
+            RunEvent::forAppend($sessionId, $turnNo, 'agent_command_applied', ['kind' => 'follow_up', 'text' => $text]),
+            RunEvent::forAppend($sessionId, $turnNo, 'turn_advanced', ['turn_no' => $turnNo]),
+        ];
+    }
+
+    /** @return list<RunEvent> */
+    private static function sampleEvents(string $sessionId): array
+    {
+        return [
+            ...self::promptEvents($sessionId, 1, 'hello'),
+            ...self::promptEvents($sessionId, 2, 'Can you create file'),
+            RunEvent::forAppend($sessionId, 2, 'llm_step_completed', ['step_id' => 'two', 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Done! Created file']]]]),
+            RunEvent::forAppend($sessionId, 2, 'agent_end', ['reason' => 'completed']),
+        ];
     }
 
     private function createUserPromptHistory(int $positionTurnNo = 3): HistoryView

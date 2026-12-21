@@ -17,9 +17,9 @@ use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -174,7 +174,7 @@ final class ModelControlListenerTest extends IsolatedKernelTestCase
         $harness->stopInputLoop();
 
         // A resolved effort is not a usable thinking level on this provider.
-        $applier = new TuiRuntimeEventApplier($this->createStub(TranscriptProjectorInterface::class), SubagentProgressSerializerTestSupport::denormalizer(), $this->modelResolver);
+        $applier = new TuiRuntimeEventApplier(SessionProviderTestFactory::projector(), SubagentProgressSerializerTestSupport::denormalizer(), $this->modelResolver);
         $footer = new FooterStateSegmentProvider($state);
         foreach (['assistant.message_started', 'assistant.message_completed'] as $seq => $type) {
             $applier->apply($state, new RuntimeEvent($type, $id, $seq, ['model' => 'llama_cpp/flash', 'reasoning' => 'medium']));

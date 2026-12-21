@@ -672,15 +672,6 @@ services:
     arguments:
       $eventDispatcher: '@event_dispatcher'
 
-  Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface:
-    alias: Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector
-
-  Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface:
-    alias: Ineersa\CodingAgent\Session\SessionHistoryProvider
-
-  Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface:
-    alias: Ineersa\CodingAgent\Session\SessionTranscriptProvider
-
   child_run.transcript.projection_state:
     class: Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState
 
@@ -693,12 +684,6 @@ services:
   Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider:
     arguments:
       $transcriptProjector: '@child_run.transcript.transcript_projector'
-
-  Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface:
-    alias: Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider
-
-  Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface:
-    alias: Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver
 
   Ineersa\Tui\Export\SessionEventsExportService: ~
 

@@ -82,9 +82,34 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
             ->withScreen($harness->screen())
             ->build();
 
-        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder()))->register($context);
+        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder(), $this->themeRegistry()))->register($context);
 
         $this->assertTrue($harness->screen()->hasLoadedResourcesBlock());
+    }
+
+    #[Test]
+    public function summaryShowsThemesAndThemeCollisionsOfTheRegistry(): void
+    {
+        $custom = $this->tmpDir.'/themes';
+        (new Filesystem())->dumpFile($custom.'/first.yaml', "name: registrar-custom\n");
+        (new Filesystem())->dumpFile($custom.'/second.yaml', "name: registrar-custom\n");
+        $themes = $this->themeRegistry([$custom]);
+        $this->assertCount(1, $themes->getThemeCollisions());
+        $harness = new VirtualTuiHarness(columns: 400, rows: 60, sessionId: 'theme-summary');
+        $context = $this->buildTuiContext()
+            ->withTui($harness->tui())
+            ->withState(new TuiSessionState('theme-summary'))
+            ->withScreen($harness->screen())
+            ->build();
+
+        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder(), $themes))->register($context);
+
+        $harness->screen()->toggleLoadedResourcesExpanded();
+        $text = $harness->plainScreenText();
+        $this->assertContains('catppuccin-mocha', $themes->getNames());
+        $this->assertStringContainsString('[Themes]  '.implode(', ', $themes->getNames()), $text);
+        $this->assertStringContainsString('registrar-custom — '.$custom.'/first.yaml', $text);
+        $this->assertStringContainsString('⚠ registrar-custom: won '.$custom.'/first.yaml, ignored '.$custom.'/second.yaml', $text);
     }
 
     #[Test]
@@ -99,7 +124,7 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
             ->withScreen($harness->screen())
             ->build();
 
-        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder()))->register($context);
+        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder(), $this->themeRegistry()))->register($context);
         $context->ticks->dispatch(new TickEvent());
 
         $this->assertFalse($harness->screen()->hasLoadedResourcesBlock());
@@ -127,7 +152,7 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
             ->withScreen($harness->screen())
             ->build();
 
-        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder()))->register($context);
+        (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder(), $this->themeRegistry()))->register($context);
         $this->assertTrue($harness->screen()->hasLoadedResourcesBlock());
 
         $before = $harness->plainScreenText();
@@ -140,6 +165,20 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
 
         $this->assertNotSame($before, $after);
         $harness->stopInputLoop();
+    }
+
+    /** @param list<string> $themePaths */
+    private function themeRegistry(array $themePaths = []): ThemeRegistry
+    {
+        return new ThemeRegistry(
+            new AppConfig(
+                cwd: $this->tmpDir,
+                logging: new LoggingConfig(),
+                tui: new TuiConfig(theme: 'default', themePaths: $themePaths),
+            ),
+            new AppResourceLocator(ProjectDir::get()),
+            new NullLogger(),
+        );
     }
 
     private function createMinimalBuilder(): LoadedResourcesSummaryBuilder
@@ -182,11 +221,6 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
                 pathResolver: new SettingsPathResolver($this->tmpDir),
                 parser: $this->agentDefinitionParser(),
                 cwd: $this->tmpDir,
-            ),
-            themeLoadedResourcesProvider: new ThemeRegistry(
-                $appConfig,
-                new AppResourceLocator(ProjectDir::get()),
-                new NullLogger(),
             ),
             extensionManager: new ExtensionManager(
                 config: new AppConfig(

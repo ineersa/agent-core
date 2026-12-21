@@ -4,19 +4,17 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BashBackgroundCandidateDTO;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -24,6 +22,10 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
@@ -69,7 +71,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $state = new TuiSessionState($parentRun);
@@ -149,7 +151,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $state = new TuiSessionState($parentRun);
@@ -231,7 +233,7 @@ final class TickPollListenerSubagentLiveTest extends TestCase
             new TuiRuntimeEventApplier($parentProjector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             new TestLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
 
         $harness = new VirtualTuiHarness(sessionId: $parentRun);
@@ -271,13 +273,8 @@ final class TickPollListenerSubagentLiveTest extends TestCase
             $state,
             $client,
             $childPoller,
-            new class implements ChildRunTranscriptSnapshotProviderInterface {
-                public function snapshot(string $childRunId): ChildRunTranscriptSnapshotDTO
-                {
-                    return new ChildRunTranscriptSnapshotDTO([], [], 0);
-                }
-            },
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            new SessionAgentArtifactPathResolver(ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), '/tmp')),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,

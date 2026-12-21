@@ -4,26 +4,33 @@ declare(strict_types=1);
 
 namespace Ineersa\Tests\Tui\Runtime;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\AssistantStreamProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\CompactionProjectionSubscriber;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjectionEvent;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\RuntimeEventPoller;
@@ -50,9 +57,13 @@ final class RuntimeEventPollerTest extends TestCase
 {
     private TuiSessionState $state;
     private AgentSessionClient&MockObject $client;
-    private TranscriptProjectorInterface&MockObject $projector;
+    private TranscriptProjector $projector;
+    /** @var list<RuntimeEvent> every event the projector accepted, failed attempts included */
+    private array $projected = [];
+    private ?\Closure $onProjection = null;
+    private string $directory;
     private LoggerInterface $logger;
-    private SessionTranscriptProviderInterface&MockObject $sessionTranscriptProvider;
+    private SessionTranscriptProvider $sessionTranscriptProvider;
     private RuntimeEventPoller $poller;
 
     protected function setUp(): void
@@ -65,14 +76,16 @@ final class RuntimeEventPollerTest extends TestCase
         );
 
         $this->client = $this->createMock(AgentSessionClient::class);
-        $this->projector = $this->createMock(TranscriptProjectorInterface::class);
-        $this->projector->method('accept');
-        $this->projector->method('reset');
-        $this->projector->method('blocks')->willReturn([]);
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-        $this->projector->method('replaceProjectedBlocks');
-        $this->sessionTranscriptProvider = $this->createMock(SessionTranscriptProviderInterface::class);
-        $this->sessionTranscriptProvider->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+        $dispatcher = new EventDispatcher();
+        foreach (RuntimeEventTypeEnum::cases() as $type) {
+            $dispatcher->addListener($type->value, function (TranscriptProjectionEvent $event): void {
+                $this->projected[] = $event->runtimeEvent;
+                ($this->onProjection ?? static fn () => null)();
+            });
+        }
+        $this->projector = new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        $this->sessionTranscriptProvider = SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class));
+        $this->directory = TestDirectoryIsolation::createProjectTempDir('runtime-event-poller');
         $this->logger = $this->createMock(LoggerInterface::class);
 
         $this->poller = new RuntimeEventPoller(
@@ -81,6 +94,12 @@ final class RuntimeEventPollerTest extends TestCase
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
             $this->sessionTranscriptProvider,
         );
+    }
+
+    protected function tearDown(): void
+    {
+        TestDirectoryIsolation::removeDirectory($this->directory);
+        parent::tearDown();
     }
 
     public function testPollReturnsNullWhenNoRunHandle(): void
@@ -114,10 +133,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->method('events')
             ->with('test-run', 7)
             ->willReturn([$event]);
-        $this->projector->expects($this->once())->method('accept')->with($event);
-        $this->projector->expects($this->once())->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         $this->assertSame(8, $this->state->lastSeq);
     }
@@ -135,15 +153,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->once())
-            ->method('accept')
-            ->with($event);
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $result = $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         // Empty projected changes returns null (nothing to paint)
         $this->assertNull($result);
@@ -160,9 +172,8 @@ final class RuntimeEventPollerTest extends TestCase
             new RuntimeEvent(RuntimeEventTypeEnum::BackgroundJobStarted->value, 'test-run', 10, ['job_id' => 'bash:2', 'owner_run_id' => 'test-run']),
             new RuntimeEvent(RuntimeEventTypeEnum::BackgroundJobEnded->value, 'test-run', 0, ['job_id' => 'bash:3', 'owner_run_id' => 'child-run']),
         ]);
-        $this->projector->expects($this->never())->method('accept');
-
         $this->assertNull($this->poller->poll($this->state, $this->client));
+        $this->assertSame([], $this->projected);
         $this->assertSame(9, $this->state->lastSeq);
     }
 
@@ -181,10 +192,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->never())
-            ->method('accept');
-
         $result = $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([], $this->projected);
 
         $this->assertNull($result);
         $this->assertSame(10, $this->state->lastSeq); // Not advanced
@@ -203,14 +213,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->once())
-            ->method('accept');
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $result = $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         // Empty projected changes returns null (nothing to paint)
         $this->assertNull($result);
@@ -234,14 +239,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->once())
-            ->method('accept');
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         // Per-turn fields should be reset
         $this->assertSame(0, $this->state->usage->turnOutputTokens);
@@ -271,14 +271,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->once())
-            ->method('accept');
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         $this->assertSame(150, $this->state->usage->inputTokens);
         $this->assertSame(75, $this->state->usage->outputTokens);
@@ -302,14 +297,9 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        $this->projector->expects($this->once())
-            ->method('accept');
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([$event], $this->projected);
 
         // TurnStarted should transition to Running
         $this->assertSame(RunActivityStateEnum::Running, $this->state->activity);
@@ -372,9 +362,9 @@ final class RuntimeEventPollerTest extends TestCase
         $event = new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0,
             ['fatal' => true, 'error' => 'Session broker died. Queue execution is uncertain.']);
         $this->client->expects($this->exactly($ready ? 2 : 1))->method('events')->with($viewRunId, $this->anything())->willReturn([$event]);
-        $this->projector->expects($this->never())->method('accept');
-
         $result = $this->poller->poll($this->state, $this->client);
+
+        $this->assertSame([], $this->projected);
 
         $this->assertInstanceOf(TranscriptChangeSet::class, $result);
         $this->assertSame(RunActivityStateEnum::Failed, $this->state->activity);
@@ -489,9 +479,6 @@ final class RuntimeEventPollerTest extends TestCase
                 ),
             );
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         // Queued text should be cleared after dispatch
@@ -527,9 +514,6 @@ final class RuntimeEventPollerTest extends TestCase
 
         $this->client->expects($this->never())->method('send');
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         $this->assertSame(RunActivityStateEnum::Cancelled, $this->state->activity);
@@ -560,9 +544,6 @@ final class RuntimeEventPollerTest extends TestCase
 
         $this->client->expects($this->never())->method('send');
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         $this->assertSame(RunActivityStateEnum::Cancelled, $this->state->activity);
@@ -587,9 +568,6 @@ final class RuntimeEventPollerTest extends TestCase
         $this->client->expects($this->never())
             ->method('send');
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         // Queued text should persist — only cleared on RunCancelled
@@ -612,11 +590,11 @@ final class RuntimeEventPollerTest extends TestCase
                 $sent[] = [$command->type, $command->text];
             });
         $attempts = 0;
-        $this->projector->method('accept')->willReturnCallback(static function () use (&$attempts): void {
+        $this->onProjection = static function () use (&$attempts): void {
             if (1 === ++$attempts) {
                 throw new \RuntimeException('one-shot projection failure');
             }
-        });
+        };
 
         $this->poller->poll($this->state, $this->client);
         $this->assertFalse($this->state->isCompacting);
@@ -678,7 +656,6 @@ final class RuntimeEventPollerTest extends TestCase
         $this->client->expects($dispatch ? $this->once() : $this->never())->method('send')
             ->with('test-run', $this->callback(static fn ($cmd): bool => $cmd instanceof UserCommand
                 && UserCommandTypeEnum::FollowUp === $cmd->type && 'Continue after compaction request' === $cmd->text));
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
 
         $this->poller->poll($this->state, $this->client);
         $this->state->lastPoll = 0.0;
@@ -723,9 +700,6 @@ final class RuntimeEventPollerTest extends TestCase
                 ),
             );
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         $this->assertSame([], $this->state->queuedFollowUps);
@@ -757,9 +731,6 @@ final class RuntimeEventPollerTest extends TestCase
         // Must NOT dispatch — send() should not be called
         $this->client->expects($this->never())
             ->method('send');
-
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
 
         $this->poller->poll($this->state, $this->client);
 
@@ -794,9 +765,6 @@ final class RuntimeEventPollerTest extends TestCase
         $this->client->expects($this->never())
             ->method('send');
 
-        $this->projector->method('accept');
-        $this->projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->poller->poll($this->state, $this->client);
 
         $this->assertNotEmpty($this->state->queuedFollowUps);
@@ -823,13 +791,6 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$humanInput, $cancelled]);
 
-        $this->projector->expects($this->exactly(2))
-            ->method('accept');
-
-        $this->projector->expects($this->once())
-            ->method('drainChanges')
-            ->willReturn(TranscriptChangeSet::incremental([]));
-
         $this->logger->expects($this->once())
             ->method('warning')
             ->with(
@@ -845,6 +806,7 @@ final class RuntimeEventPollerTest extends TestCase
             $this->client,
             onHumanInputRequested: static function (): void {
                 throw new \RuntimeException('simulated overlay failure');
+                $this->assertSame([$humanInput, $cancelled], $this->projected);
             },
         );
 
@@ -872,21 +834,9 @@ final class RuntimeEventPollerTest extends TestCase
             ),
         ];
 
-        // Mock history/transcript provider to return retained-history RuntimeEvents
-        $sessionTranscriptProvider = $this->createMock(SessionTranscriptProviderInterface::class);
-        $rebuiltBlocks = [
-            new TranscriptBlock(
-                id: 'block-seq-35',
-                kind: TranscriptBlockKindEnum::AssistantMessage,
-                runId: 'test-run',
-                seq: 35,
-                text: 'New retained history response',
-            ),
-        ];
-        $sessionTranscriptProvider->expects($this->once())
-            ->method('transcriptAtPosition')
-            ->with('test-run', 3)
-            ->willReturn(new SessionTranscriptSnapshotDTO($rebuiltBlocks));
+        // Turn 4 is recorded too, so any other position gives another transcript.
+        $sources = $this->historySources(4);
+        $sessionTranscriptProvider = SessionProviderTestFactory::transcripts($sources, new UserMessageProjectionSubscriber(), new AssistantStreamProjectionSubscriber());
 
         $eventApplier = new TuiRuntimeEventApplier($this->projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $poller = new RuntimeEventPoller(
@@ -913,11 +863,12 @@ final class RuntimeEventPollerTest extends TestCase
         // Transcript wholesale replaced (old block gone, new block present)
         $this->assertInstanceOf(TranscriptChangeSet::class, $result);
         $this->assertTrue($result->isFull());
-        $this->assertCount(1, $result->blocks());
         $this->assertSame($result->blocks(), $this->state->transcript);
-        $this->assertSame('block-seq-35', $result->blocks()[0]->id);
-        $this->assertSame('New retained history response', $result->blocks()[0]->text);
-        $this->assertCount(1, $this->state->transcript, 'Old discarded-tail block must be gone');
+        $this->assertSame(
+            ['Question 1', 'Answer 1', 'Question 2', 'Answer 2', 'Question 3', 'Answer 3'],
+            array_column($this->state->transcript, 'text'),
+            'Old discarded-tail block must be gone',
+        );
 
         // Activity becomes Idle after RunHistoryPositionChanged
         $this->assertSame(RunActivityStateEnum::Idle, $this->state->activity);
@@ -948,9 +899,9 @@ final class RuntimeEventPollerTest extends TestCase
         ];
 
         // Provider throws on rebuild
-        $sessionTranscriptProvider = $this->createMock(SessionTranscriptProviderInterface::class);
-        $sessionTranscriptProvider->method('transcriptAtPosition')
-            ->willThrowException(new \RuntimeException('Events file not found'));
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willThrowException(new \RuntimeException('Events file not found'));
+        $sessionTranscriptProvider = SessionProviderTestFactory::transcripts($sources);
 
         $this->client->expects($this->once())
                     ->method('events')
@@ -1056,103 +1007,9 @@ final class RuntimeEventPollerTest extends TestCase
         // any normal event processed later in the same batch must be synchronised
         // into $state->transcript via drainChanges() → applyTranscriptChangeSet(), not lost.
 
-        // Real projector that tracks accepted events and returns blocks
-        $projector = new class implements TranscriptProjectorInterface {
-            /** @var list<RuntimeEvent> */
-            public array $accepted = [];
-            public bool $wasReset = false;
-            /** @var list<TranscriptBlock> */
-            public array $hydrated = [];
-
-            public function accept(RuntimeEvent $event): void
-            {
-                $this->accepted[] = $event;
-            }
-
-            public function blocks(): array
-            {
-                if ([] !== $this->hydrated) {
-                    $blocks = $this->hydrated;
-                    foreach ($this->accepted as $e) {
-                        $blocks[] = new TranscriptBlock(
-                            id: 'block-seq-'.$e->seq,
-                            kind: TranscriptBlockKindEnum::AssistantMessage,
-                            runId: 'test-run',
-                            seq: $e->seq,
-                            text: (string) ($e->payload['text'] ?? ''),
-                        );
-                    }
-
-                    return $blocks;
-                }
-
-                $blocks = [];
-                foreach ($this->accepted as $e) {
-                    $blocks[] = new TranscriptBlock(
-                        id: 'block-seq-'.$e->seq,
-                        kind: TranscriptBlockKindEnum::AssistantMessage,
-                        runId: 'test-run',
-                        seq: $e->seq,
-                        text: (string) ($e->payload['text'] ?? ''),
-                    );
-                }
-
-                return $blocks;
-            }
-
-            public function drainChanges(): TranscriptChangeSet
-            {
-                $blocks = $this->blocks();
-                if ([] !== $this->hydrated) {
-                    // Only emit post-hydration accepted events as incremental dirty.
-                    $blocks = [];
-                    foreach ($this->accepted as $e) {
-                        $blocks[] = new TranscriptBlock(
-                            id: 'block-seq-'.$e->seq,
-                            kind: TranscriptBlockKindEnum::AssistantMessage,
-                            runId: 'test-run',
-                            seq: $e->seq,
-                            text: (string) ($e->payload['text'] ?? ''),
-                        );
-                    }
-                }
-                $this->accepted = [];
-
-                return TranscriptChangeSet::incremental($blocks);
-            }
-
-            public function reset(): void
-            {
-                $this->accepted = [];
-                $this->hydrated = [];
-                $this->wasReset = true;
-            }
-
-            public function activeSince(): ?int
-            {
-                return null;
-            }
-
-            public function replaceProjectedBlocks(array $blocks, ?int $activeSince = null): void
-            {
-                $this->hydrated = $blocks;
-                $this->accepted = [];
-            }
-        };
-
-        $sessionTranscriptProvider = $this->createMock(SessionTranscriptProviderInterface::class);
-        $sessionTranscriptProvider->expects($this->once())
-            ->method('transcriptAtPosition')
-            ->with('test-run', 2)
-            ->willReturn(new SessionTranscriptSnapshotDTO([
-                new TranscriptBlock(
-                    id: 'block-seq-30',
-                    kind: TranscriptBlockKindEnum::AssistantMessage,
-                    runId: 'test-run',
-                    seq: 30,
-                    text: 'Rebuilt retained history block',
-                ),
-            ]));
+        $projector = SessionProviderTestFactory::projector(new AssistantStreamProjectionSubscriber());
+        $sources = $this->historySources(3);
+        $sessionTranscriptProvider = SessionProviderTestFactory::transcripts($sources, new AssistantStreamProjectionSubscriber());
 
         $eventApplier = new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null);
         $poller = new RuntimeEventPoller(
@@ -1177,7 +1034,7 @@ final class RuntimeEventPollerTest extends TestCase
                     type: RuntimeEventTypeEnum::AssistantMessageCompleted->value,
                     runId: 'test-run',
                     seq: 35,
-                    payload: ['text' => 'Post-position event'],
+                    payload: ['message_id' => 'post', 'text' => 'Post-position event'],
                 ),
             ]);
 
@@ -1186,11 +1043,7 @@ final class RuntimeEventPollerTest extends TestCase
         // Both the rebuilt retained-history block AND the post-position block must appear
         $this->assertInstanceOf(TranscriptChangeSet::class, $result, 'Result must not be null when events were processed');
         $this->assertTrue($result->isFull());
-        $this->assertCount(2, $result->blocks(), 'Both rebuilt and post-position blocks must be present');
-        $this->assertSame('block-seq-30', $result->blocks()[0]->id);
-        $this->assertSame('Rebuilt retained history block', $result->blocks()[0]->text);
-        $this->assertSame('block-seq-35', $result->blocks()[1]->id);
-        $this->assertSame('Post-position event', $result->blocks()[1]->text);
+        $this->assertSame(['Answer 1', 'Answer 2', 'Post-position event'], array_column($result->blocks(), 'text'), 'Both rebuilt and post-position blocks must be present');
 
         // lastSeq advanced to the highest seq in the batch (35, not 20)
         $this->assertSame(35, $this->state->lastSeq);
@@ -1198,15 +1051,15 @@ final class RuntimeEventPollerTest extends TestCase
 
     public function testHistoryPositionHydratesLiveProjectorForLaterCompactionRetention(): void
     {
-        $this->sessionTranscriptProvider = $this->createMock(SessionTranscriptProviderInterface::class);
+        $sources = $this->historySources(0, [
+            RunEvent::forAppend('test-run', 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'conversation 1']),
+            RunEvent::forAppend('test-run', 1, 'turn_advanced', ['turn_no' => 1]),
+            RunEvent::forAppend('test-run', 1, 'context_compacted'),
+            RunEvent::forAppend('test-run', 2, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'conversation 2']),
+            RunEvent::forAppend('test-run', 2, 'turn_advanced', ['turn_no' => 2]),
+        ]);
+        $this->sessionTranscriptProvider = SessionProviderTestFactory::transcripts($sources, new UserMessageProjectionSubscriber(), new CompactionProjectionSubscriber());
         [$poller, $projector] = $this->retentionPoller();
-        $snapshot = [
-            new TranscriptBlock('u1', TranscriptBlockKindEnum::UserMessage, 'test-run', 1, 'conversation 1'),
-            new TranscriptBlock('c1', TranscriptBlockKindEnum::System, 'test-run', 2, 'Conversation compacted.', meta: ['lifecycle' => 'compaction_completed']),
-            new TranscriptBlock('u2', TranscriptBlockKindEnum::UserMessage, 'test-run', 3, 'conversation 2'),
-        ];
-        $this->sessionTranscriptProvider->method('transcriptAtPosition')
-            ->willReturn(new SessionTranscriptSnapshotDTO($snapshot));
         $this->state->appendTranscriptBlock(new TranscriptBlock('old-error', TranscriptBlockKindEnum::Error, 'test-run', 99, 'stale'));
         $this->client->expects($this->exactly(2))->method('events')->willReturnOnConsecutiveCalls(
             [new RuntimeEvent('run.history_position_changed', 'test-run', 20, ['position_turn_no' => 2])],
@@ -1216,8 +1069,8 @@ final class RuntimeEventPollerTest extends TestCase
         $first = $poller->poll($this->state, $this->client);
         $this->assertInstanceOf(TranscriptChangeSet::class, $first);
         $this->assertTrue($first->isFull());
-        $this->assertSame($snapshot, $this->state->transcript, 'History replacement also clears local errors.');
-        $this->assertSame($snapshot, $projector->blocks());
+        $this->assertSame(['conversation 1', 'Conversation compacted.', 'conversation 2'], array_column($this->state->transcript, 'text'), 'History replacement also clears local errors.');
+        $this->assertSame($this->state->transcript, $projector->blocks());
 
         $this->state->lastPoll = 0.0;
         $second = $poller->poll($this->state, $this->client);
@@ -1279,12 +1132,12 @@ final class RuntimeEventPollerTest extends TestCase
             ->method('events')
             ->with('test-run', $this->anything())
             ->willReturnOnConsecutiveCalls([$event], [$next]);
-        $this->projector->method('accept')->willReturnCallback(static function () use (&$attempts): void {
+        $this->onProjection = static function () use (&$attempts): void {
             ++$attempts;
             if ($attempts <= 3) {
                 throw new \RuntimeException('projection failed');
             }
-        });
+        };
 
         $this->assertNull($this->poller->poll($this->state, $this->client));
         $this->assertSame(0, $this->state->lastSeq);
@@ -1309,10 +1162,12 @@ final class RuntimeEventPollerTest extends TestCase
         $this->client->expects($this->exactly(2))
             ->method('events')
             ->willReturnCallback(static fn (string $runId): array => 'test-run' === $runId ? [$old] : [$new]);
-        $this->projector->method('accept')->willReturnOnConsecutiveCalls(
-            $this->throwException(new \RuntimeException('projection failed')),
-            null,
-        );
+        $attempts = 0;
+        $this->onProjection = static function () use (&$attempts): void {
+            if (1 === ++$attempts) {
+                throw new \RuntimeException('projection failed');
+            }
+        };
 
         $this->poller->poll($this->state, $this->client);
         $this->state->handle = new RunHandle(runId: 'new-run');
@@ -1334,12 +1189,12 @@ final class RuntimeEventPollerTest extends TestCase
             ->method('events')
             ->with('test-run', $this->anything())
             ->willReturn([$first, $second]);
-        $this->projector->method('accept')->willReturnCallback(static function () use (&$attempts): void {
+        $this->onProjection = static function () use (&$attempts): void {
             ++$attempts;
             if (1 === $attempts) {
                 throw new \RuntimeException('projection failed');
             }
-        });
+        };
 
         $this->assertNull($this->poller->poll($this->state, $this->client));
         $this->assertSame(0, $this->state->lastSeq, 'A failed event must not advance the canonical cursor.');
@@ -1350,7 +1205,31 @@ final class RuntimeEventPollerTest extends TestCase
         $this->assertSame(3, $attempts, 'The failed event and its following event must both be retried.');
     }
 
-    /** @return array{RuntimeEventPoller, TranscriptProjectorInterface} */
+    /**
+     * Recorded history of the run: one question and one answer per turn, then the given events.
+     *
+     * @param list<RunEvent> $events
+     */
+    private function historySources(int $turns, array $events = []): RunHistorySourceProviderInterface&MockObject
+    {
+        $history = [];
+        for ($turn = 1; $turn <= $turns; ++$turn) {
+            $history[] = RunEvent::forAppend('test-run', $turn, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'Question '.$turn]);
+            $history[] = RunEvent::forAppend('test-run', $turn, 'turn_advanced', ['turn_no' => $turn]);
+            $history[] = RunEvent::forAppend('test-run', $turn, 'llm_step_completed', ['step_id' => 'step-'.$turn, 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Answer '.$turn]]]]);
+            $history[] = RunEvent::forAppend('test-run', $turn, 'agent_end', ['reason' => 'completed']);
+        }
+        $store = HistoryEventStoreFactory::create(
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), $this->directory),
+            [...$history, ...$events],
+        );
+        $sources = $this->createMock(RunHistorySourceProviderInterface::class);
+        $sources->expects($this->once())->method('historySource')->with('test-run')->willReturnCallback($store->historySource(...));
+
+        return $sources;
+    }
+
+    /** @return array{RuntimeEventPoller, TranscriptProjector} */
     private function retentionPoller(): array
     {
         $dispatcher = new EventDispatcher();
