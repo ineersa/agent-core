@@ -215,12 +215,13 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
         $replayed = $this->retainedReplay($runId, $sorted);
 
-        if ($replayed->status->isTerminal()) {
+        // A standalone shell on the first prompt has no new conversational turn.
+        // Replay keeps Completed while the shell still needs ordinary redrive.
+        if ($replayed->status->isTerminal() && [] === $replayed->pendingShellToolCalls) {
             // Preview the same eligibility as AdvanceRun, never commit this preview.
             // The ordinary turn/operation guards and mailbox policy run again on receipt.
             if (null === $replayed->currentOperation
-                && [] === $replayed->pendingToolCalls && [] === $replayed->pendingShellToolCalls
-                && [] === $replayed->pendingHumanInputRequests && [] === $this->missingToolResultIds($replayed->messages)
+                && [] === $replayed->pendingToolCalls && [] === $replayed->pendingHumanInputRequests && [] === $this->missingToolResultIds($replayed->messages)
                 && $this->mailbox->applyPendingTurnStartCommands($replayed)->hasContinuation()) {
                 if (!$apply) {
                     return new RepairResult(false, false, 'Pending message advancement available.');

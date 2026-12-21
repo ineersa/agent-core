@@ -44,6 +44,7 @@ use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
@@ -397,6 +398,35 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         if (!$selectFirstPrompt) {
             $this->assertInstanceOf(CompactRun::class, self::coordinationMessageOf(iterator_to_array($owner->get())[0]));
         }
+    }
+
+    public function testRepairRestoresOnlyPendingShellAfterSelectingFirstPrompt(): void
+    {
+        $c = self::getContainer();
+        $run = $this->seedSessionOverTheCompactionThreshold('shell after selection', 'completed');
+        $this->recoverCold($run);
+        $maintenance = $c->get(SessionMaintenanceHandler::class);
+        $this->assertSame(RuntimeEventTypeEnum::RunHistoryPositionChanged->value, $maintenance->select(new SelectHistoryEntry($run, 1, 'first'))->type);
+        $shell = new ApplyShellCommand($run, 0, 'shell-step', 1, 'shell-key', '!pwd');
+        $c->get('agent.command.bus')->dispatch($shell, [new ReceivedStamp('run_control')]);
+        $tools = $c->get('messenger.transport.tool');
+        $this->assertCount(1, $tools->getSent());
+        $expected = $tools->getSent()[0]->getMessage()->reference;
+        $this->assertSame('shell', $expected->kind);
+        $tools->reset(); // Lose the send before a worker receives it.
+        $this->recoverCold($run);
+        $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+        $this->assertSame(RunStatus::Completed, $state->status);
+        $this->assertSame([$expected->toolCallId => true], $state->pendingShellToolCalls);
+        $maintenance->repair($this->repairCommand($run, false, 'preview'));
+        $this->assertSame([], $tools->getSent());
+        $repair = $this->repairCommand($run, true, 'retry');
+        $this->assertSame(1, $maintenance->repair($repair)->activeOperationsRedriven);
+        $this->assertNotNull($maintenance->repair($repair)->refusalReason);
+        $this->assertCount(1, $tools->getSent());
+        $this->assertEquals($expected, $tools->getSent()[0]->getMessage()->reference);
+        $this->assertSame([], $c->get('messenger.transport.llm')->getSent());
+        $this->assertSame([], $c->get('messenger.transport.run_control')->getSent());
     }
 
     public function testRepairRedrivesCommittedManualCompactionAfterTerminalEnd(): void
