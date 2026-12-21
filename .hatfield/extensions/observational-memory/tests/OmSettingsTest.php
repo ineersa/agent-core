@@ -9,7 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
-final class LibrarianSettingsProviderTest extends TestCase
+final class OmSettingsTest extends TestCase
 {
     public function testAnonymousDefaultsAndExplicitToken(): void
     {
