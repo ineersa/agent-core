@@ -17,6 +17,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   `worker.capabilities` reply (Hatfield and Claude Code report known effort;
   AGY sends `null` as not reported).
 
+### Fixed
+
+- **Hatfield 360:** clear cached background counts on a session mismatch so
+  `turn.ended.pendingWork` does not report stale counts from another session,
+  and emit `schedules: []` on `session.snapshot` once all schedules clear so
+  leads observe background work settling.
+
 ## 0.4.0 (2026-12-21)
 
 ### Breaking changes

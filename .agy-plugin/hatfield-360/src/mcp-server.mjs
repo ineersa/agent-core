@@ -403,13 +403,13 @@ function launchReceiptDetails(body, result) {
     if (requestedState === 'unknown') {
         parts.push('requested model/effort: unknown');
     } else if (requestedState === 'known') {
-        parts.push(`requested model: ${requested.model ?? 'provider default'}`);
-        parts.push(`requested effort: ${requested.reasoning ?? 'provider default'}`);
+        parts.push(`requested model: ${requested.model ?? 'none requested'}`);
+        parts.push(`requested effort: ${requested.reasoning ?? 'none requested'}`);
     } else if (body.type === 'start') {
         const model = typeof body.model === 'string' && body.model.trim() !== '' ? body.model.trim() : null;
         const reasoning = typeof body.reasoning === 'string' && body.reasoning.trim() !== '' ? body.reasoning.trim() : null;
-        parts.push(`requested model: ${model ?? 'provider default'}`);
-        parts.push(`requested effort: ${reasoning ?? 'provider default'}`);
+        parts.push(`requested model: ${model ?? 'none requested'}`);
+        parts.push(`requested effort: ${reasoning ?? 'none requested'}`);
     }
 
     return parts.length === 0 ? '' : ` (${parts.join('; ')})`;

@@ -344,14 +344,14 @@ final class MailTools
             if (null === $reply->requested) {
                 $parts[] = 'requested model/effort: unknown';
             } else {
-                $parts[] = 'requested model: '.($reply->requested['model'] ?? 'provider default');
-                $parts[] = 'requested effort: '.($reply->requested['reasoning'] ?? 'provider default');
+                $parts[] = 'requested model: '.($reply->requested['model'] ?? 'none requested');
+                $parts[] = 'requested effort: '.($reply->requested['reasoning'] ?? 'none requested');
             }
         } elseif ('start' === $type) {
             $model = \is_string($body['model'] ?? null) && '' !== trim($body['model']) ? trim($body['model']) : null;
             $reasoning = \is_string($body['reasoning'] ?? null) && '' !== trim($body['reasoning']) ? trim($body['reasoning']) : null;
-            $parts[] = 'requested model: '.($model ?? 'provider default');
-            $parts[] = 'requested effort: '.($reasoning ?? 'provider default');
+            $parts[] = 'requested model: '.($model ?? 'none requested');
+            $parts[] = 'requested effort: '.($reasoning ?? 'none requested');
         }
 
         return [] === $parts ? '' : ' ('.implode('; ', $parts).')';

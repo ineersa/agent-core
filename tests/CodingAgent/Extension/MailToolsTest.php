@@ -154,8 +154,8 @@ final class MailToolsTest extends TestCase
                 $details = \sprintf(
                     ' (provider: %s; requested model: %s; requested effort: %s)',
                     $args['provider'],
-                    $args['model'] ?? 'provider default',
-                    $args['reasoning'] ?? 'provider default',
+                    $args['model'] ?? 'none requested',
+                    $args['reasoning'] ?? 'none requested',
                 );
                 $this->assertSame((isset($args['session']) ? 'Opened the conversation as worker' : 'Started worker').' heron'.$details.'. You get a notice when its turn finishes; message it by that name.', $response->content[0]['text']);
             } elseif ('resume_worker' === $name) {
@@ -183,7 +183,7 @@ final class MailToolsTest extends TestCase
                 'start_worker',
                 ['provider' => 'hatfield', 'folder' => 'work', 'prompt' => 'Go'],
                 ['provider' => 'hatfield', 'requested' => ['model' => 'gpt-5', 'reasoning' => null]],
-                'Started worker heron (provider: hatfield; requested model: gpt-5; requested effort: provider default). You get a notice when its turn finishes; message it by that name.',
+                'Started worker heron (provider: hatfield; requested model: gpt-5; requested effort: none requested). You get a notice when its turn finishes; message it by that name.',
             ],
             [
                 'start_worker',
@@ -207,7 +207,7 @@ final class MailToolsTest extends TestCase
                 'resume_worker',
                 ['name' => 'heron'],
                 ['provider' => 'claude', 'requested' => ['model' => null, 'reasoning' => null]],
-                'Resumed worker heron (provider: claude; requested model: provider default; requested effort: provider default).',
+                'Resumed worker heron (provider: claude; requested model: none requested; requested effort: none requested).',
             ],
             [
                 'resume_worker',

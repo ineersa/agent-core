@@ -302,7 +302,7 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
             method: 'tools/call',
             params: { name: 'resume_worker', arguments: { name: 'hawk-9', prompt: 'with-meta' } },
         });
-        assert.equal(resumedMeta.result.content[0].text, 'Resumed worker hawk-9 (provider: claude; requested model: opus; requested effort: provider default).');
+        assert.equal(resumedMeta.result.content[0].text, 'Resumed worker hawk-9 (provider: claude; requested model: opus; requested effort: none requested).');
 
         const resumedUnknown = await sendRpc({
             jsonrpc: '2.0',
