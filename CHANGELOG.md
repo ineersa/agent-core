@@ -17,6 +17,15 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   `worker.capabilities` reply (Hatfield and Claude Code report known effort;
   AGY sends `null` as not reported).
 
+### Changed
+
+- **Hatfield 360 and system prompt:** when the user authorizes repeated actions
+  for a named task, such as updating its issue and resubmitting its pull
+  request, agents are told not to ask again for each repeat on the same
+  targets. Any other authorization still covers one action, and merging,
+  releasing, force-pushing and deleting always need their own. This is
+  instruction text; nothing enforces it.
+
 ### Fixed
 
 - **Hatfield 360:** clear cached background counts on a session mismatch so
