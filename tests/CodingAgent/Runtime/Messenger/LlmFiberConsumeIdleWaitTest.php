@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerTopology;
 use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueuePaths;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Tests\Support\RecordingQueueBrokerRelay;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\SqliteQueue\Client;
 use Ineersa\SqliteQueue\Exception\TransportException as ClientTransportException;
@@ -23,7 +24,6 @@ use Ineersa\SqliteQueue\ValueObject\QueueName;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
-use Revolt\EventLoop;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\DependencyInjection\ServiceLocator;
@@ -62,22 +62,26 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
         $supervisor = new SessionSqliteQueueBrokerSupervisor(new TestLogger(), new RuntimeProcessConfig($locator, $this->tmpDir), readyTimeoutSeconds: 15.0);
         $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'idle-wait');
         $receivers = [];
+        $relay = null;
         try {
             $supervisor->start($paths, SessionSqliteQueueBrokerTopology::requiredConnections(1, 1));
+            $command = null;
+            // Notifications pass through a relay that records each WAIT_ANY request and
+            // sends the stop signal while the worker is suspended in that wait.
+            $relay = new RecordingQueueBrokerRelay($paths->endpointPath, \dirname($paths->endpointPath).'/relay.sock', static function () use (&$command): void {
+                $command->handleSignal(\SIGTERM);
+            });
             $connect = static fn (): Client => Client::connect($paths->endpointPath);
+            $notify = static fn (): Client => Client::connect($relay->path);
             foreach (['tool', 'agent'] as $name) {
-                $receivers[$name] = new Transport(new BrokerConnection($connect), new QueueName($name), new PhpSerializer(), new BrokerConnection($connect), $paths->endpointPath);
+                $receivers[$name] = new Transport(new BrokerConnection($connect), new QueueName($name), new PhpSerializer(), new BrokerConnection($notify), $paths->endpointPath);
             }
             $logger = new TestLogger();
             $dispatcher = new EventDispatcher();
-            $command = null;
             $idle = 0;
-            // Runs before the command's wait listener: the signal arrives once the worker suspends in WAIT.
-            $dispatcher->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event) use (&$command, &$idle): void {
-                if ($event->isWorkerIdle() && 1 === ++$idle) {
-                    EventLoop::defer(static function () use ($command): void {
-                        $command->handleSignal(\SIGTERM);
-                    });
+            $dispatcher->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event) use (&$idle): void {
+                if ($event->isWorkerIdle()) {
+                    ++$idle;
                 }
             });
             $bus = new TestMessageBus();
@@ -98,6 +102,11 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
             $this->assertSame('debug', $cancelled[0]['level']);
             $this->assertSame('idle-session', $cancelled[0]['context']['session_id']);
             $this->assertSame(['tool', 'agent'], $cancelled[0]['context']['transport_names']);
+            foreach ($receivers as $receiver) {
+                $receiver->close();
+            }
+            $relay->close();
+            $this->assertSame([['tool', 'agent']], $relay->waitAnyQueues, 'One idle WAIT_ANY covers both queues.');
         } finally {
             foreach ($receivers as $receiver) {
                 $receiver->close();
