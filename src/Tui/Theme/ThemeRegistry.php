@@ -146,6 +146,8 @@ final class ThemeRegistry implements ThemeLoadedResourcesProviderInterface
 
         // Exact suffixes, hidden files included, registered in lexical order.
         $files = Finder::create()->files()->in($dir)->depth(0)->ignoreDotFiles(false)->name('/\.ya?ml$/')
+            // files() still yields FIFOs, sockets and devices; reading one would block.
+            ->filter(static fn (\SplFileInfo $file): bool => $file->isFile())
             ->sort(static fn (\SplFileInfo $a, \SplFileInfo $b): int => strcmp($a->getFilename(), $b->getFilename()));
         foreach ($files as $fileInfo) {
             $file = $fileInfo->getPathname();

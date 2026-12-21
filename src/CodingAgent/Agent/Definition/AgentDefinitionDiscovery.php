@@ -163,6 +163,8 @@ final class AgentDefinitionDiscovery
 
         // Exact .md suffix, case-sensitive, hidden files included; sorted lexically for deterministic output.
         $files = Finder::create()->files()->in($dir)->depth(0)->ignoreDotFiles(false)->name('/\.md$/')
+            // files() still yields FIFOs, sockets and devices; reading one would block.
+            ->filter(static fn (\SplFileInfo $file): bool => $file->isFile())
             ->sort(static fn (\SplFileInfo $a, \SplFileInfo $b): int => strcmp($a->getFilename(), $b->getFilename()));
         foreach ($files as $file) {
             $this->loadFile($file->getPathname(), $definitionsByName, $diagnostics, custom: !$isAutoDiscovery);
