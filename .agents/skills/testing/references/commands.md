@@ -20,7 +20,7 @@ Run commands from the exact worktree. Use `castor list` for unlisted tasks and o
 | `castor dead-code` | Unsupported callers and dead paths |
 | `castor docs:validate` | Built-in docs catalog and package-safe links |
 | `castor phar:ensure` | Build missing or stale PHAR |
-| `castor llm:cassette:record` | Capture privately with configured `llama_cpp/flash` (explicit live operation) |
+| `castor llm:cassette:record --reasoning` or `--mcp` | Capture one scenario privately with configured `llama_cpp/flash` (explicit live operation); exactly one flag is required |
 
 ## Full gate
 

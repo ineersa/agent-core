@@ -51,7 +51,7 @@ final class ReasoningToolCallCassetteTest extends TestCase
             $this->createStub(EventDispatcherInterface::class),
             httpClient: $this->projectHttpClient($scenario),
         );
-        $result = $factory->createProvider('llama_cpp', 60)->invoke('flash', self::input(), self::options())->getResult();
+        $result = $factory->createProviders()['llama_cpp']->invoke('flash', self::input(), self::options())->getResult();
         $this->assertInstanceOf(StreamResult::class, $result);
 
         // Capture mode has just written the cassette; replay reads the promoted one.

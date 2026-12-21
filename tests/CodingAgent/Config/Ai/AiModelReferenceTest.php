@@ -9,63 +9,6 @@ use PHPUnit\Framework\TestCase;
 
 class AiModelReferenceTest extends TestCase
 {
-    public function testParseValidReference(): void
-    {
-        $ref = AiModelReference::parse('deepseek/deepseek-v4-pro');
-
-        $this->assertSame('deepseek', $ref->providerId);
-        $this->assertSame('deepseek-v4-pro', $ref->modelName);
-        $this->assertSame('deepseek/deepseek-v4-pro', $ref->toString());
-    }
-
-    public function testParseWithMultiSegmentProvider(): void
-    {
-        $ref = AiModelReference::parse('llama_cpp/flash');
-
-        $this->assertSame('llama_cpp', $ref->providerId);
-        $this->assertSame('flash', $ref->modelName);
-    }
-
-    public function testParseWithMultiSegmentModel(): void
-    {
-        $ref = AiModelReference::parse('zai/glm-5v-turbo');
-
-        $this->assertSame('zai', $ref->providerId);
-        $this->assertSame('glm-5v-turbo', $ref->modelName);
-    }
-
-    public function testParseMissingSlash(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid model reference');
-
-        AiModelReference::parse('deepseek-v4-pro');
-    }
-
-    public function testParseEmptyProvider(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid model reference');
-
-        AiModelReference::parse('/model');
-    }
-
-    public function testParseEmptyModel(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid model reference');
-
-        AiModelReference::parse('provider/');
-    }
-
-    public function testParseEmptyString(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid model reference');
-
-        AiModelReference::parse('');
-    }
-
     public function testTryParseValid(): void
     {
         $ref = AiModelReference::tryParse('deepseek/deepseek-v4-pro');
@@ -84,6 +27,6 @@ class AiModelReferenceTest extends TestCase
     public function testToStringRoundTrip(): void
     {
         $original = 'zai/glm-5.1';
-        $this->assertSame($original, AiModelReference::parse($original)->toString());
+        $this->assertSame($original, AiModelReference::tryParse($original)?->toString());
     }
 }

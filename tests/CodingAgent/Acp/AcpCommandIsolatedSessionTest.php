@@ -31,8 +31,8 @@ use Psr\Container\ContainerInterface;
  * Every source Hatfield could add to a session carries a sentinel: SYSTEM.md and APPEND_SYSTEM.md (the home and the
  * project of the harness are one directory, so one file of each serves both), AGENTS.md, a skill, an agent
  * definition, a prompt template named like the first word of the prompt, and an extension that contributes to the
- * prompt, registers a skill, makes a model request after every turn and marks the sessions it is given at their start,
- * in the process of the agent and at their deletion. An append session of the same process is the control: its request
+ * prompt, registers a skill and marks the sessions it is given after every turn, at their start, in the process of the
+ * agent and at their deletion. An append session of the same process is the control: its request
  * carries every sentinel, so each source is live.
  *
  * The isolated session's request is compared whole to the two messages its client sent, and it is the only request
@@ -41,8 +41,9 @@ use Psr\Container\ContainerInterface;
  * Two sources have no positive control here, since neither has a point the test could wait on: a configured MCP
  * server is planted, but its connection is made by the MCP consumer while the turn runs, and a process without tools
  * offers no session its tools; the after-turn hook runs after the turn's end has reached the client. The isolated
- * request having no tools, and being the only request about its session, are the checks here; the unit tests of the
- * session client and of the hook subscriber prove that neither is started for an isolated session.
+ * request having no tools, being the only request about its session, and the isolated session having no after-turn
+ * marker are the checks here; the unit tests of the session client and of the hook subscriber prove that neither is
+ * started for an isolated session.
  *
  * No lower layer can prove what the provider receives from a process tree; timeouts are safety caps only.
  */
@@ -207,6 +208,7 @@ final class AcpCommandIsolatedSessionTest extends AcpProcessTestCase
         $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'selected', $isolatedId));
         $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'session-start', $isolatedId));
         $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'deleted', $isolatedId));
+        $this->assertFileDoesNotExist(IsolationSentinelExtension::markerPath($this->tempDir, 'after-turn', $isolatedId));
 
         // Nothing of the session is left: no row, no directory, no scratch directory, and its content is in no file
         // and no row of the project and home, and in no line the agent wrote.

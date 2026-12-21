@@ -20,6 +20,7 @@ $dataDir = taskWorkflowDataDir();
 $cwd = taskWorkflowProjectDir($argv, $pluginRoot);
 require_once taskWorkflowDependencies($pluginRoot, $dataDir);
 
+use Ineersa\HatfieldExt\TaskWorkflow\Claude\ClaudeExtensionHost;
 use Ineersa\HatfieldExt\TaskWorkflow\Claude\StderrLogger;
 use Ineersa\HatfieldExt\TaskWorkflow\Claude\TaskWorkflowMcpServerFactory;
 use Mcp\Server\Transport\StdioTransport;
@@ -92,6 +93,25 @@ function taskWorkflowDependencies(string $pluginRoot, string $dataDir): string
     );
     if (!is_resource($process) || 0 !== proc_close($process) || !is_file($autoload)) {
         taskWorkflowFail('composer update failed; run it manually in '.$installDir);
+    }
+    // The Extension API mirror is split only by a release, so dev-main can lag
+    // this plugin's host. A host that no longer matches the installed interface
+    // is a fatal error when its class loads, which this process cannot catch:
+    // load it in a separate process and leave the installation incomplete, so
+    // the next start runs composer update again, until the mirror catches up.
+    $check = proc_open(
+        [PHP_BINARY, '-d', 'display_errors=stderr', '-r', 'require $argv[1]; exit(class_exists($argv[2]) ? 0 : 1);', '--', $autoload, ClaudeExtensionHost::class],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+        $checkPipes,
+    );
+    if (!is_resource($check)) {
+        taskWorkflowFail('cannot start PHP to check the installation in '.$installDir);
+    }
+    $checkOutput = stream_get_contents($checkPipes[1]);
+    fclose($checkPipes[1]);
+    if (0 !== proc_close($check)) {
+        fwrite(STDERR, trim((string) $checkOutput)."\n");
+        taskWorkflowFail('the installed Extension API does not match this plugin version; the next start installs again');
     }
     file_put_contents($complete, '');
 

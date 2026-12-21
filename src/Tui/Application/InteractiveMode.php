@@ -7,7 +7,6 @@ namespace Ineersa\Tui\Application;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadIntentDTO;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -78,7 +77,6 @@ final readonly class InteractiveMode
         private TranscriptBlockFactory $blockFactory,
         private LoggerInterface $logger,
         private AppConfig $appConfig,
-        private HistoryProviderInterface $historyProvider,
         private SlashCommandCatalog $commandCatalog,
         private iterable $catalogRegistrars,
         private TuiSessionCompositionFactory $compositionFactory,
@@ -277,7 +275,6 @@ final readonly class InteractiveMode
                     ticks: $ticks,
                     switch: $services->switch,
                     lifecycle: $lifecycle,
-                    historyProvider: $this->historyProvider,
                     sessionServices: $services,
                 );
 

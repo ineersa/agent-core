@@ -275,7 +275,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         $services = $container->get(TuiSessionCompositionFactory::class)->create($harness->tui(), $harness->screen(), $state, $client);
         $history = $container->get(HistoryProviderInterface::class);
         $ticks = new TuiTickDispatcher();
-        $context = new TuiRuntimeContext($harness->tui(), $client, $state, $harness->screen(), $sessions, $ticks, $services->switch, new TuiSessionLifecycleDispatcher(), $history, $services);
+        $context = new TuiRuntimeContext($harness->tui(), $client, $state, $harness->screen(), $sessions, $ticks, $services->switch, new TuiSessionLifecycleDispatcher(), $services);
         (new TickPollListener(new RuntimeQuestionEventHandler()))->register($context);
         $harness->tui()->onTick($ticks->dispatch(...));
         $consumeSelection = function (int $turn, string $role) use ($container, $harness, $state): void {
@@ -419,7 +419,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
         $client = self::tuiClient();
         $services = $container->get(TuiSessionCompositionFactory::class)->create($harness->tui(), $harness->screen(), $state, $client);
         $ticks = new TuiTickDispatcher();
-        $context = new TuiRuntimeContext($harness->tui(), $client, $state, $harness->screen(), $container->get(HatfieldSessionStore::class), $ticks, $services->switch, new TuiSessionLifecycleDispatcher(), $container->get(HistoryProviderInterface::class), $services);
+        $context = new TuiRuntimeContext($harness->tui(), $client, $state, $harness->screen(), $container->get(HatfieldSessionStore::class), $ticks, $services->switch, new TuiSessionLifecycleDispatcher(), $services);
         (new TickPollListener(new RuntimeQuestionEventHandler()))->register($context);
         if ($withSubmit) {
             (new SubmitListener(

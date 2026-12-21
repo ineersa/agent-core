@@ -3,6 +3,36 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Breaking changes
+
+- **Extension API: unused capabilities are removed.** No bundled extension
+  used them, and they have no replacement. Remove calls to them, and remove
+  the methods from your own implementations of the interfaces, such as test
+  doubles. All in `Ineersa\Hatfield\ExtensionApi`:
+  - `ExtensionApiInterface::agent()`, with `Agent\AgentRunnerInterface`,
+    `Agent\AgentCallRequestDTO` and `Agent\AgentToolDTO`.
+  - `ExtensionApiInterface::sessionEvents()`, with
+    `Session\SessionEventReaderInterface`, `Session\SessionEventDTO` and
+    `Session\SessionEventReaderException`.
+  - `ExtensionApiInterface::registerToolResultHook()`, with
+    `Tool\ToolResultHookInterface`, `Tool\ToolResultContextDTO`,
+    `Tool\ToolResultDecisionDTO` and `Tool\ToolResultDecisionKindEnum`.
+    Result hooks only observed results; a replacement never reached the
+    model.
+  - `Tui\TuiExtensionContextInterface::formatRolePrefix()` and
+    `turnRowsInDisplayOrder()`.
+  - `Prompt\PromptContributorProviderInterface` and
+    `Tool\ToolCallRewriteHookProviderInterface`. Only Hatfield implemented
+    them.
+
+  Unchanged: `Agent\ThinkingLevelEnum`, asynchronous extension-agent jobs,
+  tool-call hooks with approvals, argument rewrite hooks
+  (`registerToolCallRewriteHook()`), `Command\CommandRegistryInterface`, and
+  the TUI context's `setStatus()`, `setExtensionWarning()` and
+  `formatMuted()`.
+
 ## 0.3.13 (2026-12-20)
 
 ### Upgrade notes

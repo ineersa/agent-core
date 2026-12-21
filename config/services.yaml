@@ -749,24 +749,6 @@ services:
     lazy: true
     factory: ['@Ineersa\CodingAgent\Infrastructure\SymfonyAi\ConfiguredSymfonyAiPlatformFactory', 'createPlatform']
 
-  # Extension API agent/event capabilities.
-  # Wire modelCatalog from AppConfig.catalog (nullable) — not the standalone
-  # HatfieldModelCatalog service, whose constructor requires non-null AiConfig.
-  # Without AI settings (e.g. isolated PHAR list), catalog is null and
-  # contextWindow() returns null instead of TypeError during service construction.
-  # Lazy: only needed when an extension calls $api->agent(). Keeps child-launch
-  # selection paths off the PlatformInterface proxy graph.
-  Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner:
-    lazy: true
-    arguments:
-      $modelCatalog: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").catalog'
-
-  Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface:
-    alias: Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner
-
-  Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface:
-    alias: Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventReader
-
   Ineersa\AgentCore\Contract\Model\RunModelResolverInterface:
     alias: Ineersa\CodingAgent\Compaction\ModelSelectionActiveModelResolver
 

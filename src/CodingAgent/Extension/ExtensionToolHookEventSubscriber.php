@@ -10,19 +10,14 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
-use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
-use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionKindEnum;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionKindEnum;
 use Psr\Log\LoggerInterface;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
-use Symfony\AI\Agent\Toolbox\Event\ToolCallSucceeded;
 use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -46,12 +41,6 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  *
  * This subscriber contains ZERO SafeGuard-specific knowledge. Any extension implementing
  * ApprovalAnswerHookInterface can drive its own vocabulary/outcome mapping.
- *
- * Tool-result hooks are currently observational: Symfony AI's
- * ToolCallSucceeded carries the readonly result; failures arrive through the
- * app-owned {@see ToolCallFailedEvent}, which carries the exact rewritten
- * flat provider ToolCall and the effective exception (the native
- * ToolCallFailed event exposes only the internal resolved parameter map).
  */
 final readonly class ExtensionToolHookEventSubscriber implements EventSubscriberInterface
 {
@@ -69,8 +58,6 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     {
         return [
             ToolCallRequested::class => 'onToolCallRequested',
-            ToolCallSucceeded::class => 'onToolCallSucceeded',
-            ToolCallFailedEvent::class => 'onToolCallFailed',
         ];
     }
 
@@ -221,35 +208,6 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                 'hook_class' => \is_string($payloadHookClass) ? $payloadHookClass : null,
             ]);
         }
-    }
-
-    public function onToolCallSucceeded(ToolCallSucceeded $event): void
-    {
-        $result = $event->getResult()->getResult();
-        // Observe canonical result data, not the internal programmatic fallback.
-        $this->runResultHooks(
-            toolCall: $event->getResult()->getToolCall(),
-            isError: $result instanceof DomainToolResult && $result->isError,
-            content: $result instanceof DomainToolResult ? $result->content : $this->contentBlocks($result),
-            details: $result instanceof DomainToolResult ? [] : ['raw_result' => $result],
-            structuredContent: $result instanceof DomainToolResult ? $result->structuredContent : null,
-        );
-    }
-
-    public function onToolCallFailed(ToolCallFailedEvent $event): void
-    {
-        // The app-owned event carries the exact rewritten flat provider
-        // ToolCall and the effective original failure; result hooks must
-        // never see the internal resolved parameter map.
-        $this->runResultHooks(
-            toolCall: $event->toolCall,
-            isError: true,
-            content: $this->contentBlocks($event->exception->getMessage()),
-            details: [
-                'error_type' => $event->exception::class,
-                'message' => $event->exception->getMessage(),
-            ],
-        );
     }
 
     /**
@@ -453,55 +411,6 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
     }
 
     /**
-     * @param array<int, array<string, mixed>> $content
-     * @param array<string, mixed>             $details
-     */
-    private function runResultHooks(ToolCall $toolCall, bool $isError, array $content, array $details, mixed $structuredContent = null): void
-    {
-        $currentIsError = $isError;
-        $currentDetails = $details;
-
-        foreach ($this->hookRegistry->toolResultHooks($this->allowedExtensionsForCurrentRun()) as $hook) {
-            try {
-                $decision = $hook->onToolResult($this->toolResultContext(
-                    toolCall: $toolCall,
-                    isError: $currentIsError,
-                    content: $content,
-                    details: $currentDetails,
-                    structuredContent: $structuredContent,
-                ));
-            } catch (\Throwable $exception) {
-                $this->logger?->error('extension.tool_result_hook_failed', [
-                    'component' => 'extension.tool_hook_subscriber',
-                    'event_type' => 'extension.tool_result_hook_failed',
-                    'tool_name' => $toolCall->getName(),
-                    'tool_call_id' => $toolCall->getId(),
-                    'run_id' => $this->contextAccessor?->current()?->runId() ?? '',
-                    'hook_class' => $hook::class,
-                    'error_type' => $exception::class,
-                ]);
-
-                continue;
-            }
-
-            if (ToolResultDecisionKindEnum::Keep === $decision->kind) {
-                continue;
-            }
-
-            if (ToolResultDecisionKindEnum::Replace !== $decision->kind) {
-                continue;
-            }
-
-            $currentIsError = $decision->isError ?? $currentIsError;
-            if (null !== $decision->content) {
-                $content = $decision->content;
-                $structuredContent = null;
-            }
-            $currentDetails = $decision->details ?? $currentDetails;
-        }
-    }
-
-    /**
      * @return list<string>|null null = parent/global (no filter)
      */
     private function allowedExtensionsForCurrentRun(): ?array
@@ -562,66 +471,5 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
         }
 
         return null;
-    }
-
-    /**
-     * @param array<int, array<string, mixed>> $content
-     * @param array<string, mixed>             $details
-     */
-    private function toolResultContext(ToolCall $toolCall, bool $isError, array $content, array $details, mixed $structuredContent): ToolResultContextDTO
-    {
-        $current = $this->contextAccessor?->current();
-
-        return new ToolResultContextDTO(
-            toolCallId: '' !== $toolCall->getId() ? $toolCall->getId() : ($current?->toolCallId() ?? ''),
-            toolName: $toolCall->getName(),
-            arguments: $toolCall->getArguments(),
-            isError: $isError,
-            content: $content,
-            details: $details,
-            runId: $current?->runId(),
-            turnNo: $current?->turnNo(),
-            cwd: $this->cwd,
-            metadata: [
-                'signature' => $toolCall->getSignature(),
-                'timeout_seconds' => $current?->timeoutSeconds(),
-                'result_replacement_mutable' => false,
-            ],
-            structuredContent: $structuredContent,
-        );
-    }
-
-    /**
-     * @return array<int, array<string, mixed>>
-     */
-    private function contentBlocks(mixed $result): array
-    {
-        return [[
-            'type' => 'text',
-            'text' => $this->normalizeResultText($result),
-        ]];
-    }
-
-    private function normalizeResultText(mixed $result): string
-    {
-        if (null === $result) {
-            return '';
-        }
-
-        if (\is_string($result)) {
-            return $result;
-        }
-
-        if (\is_scalar($result)) {
-            return (string) $result;
-        }
-
-        if ($result instanceof \Stringable) {
-            return (string) $result;
-        }
-
-        $encoded = json_encode($result, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
-
-        return false === $encoded ? '{}' : $encoded;
     }
 }

@@ -15,8 +15,6 @@ final class InMemoryEventStore implements PreparedTransitionEventStoreInterface
 
     public int $firstForCalls = 0;
 
-    public int $rangeForCalls = 0;
-
     /** @var array<string, list<RunEvent>> */
     private array $eventsByRun = [];
 
@@ -111,7 +109,6 @@ final class InMemoryEventStore implements PreparedTransitionEventStoreInterface
 
     public function rangeFor(string $runId, int $startSeq, int $endSeq): iterable
     {
-        ++$this->rangeForCalls;
         $events = $this->eventsByRun[$runId] ?? [];
         usort($events, static fn (RunEvent $l, RunEvent $r): int => $l->seq <=> $r->seq);
 

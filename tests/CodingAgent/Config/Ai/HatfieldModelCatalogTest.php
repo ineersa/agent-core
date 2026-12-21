@@ -34,7 +34,7 @@ class HatfieldModelCatalogTest extends TestCase
     public function testGetModelByReference(): void
     {
         $catalog = $this->createCatalog();
-        $ref = AiModelReference::parse('zai/glm-5.1');
+        $ref = new AiModelReference('zai', 'glm-5.1');
 
         $model = $catalog->getModel($ref);
         $this->assertNotNull($model);
@@ -69,24 +69,6 @@ class HatfieldModelCatalogTest extends TestCase
 
         // Invalid format returns null without throwing
         $this->assertNull($catalog->getModel('not-a-valid-ref'));
-    }
-
-    public function testRequireModelThrowsOnMissing(): void
-    {
-        $catalog = $this->createCatalog();
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('not available');
-
-        $catalog->requireModel('deepseek/nonexistent');
-    }
-
-    public function testRequireModelReturnsModel(): void
-    {
-        $catalog = $this->createCatalog();
-
-        $model = $catalog->requireModel('llama_cpp/flash');
-        $this->assertSame('flash', $model->id);
     }
 
     public function testIsAvailable(): void

@@ -20,9 +20,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionContextInterface;
 use Ineersa\Hatfield\ExtensionApi\Tui\TuiExtensionInterface;
 use Monolog\Level;
@@ -110,31 +107,15 @@ final class ExtensionManagerTest extends TestCase
         $this->assertSame($hookB, $bridge->getToolCallHooks()[1]);
     }
 
-    public function testBridgeCollectsToolResultHooks(): void
-    {
-        $bridge = new InMemoryExtensionApiBridge();
-        $hookA = $this->dummyToolResultHook('result_a');
-        $hookB = $this->dummyToolResultHook('result_b');
-
-        $bridge->registerToolResultHook($hookA);
-        $bridge->registerToolResultHook($hookB);
-
-        $this->assertCount(2, $bridge->getToolResultHooks());
-        $this->assertSame($hookA, $bridge->getToolResultHooks()[0]);
-        $this->assertSame($hookB, $bridge->getToolResultHooks()[1]);
-    }
-
     public function testBridgeHooksCoexistWithTools(): void
     {
         $bridge = new InMemoryExtensionApiBridge();
 
         $bridge->registerTool(new ToolRegistrationDTO(name: 'tool_x', description: 'X', parametersJsonSchema: [], handler: new NoOpExtensionToolHandler()));
         $bridge->registerToolCallHook($this->dummyToolCallHook('hook_x'));
-        $bridge->registerToolResultHook($this->dummyToolResultHook('result_x'));
 
         $this->assertCount(1, $bridge->getRegistrations());
         $this->assertCount(1, $bridge->getToolCallHooks());
-        $this->assertCount(1, $bridge->getToolResultHooks());
     }
 
     // ── Tests: ExtensionManager ──
@@ -501,9 +482,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 
 class HookRegistrationExtension implements HatfieldExtensionInterface
 {
@@ -514,12 +492,6 @@ class HookRegistrationExtension implements HatfieldExtensionInterface
             public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
             {
                 return ToolCallDecisionDTO::allow();
-            }
-        });
-        $api->registerToolResultHook(new class implements ToolResultHookInterface {
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                return ToolResultDecisionDTO::keep();
             }
         });
     }
@@ -543,7 +515,6 @@ PHP
 
         // Verify hook registrations
         $this->assertCount(1, $bridge->getToolCallHooks());
-        $this->assertCount(1, $bridge->getToolResultHooks());
     }
 
     public function testLoadExtensionsInjectsLoggerAndRegistersEventSubscribers(): void
@@ -796,25 +767,6 @@ PHP);
             public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
             {
                 return ToolCallDecisionDTO::allow();
-            }
-
-            public function label(): string
-            {
-                return $this->label;
-            }
-        };
-    }
-
-    private function dummyToolResultHook(string $label = 'test'): ToolResultHookInterface
-    {
-        return new class($label) implements ToolResultHookInterface {
-            public function __construct(private readonly string $label)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                return ToolResultDecisionDTO::keep();
             }
 
             public function label(): string

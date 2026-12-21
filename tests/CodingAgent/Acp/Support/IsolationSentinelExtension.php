@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Acp\Support;
 
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentCallRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\DTO\AfterSessionDeletedHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Ineersa\Hatfield\ExtensionApi\HatfieldExtensionInterface;
@@ -19,15 +18,14 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
  * An extension that adds what an extension can add to a session, each part marked with a sentinel: a prompt
- * contributor, a skill, an after-turn hook that makes a model request about the run, a session-start hook, a deletion
- * hook and, in the process of the ACP agent, a listener of the session events. Each leaves a trace a test can read: the sentinel in a
- * provider request, or a file in the project named after the session.
+ * contributor, a skill, an after-turn hook, a session-start hook, a deletion hook and, in the process of the ACP agent,
+ * a listener of the session events. Each leaves a trace a test can read: the sentinel in a provider request, or a file
+ * in the project named after the session.
  */
 final class IsolationSentinelExtension implements HatfieldExtensionInterface, PromptContributorInterface, AfterTurnCommitHookInterface, AfterSessionStartHookInterface, AfterSessionDeletedHookInterface, EventSubscriberInterface
 {
     public const string CONTRIBUTOR = 'SENTINEL-EXTENSION-CONTRIBUTOR';
     public const string SKILL_DIRECTORY = 'sentinel-extension-skill';
-    public const string HOOK_INPUT = 'SENTINEL-EXTENSION-AFTER-TURN for run ';
 
     private ExtensionApiInterface $api;
 
@@ -53,13 +51,7 @@ final class IsolationSentinelExtension implements HatfieldExtensionInterface, Pr
 
     public function onAfterTurnCommit(AfterTurnCommitHookContextDTO $context): void
     {
-        // A model request about the run: the provider records it, with the id of the run.
-        $this->api->agent()->run(new AgentCallRequestDTO(
-            model: 'llama_cpp_test/test',
-            sessionId: $context->runId,
-            instructions: 'SENTINEL-EXTENSION-INSTRUCTIONS',
-            input: self::HOOK_INPUT.$context->runId,
-        ));
+        self::mark($this->api->getCwd(), 'after-turn', $context->runId);
     }
 
     public function onAfterSessionStart(AfterSessionStartHookContextDTO $context): void

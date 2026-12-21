@@ -17,7 +17,6 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Infrastructure\ProviderQuota\ProviderQuotaProbeService;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\Tui\Application\TuiSessionServices;
@@ -71,13 +70,12 @@ trait TuiRuntimeContextBuilderTrait
         \assert($this instanceof TestCase,
             'TuiRuntimeContextBuilderTrait can only be used in PHPUnit TestCase classes');
 
-        $builder = new TuiRuntimeContextBuilder($this);
+        $builder = new TuiRuntimeContextBuilder();
         $builder->client = $this->createStub(AgentSessionClient::class);
         $builder->sessionStore = self::createSessionStore($this);
         $builder->switchService = new TuiSessionSwitchService(new Tui(terminal: new VirtualTerminal()), $builder->client, new TuiSessionState('runtime-context-test'), new NullLogger());
         $builder->ticks = new TuiTickDispatcher();
         $builder->lifecycle = new TuiSessionLifecycleDispatcher();
-        $builder->historyProvider = $this->createStub(HistoryProviderInterface::class);
         $builder->sessionServices = $this->createSessionServices();
 
         return $builder;
@@ -143,18 +141,12 @@ final class TuiRuntimeContextBuilder
     public TuiTickDispatcher $ticks;
     /** @internal Set by TuiRuntimeContextBuilderTrait */
     public TuiSessionLifecycleDispatcher $lifecycle;
-    public HistoryProviderInterface $historyProvider;
     /** @internal Set by TuiRuntimeContextBuilderTrait */
     public TuiSessionServices $sessionServices;
 
     private ?object $tui = null;
     private ?object $state = null;
     private ?object $screen = null;
-
-    public function __construct(
-        private readonly TestCase $testCase,
-    ) {
-    }
 
     public function withTui(object $tui): self
     {
@@ -198,13 +190,6 @@ final class TuiRuntimeContextBuilder
         return $this;
     }
 
-    public function withHistoryProvider(HistoryProviderInterface $historyProvider): self
-    {
-        $this->historyProvider = $historyProvider;
-
-        return $this;
-    }
-
     public function withSessionServices(TuiSessionServices $sessionServices): self
     {
         $this->sessionServices = $sessionServices;
@@ -223,7 +208,6 @@ final class TuiRuntimeContextBuilder
             ticks: $this->ticks,
             switch: $this->switchService,
             lifecycle: $this->lifecycle,
-            historyProvider: $this->historyProvider ?? $this->testCase->createStub(HistoryProviderInterface::class),
             sessionServices: $this->sessionServices,
         );
     }

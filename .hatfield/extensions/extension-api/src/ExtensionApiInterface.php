@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\Hatfield\ExtensionApi;
 
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -18,20 +17,17 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 
 /**
  * Public API surface that Hatfield exposes to enabled extensions.
  *
  * Extensions receive this interface via HatfieldExtensionInterface::register()
  * and may call registerTool() to contribute permanent tools, and
- * registerToolCallHook() / registerToolResultHook() to intercept tool
- * execution lifecycle.
+ * registerToolCallHook() to intercept tool calls before they run.
  *
  * This is the stable public contract for extension authors. All methods are
  * optional for v1; additional hooks may be added later without breaking
@@ -65,15 +61,6 @@ interface ExtensionApiInterface
      * @param ToolCallHookInterface $hook the hook implementation
      */
     public function registerToolCallHook(ToolCallHookInterface $hook): void;
-
-    /**
-     * Register a hook that is invoked after each tool call completes.
-     *
-     * Hooks run in registration order. Each hook sees the latest result state.
-     *
-     * @param ToolResultHookInterface $hook the hook implementation
-     */
-    public function registerToolResultHook(ToolResultHookInterface $hook): void;
 
     /**
      * Get extension settings by key.
@@ -154,9 +141,9 @@ interface ExtensionApiInterface
      * Register a hook invoked after AgentCore commits a turn.
      *
      * The context includes the already-committed hot event batch (seq, type,
-     * payload, turnNo when available). This is the best-effort acceleration
-     * path for post-commit observers such as observational memory. Permanent
-     * worker-failure/crash gaps are repaired by recovery/compaction reads.
+     * payload, turnNo when available), for post-commit observers. Delivery is
+     * best effort: a worker failure or crash can drop a batch, and there is no
+     * API to read it again.
      */
     public function registerAfterTurnCommitHook(AfterTurnCommitHookInterface $hook): void;
 
@@ -181,14 +168,6 @@ interface ExtensionApiInterface
      * Empty/continue leaves the ordinary model compaction path intact.
      */
     public function registerBeforeCompactionHook(BeforeCompactionHookInterface $hook): void;
-
-    /**
-     * Hatfield-owned background agent runner.
-     *
-     * Runs one isolated model invocation with only the tools supplied on the
-     * request. Publicly blocking; may stream internally for provider transports.
-     */
-    public function agent(): AgentRunnerInterface;
 
     /**
      * Whether a known run is a child (named subagent).
@@ -216,14 +195,6 @@ interface ExtensionApiInterface
      * @throws \RuntimeException when the root session cannot be established
      */
     public function isTemporarySession(string $runId): bool;
-
-    /**
-     * Canonical session event reader for recovery/compaction catch-up only.
-     *
-     * Do not call this on every turn or boundary. Hot paths must use the
-     * AfterTurnCommit committed batch instead.
-     */
-    public function sessionEvents(): SessionEventReaderInterface;
 
     /**
      * Session selected in the interactive process, for listeners of the

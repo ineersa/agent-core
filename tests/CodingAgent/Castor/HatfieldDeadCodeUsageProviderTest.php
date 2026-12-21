@@ -7,10 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Castor;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionProvenanceDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
-use Ineersa\CodingAgent\Extension\Agent\ConfiguredModelAgentRunner;
 use Ineersa\CodingAgent\Extension\ExtensionToolRegistryBridge;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
-use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventReader;
 use Ineersa\CodingAgent\Mcp\DTO\McpServerDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolDescriptionDTO;
 use Ineersa\CodingAgent\Mcp\DTO\McpToolSearchResultDTO;
@@ -51,15 +49,13 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     {
         yield 'extension warnings' => [BridgeTuiExtensionContext::class, 'setExtensionWarning', true];
         yield 'muted formatting' => [BridgeTuiExtensionContext::class, 'formatMuted', true];
-        yield 'role formatting' => [BridgeTuiExtensionContext::class, 'formatRolePrefix', true];
-        yield 'full history rows' => [BridgeTuiExtensionContext::class, 'turnRowsInDisplayOrder', true];
         yield 'status' => [BridgeTuiExtensionContext::class, 'setStatus', true];
         yield 'tick callback' => [BridgeTuiExtensionContext::class, 'onTick', true];
         yield 'internal status method' => [ChatScreen::class, 'setStatus', false];
         yield 'other implementor method' => [BridgeTuiExtensionContext::class, 'requestRender', false];
         yield 'internal warning method' => [ChatScreen::class, 'setExtensionWarning', false];
         yield 'internal role formatter' => [PickerListLabelFormatter::class, 'formatRolePrefix', false];
-        yield 'internal history interface' => [HistoryProviderInterface::class, 'promptText', false];
+        yield 'internal history interface' => [HistoryProviderInterface::class, 'forSession', false];
     }
 
     /** @param class-string $class */
@@ -74,15 +70,10 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     /** @return iterable<string, array{class-string, string, bool}> */
     public static function capabilityMethods(): iterable
     {
-        yield 'host agent' => [ExtensionToolRegistryBridge::class, 'agent', true];
-        yield 'host events' => [ExtensionToolRegistryBridge::class, 'sessionEvents', true];
-        yield 'test agent' => [InMemoryExtensionApiBridge::class, 'agent', true];
-        yield 'test events' => [InMemoryExtensionApiBridge::class, 'sessionEvents', true];
-        yield 'runner context window' => [ConfiguredModelAgentRunner::class, 'contextWindow', true];
-        yield 'event reader' => [ExtensionSessionEventReader::class, 'readRange', true];
+        yield 'host rewrite hook' => [ExtensionToolRegistryBridge::class, 'registerToolCallRewriteHook', true];
+        yield 'test rewrite hook' => [InMemoryExtensionApiBridge::class, 'registerToolCallRewriteHook', true];
         yield 'canonical session events path' => [ExtensionSessionContext::class, 'getSessionEventsPath', true];
         yield 'internal session helper' => [ExtensionSessionContext::class, 'hasAgentRun', false];
-        yield 'other runner method' => [ConfiguredModelAgentRunner::class, 'buildStepId', false];
         yield 'other bridge method' => [ExtensionToolRegistryBridge::class, 'getCwd', false];
     }
 

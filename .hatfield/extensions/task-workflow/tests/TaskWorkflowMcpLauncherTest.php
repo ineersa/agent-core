@@ -214,6 +214,79 @@ final class TaskWorkflowMcpLauncherTest extends TestCase
         }
     }
 
+    public function testInstallationWhoseHostDoesNotLoadIsNotMarkedCompleteAndInstallsAgain(): void
+    {
+        $nonGitDir = TestDirectoryIsolation::createOsTempDir('mcp-launcher-mismatch-');
+        $dataDir = TestDirectoryIsolation::createProjectTempDir('mcp-launcher-mismatch-data');
+        try {
+            $this->assertSame($nonGitDir, realpath($nonGitDir));
+            $this->assertSame($dataDir, realpath($dataDir));
+            // The Extension API interface as an older mirror would ship it: it still
+            // declares a method this plugin's host no longer implements.
+            $autoload = '<?php require_once '.var_export($this->projectAutoload(), true).";\n"
+                ."spl_autoload_register(static function (string \$class): void {\n"
+                ."    if ('Ineersa\\\\Hatfield\\\\ExtensionApi\\\\ExtensionApiInterface' === \$class) {\n"
+                ."        eval('namespace Ineersa\\\\Hatfield\\\\ExtensionApi; interface ExtensionApiInterface { public function removedFromThisPlugin(): void; }');\n"
+                ."    }\n"
+                ."}, true, true);\n";
+            $composer = $this->fakeComposer($dataDir, $autoload);
+            $env = $this->isolatedEnv([
+                'HOME' => $nonGitDir,
+                'PLUGIN_ROOT' => $this->pluginRoot(),
+                'PLUGIN_DATA' => $dataDir,
+                'PWD' => $this->pluginRoot(),
+                'COMPOSER_BINARY' => $composer,
+            ]);
+
+            foreach ([1, 2] as $start) {
+                $process = new Process([\PHP_BINARY, $this->launcherPath(), '--project-dir='.$nonGitDir], $this->pluginRoot(), $env, '', 10.0);
+                $process->run();
+
+                $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+                $this->assertSame('', $process->getOutput());
+                $this->assertStringContainsString('ClaudeExtensionHost contains 1 abstract method', $process->getErrorOutput());
+                $this->assertStringContainsString('ExtensionApiInterface::removedFromThisPlugin', $process->getErrorOutput());
+                $this->assertStringContainsString('task-workflow: the installed Extension API does not match this plugin version; the next start installs again', $process->getErrorOutput());
+                $this->assertSame([], glob($dataDir.'/install/*/install.complete'));
+                $this->assertSame($start, \count(file($dataDir.'/composer-runs', \FILE_IGNORE_NEW_LINES) ?: []));
+            }
+            $this->assertCount(1, array_unique(file($dataDir.'/composer-runs', \FILE_IGNORE_NEW_LINES) ?: []));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dataDir);
+            TestDirectoryIsolation::removeDirectory($nonGitDir);
+        }
+    }
+
+    public function testInstallationWhoseHostLoadsIsMarkedComplete(): void
+    {
+        $nonGitDir = TestDirectoryIsolation::createOsTempDir('mcp-launcher-install-');
+        $dataDir = TestDirectoryIsolation::createProjectTempDir('mcp-launcher-install-data');
+        try {
+            $this->assertSame($nonGitDir, realpath($nonGitDir));
+            $this->assertSame($dataDir, realpath($dataDir));
+            $composer = $this->fakeComposer($dataDir, '<?php require_once '.var_export($this->projectAutoload(), true).";\n");
+
+            $responses = $this->runLauncher(
+                $this->pluginRoot(),
+                $this->isolatedEnv([
+                    'HOME' => $nonGitDir,
+                    'PLUGIN_ROOT' => $this->pluginRoot(),
+                    'PLUGIN_DATA' => $dataDir,
+                    'PWD' => $this->pluginRoot(),
+                    'COMPOSER_BINARY' => $composer,
+                ]),
+                ['--project-dir='.$nonGitDir],
+            );
+
+            $this->assertSame('task-workflow', $responses[1]['result']['serverInfo']['name']);
+            $this->assertCount(1, glob($dataDir.'/install/*/install.complete') ?: []);
+            $this->assertCount(1, file($dataDir.'/composer-runs', \FILE_IGNORE_NEW_LINES) ?: []);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dataDir);
+            TestDirectoryIsolation::removeDirectory($nonGitDir);
+        }
+    }
+
     private function pluginRoot(): string
     {
         return \dirname(__DIR__);
@@ -262,13 +335,37 @@ final class TaskWorkflowMcpLauncherTest extends TestCase
         $hash = hash('sha256', $composerJsonText.(string) file_get_contents($pluginRoot.'/composer.json'));
         $installDir = $dataDir.'/install/'.$hash;
         mkdir($installDir.'/vendor', 0700, true);
-        $projectAutoload = \dirname($pluginRoot).'/vendor/autoload.php';
+        file_put_contents($installDir.'/vendor/autoload.php', '<?php require_once '.var_export($this->projectAutoload(), true).";\n");
+        file_put_contents($installDir.'/install.complete', '');
+    }
+
+    private function projectAutoload(): string
+    {
+        $projectAutoload = \dirname($this->pluginRoot()).'/vendor/autoload.php';
         if (!is_file($projectAutoload)) {
-            $projectAutoload = \dirname($pluginRoot, 3).'/vendor/autoload.php';
+            $projectAutoload = \dirname($this->pluginRoot(), 3).'/vendor/autoload.php';
         }
         $this->assertFileExists($projectAutoload);
-        file_put_contents($installDir.'/vendor/autoload.php', '<?php require_once '.var_export($projectAutoload, true).";\n");
-        file_put_contents($installDir.'/install.complete', '');
+
+        return $projectAutoload;
+    }
+
+    /**
+     * Writes an executable stand-in for Composer: it records each run in
+     * $dataDir/composer-runs and writes $autoload as the installation's
+     * vendor/autoload.php.
+     */
+    private function fakeComposer(string $dataDir, string $autoload): string
+    {
+        $path = $dataDir.'/fake-composer';
+        file_put_contents($path, '#!'.\PHP_BINARY."\n<?php\n"
+            .'$dir = substr((string) current(preg_grep(\'/^--working-dir=/\', $argv)), strlen(\'--working-dir=\'));'."\n"
+            .'file_put_contents('.var_export($dataDir.'/composer-runs', true).', $dir."\\n", FILE_APPEND);'."\n"
+            .'mkdir($dir.\'/vendor\', 0700, true);'."\n"
+            .'file_put_contents($dir.\'/vendor/autoload.php\', '.var_export($autoload, true).');'."\n");
+        chmod($path, 0700);
+
+        return $path;
     }
 
     /**

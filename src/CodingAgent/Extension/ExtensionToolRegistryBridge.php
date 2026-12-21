@@ -15,7 +15,6 @@ use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Skills\SkillDiscovery;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobRequestDTO;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandDefinitionDTO;
@@ -31,12 +30,10 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Scheduler\RecurringJobSourceInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\OwnerNotificationDTO;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -67,8 +64,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         private AppConfig $appConfig,
         private ExecInterface $execBridge,
         private CommandRegistryInterface $commandRegistry,
-        private AgentRunnerInterface $agentRunner,
-        private SessionEventReaderInterface $sessionEventReader,
         private ExtensionAgentJobRegistry $extensionAgentJobRegistry,
         private ExtensionAgentJobDispatcher $extensionAgentJobDispatcher,
         private StackToolExecutionContextAccessor $toolContextAccessor,
@@ -168,17 +163,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         $this->hookRegistry->addToolCallHook($hook);
     }
 
-    /**
-     * Register a tool result hook.
-     *
-     * Hooks are stored in registration order on the shared ExtensionHookRegistry
-     * so they can be iterated and dispatched after tool execution.
-     */
-    public function registerToolResultHook(ToolResultHookInterface $hook): void
-    {
-        $this->hookRegistry->addToolResultHook($hook);
-    }
-
     public function getSettings(string $key): array
     {
         $settings = $this->appConfig->extensions->settings[$key] ?? [];
@@ -234,16 +218,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerBeforeCompactionHook(BeforeCompactionHookInterface $hook): void
     {
         $this->hookRegistry->addBeforeCompactionHook($hook);
-    }
-
-    public function agent(): AgentRunnerInterface
-    {
-        return $this->agentRunner;
-    }
-
-    public function sessionEvents(): SessionEventReaderInterface
-    {
-        return $this->sessionEventReader;
     }
 
     public function session(): SessionContextInterface

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Runtime;
 
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Application\TuiSessionServices;
 use Ineersa\Tui\Application\TuiSessionSwitchService;
@@ -42,7 +41,6 @@ final readonly class TuiRuntimeContext
         public TuiTickDispatcher $ticks,
         public TuiSessionSwitchService $switch,
         public TuiSessionLifecycleDispatcher $lifecycle,
-        public HistoryProviderInterface $historyProvider,
         public TuiSessionServices $sessionServices,
     ) {
     }

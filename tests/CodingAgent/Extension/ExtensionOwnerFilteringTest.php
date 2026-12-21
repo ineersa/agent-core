@@ -28,7 +28,6 @@ use Ineersa\CodingAgent\Skills\Validation\SkillFrontmatterValidator;
 use Ineersa\CodingAgent\Tests\Extension\Support\NoOpExtensionToolHandler;
 use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
-use Ineersa\Hatfield\ExtensionApi\Agent\AgentRunnerInterface;
 use Ineersa\Hatfield\ExtensionApi\Agent\ExtensionAgentJobHandlerInterface;
 use Ineersa\Hatfield\ExtensionApi\Command\CommandRegistryInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
@@ -40,15 +39,11 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
 use Ineersa\Hatfield\ExtensionApi\Session\SessionContextInterface;
-use Ineersa\Hatfield\ExtensionApi\Session\SessionEventReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
@@ -82,7 +77,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
                 handler: new NoOpExtensionToolHandler(),
             ));
             $bridge->registerToolCallHook($this->allowHook());
-            $bridge->registerToolResultHook($this->resultHook());
             $bridge->registerPromptContributor($this->prompt('from-a'));
             $bridge->registerToolCallRewriteHook('bash', $this->rewriteHook());
             $bridge->registerAfterTurnCommitHook($this->afterTurnHook());
@@ -98,7 +92,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
                 handler: new NoOpExtensionToolHandler(),
             ));
             $bridge->registerToolCallHook($this->allowHook());
-            $bridge->registerToolResultHook($this->resultHook());
             $bridge->registerPromptContributor($this->prompt('from-b'));
             $bridge->registerToolCallRewriteHook('bash', $this->rewriteHook());
             $bridge->registerAfterTurnCommitHook($this->afterTurnHook());
@@ -112,7 +105,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
         $this->assertSame(self::OWNER_B, $tools->toolDefinition('tool_b')?->extensionOwnerClass);
 
         $this->assertCount(1, $hooks->toolCallHooks($allowed));
-        $this->assertCount(1, $hooks->toolResultHooks($allowed));
         $this->assertCount(1, $hooks->promptContributors($allowed));
         $this->assertCount(1, $hooks->rewriteHooksForTool('bash', $allowed));
         $this->assertCount(1, $hooks->afterTurnCommitHooks($allowed));
@@ -183,8 +175,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
             appConfig: $appConfig,
             execBridge: $this->createStub(ExecInterface::class),
             commandRegistry: $this->createStub(CommandRegistryInterface::class),
-            agentRunner: $this->createStub(AgentRunnerInterface::class),
-            sessionEventReader: $this->createStub(SessionEventReaderInterface::class),
             extensionAgentJobRegistry: $jobs,
             extensionAgentJobDispatcher: new ExtensionAgentJobDispatcher(
                 $this->createStub(MessageBusInterface::class),
@@ -220,16 +210,6 @@ final class ExtensionOwnerFilteringTest extends TestCase
             public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
             {
                 return ToolCallDecisionDTO::allow();
-            }
-        };
-    }
-
-    private function resultHook(): ToolResultHookInterface
-    {
-        return new class implements ToolResultHookInterface {
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                return ToolResultDecisionDTO::keep();
             }
         };
     }

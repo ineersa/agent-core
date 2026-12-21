@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when building a TUI extension with overlays, status-panel rows, focus, ticks or retained prompt lookup.
+description: Read when building a TUI extension with overlays, status-panel rows, focus or ticks.
 ---
 
 # TUI Extension API
@@ -45,11 +45,9 @@ implement `TuiExtensionInterface` directly.
 - `setFocus` — focus an overlay widget
 - `onTick` — idle-safe tick callbacks (host discards return values; self-throttle)
 - `requestRender(bool $force = false)`
-- `formatMuted` / `formatRolePrefix` — themed text helpers for pickers
-- `turnRowsInDisplayOrder($sessionId)` — **read-only** retained user-prompt rows
-  (`turnNo`, `title`, `displayRole`) for session-history pickers
+- `formatMuted` — muted text in the active theme
 
-There is no footer-segment API and no API to retain/write transcript rows from this context.
+There is no footer-segment API and no API to read or write transcript rows from this context.
 Extensions must not mutate core transcript widgets directly.
 
 This context is UI only. The selected session and its live events come from

@@ -62,7 +62,7 @@ final class ObservationalMemoryExtensionRegistrationTest extends OmTestCase
 
     public function testOnlyViewAndUnchangedRemoteToolSchemasAreRegistered(): void
     {
-        $api = $this->api();
+        $api = $this->api(mock: true);
         $api->expects($this->once())->method('registerCommand')->with($this->callback(static fn (CommandDefinitionDTO $dto): bool => 'om-view' === $dto->name));
         $tools = [];
         $api->expects($this->exactly(2))->method('registerTool')->willReturnCallback(static function (ToolRegistrationDTO $tool) use (&$tools): void { $tools[$tool->name] = $tool; });
@@ -81,7 +81,7 @@ final class ObservationalMemoryExtensionRegistrationTest extends OmTestCase
 
     public function testWorktreeRegistersOnlyTargetAwareDeletionHook(): void
     {
-        $api = $this->api(worktree: true);
+        $api = $this->api(worktree: true, mock: true);
         $api->expects($this->once())->method('registerSessionDeletedHook');
         foreach (['registerCommand', 'registerTool', 'registerExtensionAgentJobHandler', 'registerAfterTurnCommitHook', 'registerBeforeCompactionHook', 'registerPromptContributor'] as $method) {
             $api->expects($this->never())->method($method);

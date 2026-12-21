@@ -100,7 +100,7 @@ final class TraceReplayTest extends IsolatedKernelTestCase
         $this->assertNull($session->model);
         $this->assertNull($session->reasoning);
 
-        $selectionService->changeModel(AiModelReference::parse('deepseek/deepseek-v4-flash'), $sessionId);
+        $selectionService->changeModel(new AiModelReference('deepseek', 'deepseek-v4-flash'), $sessionId);
         $selectionService->changeReasoning('low', $sessionId);
 
         $session = $this->sessionMetaStore->findSession($sessionId);

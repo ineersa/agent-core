@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Mcp\Tool\McpToolHandler;
-use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -129,15 +128,6 @@ final readonly class RegistryBackedToolbox implements ToolboxInterface
         try {
             return $this->toolboxFor($definition)->execute($rewrittenCall);
         } catch (ToolExecutionExceptionInterface $e) {
-            // The native ToolCallFailed event does not carry the original
-            // provider ToolCall; publish the exact rewritten call while it
-            // is still in scope so failure result hooks keep the flat
-            // rewritten arguments and the tool call id.
-            $this->eventDispatcher?->dispatch(new ToolCallFailedEvent(
-                toolCall: $rewrittenCall,
-                exception: $e instanceof ToolExecutionException && null !== $e->getPrevious() ? $e->getPrevious() : $e,
-            ));
-
             if (!$e instanceof ToolExecutionException) {
                 throw $e;
             }

@@ -749,7 +749,7 @@ class ReasoningOptionsResolverTest extends TestCase
     public function testLlamaCppThinkingFormatOffStillReturnsEmptyFromSharedResolver(): void
     {
         // Shared ReasoningOptionsResolver must not invent llama.cpp disable options for
-        // session/default off. Explicit Dropper off is handled by ConfiguredModelAgentRunner.
+        // session/default off.
         $provider = $this->provider(
             'llama_cpp',
             $this->model([
