@@ -13,8 +13,8 @@ use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayFix
 use Ineersa\Tui\Application\SessionInitializer;
 use Ineersa\Tui\Listener\FooterStateInitializer;
 use Ineersa\Tui\Picker\ModelPickerController;
-use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Theme\ThemeRegistry;
+use Ineersa\Tui\Theme\TuiTheme;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\DependencyInjection\ContainerInterface;
