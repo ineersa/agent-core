@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when building a TUI extension with overlays, status-panel rows, focus, ticks or retained prompt lookup.
+description: Read when building a TUI extension with overlays, status-panel rows, focus or ticks.
 ---
 
 # TUI Extension API

@@ -210,9 +210,9 @@ record the signal. A tick then stops the Tui, and `run()` logs `signal_exit` and
 ## Extension UI
 
 Public `TuiExtensionContextInterface` provides status/transient status, warning
-rows, tick hooks, after-editor overlays, focus, text formatting and retained
-prompt-row lookup. `BridgeTuiExtensionContext` adapts these contracts; packages do not
-import internal `PickerOverlay` or replace the host renderer. Transient notices clear
+rows, tick hooks, after-editor overlays, focus and text formatting.
+`BridgeTuiExtensionContext` adapts these contracts; packages do not import internal
+`PickerOverlay` or replace the host renderer. Transient notices clear
 on the next nonempty submission once the session is ready; persistent status rows
 retain their lifetime.
 
