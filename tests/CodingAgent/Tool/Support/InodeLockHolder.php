@@ -9,14 +9,13 @@ use Symfony\Component\Process\Process;
 
 /**
  * Independent owned holder: stdout proves acquisition, stdin releases it.
- * A real external holder proves kernel lock ownership and visible holder PID/fds;
- * an in-process double cannot establish that cross-process diagnostic contract.
+ * A real external holder proves that the edit waits on kernel lock ownership;
+ * an in-process double cannot establish that cross-process contract.
  * The five-second process timeout is only a safety cap, never synchronization;
  * tests advance an injected clock to expire the edit and release this holder via stdin.
  */
 final class InodeLockHolder
 {
-    public readonly int $pid;
     private Process $process;
     private InputStream $input;
 
@@ -34,11 +33,6 @@ fclose($stream);
 PHP;
         $this->process = new Process([\PHP_BINARY, '-r', $script, $path], \dirname($path), ['HATFIELD_SESSION_ID' => false], $this->input, 5);
         $this->process->start();
-        $pid = $this->process->getPid();
-        if (null === $pid) {
-            throw new \RuntimeException('Lock-holder process did not start.');
-        }
-        $this->pid = $pid;
         try {
             if (!$this->process->waitUntil(fn (): bool => str_contains($this->process->getOutput(), "LOCKED\n"))) {
                 throw new \RuntimeException('Lock holder exited before acquisition: '.$this->process->getErrorOutput());

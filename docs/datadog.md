@@ -36,26 +36,10 @@ values. Hatfield does not poll for changes or retry the read.
 ### Edit lock contention
 
 An edit that cannot acquire its target inode lock within five seconds emits one
-ERROR event, `edit.inode_lock_timeout`, before closing its waiting descriptor.
-Search by `context.event_type:edit.inode_lock_timeout`, then correlate `run_id`,
-`tool_call_id`, `step_id` and `waiter_pid` with other tool/process events.
-
-The event includes target/resolved paths, opened and current-path device/inode
-identity (including link count), elapsed wait and acquisition attempts. On Linux,
-it also captures matching `/proc/locks` records, original lock PIDs, process start
-ticks/parent/state/executable/namespaces, and matching descriptor numbers/flags/mount
-IDs for the waiter and visible holders. A 24-frame argument-free call stack shows
-the invocation path. File and patch contents, command lines,
-environment values and unrelated lock records are never included.
-
-Evidence is a best-effort snapshot, not proof of ownership history. Procfs may be
-unavailable, permission/namespace restricted, or change during collection. An
-inherited flock can survive its original PID; the reported PID does not enumerate
-all inheriting holders. Reads are bounded to 1 MiB of lock records, 16 matches and
-256 descriptors per relevant process, with unavailable/truncated markers. There
-is no global process scan. An empty match does **not** mean no holder existed.
-Preserve these diagnostics and investigate; do not infer a root cause from the
-timeout alone or terminate a process based only on a stale PID.
+WARNING event, `edit.inode_lock_timeout`, with `run_id`, `session_id`,
+`target_path`, `wait_seconds` and `attempts`. Search by
+`context.event_type:edit.inode_lock_timeout`. The event does not identify the
+lock holder.
 
 ### Process memory samples
 

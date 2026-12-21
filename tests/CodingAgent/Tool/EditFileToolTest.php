@@ -15,7 +15,6 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Tool\Support\InodeLockHolder;
 use Ineersa\CodingAgent\Tests\Tool\Support\ToolValidationHarness;
 use Ineersa\CodingAgent\Tool\Arguments\EditFileArgumentsDTO;
-use Ineersa\CodingAgent\Tool\Edit\EditLockDiagnosticsService;
 use Ineersa\CodingAgent\Tool\Edit\PatchApplier;
 use Ineersa\CodingAgent\Tool\Edit\PatchFailureFormatter;
 use Ineersa\CodingAgent\Tool\EditFileTool;
@@ -49,7 +48,7 @@ final class EditFileToolTest extends TestCase
         $this->clock = new MockClock();
         $this->logger = new TestLogger();
         $this->tmpDir = TestDirectoryIsolation::createOsTempDir('hatfield_edit_test');
-        $this->editFileTool = new EditFileTool($this->toolRuntime, new PatchApplier($this->clock, new EditLockDiagnosticsService($this->logger, $this->contextAccessor), new PatchFailureFormatter()));
+        $this->editFileTool = new EditFileTool($this->toolRuntime, new PatchApplier($this->clock, $this->logger, $this->contextAccessor, new PatchFailureFormatter()));
     }
 
     protected function tearDown(): void
@@ -377,7 +376,7 @@ PATCH;
         yield 'target waiter cancelled' => [true];
     }
 
-    public function testInodeWaitExpiresWithDiagnosticsAndNeverWritesAfterRelease(): void
+    public function testInodeWaitExpiresWithWarningAndNeverWritesAfterRelease(): void
     {
         $path = $this->tmpDir.'/timeout.txt';
         file_put_contents($path, "private-original\n");
@@ -398,37 +397,30 @@ PATCH;
                 $this->contextAccessor->with(new ToolContext('run', 7, 'edit-call', 'edit', $token, 1800, stepId: 'step'), fn () => ($this->editFileTool)($arguments));
                 $this->fail('Expected bounded lock failure while the independent holder still owns the inode.');
             } catch (ToolCallException $e) {
-                $this->assertStringContainsString('E_PATCH_LOCK_TIMEOUT', $e->getMessage());
+                $this->assertSame('[E_PATCH_LOCK_TIMEOUT] Target inode lock was not acquired within 5 seconds; target file is untouched.', $e->getMessage());
                 $this->assertFalse($e->retryable());
             }
             $this->assertSame(4, $calls);
             $this->assertSame("private-original\n", file_get_contents($path));
             $this->assertCount(1, $this->logger->records);
             $record = $this->logger->records[0];
-            $this->assertSame('error', $record['level']);
+            $this->assertSame('warning', $record['level']);
             $this->assertSame('edit.inode_lock_timeout', $record['message']);
-            $evidence = $record['context'];
-            $this->assertSame('run', $evidence['run_id']);
-            $this->assertSame('edit-call', $evidence['tool_call_id']);
-            $this->assertSame('step', $evidence['step_id']);
-            $this->assertSame($path, $evidence['target_path']);
-            $this->assertSame(5.0, $evidence['wait_seconds']);
-            $this->assertSame(1, $evidence['attempts']);
-            $this->assertSame(stat($path)['ino'], $evidence['opened_file']['inode']);
-            $this->assertFalse($evidence['path_identity_changed']);
-            $this->assertStringNotContainsString('private-original', json_encode($evidence, \JSON_THROW_ON_ERROR));
-            $this->assertStringNotContainsString('private-replacement', json_encode($evidence, \JSON_THROW_ON_ERROR));
-            if ('Linux' === \PHP_OS_FAMILY && 'read' === $evidence['kernel_locks']['status']) {
-                $this->assertContains($holder->pid, array_column($evidence['kernel_locks']['records'], 'pid'));
-                $owner = array_find($evidence['processes'], static fn (array $process): bool => $process['pid'] === $holder->pid);
-                $this->assertNotNull($owner);
-                $this->assertNotEmpty($owner['matching_fds']);
-                $waiter = array_find($evidence['processes'], static fn (array $process): bool => $process['pid'] === getmypid());
-                $this->assertNotEmpty($waiter['matching_fds']);
-                foreach ($waiter['matching_fds'] as $fd) {
-                    $descriptor = '/proc/self/fd/'.$fd['fd'];
+            // The exact context also proves that neither file nor patch content is logged.
+            $this->assertSame([
+                'component' => 'edit_tool',
+                'event_type' => 'edit.inode_lock_timeout',
+                'run_id' => 'run',
+                'session_id' => 'run',
+                'target_path' => $path,
+                'wait_seconds' => 5.0,
+                'attempts' => 1,
+            ], $record['context']);
+            if ('Linux' === \PHP_OS_FAMILY) {
+                $inode = stat($path)['ino'];
+                foreach (glob('/proc/self/fd/*') ?: [] as $descriptor) {
                     clearstatcache(true, $descriptor);
-                    $this->assertFalse(file_exists($descriptor), 'Timed-out edit must close its descriptor before returning.');
+                    $this->assertNotSame($inode, @stat($descriptor)['ino'] ?? null, 'Timed-out edit must close its descriptor before returning.');
                 }
             }
         } finally {
