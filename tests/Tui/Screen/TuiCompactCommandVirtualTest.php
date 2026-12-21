@@ -16,7 +16,6 @@ use Ineersa\Tui\Command\DispatchRuntime;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
-use Ineersa\Tui\Listener\CompactCommandRegistrar;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -43,7 +42,7 @@ final class TuiCompactCommandVirtualTest extends TestCase
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
 
-        $registrar = new CompactCommandRegistrar();
+        $registrar = $this->builtInSlashCommandBinder();
         $registrar->register($context);
 
         $router = new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry);

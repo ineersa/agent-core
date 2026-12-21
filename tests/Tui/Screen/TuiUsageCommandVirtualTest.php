@@ -17,7 +17,6 @@ use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
-use Ineersa\Tui\Listener\UsageCommandRegistrar;
 use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
@@ -104,7 +103,7 @@ final class TuiUsageCommandVirtualTest extends TestCase
             ->withScreen($harness->screen())
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
-        (new UsageCommandRegistrar($probe, new TestLogger()))->register($context);
+        $this->builtInSlashCommandBinder(quotaProbe: $probe)->register($context);
 
         $this->assertTrue($catalog->has('usage'));
         $meta = null;
@@ -161,7 +160,7 @@ final class TuiUsageCommandVirtualTest extends TestCase
             ->withScreen($harness->screen())
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
-        (new UsageCommandRegistrar($probe, new TestLogger()))->register($context);
+        $this->builtInSlashCommandBinder(quotaProbe: $probe)->register($context);
 
         $result = (new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry))->route('/usage');
         $this->assertInstanceOf(TranscriptMessage::class, $result);
@@ -202,7 +201,7 @@ final class TuiUsageCommandVirtualTest extends TestCase
             ->withScreen($screen)
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
-        (new UsageCommandRegistrar($probe, new TestLogger()))->register($context);
+        $this->builtInSlashCommandBinder(quotaProbe: $probe)->register($context);
 
         $result = (new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry))->route('/usage');
         $this->assertInstanceOf(TranscriptMessage::class, $result);
@@ -232,7 +231,7 @@ final class TuiUsageCommandVirtualTest extends TestCase
             ->withScreen($harness->screen())
             ->withSessionServices($this->createSessionServices(catalog: $catalog))
             ->build();
-        (new UsageCommandRegistrar($probe, new TestLogger()))->register($context);
+        $this->builtInSlashCommandBinder(quotaProbe: $probe)->register($context);
 
         $result = (new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry))->route('/usage');
         $this->assertInstanceOf(TranscriptMessage::class, $result);

@@ -12,7 +12,7 @@ use Ineersa\Tui\Command\SlashCommandHandler;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Picker\McpPickerController;
 
-/** @internal Registered by McpCommandRegistrar */
+/** @internal Registered by BuiltInSlashCommandBinder */
 final class McpCommandHandler implements SlashCommandHandler
 {
     public function __construct(

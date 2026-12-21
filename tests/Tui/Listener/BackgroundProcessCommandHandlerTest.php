@@ -21,7 +21,7 @@ use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\Hatfield\ExtensionApi\Session\DTO\ScheduleDTO;
 use Ineersa\Tui\Command\SlashCommandCatalog;
-use Ineersa\Tui\Listener\BackgroundProcessCommandRegistrar;
+use Ineersa\Tui\Listener\BuiltInSlashCommandBinder;
 use Ineersa\Tui\Listener\SubmitListener;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
@@ -427,7 +427,7 @@ final class BackgroundProcessCommandHandlerTest extends IsolatedKernelTestCase
         $this->harness = new VirtualTuiHarness(columns: $columns, sessionId: 'visible');
         $state = new TuiSessionState('visible');
         $catalog = new SlashCommandCatalog();
-        $registrar = self::getContainer()->get(BackgroundProcessCommandRegistrar::class);
+        $registrar = self::getContainer()->get(BuiltInSlashCommandBinder::class);
         $services = $this->createSessionServices(tui: $this->harness->tui(), screen: $this->harness->screen(), state: $state, client: $client, catalog: $catalog);
         $this->context = $this->buildTuiContext()->withTui($this->harness->tui())->withScreen($this->harness->screen())->withState($state)->withClient($client)->withSessionServices($services)->build();
         $registrar->register($this->context);

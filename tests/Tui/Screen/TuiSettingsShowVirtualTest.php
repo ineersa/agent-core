@@ -19,7 +19,6 @@ use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Command\SubmissionRouter;
 use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Listener\SettingsShowCommandHandler;
-use Ineersa\Tui\Listener\SettingsShowCommandRegistrar;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -66,7 +65,7 @@ final class TuiSettingsShowVirtualTest extends TestCase
             $catalog = new SlashCommandCatalog();
             $harness = new VirtualTuiHarness(sessionId: 'settings-show-virtual');
             $context = $this->buildTuiContext()->withTui($harness->tui())->withState(new TuiSessionState('settings-show-virtual'))->withScreen($harness->screen())->withSessionServices($this->createSessionServices(catalog: $catalog))->build();
-            (new SettingsShowCommandRegistrar($handler))->register($context);
+            $this->builtInSlashCommandBinder(settingsShow: $handler)->register($context);
             $router = new SubmissionRouter(new CommandParser(), $context->sessionServices->commandRegistry);
 
             $groups = $router->route('/settings-show');

@@ -22,7 +22,6 @@ use Ineersa\Tui\CompactHeader\McpStatusSnapshotProvider;
 use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\McpServerCompletionProvider;
 use Ineersa\Tui\Listener\CompletionListener;
-use Ineersa\Tui\Listener\McpCommandRegistrar;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\TuiSessionLifecycleEventTypeEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
@@ -126,7 +125,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: 'mcp-virtual');
         $clock = new MockClock();
         Clock::set($clock);
-        $registrar = new McpCommandRegistrar();
+        $registrar = $this->builtInSlashCommandBinder();
         $client = $this->createMock(AgentSessionClient::class);
         $requests = new \ArrayObject();
         $client->expects($this->exactly(3))->method('refreshMcpCatalog')->willReturnCallback(

@@ -16,7 +16,7 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 /**
  * Handles the /export (aliases: /exp) slash command.
  *
- * @internal Registered by ExportCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class ExportCommandHandler implements SlashCommandHandler
 {

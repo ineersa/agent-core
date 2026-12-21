@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface;
  * Routes through {@see AgentSessionClient} so repair executes in the owning
  * runtime (controller process in production), not the TUI parent.
  *
- * @internal Registered by RepairCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class RepairCommandHandler implements SlashCommandHandler
 {

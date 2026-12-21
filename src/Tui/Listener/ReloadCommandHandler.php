@@ -26,7 +26,7 @@ use Ineersa\Tui\Screen\ChatScreen;
  * Rejects the reload while any run is active or any transient input
  * state (queued/paste/editor/question) would be lost by the rebuild.
  *
- * @internal Registered by SessionCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class ReloadCommandHandler implements SlashCommandHandler
 {

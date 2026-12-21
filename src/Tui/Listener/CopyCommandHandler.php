@@ -18,7 +18,7 @@ use Ineersa\Tui\Utility\Clipboard;
  * Scans the transcript for the last assistant message block and copies
  * its text to the system clipboard via {@see Clipboard::copy()}.
  *
- * @internal Registered by CopyCommandRegistrar
+ * @internal Registered by BuiltInSlashCommandBinder
  */
 final class CopyCommandHandler implements SlashCommandHandler
 {
