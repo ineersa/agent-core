@@ -222,7 +222,7 @@ bounded preview and `output_path` points to the retained command log; otherwise
 the model text and the `output` field. When Bash hits its log read bound or model cap,
 the notice includes a line-aware head and tail preview (marking unavoidable partial
 lines), the exact omitted byte range, and a bounded byte-range command to read the
-omitted span from the saved file. If either sample contains NUL bytes, it suggests
+omitted span from the saved file. If the tail sample contains NUL bytes, it suggests
 inspecting a small hex sample instead.
 
 An accepted background call tells the model the PID and how to inspect or stop
