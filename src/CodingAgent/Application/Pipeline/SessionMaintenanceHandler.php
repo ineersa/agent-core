@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
@@ -36,6 +37,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 
 final readonly class SessionMaintenanceHandler
 {
@@ -54,6 +56,7 @@ final readonly class SessionMaintenanceHandler
         private DeferredSubagentBatchRepository $deferredBatches,
         private SessionBootstrapProducer $bootstrap,
         private RunLockManager $locks,
+        private ApplicationDbTransactionInterface $transactions,
     ) {
     }
 
@@ -119,37 +122,48 @@ final readonly class SessionMaintenanceHandler
     public function repair(RepairSession $command): RepairResult
     {
         try {
-            // Reconcile a previous stage before integrity checks, without
-            // admitting empty or corrupt history into the owner registry.
-            $this->recovery->recover($command->runId);
-            // An unclean shutdown can leave a torn last record that blocks every
-            // read. Only explicit repair sets it aside, before any integrity check.
-            $tailRepair = $this->repair->cutIncompleteTail($command->runId, $command->apply);
-            $result = null !== $tailRepair && !$command->apply
-                ? new RepairResult(false, false, $tailRepair, tailRepair: $tailRepair)
-                : $this->repair->integrityRefusal($command->runId);
-            if (null === $result) {
-                $this->initialization->initializeForOwner($command->runId, $command);
-                $plan = $this->prepareDeferredChildMaintenance($command);
-                if ($plan instanceof RepairResult) {
-                    $result = $plan;
-                } else {
-                    $actions = [];
-                    if ($command->apply && [] !== $plan['obligations']) {
-                        $actions[] = new RepairDeferredChildrenDTO($command->runId, $command->commandId, $plan['obligations']);
-                    }
-                    $result = $this->repair->repair($command->runId, $command->apply, $command->commandId, $actions);
-                    if (null === $result->refusalReason) {
-                        $result = $this->mergeDeferredChildPlan($result, $plan);
+            // Release callbacks belong inside the correlated repair response:
+            // an interrupted child operation must not emit a false success.
+            $result = $this->locks->synchronized($command->runId, function () use ($command): RepairResult {
+                // Reconcile a previous stage before integrity checks, without
+                // admitting empty or corrupt history into the owner registry.
+                $this->recovery->recover($command->runId);
+                // An unacknowledged original delivery carries no retry stamp. Compare
+                // its exact parent revision before even cutting a tail or planning children.
+                if ($command->expectedTransition !== $this->transactions->committedTransition($command->runId)) {
+                    return new RepairResult(false, false, 'Session changed since repair was requested. Run /repair again.', SessionRepairRefusalReasonEnum::AmbiguousPendingWork);
+                }
+                // An unclean shutdown can leave a torn last record that blocks every
+                // read. Only explicit repair sets it aside, before any integrity check.
+                $tailRepair = $this->repair->cutIncompleteTail($command->runId, $command->apply);
+                $result = null !== $tailRepair && !$command->apply
+                    ? new RepairResult(false, false, $tailRepair, tailRepair: $tailRepair)
+                    : $this->repair->integrityRefusal($command->runId);
+                if (null === $result) {
+                    $this->initialization->initializeForOwner($command->runId, $command);
+                    $plan = $this->prepareDeferredChildMaintenance($command);
+                    if ($plan instanceof RepairResult) {
+                        $result = $plan;
+                    } else {
+                        $actions = [];
+                        if ($command->apply && [] !== $plan['obligations']) {
+                            $actions[] = new RepairDeferredChildrenDTO($command->runId, $command->commandId, $plan['obligations']);
+                        }
+                        $result = $this->repair->repair($command->runId, $command->apply, $command->commandId, $actions);
+                        if (null === $result->refusalReason) {
+                            $result = $this->mergeDeferredChildPlan($result, $plan);
+                        }
                     }
                 }
-            }
-            if (null !== $tailRepair) {
-                $result = new RepairResult($result->repairableStaleCancellationDetected, $result->staleCancellationRepaired, $result->message, $result->refusalReason, $result->activeOperationsRedriven, $tailRepair);
-            }
+                if (null !== $tailRepair) {
+                    $result = new RepairResult($result->repairableStaleCancellationDetected, $result->staleCancellationRepaired, $result->message, $result->refusalReason, $result->activeOperationsRedriven, $tailRepair);
+                }
+
+                return $result;
+            });
         } catch (\Throwable $exception) {
             $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'failed', 'exception_class' => $exception::class, 'error' => $exception->getMessage()]));
-            throw $exception;
+            throw new UnrecoverableMessageHandlingException($exception->getMessage(), previous: $exception);
         }
         $this->emit(new RuntimeEvent(type: RuntimeEventTypeEnum::SessionRepairCompleted->value, runId: $command->runId, seq: 0, payload: RepairResultNormalizer::toArray($result) + ['commandId' => $command->commandId, 'commandType' => 'repair', 'status' => 'completed']));
 
@@ -213,7 +227,7 @@ final readonly class SessionMaintenanceHandler
                 }
                 // Admit the existing child through the audited cold-owner entry.
                 // Preview every child before capturing cancellation for this batch.
-                $childCommand = new RepairSession($child->childRunId, $command->apply, $command->commandId);
+                $childCommand = new RepairSession($child->childRunId, $command->apply, $command->commandId, null);
                 $this->initialization->initializeForOwner($child->childRunId, $childCommand);
                 $state = $this->registry->requireLoaded($child->childRunId);
                 if ($state->isStreaming) {
@@ -264,8 +278,8 @@ final readonly class SessionMaintenanceHandler
         if (null === $plan['message'] && 0 === $plan['activeOperationsRedriven']) {
             return $result;
         }
-        // Required local obligations ran from the verified journal. Transport
-        // sends may still await lock release; do not report queue acceptance here.
+        // Manual child obligations and transport
+        // sends still await lock release; do not report queue acceptance here.
         $message = $plan['message'] ?? $result->message;
         $redriven = $result->activeOperationsRedriven + $plan['activeOperationsRedriven'];
 

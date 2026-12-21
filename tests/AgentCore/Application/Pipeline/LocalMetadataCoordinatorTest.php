@@ -19,22 +19,23 @@ use Symfony\Component\Messenger\MessageBusInterface;
 
 final class LocalMetadataCoordinatorTest extends TestCase
 {
-    public function testVerifiedEmptyPlanSkipsMetadataPreparationAndTransaction(): void
+    public function testEventOnlyPlanCommitsIdentityInMetadataTransaction(): void
     {
         $transactions = $this->createMock(ApplicationDbTransactionInterface::class);
-        $transactions->expects($this->never())->method('transactional');
+        $transactions->expects($this->once())->method('transactional')->willReturnCallback(static fn (callable $apply) => $apply());
+        $transactions->expects($this->once())->method('recordTransition')->with('run-1', 'verified');
         $batches = $this->createMock(ToolBatchStoreInterface::class);
-        $batches->expects($this->never())->method('prepareChanges');
+        $batches->expects($this->once())->method('prepareChanges')->willReturn(static fn () => null);
         $commands = $this->createMock(CommandStoreInterface::class);
         foreach (['prepareEnqueue', 'enqueue', 'markApplied', 'markRejected'] as $method) {
             $commands->expects($this->never())->method($method);
         }
 
         $coordinator = new LocalMetadataCoordinator($transactions, $batches, $commands, $this->dispatcher());
-        $coordinator->apply(new TransitionPlan('run-1', new VerifiedTransitionDTO('verified', []), [], [], []));
+        $coordinator->apply(new TransitionPlan('run-1', new VerifiedTransitionDTO('verified', 'run-1', [1]), [], [], []), static fn () => null);
     }
 
-    public function testEmptyPlanStillRequiresVerifiedTransition(): void
+    public function testAnotherRunsTransitionCannotCommitMetadata(): void
     {
         $transactions = $this->createMock(ApplicationDbTransactionInterface::class);
         $transactions->expects($this->never())->method('transactional');
@@ -43,14 +44,14 @@ final class LocalMetadataCoordinatorTest extends TestCase
         $coordinator = new LocalMetadataCoordinator($transactions, $batches, $this->createStub(CommandStoreInterface::class), $this->dispatcher());
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Local metadata requires verified transition evidence.');
-        $coordinator->apply(new TransitionPlan('run-1', null, [], [], []));
+        $this->expectExceptionMessage('Local metadata requires matching transition identity.');
+        $coordinator->apply(new TransitionPlan('run-1', new VerifiedTransitionDTO('identity', 'run-2'), [], [], []), static fn () => null);
     }
 
     public function testMailboxOnlyPlanStillAppliesInsideOneTransaction(): void
     {
         $order = [];
-        $verified = new VerifiedTransitionDTO('verified', []);
+        $verified = new VerifiedTransitionDTO('verified', 'run-1');
         $batches = $this->createMock(ToolBatchStoreInterface::class);
         $batches->expects($this->once())->method('prepareChanges')->with([], $this->identicalTo($verified))
             ->willReturn(static function () use (&$order): void {
@@ -70,7 +71,7 @@ final class LocalMetadataCoordinatorTest extends TestCase
             });
 
         $coordinator = new LocalMetadataCoordinator($transactions, $batches, $commands, $this->dispatcher());
-        $coordinator->apply(new TransitionPlan('run-1', $verified, [new MarkCommandAppliedDTO('run-1', 'command-1')], [], []));
+        $coordinator->apply(new TransitionPlan('run-1', $verified, [new MarkCommandAppliedDTO('run-1', 'command-1')], [], []), static fn () => null);
 
         $this->assertSame(['begin', 'batch_apply', 'command_apply', 'commit'], $order);
     }

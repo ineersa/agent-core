@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
+use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\CommitSubagentProgress;
@@ -53,7 +54,7 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
         // forced snapshot still belongs to the interrupted batch until a new turn.
         if ($state->turnNo !== $message->turnNo()
             || (!$forced && false !== ($state->pendingToolCalls[$message->toolCallId] ?? null))) {
-            return new HandlerResult(postCommitActions: [new ConsumeSubagentProgressDTO($message->lifecycleId, $message->revision, $forced, true, new \DateTimeImmutable())]);
+            return new HandlerResult(postCommitActions: [new DispatchLocalMetadataMessageDTO(new ConsumeSubagentProgressDTO($message->lifecycleId, $message->revision, $forced, true, new \DateTimeImmutable())), new DeliverDeferredSubagentBatchLifecycleMessage($message->lifecycleId)]);
         }
         if (($forced && null !== $batch->interruptionProgressEnqueuedAt)
             || (!$forced && ($message->revision <= $batch->deliveredProgressRevision
@@ -66,8 +67,8 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
             'subagent_progress' => $message->progress, 'order_index' => $message->orderIndex,
         ]);
 
-        // The coordination handler re-reads the projection after commit; producer versions
+        // The coordination handler re-reads the projection inside the transaction; producer versions
         // need not remain current while the command waits for consumption.
-        return new HandlerResult(nextState: $state, events: [$event], postCommitActions: [new ConsumeSubagentProgressDTO($message->lifecycleId, $message->revision, $forced, false, new \DateTimeImmutable())]);
+        return new HandlerResult(nextState: $state, events: [$event], postCommitActions: [new DispatchLocalMetadataMessageDTO(new ConsumeSubagentProgressDTO($message->lifecycleId, $message->revision, $forced, false, new \DateTimeImmutable())), new DeliverDeferredSubagentBatchLifecycleMessage($message->lifecycleId)]);
     }
 }

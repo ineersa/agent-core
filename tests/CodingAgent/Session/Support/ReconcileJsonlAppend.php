@@ -6,5 +6,5 @@ use Ineersa\CodingAgent\Session\JsonlAppendJournal;
 require dirname(__DIR__, 4).'/vendor/autoload.php';
 
 $journal = new JsonlAppendJournal();
-$journal->reconcile($argv[1]);
+$journal->finalizeVerified($argv[1], $journal->verifiedPending($argv[1])->identity, true);
 fwrite(\STDOUT, "reconciled\n");

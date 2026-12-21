@@ -9,15 +9,18 @@ use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
-use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
+use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
@@ -30,6 +33,7 @@ use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -230,7 +234,13 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         $batches->markBackgrounded($f->lifecycle, new \DateTimeImmutable());
         $f->status($f->parent, RunStatus::Completed);
         $delivery = $this->accept($f, true);
-        $state = $f->parentState->with(['status' => RunStatus::Completed, 'pendingToolCalls' => [], 'activeStepId' => null]);
+        foreach (['spawn', 'steer'] as $index => $call) {
+            $result = new ToolCallResult($f->parent, 1, 'step', 1, 'key-'.$call, $call, $index, ['content' => [['type' => 'text', 'text' => 'done']]], false);
+            $f->append($f->parent, 4 + $index, 1, 'tool_execution_end', $c->get(ToolExecutionEndPayloadCodec::class)->toEventPayload($result));
+        }
+        $f->append($f->parent, 6, 1, 'tool_batch_committed');
+        $f->append($f->parent, 7, 1, 'agent_end', ['reason' => 'completed']);
+        $state = $f->parentState->with(['lastSeq' => 7, 'status' => RunStatus::Completed, 'pendingToolCalls' => [], 'activeStepId' => null]);
         foreach ([RunStatus::Cancelled, RunStatus::Failed] as $status) {
             $terminal = $c->get(SubmissionDeliveryRunHandler::class)->handle($delivery, $state->with(['status' => $status]));
             Assert::assertSame([], $terminal->postCommitActions);
@@ -241,10 +251,18 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         // Persist only admission here; inspect the captured wake without dispatching it.
         $queued = new HandlerResult($result->nextState, $result->events, postCommitActions: [$result->postCommitActions[0]]);
         $this->commit($state, $queued);
-        $wake = $result->postCommitActions[1]->message;
+        $c->get(ActiveRunContextInterface::class)->loadRecovered($queued->nextState);
+        $repair = $c->get(SessionRepairServiceInterface::class);
+        $owner = $c->get('messenger.transport.run_control');
+        $owner->reset();
+        Assert::assertSame(1, $repair->repair($f->parent, true, 'lost-notice-wake')->activeOperationsRedriven);
+        $wake = $owner->getSent()[0]->getMessage();
+        Assert::assertInstanceOf(AdvanceRun::class, $wake);
         $allowed = $c->get(AdvanceRunHandler::class)->handle($wake, $result->nextState);
         Assert::assertSame(RunStatus::Running, $allowed->nextState->status);
         $f->status($f->child, RunStatus::Completed);
+        Assert::assertSame(0, $repair->repair($f->parent, true, 'stale-notice')->activeOperationsRedriven);
+        Assert::assertCount(1, $owner->getSent());
         $refused = $c->get(AdvanceRunHandler::class)->handle($wake, $result->nextState);
         Assert::assertSame(RunStatus::Completed, $refused->nextState->status);
         Assert::assertSame([], $refused->effects);
@@ -333,7 +351,7 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
     private function commit(RunState $state, HandlerResult $result): void
     {
         $c = self::getContainer();
-        $c->get(PreparedTransitionEventStoreInterface::class)->appendTransition($result->events, ['run_id' => $state->runId, 'predecessor_seq' => $state->lastSeq, 'actions' => $result->postCommitActions]);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $state->runId, $state->lastSeq, $result->events, $result->postCommitActions);
         $c->get(PendingTransitionRecovery::class)->recover($state->runId);
     }
 }

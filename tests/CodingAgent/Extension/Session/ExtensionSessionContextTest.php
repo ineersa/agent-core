@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -37,10 +38,7 @@ final class ExtensionSessionContextTest extends IsolatedKernelTestCase
         $this->assertNull($context->getSessionEventsPath());
         $sessions = self::getContainer()->get(HatfieldSessionStore::class);
         $runId = $sessions->createSession('path proof');
-        self::getContainer()->get(PreparedTransitionEventStoreInterface::class)->appendTransition(
-            [new RunEvent($runId, 0, 0, RunEventTypeEnum::RunStarted->value)],
-            ['run_id' => $runId, 'predecessor_seq' => 0],
-        );
+        PreparedEventStoreSeeder::append(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), new RunEvent($runId, 0, 0, RunEventTypeEnum::RunStarted->value));
         $events->select($runId, false);
         $this->assertNull($context->getContextUsage());
         $path = $context->getSessionEventsPath();

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Application\BackgroundCompletion;
 
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
-use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\FinalizeCommandMetadataDTO;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\ConsumeBackgroundCompletionDTO;
@@ -28,7 +27,9 @@ final readonly class BackgroundCompletionMetadataHandler implements Coordination
     #[AsMessageHandler(bus: 'agent.command.bus')]
     public function record(RecordBackgroundCompletionDTO $action, VerifiedTransitionDTO $pending): void
     {
-        $this->assertCaptured($action, $pending);
+        if (!\in_array($pending->runId, [$action->receipt->sourceRunId, $action->receipt->destinationRunId], true)) {
+            throw new \RuntimeException('Background completion receipt has a different transition owner.');
+        }
         $this->validate($action);
         $this->receipts->record($action->receipt);
     }
@@ -36,7 +37,9 @@ final readonly class BackgroundCompletionMetadataHandler implements Coordination
     #[AsMessageHandler(bus: 'agent.command.bus')]
     public function consume(FinalizeCommandMetadataDTO $action, VerifiedTransitionDTO $pending): void
     {
-        $this->assertCaptured($action, $pending);
+        if ($pending->runId !== $action->runId) {
+            throw new \RuntimeException('Background completion consumption has a different transition owner.');
+        }
         $this->validate($action);
         $metadata = $action->metadata['background_completion'] ?? null;
         if (null === $metadata) {
@@ -73,15 +76,5 @@ final readonly class BackgroundCompletionMetadataHandler implements Coordination
         if (\count($errors) > 0) {
             throw new ValidationFailedException($value, $errors);
         }
-    }
-
-    private function assertCaptured(object $action, VerifiedTransitionDTO $pending): void
-    {
-        foreach ([...($pending->work['actions'] ?? []), ...($pending->work['after_turn_actions'] ?? [])] as $captured) {
-            if ($captured instanceof DispatchLocalMetadataMessageDTO && serialize($captured->message) === serialize($action)) {
-                return;
-            }
-        }
-        throw new \RuntimeException('Background completion metadata requires its captured owner transition.');
     }
 }

@@ -16,7 +16,7 @@ use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\RejectCommandDTO;
 use Ineersa\AgentCore\Domain\Coordination\TransitionPlan;
 
-/** Applies captured batch and mailbox changes together after verified append. */
+/** The application transaction decides whether the staged append may be published. */
 final readonly class LocalMetadataCoordinator
 {
     public function __construct(
@@ -27,13 +27,13 @@ final readonly class LocalMetadataCoordinator
     ) {
     }
 
-    public function apply(TransitionPlan $plan): void
+    /** @param callable(): void $publishContext */
+    public function apply(TransitionPlan $plan, callable $publishContext): void
     {
-        $transition = $plan->verified ?? throw new \RuntimeException('Local metadata requires verified transition evidence.');
-        if ([] === $plan->localActions) {
-            return;
+        $transition = $plan->verified;
+        if ($transition->runId !== $plan->runId) {
+            throw new \RuntimeException('Local metadata requires matching transition identity.');
         }
-
         $batchActions = [];
         foreach ($plan->localActions as $action) {
             if ($action instanceof FinalizeToolBatchDTO || $action instanceof RegisterToolBatchDTO) {
@@ -50,7 +50,7 @@ final readonly class LocalMetadataCoordinator
                 $enqueues[$index] = $this->commands->prepareEnqueue($action->command);
             }
         }
-        $this->transactions->transactional(function () use ($plan, $applyBatches, $enqueues): void {
+        $this->transactions->transactional(function () use ($plan, $transition, $applyBatches, $enqueues, $publishContext): void {
             $applyBatches();
             foreach ($plan->localActions as $index => $action) {
                 if ($action instanceof EnqueueCommandDTO) {
@@ -60,12 +60,13 @@ final readonly class LocalMetadataCoordinator
                 } elseif ($action instanceof RejectCommandDTO) {
                     $this->commands->markRejected($action->runId, $action->idempotencyKey, $action->reason);
                 } elseif ($action instanceof DispatchLocalMetadataMessageDTO) {
-                    // Application-owned metadata joins this transaction, rather
-                    // than the earlier synchronous coordination phase. Failure
-                    // rolls back mailbox changes and leaves the plan recoverable.
                     $this->dispatcher->dispatchCoordinationActions([$action->message], $plan->verified);
                 }
             }
+            $this->transactions->recordTransition($plan->runId, $transition->identity);
+            // The narrow SQL projection joins this same transaction. No task
+            // can observe the new process-local state outside the owner lock.
+            $publishContext();
         });
     }
 }

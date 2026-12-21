@@ -9,12 +9,11 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 
 interface PreparedTransitionEventStoreInterface extends EventStoreInterface
 {
-    /** @param list<RunEvent> $events
-     * @param array<string, mixed> $work
+    /** @param non-empty-list<RunEvent> $events
      *
      * @return list<RunEvent>
      */
-    public function appendTransition(array $events, array $work): array;
+    public function appendTransition(array $events, int $predecessorSeq): array;
 
     public function verifiedPendingTransition(string $runId): ?VerifiedTransitionDTO;
 
@@ -29,10 +28,10 @@ interface PreparedTransitionEventStoreInterface extends EventStoreInterface
      */
     public function verifiedPendingBatch(string $runId, VerifiedTransitionDTO $verified): array;
 
-    /** Recheck current physical evidence without decoding captured work again. */
+    /** Recheck current physical evidence without changing the archive. */
     public function assertVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void;
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void;
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void;
 
     public function assertTransitionReady(string $runId): void;
 }

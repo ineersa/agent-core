@@ -8,6 +8,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Infrastructure\Doctrine\CommandRecord;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceipt;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
+use Ineersa\CodingAgent\Entity\RunTransition;
 use Ineersa\CodingAgent\Entity\ToolBatchCall;
 use Ineersa\CodingAgent\Entity\ToolBatchResult;
 use Ineersa\CodingAgent\Entity\ToolBatchSchedule;
@@ -38,7 +39,7 @@ final readonly class PendingRuntimeSessionDeletionSubscriber
         $event->payloadDirectories = array_map(fn (string $runId): string => \dirname($this->paths->resolveToolBatchesDirectory($runId)).'/tool-payloads', $runs);
         $this->entityManager->createQueryBuilder()->delete(CommandRecord::class, 'c')
             ->where('c.runId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
-        foreach ([ToolBatchResult::class, ToolBatchCall::class, DeferredToolCompletion::class] as $entity) {
+        foreach ([RunTransition::class, ToolBatchResult::class, ToolBatchCall::class, DeferredToolCompletion::class] as $entity) {
             $this->entityManager->createQueryBuilder()->delete($entity, 'p')
                 ->where('p.runId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
         }

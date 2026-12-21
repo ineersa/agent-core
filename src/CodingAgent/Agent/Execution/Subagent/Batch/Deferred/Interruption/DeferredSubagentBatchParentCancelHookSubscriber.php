@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption;
 
 use Ineersa\AgentCore\Contract\Extension\EssentialAfterTurnHookInterface;
+use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -30,10 +31,9 @@ final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements 
 
         $actions = [];
         foreach ($this->batchRepository->findUnfinishedHeadersByParentRunId($context->runId) as $batch) {
-            $actions[] = new DeferredAfterTurnCoordinationDTO(
-                $context->runId, $predecessorSequence,
-                new InterruptDeferredSubagentBatchMessage($batch->lifecycleId, DeferredSubagentInterruptionKindEnum::ParentCancelled),
-            );
+            $interrupt = new InterruptDeferredSubagentBatchMessage($batch->lifecycleId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
+            $actions[] = new DispatchLocalMetadataMessageDTO(new DeferredAfterTurnCoordinationDTO($context->runId, $predecessorSequence, $interrupt));
+            $actions[] = $interrupt;
         }
 
         return $actions;

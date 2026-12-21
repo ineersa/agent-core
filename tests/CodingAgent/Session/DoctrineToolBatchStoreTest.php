@@ -9,6 +9,7 @@ use Doctrine\DBAL\Exception as DbalException;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Pipeline\LocalMetadataCoordinator;
+use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
@@ -20,10 +21,12 @@ use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Coordination\FinalizeToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
 use Ineersa\AgentCore\Domain\Coordination\TransitionPlan;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Session\DoctrineToolBatchStore;
@@ -184,12 +187,20 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $before = $connection->fetchOne('SELECT body_reference_json FROM tool_batch_call WHERE run_id = ? AND tool_call_id = ?', [$run, 'b']);
         $answer = new ToolCallHumanInputAnswerDTO('q', 'allow', ['tool_call_id' => 'a'], ['question_id' => 'q']);
         $action = new FinalizeToolBatchDTO($run, 1, 'tools', [], ['a' => true, 'b' => true], [], false, revisedCallId: 'a', answer: $answer);
-        $this->apply($store, $run, 'answered', [$action]);
-        $this->apply($store, $run, 'answered', [$action]);
+        $this->apply($store, $run, 'suspend', [new FinalizeToolBatchDTO($run, 1, 'tools', [], ['b' => true], ['a' => 'q'], false)]);
+        PreparedEventStoreSeeder::commitBeforePublication(self::getContainer(), $run, 0, [RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'answer_human', 'question_id' => 'q'])], [$action]);
+        $events = self::getContainer()->get(PreparedTransitionEventStoreInterface::class);
+        $this->assertNull($events->latestSequenceFor($run));
+        $identity = $events->verifiedPendingTransition($run)->identity;
+        self::getContainer()->get(PendingTransitionRecovery::class)->recover($run);
+        $this->assertSame(1, $events->latestSequenceFor($run));
+        $this->apply($store, $run, $identity, [$action]);
         $batch = $store->load($run, 1, 'tools');
         $this->assertNotNull($batch);
         $this->assertSame(2, $batch->calls['a']->attempt());
         $this->assertEquals($answer, $batch->calls['a']->humanInputAnswer);
+        $this->assertSame([], $batch->awaitingHumanInput);
+        $this->assertTrue($batch->inFlight['a']);
         $this->assertSame($before, $connection->fetchOne('SELECT body_reference_json FROM tool_batch_call WHERE run_id = ? AND tool_call_id = ?', [$run, 'b']));
         $redrive = new FinalizeToolBatchDTO($run, 1, 'tools', [], ['a' => true, 'b' => true], [], false, revisedCallId: 'a');
         $this->apply($store, $run, 'redrive', [$redrive]);
@@ -214,7 +225,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $action = new FinalizeToolBatchDTO($run, 1, 'tools', [], [], [], true);
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Stored tool batch data reference identity is invalid.');
-        $store->prepareChanges([$action], new VerifiedTransitionDTO('finish', ['run_id' => $run, 'actions' => [$action]]));
+        $store->prepareChanges([$action], new VerifiedTransitionDTO('finish', $run));
     }
 
     public function testBatchPublicationLoadingAndDeletionUseAtMostOneNumericParentLookupPerOperation(): void
@@ -355,7 +366,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $events = $container->get(PreparedTransitionEventStoreInterface::class);
         $batches = $container->get(ToolBatchStoreInterface::class);
         $commands = $container->get(CommandStoreInterface::class);
-        $events->appendTransition([], ['run_id' => $run, 'predecessor_seq' => 0, 'actions' => [$register, $mailbox]]);
+        $events->appendTransition([RunEvent::forAppend($run, 1, 'llm_step_completed')], 0);
         $pending = $events->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
         $plan = new TransitionPlan($run, $pending, [$register, $mailbox], [], []);
@@ -365,7 +376,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         });
         $coordinator = new LocalMetadataCoordinator($container->get(ApplicationDbTransactionInterface::class), $batches, $failingCommands, $container->get(StepDispatcher::class));
         try {
-            $coordinator->apply($plan);
+            $coordinator->apply($plan, static fn () => null);
             $this->fail('Mailbox failure must roll back batch registration.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Injected mailbox failure.', $exception->getMessage());
@@ -375,8 +386,10 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $this->assertNotNull($events->verifiedPendingTransition($run));
 
         $coordinator = $container->get(LocalMetadataCoordinator::class);
-        $coordinator->apply($plan);
-        $events->finalizeVerifiedTransition($run, $pending);
+        $coordinator->apply($plan, static fn () => null);
+        $this->assertNull($events->latestSequenceFor($run));
+        $container->get(PendingTransitionRecovery::class)->recover($run);
+        $this->assertSame(1, $events->latestSequenceFor($run));
         $batch = $batches->load($run, 1, 'tools');
         $this->assertNotNull($batch);
         $this->assertEquals(['call-a' => $first, 'call-b' => $second], $batch->calls);
@@ -385,11 +398,10 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $this->assertTrue($commands->has($run, 'mailbox-admit'));
 
         $complete = new FinalizeToolBatchDTO($run, 1, 'tools', pendingQueue: [], inFlight: ['call-b' => true], awaitingHumanInput: [], finalized: false);
-        $events->appendTransition([], ['run_id' => $run, 'predecessor_seq' => 0, 'actions' => [$complete]]);
-        $next = $events->verifiedPendingTransition($run);
-        $this->assertNotNull($next);
-        $coordinator->apply(new TransitionPlan($run, $next, [$complete], [], []));
-        $events->finalizeVerifiedTransition($run, $next);
+        $next = new VerifiedTransitionDTO('schedule', $run);
+        $coordinator->apply(new TransitionPlan($run, $next, [$complete], [], []), static fn () => null);
+        $this->assertNull($events->verifiedPendingTransition($run));
+        $this->assertSame($next->identity, $container->get(ApplicationDbTransactionInterface::class)->committedTransition($run));
         $batch = $batches->load($run, 1, 'tools');
         $this->assertNotNull($batch);
         $this->assertSame([], $batch->pendingQueue);
@@ -404,7 +416,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $store = $container->get(ToolBatchStoreInterface::class);
         $call = new ExecuteToolCall($run, 1, 'tools', 1, 'key', 'call', 'echo', [], 0);
         $action = new RegisterToolBatchDTO($run, 1, 'tools', [$call], ['call' => 0], [], ['call' => true]);
-        $transition = new VerifiedTransitionDTO('register', ['run_id' => $run, 'actions' => [$action]]);
+        $transition = new VerifiedTransitionDTO('register', $run);
         $apply = $store->prepareChanges([$action], $transition);
         $sql = $container->get('test.sql_logger');
         $sql->records = [];
@@ -414,7 +426,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $this->assertCount(0, preg_grep('/^(UPDATE|SELECT) /', $queries));
         $before = $store->load($run, 1, 'tools');
         foreach (['register', 'register-again'] as $identity) {
-            $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO($identity, ['run_id' => $run, 'actions' => [$action]]));
+            $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO($identity, $run));
             $sql->records = [];
             $container->get(Connection::class)->transactional($apply);
             $queries = array_column(array_column($sql->records, 'context'), 'sql');
@@ -433,7 +445,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
         $store = $container->get(ToolBatchStoreInterface::class);
         $this->register($store, $run, 1, 'tools', ['call']);
         $action = new FinalizeToolBatchDTO($run, 1, 'tools', [], ['call' => true], [], false, revisedCallId: 'call', answer: new ToolCallHumanInputAnswerDTO('q', 'allow', [], []));
-        $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO('answer', ['run_id' => $run, 'actions' => [$action]]));
+        $apply = $store->prepareChanges([$action], new VerifiedTransitionDTO('answer', $run));
         $connection->delete($table, ['run_id' => $run]);
         $sql = $container->get('test.sql_logger');
         $sql->records = [];
@@ -501,7 +513,7 @@ final class DoctrineToolBatchStoreTest extends IsolatedKernelTestCase
     /** @param list<RegisterToolBatchDTO|FinalizeToolBatchDTO> $actions */
     private function apply(ToolBatchStoreInterface $store, string $run, string $identity, array $actions): void
     {
-        $apply = $store->prepareChanges($actions, new VerifiedTransitionDTO($identity, ['run_id' => $run, 'actions' => $actions]));
+        $apply = $store->prepareChanges($actions, new VerifiedTransitionDTO($identity, $run));
         self::getContainer()->get(Connection::class)->transactional($apply);
     }
 

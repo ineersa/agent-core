@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Domain\Coordination\DTO;
 
-/** Storage-verified exact append, including zero-byte owner decisions. */
+/** Identity and allocated sequences only. No execution or coordination payload. */
 final readonly class VerifiedTransitionDTO
 {
-    /** @param array<string, mixed> $work
-     * @param list<int> $eventSequences */
-    public function __construct(public string $identity, public array $work, public array $eventSequences = [])
+    /** @param list<int> $eventSequences */
+    public function __construct(public string $identity, public string $runId, public array $eventSequences = [], public int $predecessorSequence = 0)
     {
     }
 }

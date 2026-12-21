@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
@@ -230,7 +231,7 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
     ): InProcessAgentSessionClient {
         $container = self::getContainer();
 
-        $handler = new SessionMaintenanceHandler($historySelectionService, $repair ?? $this->createStub(SessionRepairServiceInterface::class), $sink, $container->get(StdoutRuntimeEventSink::class), false, new NullLogger(), $activeRunContext, $container->get(RunMessageProcessor::class), $container->get(OwnerRunInitializationMiddleware::class), $container->get(PendingTransitionRecovery::class), $container->get(DeferredSubagentBatchRepository::class), $container->get(SessionBootstrapProducer::class), $container->get(RunLockManager::class));
+        $handler = new SessionMaintenanceHandler($historySelectionService, $repair ?? $this->createStub(SessionRepairServiceInterface::class), $sink, $container->get(StdoutRuntimeEventSink::class), false, new NullLogger(), $activeRunContext, $container->get(RunMessageProcessor::class), $container->get(OwnerRunInitializationMiddleware::class), $container->get(PendingTransitionRecovery::class), $container->get(DeferredSubagentBatchRepository::class), $container->get(SessionBootstrapProducer::class), $container->get(RunLockManager::class), $container->get(ApplicationDbTransactionInterface::class));
         $bus = new MessageBus([new HandleMessageMiddleware(new HandlersLocator([
             SelectHistoryEntry::class => [[$handler, 'select']],
             RepairSession::class => [[$handler, 'repair']],
@@ -249,6 +250,7 @@ final class InProcessSelectHistoryTurnEmitsRunHistoryPositionChangedTest extends
             sessionMetaStore: $container->get(HatfieldSessionStore::class),
             modelResolver: $container->get(ModelResolver::class),
             commandBus: $bus,
+            transactions: self::getContainer()->get(ApplicationDbTransactionInterface::class),
             backgroundRequests: self::getContainer()->get(BashBackgroundRequestService::class),
             backgroundProcesses: self::getContainer()->get(BackgroundProcessManager::class),
             childBackground: self::getContainer()->get(ChildInvocationBackgroundService::class),

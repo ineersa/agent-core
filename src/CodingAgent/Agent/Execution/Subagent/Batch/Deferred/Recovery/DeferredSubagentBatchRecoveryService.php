@@ -37,20 +37,25 @@ final readonly class DeferredSubagentBatchRecoveryService
 
     public function recover(string $batchLifecycleId): void
     {
+        $this->reconcileChildren($batchLifecycleId);
         $batch = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
-        if (null === $batch) {
+        // Parent interruption completion can precede child termination. Repair
+        // its projection without redelivering the settled parent tool result.
+        if (null === $batch || null !== $batch->terminalCompletionEnqueuedAt) {
             return;
         }
-
-        if (null === $batch->terminalCompletionEnqueuedAt && null !== $batch->completionSource) {
-            $this->dispatchDeliver($batchLifecycleId);
-
-            return;
-        }
-
-        if (null === $batch->terminalCompletionEnqueuedAt && null !== $batch->interruptionKind) {
+        if (null === $batch->completionSource && null !== $batch->interruptionKind) {
             $this->dispatchInterrupt($batchLifecycleId, $batch->interruptionKind);
+        } else {
+            $this->dispatchDeliver($batchLifecycleId);
+        }
+    }
 
+    /** Cursor updates only: also safe inside the parent's metadata transaction. */
+    public function reconcileChildren(string $batchLifecycleId): void
+    {
+        $batch = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
+        if (null === $batch || (null === $batch->terminalCompletionEnqueuedAt && (null !== $batch->completionSource || null !== $batch->interruptionKind))) {
             return;
         }
 
@@ -62,8 +67,6 @@ final readonly class DeferredSubagentBatchRecoveryService
             }
 
             if (null === $batch->terminalCompletionEnqueuedAt && null !== $batch->interruptionKind) {
-                $this->dispatchInterrupt($batchLifecycleId, $batch->interruptionKind);
-
                 return;
             }
 
@@ -138,12 +141,6 @@ final readonly class DeferredSubagentBatchRecoveryService
 
                 throw $exception;
             }
-        }
-
-        // Parent interruption completion can precede child termination. Repair
-        // its projection without redelivering the settled parent tool result.
-        if (null === $batch->terminalCompletionEnqueuedAt) {
-            $this->dispatchDeliver($batchLifecycleId);
         }
     }
 

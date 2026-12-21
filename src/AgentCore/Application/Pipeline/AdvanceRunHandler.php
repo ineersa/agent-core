@@ -134,16 +134,7 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         // Rejections and other boundary bookkeeping must not restart terminal work.
         // Compaction remains maintenance and does not authorize a model turn.
         if ($mailboxResult->deferred || \in_array($preparedState->status, [RunStatus::Completed, RunStatus::Failed, RunStatus::Cancelled, RunStatus::WaitingHuman], true)) {
-            $hasContinuation = false;
-            foreach ($boundaryEventSpecs as $spec) {
-                if (RunEventTypeEnum::AgentCommandApplied->value === $spec['type']
-                    && (\is_array($spec['payload']['message'] ?? null) || 'continue' === ($spec['payload']['kind'] ?? null))) {
-                    $hasContinuation = true;
-                    break;
-                }
-            }
-
-            if ($hasContinuation) {
+            if ($mailboxResult->hasContinuation()) {
                 $preparedState = $preparedState->with([
                     'status' => RunStatus::Running,
                     'errorMessage' => null,

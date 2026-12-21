@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Application\Pipeline;
 
-use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
@@ -18,7 +17,6 @@ final readonly class ChildBackgroundCoordinationHandler implements CoordinationA
     public function __construct(
         private DeferredSubagentBatchRepository $batches,
         private DeferredToolCompletionRepositoryInterface $deferred,
-        private ApplicationDbTransactionInterface $transactions,
         private ValidatorInterface $validator,
     ) {
     }
@@ -27,14 +25,11 @@ final readonly class ChildBackgroundCoordinationHandler implements CoordinationA
     public function __invoke(MarkChildBackgroundedDTO $action): void
     {
         $this->validate($action);
-        // This synchronous action runs before the finalizer's metadata transaction.
-        // Both local writes must commit together; replay remains idempotent.
-        $this->transactions->transactional(function () use ($action): void {
-            $this->batches->markBackgrounded($action->lifecycleId, $action->acceptedAt);
-            // Only the caller wait is completed. Native supervision remains in the
-            // existing deferred batch until its ordinary terminal delivery.
-            $this->deferred->markCompleted($action->lifecycleId);
-        });
+        // Both metadata writes share the owner transaction with batch settlement.
+        $this->batches->markBackgrounded($action->lifecycleId, $action->acceptedAt);
+        // Only the caller wait is completed. Native supervision remains in the
+        // existing deferred batch until its ordinary terminal delivery.
+        $this->deferred->markCompleted($action->lifecycleId);
     }
 
     public function supports(object $action): bool

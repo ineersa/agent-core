@@ -245,11 +245,11 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
     {
         $call = $this->shell('journal', true);
         $this->assertNotNull($this->reader->find('indexed', $call->toolCallId));
-        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'tool_execution_end', ['tool_result' => ['tool_call_id' => $call->toolCallId]])], work: ['run_id' => 'indexed', 'predecessor_seq' => $this->seq]);
+        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'tool_execution_end', ['tool_result' => ['tool_call_id' => $call->toolCallId]])], expectedPredecessor: $this->seq);
         $this->assertNotNull($this->reader->find('indexed', $call->toolCallId));
         $pending = $this->log->verifiedPendingTransition($this->path, 'indexed');
         $this->assertNotNull($pending);
-        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending);
+        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending, true);
         $this->assertNull($this->reader->find('indexed', $call->toolCallId));
     }
 

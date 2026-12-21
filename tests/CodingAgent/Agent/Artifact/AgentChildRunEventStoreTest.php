@@ -251,7 +251,7 @@ final class AgentChildRunEventStoreTest extends TestCase
         $store = $this->createStore($parentRunId, $agentRunId, $artifactId);
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Child prepared work identity mismatch.');
+        $this->expectExceptionMessage('Transition events have inconsistent run identity.');
 
         PreparedEventStoreSeeder::append($store, new RunEvent(
             runId: 'wrong-run-id',

@@ -40,14 +40,14 @@ final class ChildAwareEventStore implements PreparedTransitionEventStoreInterfac
     ) {
     }
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $store = $this->resolveChildStore($events[0]->runId ?? $work['run_id']) ?? $this->parentStore;
+        $store = $this->resolveChildStore($events[0]->runId) ?? $this->parentStore;
         if (!$store instanceof PreparedTransitionEventStoreInterface) {
             throw new \LogicException('Configured canonical store lacks transition preparation.');
         }
 
-        return $store->appendTransition($events, $work);
+        return $store->appendTransition($events, $predecessorSeq);
     }
 
     public function verifiedPendingTransition(string $runId): ?VerifiedTransitionDTO
@@ -70,13 +70,13 @@ final class ChildAwareEventStore implements PreparedTransitionEventStoreInterfac
         return $store->verifiedPendingBatch($runId, $verified);
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         $store = $this->resolveChildStore($runId) ?? $this->parentStore;
         if (!$store instanceof PreparedTransitionEventStoreInterface) {
             throw new \LogicException('Configured canonical store lacks transition preparation.');
         }
-        $store->finalizeVerifiedTransition($runId, $verified);
+        $store->finalizeVerifiedTransition($runId, $verified, $committed);
     }
 
     public function assertVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void

@@ -34,7 +34,7 @@ try {
         true,
         $container->get('event_dispatcher'),
     );
-    $stream->finalizeVerifiedTransition($argv[2], $pending);
+    $stream->finalizeVerifiedTransition($argv[2], $pending, true);
     $emitted = iterator_to_array($sink->drain($argv[2]));
     fwrite(\STDOUT, json_encode([
         'count' => count($emitted),

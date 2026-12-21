@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session;
 
-use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 
-/** Exact-byte storage append recovery. This does not finalize owner coordination. */
+/** Exact-byte storage append recovery. The SQLite decision belongs to the owner.
+ * @phpstan-type Manifest array{version: int, identity: string, run_id: string, predecessor: int, sequences: non-empty-list<int>, offset: int, device: int, inode: int, boundary_length: int, boundary_hash: string, length: int, stage_hash: string}
+ */
 final readonly class JsonlAppendJournal
 {
     private const int CHUNK_BYTES = 65536;
@@ -21,17 +20,13 @@ final readonly class JsonlAppendJournal
     {
     }
 
-    /** @param iterable<string> $records
-     * @param array<string, mixed> $work */
-    public function append(string $path, iterable $records, array $work): void
+    /** @param iterable<string> $records */
+    public function append(string $path, iterable $records, string $runId, int $predecessor): void
     {
         if (is_file($this->manifestPath($path))) {
             throw new \RuntimeException('Canonical append requires reconciliation of the existing pending append.');
         }
         $this->filesystem->mkdir(\dirname($path));
-        if ([] === $work) {
-            throw new \InvalidArgumentException('Canonical append requires captured owner coordination work.');
-        }
         $archive = $this->open($path, 'c+b');
         $stage = $this->open($this->stagePath($path), 'wb');
         try {
@@ -41,7 +36,7 @@ final readonly class JsonlAppendJournal
             }
             $length = 0;
             $sequences = [];
-            $previousSequence = $work['predecessor_seq'] ?? 0;
+            $previousSequence = $predecessor;
             foreach ($records as $record) {
                 $bytes = \strlen($record);
                 if ($bytes > self::MAX_RECORD_BYTES || $length + $bytes > self::MAX_STAGED_BYTES) {
@@ -60,24 +55,16 @@ final readonly class JsonlAppendJournal
             if (!fflush($stage)) {
                 throw new \RuntimeException('Cannot flush staged canonical bytes.');
             }
-            $work['event_sequences'] = $sequences;
-            foreach (['actions', 'after_turn_actions'] as $key) {
-                foreach ($work[$key] ?? [] as $index => $action) {
-                    if ($action instanceof CanonicalSequenceBoundActionInterface) {
-                        $work[$key][$index] = $action->bindCanonicalSequences($sequences);
-                    }
-                }
+            if ([] === $sequences) {
+                throw new \InvalidArgumentException('Only non-empty canonical batches require staging.');
             }
-            $workBytes = (new PhpSerializer())->encode(new Envelope(new PendingTransitionWorkDTO($work)));
-            $encodedWork = json_encode($workBytes, \JSON_THROW_ON_ERROR);
-            if (\strlen($encodedWork) > self::MAX_STAGED_BYTES) {
-                throw new \RuntimeException('Prepared transition work exceeds its byte limit.');
-            }
-            $this->filesystem->dumpFile($path.'.append.work', $encodedWork);
             $boundaryLength = min(self::CHUNK_BYTES, $stat['size']);
             $boundary = $this->readAt($archive, $stat['size'] - $boundaryLength, $boundaryLength);
             $manifest = [
-                'version' => 1,
+                'version' => 2,
+                'run_id' => $runId,
+                'predecessor' => $predecessor,
+                'sequences' => $sequences,
                 'offset' => $stat['size'],
                 'device' => $stat['dev'],
                 'inode' => $stat['ino'],
@@ -85,64 +72,11 @@ final readonly class JsonlAppendJournal
                 'boundary_hash' => hash('sha256', $boundary),
                 'length' => $length,
                 'stage_hash' => hash_file('sha256', $this->stagePath($path)),
-                'transition' => true,
-                'work_hash' => hash_file('sha256', $path.'.append.work'),
             ];
+            // The same digest is committed with the SQL changes. Check the manifest
+            // itself before deciding that a different identity means rollback.
+            $manifest['identity'] = hash('sha256', json_encode($manifest, \JSON_THROW_ON_ERROR));
             $this->filesystem->dumpFile($this->manifestPath($path), json_encode($manifest, \JSON_THROW_ON_ERROR));
-        } finally {
-            fclose($stage);
-            fclose($archive);
-        }
-        $this->reconcile($path);
-        // Pending intent files stay until required coordination succeeds.
-        // Finalized intents are not retry obligations; lost sends require explicit repair.
-    }
-
-    /**
-     * Completes only the exact prepared physical append. Callers must separately
-     * recover owner coordination; this method never dispatches effects.
-     */
-    public function reconcile(string $path): void
-    {
-        $manifest = $this->manifest($path);
-        if (null === $manifest) {
-            return;
-        }
-        if (!is_file($path.'.append.work') || hash_file('sha256', $path.'.append.work') !== ($manifest['work_hash'] ?? null)) {
-            throw new \RuntimeException('Prepared coordination work is missing or corrupt.');
-        }
-        if (!is_file($this->stagePath($path)) || hash_file('sha256', $this->stagePath($path)) !== $manifest['stage_hash']) {
-            throw new \RuntimeException('Staged canonical bytes are missing or corrupt.');
-        }
-        $archive = $this->open($path, 'r+b');
-        $stage = $this->open($this->stagePath($path), 'rb');
-        try {
-            $stat = fstat($archive);
-            $stagedStat = fstat($stage);
-            if (false === $stat || false === $stagedStat
-                || $stat['dev'] !== $manifest['device'] || $stat['ino'] !== $manifest['inode']
-                || $stat['size'] < $manifest['offset'] || $stat['size'] > $manifest['offset'] + $manifest['length']
-                || $stagedStat['size'] !== $manifest['length']) {
-                throw new \RuntimeException('Canonical append predecessor or tail is inconsistent.');
-            }
-            $boundary = $this->readAt($archive, $manifest['offset'] - $manifest['boundary_length'], $manifest['boundary_length']);
-            if (hash('sha256', $boundary) !== $manifest['boundary_hash']) {
-                throw new \RuntimeException('Canonical append predecessor boundary changed.');
-            }
-            $present = $stat['size'] - $manifest['offset'];
-            for ($position = 0; $position < $present; $position += self::CHUNK_BYTES) {
-                $bytes = min(self::CHUNK_BYTES, $present - $position);
-                if ($this->readAt($archive, $manifest['offset'] + $position, $bytes) !== $this->readAt($stage, $position, $bytes)) {
-                    throw new \RuntimeException('Canonical append suffix does not match prepared bytes.');
-                }
-            }
-            $this->seek($archive, $manifest['offset'] + $present);
-            for ($position = $present; $position < $manifest['length']; $position += self::CHUNK_BYTES) {
-                $this->writeAll($archive, $this->readAt($stage, $position, min(self::CHUNK_BYTES, $manifest['length'] - $position)));
-            }
-            if (!fflush($archive)) {
-                throw new \RuntimeException('Cannot flush canonical append.');
-            }
         } finally {
             fclose($stage);
             fclose($archive);
@@ -155,25 +89,8 @@ final readonly class JsonlAppendJournal
         if (null === $manifest) {
             return null;
         }
-        $this->reconcile($path);
-        $size = filesize($path.'.append.work');
-        if (false === $size || $size > self::MAX_STAGED_BYTES) {
-            throw new \RuntimeException('Invalid prepared coordination work size.');
-        }
-        $bytes = file_get_contents($path.'.append.work');
-        if (false === $bytes) {
-            throw new \RuntimeException('Cannot read prepared coordination work.');
-        }
-        $encoded = json_decode($bytes, true, 16, \JSON_THROW_ON_ERROR);
-        if (!\is_array($encoded) || !\is_string($encoded['body'] ?? null)) {
-            throw new \RuntimeException('Invalid prepared coordination envelope.');
-        }
-        $descriptor = (new PhpSerializer())->decode($encoded)->getMessage();
-        if (!$descriptor instanceof PendingTransitionWorkDTO) {
-            throw new \RuntimeException('Invalid prepared coordination descriptor.');
-        }
 
-        return new VerifiedTransitionDTO(hash('sha256', json_encode($manifest, \JSON_THROW_ON_ERROR)), $descriptor->work, $descriptor->work['event_sequences'] ?? []);
+        return new VerifiedTransitionDTO($manifest['identity'], $manifest['run_id'], $manifest['sequences'], $manifest['predecessor']);
     }
 
     /**
@@ -183,15 +100,8 @@ final readonly class JsonlAppendJournal
      */
     public function verifiedStagedRecords(string $path, string $identity): array
     {
-        $manifest = $this->manifest($path);
-        if (null === $manifest || hash('sha256', json_encode($manifest, \JSON_THROW_ON_ERROR)) !== $identity) {
-            throw new \RuntimeException('Prepared transition identity changed before batch read.');
-        }
-        // Refresh byte/checksum fences, not the already-verified work object graph.
-        $this->reconcile($path);
-        if (!is_file($this->stagePath($path)) || hash_file('sha256', $this->stagePath($path)) !== $manifest['stage_hash']) {
-            throw new \RuntimeException('Staged canonical bytes are missing or corrupt.');
-        }
+        $manifest = $this->matchingManifest($path, $identity);
+        $this->checkBytes($path, $manifest, false);
         $contents = file_get_contents($this->stagePath($path));
         if (false === $contents || \strlen($contents) !== $manifest['length'] || hash('sha256', $contents) !== $manifest['stage_hash']) {
             throw new \RuntimeException('Staged canonical bytes are corrupt.');
@@ -217,30 +127,23 @@ final readonly class JsonlAppendJournal
 
     public function assertVerified(string $path, string $identity): void
     {
-        $manifest = $this->manifest($path);
-        if (null === $manifest || hash('sha256', json_encode($manifest, \JSON_THROW_ON_ERROR)) !== $identity) {
-            throw new \RuntimeException('Prepared transition identity changed before finalization.');
-        }
-        $this->reconcile($path);
+        $this->checkBytes($path, $this->matchingManifest($path, $identity), false);
     }
 
-    public function finalizeVerified(string $path, string $identity): void
+    public function finalizeVerified(string $path, string $identity, bool $committed): void
     {
-        // Coordination already consumed verified work. Recheck current physical
-        // evidence once under the owner's storage lock before publishing the cut.
-        $this->assertVerified($path, $identity);
+        $this->checkBytes($path, $this->matchingManifest($path, $identity), $committed, !$committed);
+        // Removing the manifest publishes the complete suffix. A crash after this
+        // point leaves at most an unreferenced stage, overwritten on next prepare.
         $this->filesystem->remove($this->manifestPath($path));
-        $this->filesystem->remove([$this->stagePath($path), $path.'.append.work']);
+        $this->filesystem->remove($this->stagePath($path));
     }
 
     public function assertReady(string $path): void
     {
-        if (null === $this->manifest($path)) {
-            return;
+        if (null !== $this->manifest($path)) {
+            throw new \RuntimeException('Owner transition requires coordination recovery; prepared evidence was retained.');
         }
-        $this->reconcile($path);
-        // Physical completion cannot establish mailbox/effect finalization.
-        throw new \RuntimeException('Owner transition requires coordination recovery; prepared evidence was retained.');
     }
 
     public function readableOffset(string $path, int $physicalSize): int
@@ -261,7 +164,74 @@ final readonly class JsonlAppendJournal
         return $manifest['offset'];
     }
 
-    /** @return array{version: int, offset: int, device: int, inode: int, boundary_length: int, boundary_hash: string, length: int, stage_hash: string, transition: bool, work_hash: string|null}|null */
+    /** @param Manifest $manifest */
+    private function checkBytes(string $path, array $manifest, bool $append, bool $discard = false): void
+    {
+        $archive = $this->open($path, 'r+b');
+        $stage = null;
+        try {
+            $stat = fstat($archive);
+            if (false === $stat || $stat['dev'] !== $manifest['device'] || $stat['ino'] !== $manifest['inode']
+                || $stat['size'] < $manifest['offset'] || $stat['size'] > $manifest['offset'] + $manifest['length']) {
+                throw new \RuntimeException('Canonical append predecessor or tail is inconsistent.');
+            }
+            $boundary = $this->readAt($archive, $manifest['offset'] - $manifest['boundary_length'], $manifest['boundary_length']);
+            if (hash('sha256', $boundary) !== $manifest['boundary_hash']) {
+                throw new \RuntimeException('Canonical append predecessor boundary changed.');
+            }
+            $present = $stat['size'] - $manifest['offset'];
+            if ($discard) {
+                if (0 !== $present) {
+                    throw new \RuntimeException('Cannot discard a transition with physical archive bytes.');
+                }
+
+                // A rolled-back decision needs no staged bytes to retry the input.
+                return;
+            }
+            if (!is_file($this->stagePath($path)) || hash_file('sha256', $this->stagePath($path)) !== $manifest['stage_hash']) {
+                throw new \RuntimeException('Staged canonical bytes are missing or corrupt.');
+            }
+            $stage = $this->open($this->stagePath($path), 'rb');
+            $stagedStat = fstat($stage);
+            if (false === $stagedStat || $stagedStat['size'] !== $manifest['length']) {
+                throw new \RuntimeException('Staged canonical bytes have inconsistent length.');
+            }
+            for ($position = 0; $position < $present; $position += self::CHUNK_BYTES) {
+                $bytes = min(self::CHUNK_BYTES, $present - $position);
+                if ($this->readAt($archive, $manifest['offset'] + $position, $bytes) !== $this->readAt($stage, $position, $bytes)) {
+                    throw new \RuntimeException('Canonical append suffix does not match prepared bytes.');
+                }
+            }
+            if (!$append) {
+                return;
+            }
+            $this->seek($archive, $manifest['offset'] + $present);
+            for ($position = $present; $position < $manifest['length']; $position += self::CHUNK_BYTES) {
+                $this->writeAll($archive, $this->readAt($stage, $position, min(self::CHUNK_BYTES, $manifest['length'] - $position)));
+            }
+            if (!fflush($archive)) {
+                throw new \RuntimeException('Cannot flush canonical append.');
+            }
+        } finally {
+            if (null !== $stage) {
+                fclose($stage);
+            }
+            fclose($archive);
+        }
+    }
+
+    /** @return Manifest */
+    private function matchingManifest(string $path, string $identity): array
+    {
+        $manifest = $this->manifest($path);
+        if (null === $manifest || $manifest['identity'] !== $identity) {
+            throw new \RuntimeException('Prepared transition identity changed before finalization.');
+        }
+
+        return $manifest;
+    }
+
+    /** @return Manifest|null */
     private function manifest(string $path): ?array
     {
         $file = $this->manifestPath($path);
@@ -269,7 +239,7 @@ final readonly class JsonlAppendJournal
             return null;
         }
         $size = filesize($file);
-        if (false === $size || $size > 4096) {
+        if (false === $size || $size > self::MAX_STAGED_BYTES) {
             throw new \RuntimeException('Invalid canonical append manifest size.');
         }
         $contents = file_get_contents($file);
@@ -277,16 +247,19 @@ final readonly class JsonlAppendJournal
             throw new \RuntimeException('Cannot read canonical append manifest.');
         }
         $data = json_decode($contents, true, 16, \JSON_THROW_ON_ERROR);
-        if (!\is_array($data) || 1 !== ($data['version'] ?? null)) {
+        if (!\is_array($data) || 2 !== ($data['version'] ?? null)) {
             throw new \RuntimeException('Invalid canonical append manifest.');
         }
-        if (true !== ($data['transition'] ?? null)) {
-            throw new \RuntimeException('Pending append has no owner coordination evidence.');
+        $identity = $data['identity'] ?? null;
+        unset($data['identity']);
+        if ($identity !== hash('sha256', json_encode($data, \JSON_THROW_ON_ERROR))) {
+            throw new \RuntimeException('Prepared transition identity changed.');
         }
-        if (!\is_string($data['work_hash'] ?? null) || 1 !== preg_match('/^[a-f0-9]{64}$/D', $data['work_hash'])) {
-            throw new \RuntimeException('Invalid canonical coordination manifest.');
+        $data['identity'] = $identity;
+        if (!\is_string($data['run_id'] ?? null) || '' === $data['run_id'] || !\is_array($data['sequences'] ?? null) || [] === $data['sequences']) {
+            throw new \RuntimeException('Invalid canonical transition identity.');
         }
-        foreach (['offset', 'device', 'inode', 'boundary_length', 'length'] as $field) {
+        foreach (['predecessor', 'offset', 'device', 'inode', 'boundary_length', 'length'] as $field) {
             if (!\is_int($data[$field] ?? null) || $data[$field] < 0) {
                 throw new \RuntimeException('Invalid canonical append manifest scalar.');
             }
@@ -300,6 +273,7 @@ final readonly class JsonlAppendJournal
             }
         }
 
+        /* @var Manifest $data */
         return $data;
     }
 

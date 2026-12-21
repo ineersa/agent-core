@@ -50,21 +50,20 @@ final class JsonlRunEventLog
     }
 
     /**
-     * Allocates a contiguous seq block and appends already-validated events under the run lock.
+     * Allocates a contiguous seq block and stages already-validated events under the run lock.
      *
-     * @param list<RunEvent>       $events
-     * @param array<string, mixed> $work
+     * @param list<RunEvent> $events
      *
      * @return list<RunEvent>
      */
     public function appendMany(
         string $path,
         array $events,
+        int $expectedPredecessor,
         string $runLabel = 'run',
         ?int $dirMode = null,
-        array $work = [],
     ): array {
-        $runId = $events[0]->runId ?? $work['run_id'] ?? null;
+        $runId = $events[0]->runId ?? null;
         if (!\is_string($runId) || '' === $runId) {
             throw new \InvalidArgumentException('Prepared transition requires run identity.');
         }
@@ -73,9 +72,6 @@ final class JsonlRunEventLog
 
         try {
             (new JsonlAppendJournal())->assertReady($path);
-            if ([] === $work) {
-                throw new \InvalidArgumentException('Canonical append requires captured owner coordination work.');
-            }
             $predecessorSeq = 0;
             foreach ($this->reverseLines($path) as $line) {
                 $predecessor = $this->decodeLine($line);
@@ -85,10 +81,10 @@ final class JsonlRunEventLog
                 $predecessorSeq = $predecessor['seq'];
                 break;
             }
-            if (($work['predecessor_seq'] ?? null) !== $predecessorSeq) {
+            if ($expectedPredecessor !== $predecessorSeq) {
                 throw new \RuntimeException('Canonical transition predecessor sequence changed.');
             }
-            $seqBlock = [] === $events ? [] : $this->sequenceAllocator->allocateBlock(
+            $seqBlock = $this->sequenceAllocator->allocateBlock(
                 FileRunSequenceAllocator::counterPathForEventsLog($path),
                 \count($events),
                 fn (): int => $this->bootstrapReader->readMaxSeq($path),
@@ -108,7 +104,7 @@ final class JsonlRunEventLog
                     yield json_encode($this->eventPayloadNormalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR)."\n";
                 }
             })();
-            (new JsonlAppendJournal())->append($path, $records, $work);
+            (new JsonlAppendJournal())->append($path, $records, $runId, $predecessorSeq);
 
             return $persisted;
         } finally {
@@ -122,8 +118,8 @@ final class JsonlRunEventLog
         $lock->acquire(true);
         try {
             $pending = (new JsonlAppendJournal())->verifiedPending($path);
-            if (null !== $pending && ($pending->work['run_id'] ?? null) !== $runId) {
-                throw new \RuntimeException('Prepared work run identity mismatch.');
+            if (null !== $pending && $pending->runId !== $runId) {
+                throw new \RuntimeException('Prepared transition run identity mismatch.');
             }
 
             return $pending;
@@ -140,8 +136,8 @@ final class JsonlRunEventLog
         $lock = $this->lockFactory->createLock('hatfield-run-'.$runId);
         $lock->acquire(true);
         try {
-            if (($verified->work['run_id'] ?? null) !== $runId) {
-                throw new \RuntimeException('Prepared work run identity mismatch.');
+            if ($verified->runId !== $runId) {
+                throw new \RuntimeException('Prepared transition run identity mismatch.');
             }
 
             $records = (new JsonlAppendJournal())->verifiedStagedRecords($path, $verified->identity);
@@ -184,8 +180,8 @@ final class JsonlRunEventLog
         $lock = $this->lockFactory->createLock('hatfield-run-'.$runId);
         $lock->acquire(true);
         try {
-            if (($verified->work['run_id'] ?? null) !== $runId) {
-                throw new \RuntimeException('Prepared work run identity mismatch.');
+            if ($verified->runId !== $runId) {
+                throw new \RuntimeException('Prepared transition run identity mismatch.');
             }
             (new JsonlAppendJournal())->assertVerified($path, $verified->identity);
         } finally {
@@ -193,16 +189,18 @@ final class JsonlRunEventLog
         }
     }
 
-    public function finalizeVerifiedTransition(string $path, string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $path, string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         $lock = $this->lockFactory->createLock('hatfield-run-'.$runId);
         $lock->acquire(true);
         try {
-            if (($verified->work['run_id'] ?? null) !== $runId) {
-                throw new \RuntimeException('Prepared work run identity mismatch.');
+            if ($verified->runId !== $runId) {
+                throw new \RuntimeException('Prepared transition run identity mismatch.');
             }
-            (new JsonlAppendJournal())->finalizeVerified($path, $verified->identity);
-            $this->historyIndex->updateAfterCommit($this, $path, $runId);
+            (new JsonlAppendJournal())->finalizeVerified($path, $verified->identity, $committed);
+            if ($committed) {
+                $this->historyIndex->updateAfterCommit($this, $path, $runId);
+            }
         } finally {
             $lock->release();
         }

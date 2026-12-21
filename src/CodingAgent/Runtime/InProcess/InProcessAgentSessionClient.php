@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\InProcess;
 
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
@@ -89,6 +90,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
         private readonly HatfieldSessionStore $sessionMetaStore,
         private readonly ModelResolver $modelResolver,
         private readonly MessageBusInterface $commandBus,
+        private readonly ApplicationDbTransactionInterface $transactions,
         private readonly BashBackgroundRequestService $backgroundRequests,
         private readonly BackgroundProcessManager $backgroundProcesses,
         private readonly ChildInvocationBackgroundService $childBackground,
@@ -357,7 +359,7 @@ final class InProcessAgentSessionClient implements AgentSessionClient
             throw new \InvalidArgumentException('repair requires a non-empty runId.');
         }
 
-        $envelope = $this->commandBus->dispatch(new RepairSession($runId, $apply, Uuid::v4()->toRfc4122()));
+        $envelope = $this->commandBus->dispatch(new RepairSession($runId, $apply, Uuid::v4()->toRfc4122(), $this->transactions->committedTransition($runId)));
         $result = $envelope->last(HandledStamp::class)?->getResult();
         if (!$result instanceof RepairResult) {
             throw new \LogicException('In-process repair requires synchronous owner handling.');

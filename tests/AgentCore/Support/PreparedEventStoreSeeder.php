@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Tests\Support;
 
+use Ineersa\AgentCore\Application\Pipeline\LocalMetadataCoordinator;
+use Ineersa\AgentCore\Application\Pipeline\TransitionPlanFactory;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Psr\Container\ContainerInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Test-only seeding through the supported prepared-transition API.
@@ -37,20 +42,30 @@ final class PreparedEventStoreSeeder
             }
         }
 
-        $persisted = $store->appendTransition($events, [
-            'run_id' => $runId,
-            'predecessor_seq' => $store->latestSequenceFor($runId) ?? 0,
-            'effects' => [],
-            'actions' => [],
-            'post_commit_effects' => [],
-            'after_turn_hooks' => false,
-        ]);
+        $persisted = $store->appendTransition($events, $store->latestSequenceFor($runId) ?? 0);
         $pending = $store->verifiedPendingTransition($runId);
         if (null === $pending) {
             throw new \RuntimeException('PreparedEventStoreSeeder requires a verified pending transition.');
         }
-        $store->finalizeVerifiedTransition($runId, $pending);
+        $store->finalizeVerifiedTransition($runId, $pending, true);
 
         return $persisted;
+    }
+
+    /** Simulate process loss immediately after the real metadata transaction.
+     * @param list<RunEvent> $events
+     * @param list<object>   $actions
+     */
+    public static function commitBeforePublication(ContainerInterface $container, string $runId, int $predecessor, array $events, array $actions = []): void
+    {
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        if ([] !== $events) {
+            $store->appendTransition($events, $predecessor);
+            $pending = $store->verifiedPendingTransition($runId);
+        } else {
+            $pending = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId, [], $predecessor);
+        }
+        $plan = $container->get(TransitionPlanFactory::class)->create($runId, $pending, [], $actions);
+        $container->get(LocalMetadataCoordinator::class)->apply($plan, static fn () => null);
     }
 }

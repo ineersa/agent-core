@@ -23,38 +23,36 @@ final class DeferredAfterTurnCoordinationHandlerTest extends IsolatedKernelTestC
     {
         yield 'run' => ['run'];
         yield 'predecessor' => ['predecessor'];
-        yield 'action' => ['action'];
         yield 'allocated sequences' => ['sequences'];
     }
 
     #[DataProvider('mismatchedIdentities')]
-    public function testReusedWorkRetainsCoordinationIdentityChecks(string $mismatch): void
+    public function testObservationRetainsOwnerAndSequenceChecks(string $mismatch): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('identity fence');
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
         $message = new ObserveDeferredSubagentBatchChildTurnMessage('batch', 1, $run, RunStatus::Completed, 1, [new AfterTurnCommitEventSummary(0, 'agent_end', [])]);
         $action = new DeferredAfterTurnCoordinationDTO($run, 0, $message);
-        $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', [])], ['run_id' => $run, 'predecessor_seq' => 0, 'after_turn_actions' => [$action]]);
+        $store->appendTransition([new RunEvent($run, 0, 0, 'agent_end', [])], 0);
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
-        $action = $pending->work['after_turn_actions'][0];
+        $action = $action->bindCanonicalSequences($pending->eventSequences);
         if ('run' === $mismatch) {
-            $pending = new VerifiedTransitionDTO($pending->identity, array_replace($pending->work, ['run_id' => 'different']), $pending->eventSequences);
+            $pending = new VerifiedTransitionDTO($pending->identity, 'different', $pending->eventSequences);
         } elseif ('predecessor' === $mismatch) {
             $action = new DeferredAfterTurnCoordinationDTO($run, 1, $action->message);
         } elseif ('action' === $mismatch) {
             $action = new DeferredAfterTurnCoordinationDTO($run, 0, new ObserveDeferredSubagentBatchChildTurnMessage('different', 1, $run, RunStatus::Completed, 1, $action->message->committedEvents));
         } else {
-            $pending = new VerifiedTransitionDTO($pending->identity, $pending->work, [999]);
+            $pending = new VerifiedTransitionDTO($pending->identity, $run, [999]);
         }
         try {
             $container->get(DeferredAfterTurnCoordinationHandler::class)($action, $pending);
             $this->fail('Mismatched captured identities cannot coordinate.');
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString(match ($mismatch) {
-                'run' => 'work run identity mismatch',
-                'predecessor', 'action' => 'verified owner transition',
+                'run', 'predecessor' => 'verified owner transition',
                 'sequences' => 'allocated canonical sequences',
             }, $exception->getMessage());
         }
@@ -69,24 +67,26 @@ final class DeferredAfterTurnCoordinationHandlerTest extends IsolatedKernelTestC
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
         $event = new RunEvent($run, 0, 1, 'agent_end', ['status' => 'completed']);
         $summary = new AfterTurnCommitEventSummary(0, 'agent_end', ['status' => 'completed']);
-        $work = ['run_id' => $run, 'predecessor_seq' => 0];
+        $store->appendTransition([$event], 0);
         $mismatch = new ObserveDeferredSubagentBatchChildTurnMessage('batch', 1, $run, RunStatus::Completed, 1, [$summary, $summary]);
         try {
-            $store->appendTransition([$event], $work + ['after_turn_actions' => [new DeferredAfterTurnCoordinationDTO($run, 0, $mismatch)]]);
+            (new DeferredAfterTurnCoordinationDTO($run, 0, $mismatch))->bindCanonicalSequences($store->verifiedPendingTransition($run)->eventSequences);
             $this->fail('A mismatched observation cannot publish an intent.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Child observation differs from the staged event batch.', $exception->getMessage());
         }
+        $container->get(PendingTransitionRecovery::class)->recover($run);
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertNull($store->latestSequenceFor($run));
         $message = new ObserveDeferredSubagentBatchChildTurnMessage('batch', 1, $run, RunStatus::Completed, 1, [$summary]);
-        $store->appendTransition([$event], $work + ['after_turn_actions' => [new DeferredAfterTurnCoordinationDTO($run, 0, $message)]]);
+        $store->appendTransition([$event], 0);
         $pending = $store->verifiedPendingTransition($run);
         $this->assertNotNull($pending);
         $this->assertSame([2], $pending->eventSequences);
-        $this->assertSame(2, $pending->work['after_turn_actions'][0]->message->committedEvents[0]->seq);
-        $this->assertSame(0, $pending->work['after_turn_actions'][0]->message->predecessorSequence);
-        $container->get(PendingTransitionRecovery::class)->recover($run);
+        $bound = (new DeferredAfterTurnCoordinationDTO($run, 0, $message))->bindCanonicalSequences($pending->eventSequences);
+        $this->assertSame(2, $bound->message->committedEvents[0]->seq);
+        $this->assertSame(0, $bound->message->predecessorSequence);
+        $store->finalizeVerifiedTransition($run, $pending, true);
         $this->assertSame(2, $store->latestSequenceFor($run));
     }
 }

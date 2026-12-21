@@ -24,7 +24,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
  * deltas belongs to {@see ToolBatchStoreInterface} under verified transitions.
  *
  * Cross-process coordination pipeline:
- *   1. {@see LlmStepResultHandler} calls {@see prepareRegistration()} once and journals
+ *   1. {@see LlmStepResultHandler} calls {@see prepareRegistration()} once and prepares
  *      the captured {@see RegisterToolBatchDTO}.
  *   2. Local metadata applies that exact membership; later collect/human deltas
  *      arm subsequent calls through the same store.

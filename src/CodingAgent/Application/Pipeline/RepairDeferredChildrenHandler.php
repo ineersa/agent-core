@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Application\Pipeline;
 
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
-use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
@@ -16,6 +18,7 @@ use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -23,10 +26,12 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 final readonly class RepairDeferredChildrenHandler implements CoordinationActionValidatorInterface
 {
     public function __construct(
-        private PreparedTransitionEventStoreInterface $store,
         private DeferredSubagentBatchRepository $deferredBatches,
+        private DeferredSubagentChildRepository $children,
+        private RunLockManager $locks,
         private DeferredSubagentBatchRecoveryService $deferredRecovery,
         private ActiveRunContextInterface $registry,
+        private RunOperationalStatusReaderInterface $statuses,
         private OwnerRunInitializationMiddleware $initialization,
         private RunMessageProcessor $processor,
         private SessionRepairServiceInterface $repair,
@@ -34,14 +39,15 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
     }
 
     #[AsMessageHandler(bus: 'agent.command.bus')]
-    public function __invoke(RepairDeferredChildrenDTO $action): void
+    public function __invoke(RepairDeferredChildrenDTO $action, VerifiedTransitionDTO $transition): void
     {
         $this->validate($action);
-        $pending = $this->store->verifiedPendingTransition($action->runId);
-        if (null === $pending || !array_any($pending->work['actions'] ?? [], static fn (mixed $captured): bool => $captured instanceof RepairDeferredChildrenDTO && serialize($captured) === serialize($action))) {
-            throw new \RuntimeException('Deferred child maintenance requires its complete verified owner transition.');
+        if ($transition->runId !== $action->runId) {
+            throw new \RuntimeException('Deferred child maintenance requires its owner transition.');
         }
 
+        // Each child commits independently. If interrupted, a new explicit repair
+        // re-evaluates what remains; do not replay a stale list automatically.
         foreach ($action->obligations as $obligation) {
             $batch = $this->deferredBatches->findByLifecycleId($obligation->lifecycleId);
             // Original parent-turn fence: an old repair must not touch a newer generation.
@@ -65,22 +71,31 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
                 throw new \RuntimeException('Invalid captured deferred child cancellation.');
             }
 
-            $childCommand = new RepairSession($obligation->childRunId, true, $action->commandId);
-            $this->initialization->initializeForOwner($obligation->childRunId, $childCommand);
-            $state = $this->registry->requireLoaded($obligation->childRunId);
-            if ($state->status->isTerminal() || RunStatus::WaitingHuman === $state->status) {
-                continue;
-            }
-            if (RunStatus::Cancelling !== $state->status) {
-                $key = 'repair-cancel-'.$action->commandId.'-'.$obligation->childRunId;
-                $this->processor->process('repair', new ApplyCommand($obligation->childRunId, $state->turnNo, $key, 1, $key, CoreCommandKind::Cancel, ['reason' => 'Cancelled by session repair.']));
-            }
-            if (RunStatus::Cancelling === $this->registry->requireLoaded($obligation->childRunId)->status) {
-                $childResult = $this->repair->repair($obligation->childRunId, true, $action->commandId);
-                if (null !== $childResult->refusalReason) {
-                    throw new \RuntimeException('Captured child cancellation repair was refused: '.$childResult->message);
+            $childRunId = $obligation->childRunId;
+            $this->locks->synchronized($childRunId, function () use ($childRunId, $action, $obligation): void {
+                // A resume can rebind the run while the old batch header survives.
+                // Check current membership at the same locked admission as cancellation.
+                if ($this->children->findByChildRunId($childRunId)?->batchLifecycleId !== $obligation->lifecycleId) {
+                    return;
                 }
-            }
+                $childCommand = new RepairSession($childRunId, true, $action->commandId, null);
+                $this->initialization->initializeForOwner($childRunId, $childCommand);
+                $state = $this->registry->requireLoaded($childRunId);
+                if ($state->status->isTerminal() || RunStatus::WaitingHuman === $state->status) {
+                    return;
+                }
+                if (RunStatus::Cancelling !== $state->status) {
+                    $key = 'repair-cancel-'.$action->commandId.'-'.$childRunId;
+                    $this->processor->process('repair', new ApplyCommand($childRunId, $state->turnNo, $key, 1, $key, CoreCommandKind::Cancel, ['reason' => 'Cancelled by session repair.']));
+                }
+                // An idle child finishes synchronously and leaves the registry.
+                if (RunStatus::Cancelling === $this->statuses->findOperationalStatus($childRunId)?->status) {
+                    $childResult = $this->repair->repair($childRunId, true, $action->commandId);
+                    if (null !== $childResult->refusalReason) {
+                        throw new \RuntimeException('Captured child cancellation repair was refused: '.$childResult->message);
+                    }
+                }
+            });
         }
     }
 

@@ -50,12 +50,10 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
         $this->eventLog = new JsonlRunEventLog($eventPayloadNormalizer, $lockFactory, $sequenceAllocator, $bootstrapReader, $logger, $presentations);
     }
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
         if ([] === $events) {
-            if (!\is_string($work['run_id'] ?? null)) {
-                throw new \InvalidArgumentException('Prepared decision requires run identity.');
-            }
+            throw new \InvalidArgumentException('Cannot stage an empty transition.');
         }
         foreach ($events as $event) {
             if ($event->runId !== $events[0]->runId) {
@@ -63,7 +61,7 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
             }
         }
 
-        return $this->eventLog->appendMany($this->eventsPath($events[0]->runId ?? $work['run_id']), $events, work: $work);
+        return $this->eventLog->appendMany($this->eventsPath($events[0]->runId), $events, expectedPredecessor: $predecessorSeq);
     }
 
     public function verifiedPendingTransition(string $runId): ?VerifiedTransitionDTO
@@ -76,9 +74,9 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
         return $this->eventLog->verifiedPendingBatch($this->eventsPath($runId), $runId, $verified);
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
-        $this->eventLog->finalizeVerifiedTransition($this->eventsPath($runId), $runId, $verified);
+        $this->eventLog->finalizeVerifiedTransition($this->eventsPath($runId), $runId, $verified, $committed);
     }
 
     public function assertVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void

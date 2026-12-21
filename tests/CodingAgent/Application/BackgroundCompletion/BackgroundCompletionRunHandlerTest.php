@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
-use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -19,6 +18,7 @@ use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
@@ -49,7 +49,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
 {
     public function testPendingBashWorkWrittenBeforeCleanupStillDecodes(): void
     {
-        // The mailbox, transition journal and queue store native PHP objects.
+        // The mailbox and queue store native PHP objects.
         // Every Bash delivery through 0.3.11 carried these null properties too.
         $origin = ['kind' => 'bash', 'process_id' => 41];
         $serializer = new PhpSerializer();
@@ -217,7 +217,7 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
     private function commit(RunState $state, HandlerResult $result): void
     {
         $c = self::getContainer();
-        $c->get(PreparedTransitionEventStoreInterface::class)->appendTransition($result->events, ['run_id' => $state->runId, 'predecessor_seq' => $state->lastSeq, 'actions' => $result->postCommitActions]);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $state->runId, $state->lastSeq, $result->events, $result->postCommitActions);
         $c->get(PendingTransitionRecovery::class)->recover($state->runId);
     }
 }

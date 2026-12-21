@@ -5,38 +5,88 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\AgentCore\Application\Handler\CommandMailboxCoordinationFactory;
-use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
-use Ineersa\AgentCore\Application\Handler\RunLockManager;
-use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
+use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Coordination\MarkCommandAppliedDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
-use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\AgentCore\Tests\Support\TestMessageBus;
-use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\InMemoryStore;
-use Symfony\Component\Messenger\MessageBusInterface;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Process\Process;
 
 final class PendingTransitionRecoveryTest extends IsolatedKernelTestCase
 {
+    /** Process exit is required to prove SQLite rollback and restart outside DAMA. */
+    #[TestWith(['before-commit'])]
+    #[TestWith(['committed'])]
+    #[TestWith(['partial'])]
+    #[TestWith(['published'])]
+    public function testRestartAtCommitBoundaries(string $phase): void
+    {
+        $dir = TestDirectoryIsolation::createProjectTempDir('append-process');
+        try {
+            $this->assertSame($dir, realpath($dir));
+            TestDirectoryIsolation::createHatfieldTree($dir, withSessions: true);
+            $invoke = function (string $phase, ?string $run = null) use ($dir): string {
+                $process = new Process([\PHP_BINARY, __DIR__.'/Support/InterruptTransition.php', $phase, ...(null === $run ? [] : [$run])], $dir, [
+                    'HATFIELD_SESSION_ID' => false, 'HATFIELD_CWD' => $dir, 'APP_ENV' => 'test', 'APP_DEBUG' => '0',
+                    'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $dir.'/state.sqlite',
+                ], timeout: 8.0);
+                $this->assertSame('recover' === $phase ? 0 : 77, $process->run(), $process->getOutput().$process->getErrorOutput());
+
+                return $process->getOutput();
+            };
+            $run = $invoke($phase);
+            $this->assertMatchesRegularExpression('/^[0-9]+$/D', $run);
+            $path = $dir.'/.hatfield/sessions/'.$run.'/events.jsonl';
+            $this->assertSame($path, realpath($path));
+            if ('before-commit' === $phase) {
+                $this->assertSame([null, null, true, null, 0], json_decode($invoke('recover', $run), true, flags: \JSON_THROW_ON_ERROR));
+                $this->assertFileDoesNotExist($path.'.append.pending.json');
+                $this->assertSame('', file_get_contents($path));
+                $invoke('retry', $run);
+            }
+            $published = 'published' === $phase;
+            $bytes = file_get_contents($published ? $path : $path.'.append.staged');
+            $last = 'before-commit' === $phase ? 4 : 2;
+            if (!$published) {
+                $this->assertSame('partial' === $phase ? substr($bytes, 0, 31) : '', file_get_contents($path));
+                $manifest = json_decode(file_get_contents($path.'.append.pending.json'), true, flags: \JSON_THROW_ON_ERROR);
+                $this->assertSame([$last - 1, $last], $manifest['sequences']);
+                $invoke('interrupt-recovery', $run);
+                $this->assertSame($bytes, file_get_contents($path));
+                $this->assertFileExists($path.'.append.pending.json');
+            }
+            [$before, $after, $queued, $decision, $sent] = json_decode($invoke('recover', $run), true, flags: \JSON_THROW_ON_ERROR);
+            $this->assertSame([$published ? $last : null, $last, false, 0], [$before, $after, $queued, $sent]);
+            $this->assertNotNull($decision);
+            if (!$published) {
+                $this->assertSame($manifest['identity'], $decision);
+            }
+            $this->assertSame($bytes, file_get_contents($path));
+            $this->assertFileDoesNotExist($path.'.append.pending.json');
+            $this->assertFileDoesNotExist($path.'.append.staged');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
+    }
+
     public function testMailboxPreparationAndRecoveryPreserveOnePendingCommand(): void
     {
         $container = self::getContainer();
@@ -51,17 +101,21 @@ final class PendingTransitionRecoveryTest extends IsolatedKernelTestCase
         $retry = $handler->handle($message, $state);
         $this->assertEquals($result->postCommitActions, $retry->postCommitActions);
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition($result->events, ['run_id' => $run, 'predecessor_seq' => 0, 'actions' => $result->postCommitActions]);
+        $store->appendTransition($result->events, 0);
         $this->assertFalse($commands->has($run, $message->idempotencyKey()));
-        $bus = $container->get('agent.command.bus');
-        $this->recovery($bus)->recover($run);
+        $recovery = $container->get(PendingTransitionRecovery::class);
+        $recovery->recover($run);
+        $this->assertNull($store->latestSequenceFor($run));
+        $this->assertFalse($commands->has($run, $message->idempotencyKey()));
+        PreparedEventStoreSeeder::commitBeforePublication($container, $run, 0, $retry->events, $retry->postCommitActions);
+        $recovery->recover($run);
         $this->assertNull($store->verifiedPendingTransition($run));
         $pending = $commands->pending($run);
         $this->assertCount(1, $pending);
         $this->assertSame($message->idempotencyKey(), $pending[0]->idempotencyKey);
         $this->assertSame($message->payload, $pending[0]->payload);
-        $this->assertSame(1, $store->latestSequenceFor($run));
-        $this->recovery($bus)->recover($run);
+        $this->assertSame(2, $store->latestSequenceFor($run));
+        $recovery->recover($run);
         $this->assertEquals($pending, $commands->pending($run));
     }
 
@@ -71,38 +125,39 @@ final class PendingTransitionRecoveryTest extends IsolatedKernelTestCase
         $run = $container->get(HatfieldSessionStore::class)->createSession('unsupported coordination');
         $commands = $container->get(CommandStoreInterface::class);
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition([], ['run_id' => $run, 'predecessor_seq' => 0, 'actions' => [new MarkCommandAppliedDTO($run, 'must-not-apply'), new \stdClass()]]);
+        $state = RunState::queued($run);
+        $container->get(ActiveRunContextInterface::class)->loadRecovered($state);
+        $commands->enqueue(new PendingCommand($run, 'steer', 'must-not-apply', []));
         try {
-            $this->recovery($container->get('agent.command.bus'))->recover($run);
+            $container->get(RunCommit::class)->commit($state, $state, [], postCommitActions: [new MarkCommandAppliedDTO($run, 'must-not-apply'), new \stdClass()]);
             $this->fail('Unsupported work must not finalize.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Owner transition requires coordination recovery for unsupported action.', $exception->getMessage());
         }
-        $this->assertFalse($commands->has($run, 'must-not-apply'));
-        $this->assertNotNull($store->verifiedPendingTransition($run));
+        $this->assertTrue($commands->has($run, 'must-not-apply'));
+        $this->assertNull($store->verifiedPendingTransition($run));
     }
 
-    public function testRecoveryReleasesWarmRegistryAndSendsAfterOwnerLockRelease(): void
+    public function testDatabaseReadFailureRetainsStageAndWarmRecoveryReleasesRegistry(): void
     {
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('warm registry invalidation');
-        $request = new ExecuteLlmStep($run, 1, 'execution', 1, 'original-request', 'tools');
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition([], ['run_id' => $run, 'predecessor_seq' => 0, 'effects' => [$request]]);
         $registry = $container->get(ActiveRunContextInterface::class);
-        $registry->loadRecovered(new RunState(runId: $run, status: RunStatus::Running, turnNo: 1));
-        $this->assertSame($run, $registry->requireLoaded($run)->runId);
-        // Finalization and registry release happen under the owner lock.
-        // Broker publication is scheduled after release and cannot keep the
-        // warm predecessor alive.
-        $bus = new TestMessageBus();
-        $locks = new RunLockManager(new LockFactory(new InMemoryStore()));
-        $locks->synchronized($run, function () use ($bus, $locks, $run): void {
-            $this->recovery($bus, $locks)->recover($run);
-            $this->assertSame([], $bus->messages, 'Recovery must not send while the owner lock is held.');
-        });
-        $this->assertEquals([$request], $bus->messages);
-        $this->assertNull($store->verifiedPendingTransition($run));
+        $registry->loadRecovered(RunState::queued($run));
+        PreparedEventStoreSeeder::commitBeforePublication($container, $run, 0, [new RunEvent($run, 0, 0, 'run_started', [])]);
+        $transactions = $this->createStub(ApplicationDbTransactionInterface::class);
+        $transactions->method('committedTransition')->willThrowException(new \RuntimeException('Database unavailable'));
+        try {
+            (new PendingTransitionRecovery($store, $registry, $transactions))->recover($run);
+            $this->fail('Read errors are not rollback decisions.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Database unavailable', $error->getMessage());
+        }
+        $this->assertNotNull($store->verifiedPendingTransition($run));
+        $this->assertNull($store->latestSequenceFor($run));
+        $container->get(PendingTransitionRecovery::class)->recover($run);
+        $this->assertSame(1, $store->latestSequenceFor($run));
         $this->expectException(RunContextNotLoadedException::class);
         $registry->requireLoaded($run);
     }
@@ -129,32 +184,18 @@ final class PendingTransitionRecoveryTest extends IsolatedKernelTestCase
         $decision = CommandMailboxCoordinationFactory::finalize(new HandlerResult(events: $events));
         $this->assertSame(['first', 'second'], array_map(static fn ($event): string => $event->payload['idempotency_key'], $events));
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $store->appendTransition($events, ['run_id' => $run, 'predecessor_seq' => 0, 'actions' => $decision->postCommitActions]);
-        $this->assertCount(2, $commands->pending($run));
+        PreparedEventStoreSeeder::commitBeforePublication($container, $run, 0, $events, $decision->postCommitActions);
+        $this->assertSame([], $commands->pending($run));
         // This later enqueue is outside the captured cutoff and must survive recovery.
         $commands->enqueue(new PendingCommand($run, 'steer', 'later', $payload));
-        $bus = $container->get('agent.command.bus');
-        $this->recovery($bus)->recover($run);
+        $recovery = $container->get(PendingTransitionRecovery::class);
+        $recovery->recover($run);
         $this->assertSame(['later'], array_column($commands->pending($run), 'idempotencyKey'));
         $this->assertFalse($commands->has($run, 'first'));
         $this->assertFalse($commands->has($run, 'second'));
         $this->assertNull($store->verifiedPendingTransition($run));
         $this->assertSame(2, $store->latestSequenceFor($run));
-        $this->recovery($bus)->recover($run);
+        $recovery->recover($run);
         $this->assertSame(['later'], array_column($commands->pending($run), 'idempotencyKey'));
-    }
-
-    private function recovery(MessageBusInterface $bus, ?RunLockManager $locks = null): PendingTransitionRecovery
-    {
-        $container = self::getContainer();
-
-        $store = $container->get(PreparedTransitionEventStoreInterface::class);
-
-        return new PendingTransitionRecovery(
-            $store,
-            $container->get(ActiveRunContextInterface::class),
-            TestTransitionFinalizerFactory::create($store, new StepDispatcher($bus, $bus, new TestLogger(), events: new EventDispatcher()), batches: $container->get(ToolBatchStoreInterface::class), commands: $container->get(CommandStoreInterface::class), locks: $locks),
-            $container->get(CoordinationActionValidator::class),
-        );
     }
 }

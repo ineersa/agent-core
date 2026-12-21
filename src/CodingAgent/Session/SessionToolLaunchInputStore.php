@@ -26,40 +26,29 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
         $lock = $this->lockFactory->createLock('tool-launch-input.'.hash('sha256', $runId.'|'.$toolCallId));
         $lock->acquire(true);
         try {
-            $this->filesystem->mkdir(\dirname($path), 0700);
-            $staging = $this->filesystem->tempnam(\dirname($path), '.staging-');
-            try {
-                $header = compact('runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
-                $this->filesystem->appendToFile($staging, json_encode($header, \JSON_THROW_ON_ERROR)."\n");
-                $bytes = filesize($staging);
-                $sha256 = hash_file('sha256', $staging);
-                if (false === $bytes || false === $sha256) {
-                    throw new \RuntimeException('Cannot seal tool launch input.');
-                }
-                if (is_link($path)) {
-                    throw new \RuntimeException('Tool launch input cannot be a symbolic link.');
-                }
-                if (is_file($path)) {
-                    if ($sha256 !== hash_file('sha256', $path)) {
-                        throw new \RuntimeException('Conflicting immutable tool launch input.');
-                    }
-                } else {
-                    $stream = fopen($staging, 'rb');
-                    if (false === $stream) {
-                        throw new \RuntimeException('Cannot open staged tool launch input.');
-                    }
-                    try {
-                        $this->filesystem->dumpFile($path, $stream);
-                        $this->filesystem->chmod($path, 0600);
-                    } finally {
-                        fclose($stream);
-                    }
-                }
-
-                return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, $sha256, $bytes);
-            } finally {
-                $this->filesystem->remove($staging);
+            if (is_link($path)) {
+                throw new \RuntimeException('Tool launch input cannot be a symbolic link.');
             }
+            if (is_file($path)) {
+                // A rollback can leave the sealed input before batch registration.
+                // Attachment may have refreshed AGENTS.md; it is not a new invocation.
+                $bytes = filesize($path);
+                $sha256 = hash_file('sha256', $path);
+                if (false === $bytes || false === $sha256) {
+                    throw new \RuntimeException('Cannot verify sealed tool launch input.');
+                }
+                $reference = new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, $sha256, $bytes);
+                $this->readFile($reference);
+
+                return $reference;
+            }
+            $this->filesystem->mkdir(\dirname($path), 0700);
+            $header = compact('runId', 'turnNo', 'stepId', 'toolCallId', 'model', 'agentsContext');
+            $line = json_encode($header, \JSON_THROW_ON_ERROR)."\n";
+            $this->filesystem->dumpFile($path, $line);
+            $this->filesystem->chmod($path, 0600);
+
+            return new ToolLaunchInputReferenceDTO($runId, $turnNo, $stepId, $toolCallId, $model, hash('sha256', $line), \strlen($line));
         } finally {
             $lock->release();
         }
@@ -114,8 +103,11 @@ final readonly class SessionToolLaunchInputStore implements ToolLaunchInputStore
                 throw new \RuntimeException('Missing or corrupt tool launch input.');
             }
             $line = fgets($stream);
-            $header = false !== $line ? json_decode($line, true, flags: \JSON_THROW_ON_ERROR) : null;
-            if (!\is_array($header) || ($header['runId'] ?? null) !== $reference->producingRunId
+            if (false === $line || \strlen($line) !== $bytes || !str_ends_with($line, "\n")) {
+                throw new \RuntimeException('Missing or corrupt tool launch input.');
+            }
+            $header = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+            if (!\is_array($header) || !\is_string($header['agentsContext'] ?? null) || ($header['runId'] ?? null) !== $reference->producingRunId
                 || ($header['turnNo'] ?? null) !== $reference->producingTurnNo
                 || ($header['stepId'] ?? null) !== $reference->producingStepId
                 || ($header['toolCallId'] ?? null) !== $reference->toolCallId

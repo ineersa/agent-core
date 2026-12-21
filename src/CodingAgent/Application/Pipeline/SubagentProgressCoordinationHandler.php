@@ -9,11 +9,10 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Application\Message\ConsumeSubagentProgressDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\MessageBusInterface;
 
 final readonly class SubagentProgressCoordinationHandler implements CoordinationActionValidatorInterface
 {
-    public function __construct(private DeferredSubagentBatchRepository $batchRepository, private MessageBusInterface $commandBus)
+    public function __construct(private DeferredSubagentBatchRepository $batchRepository)
     {
     }
 
@@ -29,7 +28,6 @@ final readonly class SubagentProgressCoordinationHandler implements Coordination
             $revision = $action->discarded ? $current->aggregateProgressRevision : $action->revision;
             $this->batchRepository->markDeliveredProgressRevision($current->lifecycleId, $revision, $current->projectionVersion);
         }
-        $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($action->lifecycleId));
     }
 
     public function supports(object $action): bool

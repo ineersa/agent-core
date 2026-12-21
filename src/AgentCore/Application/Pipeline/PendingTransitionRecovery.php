@@ -4,18 +4,17 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Pipeline;
 
-use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 
-/** Owner-only reconciliation. Captured canonical coordination completes before ordinary message dispatch. */
+/** Under the owner lock, finish only the bytes SQLite committed. Never replay SQL or sends. */
 final readonly class PendingTransitionRecovery
 {
     public function __construct(
         private PreparedTransitionEventStoreInterface $store,
         private ActiveRunContextInterface $registry,
-        private TransitionFinalizer $finalizer,
-        private CoordinationActionValidator $actionValidator,
+        private ApplicationDbTransactionInterface $transactions,
     ) {
     }
 
@@ -25,28 +24,16 @@ final readonly class PendingTransitionRecovery
         if (null === $pending) {
             return;
         }
-        $work = $pending->work;
-        if (($work['run_id'] ?? null) !== $runId) {
+        if ($pending->runId !== $runId) {
             throw new \RuntimeException('Pending transition run identity mismatch.');
         }
-        $effects = [...($work['effects'] ?? []), ...($work['post_commit_effects'] ?? [])];
-        $actions = $work['actions'] ?? [];
-        $afterTurnActions = $work['after_turn_actions'] ?? [];
-        // Validate the entire recovery plan before applying any coordination.
-        foreach ([...$actions, ...$afterTurnActions] as $action) {
-            $this->actionValidator->validate($action);
-        }
-        $finalized = false;
+        // A database error is not a negative decision. Leave all evidence in place.
+        $committed = $this->transactions->committedTransition($runId) === $pending->identity;
         try {
-            $this->finalizer->complete($runId, $pending, $effects, $actions, $afterTurnActions);
-            $finalized = true;
+            $this->store->finalizeVerifiedTransition($runId, $pending, $committed);
         } finally {
-            // Cold replay must include the newly published suffix. A warm owner must
-            // not continue using its predecessor after recovered physical append,
-            // including when finalization completes before ordinary delivery.
-            if ($finalized || null === $this->store->verifiedPendingTransition($runId)) {
-                $this->registry->release($runId);
-            }
+            // Rebuild from the published cut, even if a publication listener failed.
+            $this->registry->release($runId);
         }
     }
 }

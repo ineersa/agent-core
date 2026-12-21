@@ -26,6 +26,7 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -162,7 +163,7 @@ final class ExtensionMessageConsumptionPolicyTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $this->assertNotNull($result->nextState);
-        $c->get(PreparedTransitionEventStoreInterface::class)->appendTransition($result->events, ['run_id' => $state->runId, 'predecessor_seq' => $state->lastSeq, 'actions' => $result->postCommitActions]);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $state->runId, $state->lastSeq, $result->events, $result->postCommitActions);
         $c->get(PendingTransitionRecovery::class)->recover($state->runId);
 
         return $result->nextState;

@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
+use Ineersa\CodingAgent\Session\JsonlAppendJournal;
 use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\JsonlRunEventLog;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
@@ -82,6 +83,9 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
         $path = $this->eventsPath();
 
         return $this->readLocks->synchronized($this->agentRunId, function () use ($path, $cursor): array {
+            // A failed startup reconciliation must not consume the only cursor
+            // wakeup against an old cut. Let Messenger retry the existing message.
+            (new JsonlAppendJournal())->assertReady($path);
             $observation = new JsonlPhysicalReadObservation();
             $decodedEventCount = 0;
             $events = [];
@@ -108,15 +112,10 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
         });
     }
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        if (($work['run_id'] ?? null) !== $this->agentRunId) {
-            throw new \InvalidArgumentException('Child prepared work identity mismatch.');
-        }
         if ([] === $events) {
-            if (!\is_string($work['run_id'] ?? null)) {
-                throw new \InvalidArgumentException('Prepared decision requires run identity.');
-            }
+            throw new \InvalidArgumentException('Cannot stage an empty transition.');
         }
         foreach ($events as $event) {
             if ($event->runId !== $events[0]->runId || $event->runId !== $this->agentRunId) {
@@ -124,7 +123,7 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
             }
         }
 
-        return $this->eventLog->appendMany($this->eventsPath(), $events, runLabel: 'child run', dirMode: SessionAgentArtifactPathResolver::DIR_PERMISSIONS, work: $work);
+        return $this->eventLog->appendMany($this->eventsPath(), $events, runLabel: 'child run', dirMode: SessionAgentArtifactPathResolver::DIR_PERMISSIONS, expectedPredecessor: $predecessorSeq);
     }
 
     public function verifiedPendingTransition(string $runId): ?VerifiedTransitionDTO
@@ -145,12 +144,12 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
         return $this->eventLog->verifiedPendingBatch($this->eventsPath(), $runId, $verified);
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         if ($runId !== $this->agentRunId) {
             throw new \InvalidArgumentException('Child finalization identity mismatch.');
         }
-        $this->eventLog->finalizeVerifiedTransition($this->eventsPath(), $runId, $verified);
+        $this->eventLog->finalizeVerifiedTransition($this->eventsPath(), $runId, $verified, $committed);
     }
 
     public function assertVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void

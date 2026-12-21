@@ -11,6 +11,10 @@ namespace Ineersa\AgentCore\Contract;
  */
 interface ApplicationDbTransactionInterface
 {
+    public function recordTransition(string $runId, string $identity): void;
+
+    public function committedTransition(string $runId): ?string;
+
     /**
      * @template T
      *

@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
@@ -19,6 +20,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
@@ -42,6 +44,7 @@ use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
@@ -71,9 +74,14 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
+use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionRunHandler;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
+use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
+use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
+use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
 use Ineersa\CodingAgent\Application\Message\SelectHistoryEntry;
+use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Compaction\AutoCompactionHookSubscriber;
 use Ineersa\CodingAgent\Compaction\ProviderContextUsageResolver;
@@ -93,6 +101,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
+use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
@@ -107,6 +116,7 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -114,9 +124,11 @@ use Symfony\Component\Lock\Exception\LockConflictedException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
+use Symfony\Component\Messenger\Exception\UnrecoverableExceptionInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -357,6 +369,141 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         yield 'manual maintenance' => [false];
     }
 
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testRepairUsesRetainedStatusAfterLostFollowUpWake(bool $selectFirstPrompt): void
+    {
+        $c = self::getContainer();
+        $run = $this->seedSessionOverTheCompactionThreshold('lost wake', 'completed');
+        $this->recoverCold($run);
+        $maintenance = $c->get(SessionMaintenanceHandler::class);
+        if ($selectFirstPrompt) {
+            $reply = $maintenance->select(new SelectHistoryEntry($run, 1, 'first'));
+            $this->assertSame(RuntimeEventTypeEnum::RunHistoryPositionChanged->value, $reply->type);
+        }
+        $turn = $c->get(ActiveRunContextInterface::class)->requireLoaded($run)->turnNo;
+        $bus = $c->get('agent.command.bus');
+        $bus->dispatch(new ApplyCommand($run, $turn, 'follow', 1, 'follow', 'follow_up', ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'continue']]]]));
+        $this->handleEverythingQueuedForTheOwner($selectFirstPrompt ? AdvanceRun::class : CompactRun::class);
+        $owner = $c->get('messenger.transport.run_control');
+        $lost = iterator_to_array($owner->get());
+        $this->assertCount(1, $lost);
+        $this->assertInstanceOf($selectFirstPrompt ? AdvanceRun::class : CompactRun::class, self::coordinationMessageOf($lost[0]));
+        $owner->reset();
+        $this->recoverCold($run);
+        $this->assertSame($selectFirstPrompt ? RunStatus::Completed : RunStatus::Running, $c->get(ActiveRunContextInterface::class)->requireLoaded($run)->status);
+        $this->assertSame(1, $maintenance->repair($this->repairCommand($run, true, 'retry'))->activeOperationsRedriven);
+        $this->assertInstanceOf(AdvanceRun::class, $this->consumeNextOwnerMessage());
+        $this->assertSame([], $c->get(CommandStoreInterface::class)->pending($run));
+        if (!$selectFirstPrompt) {
+            $this->assertInstanceOf(CompactRun::class, self::coordinationMessageOf(iterator_to_array($owner->get())[0]));
+        }
+    }
+
+    public function testRepairRestoresOnlyPendingShellAfterSelectingFirstPrompt(): void
+    {
+        $c = self::getContainer();
+        $run = $this->seedSessionOverTheCompactionThreshold('shell after selection', 'completed');
+        $this->recoverCold($run);
+        $maintenance = $c->get(SessionMaintenanceHandler::class);
+        $this->assertSame(RuntimeEventTypeEnum::RunHistoryPositionChanged->value, $maintenance->select(new SelectHistoryEntry($run, 1, 'first'))->type);
+        $shell = new ApplyShellCommand($run, 0, 'shell-step', 1, 'shell-key', '!pwd');
+        $c->get('agent.command.bus')->dispatch($shell, [new ReceivedStamp('run_control')]);
+        $tools = $c->get('messenger.transport.tool');
+        $this->assertCount(1, $tools->getSent());
+        $expected = $tools->getSent()[0]->getMessage()->reference;
+        $this->assertSame('shell', $expected->kind);
+        $tools->reset(); // Lose the send before a worker receives it.
+        $this->recoverCold($run);
+        $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+        $this->assertSame(RunStatus::Completed, $state->status);
+        $this->assertSame([$expected->toolCallId => true], $state->pendingShellToolCalls);
+        $maintenance->repair($this->repairCommand($run, false, 'preview'));
+        $this->assertSame([], $tools->getSent());
+        $repair = $this->repairCommand($run, true, 'retry');
+        $this->assertSame(1, $maintenance->repair($repair)->activeOperationsRedriven);
+        $this->assertNotNull($maintenance->repair($repair)->refusalReason);
+        $this->assertCount(1, $tools->getSent());
+        $this->assertEquals($expected, $tools->getSent()[0]->getMessage()->reference);
+        $this->assertSame([], $c->get('messenger.transport.llm')->getSent());
+        $this->assertSame([], $c->get('messenger.transport.run_control')->getSent());
+    }
+
+    public function testRepairRedrivesCommittedManualCompactionAfterTerminalEnd(): void
+    {
+        $c = self::getContainer();
+        $state = $this->completedForInterruptedDispatch();
+        $run = $state->runId;
+        $command = new CompactRun($run, 1, 'compact-test', 1, 'manual-key');
+        $result = $c->get(CompactRunHandler::class)->handle($command, $state);
+        $this->assertSame('context_compaction_started', $result->events[0]->type);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $run, 3, $result->events, $result->postCommitActions);
+        $bus = $c->get('agent.command.bus');
+        $preview = $this->repairCommand($run, false, 'preview');
+        $bus->dispatch($preview, [new ReceivedStamp('run_control')]);
+        $this->assertSame($preview->expectedTransition, $c->get(ApplicationDbTransactionInterface::class)->committedTransition($run));
+        $bus->dispatch($command, [new ReceivedStamp('run_control')]);
+        $llm = $c->get('messenger.transport.llm');
+        $this->assertSame([], $llm->getSent());
+        $redrive = new Envelope($this->repairCommand($run, true, 'retry'), [new ReceivedStamp('run_control')]);
+        $events = $c->get('event_dispatcher');
+        $fail = static function (SendMessageToTransportsEvent $event): void {
+            if ($event->getEnvelope()->getMessage() instanceof ExecuteCompactionStep) {
+                throw new \RuntimeException('Compaction transport unavailable.');
+            }
+        };
+        $events->addListener(SendMessageToTransportsEvent::class, $fail);
+        try {
+            $this->assertSame(1, $bus->dispatch($redrive)->last(HandledStamp::class)->getResult()->activeOperationsRedriven);
+        } finally {
+            $events->removeListener(SendMessageToTransportsEvent::class, $fail);
+        }
+        $this->assertNotNull($bus->dispatch($redrive)->last(HandledStamp::class)->getResult()->refusalReason);
+        $this->assertSame([], $llm->getSent());
+        $bus->dispatch($this->repairCommand($run, true, 'fresh'), [new ReceivedStamp('run_control')]);
+        $this->assertCount(1, $llm->getSent());
+        $this->assertEquals($result->effects[0], $llm->getSent()[0]->getMessage());
+        $this->assertSame(4, $c->get(PreparedTransitionEventStoreInterface::class)->latestSequenceFor($run));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testRepairAdvancesTerminalMailboxAfterLostWakeOnlyOnce(bool $background): void
+    {
+        $c = self::getContainer();
+        $state = $this->completedForInterruptedDispatch();
+        $run = $state->runId;
+        if ($background) {
+            $command = new DeliverBackgroundCompletionDTO($run, 'lost-wake', 'background result', origin: ['kind' => 'bash', 'process_id' => 71]);
+            $result = $c->get(BackgroundCompletionRunHandler::class)->handle($command, $state);
+        } else {
+            $command = new ApplyCommand($run, 1, 'follow', 1, 'lost-wake', 'follow_up', ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'continue']]]]);
+            $result = $c->get(ApplyCommandHandler::class)->handle($command, $state);
+        }
+        PreparedEventStoreSeeder::commitBeforePublication($c, $run, 3, $result->events, $result->postCommitActions);
+        $bus = $c->get('agent.command.bus');
+        $owner = $c->get('messenger.transport.run_control');
+        $bus->dispatch($command, [new ReceivedStamp('run_control')]);
+        $bus->dispatch($this->repairCommand($run, false, 'preview'), [new ReceivedStamp('run_control')]);
+        $this->assertSame([], $owner->getSent());
+        $repair = $this->repairCommand($run, true, 'retry');
+        $bus->dispatch($repair, [new ReceivedStamp('run_control')]);
+        $this->assertCount(1, $owner->getSent());
+        $wake = $owner->getSent()[0]->getMessage();
+        $this->assertInstanceOf(AdvanceRun::class, $wake);
+        $bus->dispatch($this->repairCommand($run, true, 'repeat'), [new ReceivedStamp('run_control')]);
+        $this->assertEquals($wake, $owner->getSent()[1]->getMessage());
+        foreach ([$wake, $owner->getSent()[1]->getMessage(), $result->postCommitActions[array_key_last($result->postCommitActions)]->message] as $advance) {
+            $bus->dispatch($advance, [new ReceivedStamp('run_control')]);
+        }
+        $this->assertSame([], $c->get(CommandStoreInterface::class)->pending($run));
+        // The old mailbox repair must not resend the new turn's live invocation.
+        $stale = $bus->dispatch($repair, [new ReceivedStamp('run_control')])->last(HandledStamp::class)->getResult();
+        $this->assertNotNull($stale->refusalReason);
+        $this->assertCount(1, $c->get('messenger.transport.llm')->getSent());
+        $this->assertCount(1, array_filter($c->get(PreparedTransitionEventStoreInterface::class)->allFor($run), static fn ($event) => 'agent_command_applied' === $event->type));
+    }
+
     public function testManualCompactionAfterCancelledToolRecoversColdOwnerAndReplacesCanonicalHistory(): void
     {
         $container = self::getContainer();
@@ -479,6 +626,10 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $agents = $container->get('messenger.transport.agent');
         $registry = $container->get(ActiveRunContextInterface::class);
         $store = $container->get(EventStoreInterface::class);
+        if (2 === $children && !$completedSibling) {
+            // The first child is idle: cancellation finishes and evicts it synchronously.
+            PreparedEventStoreSeeder::append($store, RunEvent::forAppend($childIds[0], 1, 'llm_step_completed', ['step_id' => 'child-step-0']));
+        }
         $before = [];
         foreach ([$run, ...$childIds] as $id) {
             $before[$id] = $store->allFor($id);
@@ -486,7 +637,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         }
         $keys = array_map($container->get(DeferredSubagentChildRepository::class)->findProviderCacheKey(...), $childIds);
         $this->assertCount(0, $llm->getSent());
-        $preview = $bus->dispatch(new RepairSession($run, false, 'deferred-preview'));
+        $preview = $bus->dispatch($this->repairCommand($run, false, 'deferred-preview'));
         $bus->dispatch($preview->with(new ReceivedStamp('run_control')));
         $this->assertCount(0, $llm->getSent());
         $this->assertCount($completedOrdinaryTool ? 1 : 0, $tools->getSent());
@@ -495,7 +646,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->assertEquals($events, $store->allFor((string) $id));
             $registry->release((string) $id);
         }
-        $apply = $bus->dispatch(new RepairSession($run, true, 'deferred-apply'));
+        $apply = $bus->dispatch($this->repairCommand($run, true, 'deferred-apply'));
         $handled = $bus->dispatch($apply->with(new ReceivedStamp('run_control')));
         $result = $handled->last(HandledStamp::class)->getResult();
         $expected = $completedSibling ? [$childIds[0]] : $childIds;
@@ -520,6 +671,69 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $this->assertEquals($events, $after, 'Parent and completed sibling histories must remain unchanged.');
             }
         }
+    }
+
+    public function testManualRepairCannotCancelChildReboundBeforeRelease(): void
+    {
+        [$run, $batch, [$child]] = $this->seedDeferredRepair(1);
+        $c = self::getContainer();
+        $store = $c->get(PreparedTransitionEventStoreInterface::class);
+        $before = $store->allFor($child);
+        $next = (new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($run, 'resume');
+        $c->get(RunLockManager::class)->synchronized($run, static function () use ($c, $run, $batch, $child, $next): void {
+            $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+            $cancel = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_CANCEL, $batch, 1, $child);
+            $c->get(RunCommit::class)->commit($state, $state, [], dispatchAfterTurnHooks: false, postCommitActions: [new RepairDeferredChildrenDTO($run, 'stale', [$cancel])]);
+
+            // Resume reuses the run and artifact while the old batch header survives.
+            $row = $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child);
+            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $row->artifactId, 'scout', 'New work.', 'llama_cpp_test/test', 'medium');
+            $batches = $c->get(DeferredSubagentBatchRepository::class);
+            $batches->reserveBatch($next, $run, 2, 'resume', 0, Clock::get()->now()->modify('+1 hour'), $intent);
+            $batches->applyLaunchSuccessState($run, 'resume', $next, Clock::get()->now());
+        });
+        $this->assertSame($next, $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)->batchLifecycleId);
+        $this->assertEquals($before, $store->allFor($child));
+    }
+
+    public function testInterruptedChildRepairRetriesOnlyRemainingChildren(): void
+    {
+        [$run, , $ids] = $this->seedDeferredRepair(3, true);
+        $container = self::getContainer();
+        $store = $container->get(PreparedTransitionEventStoreInterface::class);
+        $completed = $store->allFor($ids[1]);
+        $bus = $container->get('agent.command.bus');
+        $events = $container->get('event_dispatcher');
+        $stop = static function (RunEventPublishedEvent $published) use ($ids): void {
+            if ($ids[0] === $published->event->runId && 'agent_end' === $published->event->type) {
+                throw new \RuntimeException('Interrupted after first cancellation.');
+            }
+        };
+        $original = $bus->dispatch($this->repairCommand($run, true, 'partial'))->with(new ReceivedStamp('run_control'));
+        $events->addListener(RunEventPublishedEvent::class, $stop);
+        try {
+            $bus->dispatch($original);
+            $this->fail('First cancellation should interrupt the manual operation.');
+        } catch (HandlerFailedException $error) {
+            $this->assertInstanceOf(UnrecoverableExceptionInterface::class, $error->getPrevious());
+            $this->assertStringContainsString('Interrupted after first cancellation.', $error->getMessage());
+        } finally {
+            $events->removeListener(RunEventPublishedEvent::class, $stop);
+        }
+        $first = $store->allFor($ids[0]);
+        $this->assertSame('cancelled', $first[array_key_last($first)]->payload['reason']);
+        $this->assertSame(2, $store->latestSequenceFor($ids[2]));
+        $this->assertNull($store->verifiedPendingTransition($run));
+        $stale = $bus->dispatch($original)->last(HandledStamp::class)->getResult();
+        $this->assertSame(2, $store->latestSequenceFor($ids[2]), 'An unacked repair cannot resume the child plan.');
+        $this->assertNotNull($stale->refusalReason);
+        $bus->dispatch($this->repairCommand($run, true, 'explicit-retry'), [new ReceivedStamp('run_control')]);
+        $this->assertEquals($first, $store->allFor($ids[0]));
+        $this->assertEquals($completed, $store->allFor($ids[1]));
+        $last = $store->allFor($ids[2]);
+        $this->assertSame('cancelled', $last[array_key_last($last)]->payload['reason']);
+        $this->assertCount(3, $container->get('messenger.transport.agent')->getSent());
+        $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
     }
 
     #[DataProvider('settledChildRepairCases')]
@@ -577,7 +791,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertFalse($c->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT status FROM run_operational_state WHERE run_id = ?', [$child]), 'No operational status may mask the lifecycle projection.');
         $this->assertMatchesRegularExpression('/agent \[running\] [a-z]+-[0-9]{4} fork/', $render());
         $bus = $c->get('agent.command.bus');
-        $preview = $bus->dispatch(new RepairSession($run, false, 'settled-preview'));
+        $preview = $bus->dispatch($this->repairCommand($run, false, 'settled-preview'));
         $previewResult = $bus->dispatch($preview->with(new ReceivedStamp('run_control')))->last(HandledStamp::class)->getResult();
         $this->assertSame('Deferred child lifecycle projections would be reconciled.', $previewResult->message);
         $this->assertSame(0, $previewResult->activeOperationsRedriven);
@@ -585,14 +799,17 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertNull($children->findByChildRunId($child)->terminalStatus);
         $version = null;
         foreach (['settled-apply', 'settled-repeat'] as $id) {
-            $command = $bus->dispatch(new RepairSession($run, true, $id));
+            $command = $bus->dispatch($this->repairCommand($run, true, $id));
             if ('settled-apply' === $id && null !== $contention) {
                 $this->consumeContendedRepair($command, $child, 'refuse' === $contention);
+                $stale = $bus->dispatch($command->with(new ReceivedStamp('run_control')))->last(HandledStamp::class)->getResult();
+                $this->assertNotNull($stale->refusalReason);
+                $command = $bus->dispatch($this->repairCommand($run, true, 'explicit-retry'));
             }
             $handled = $bus->dispatch($command->with(new ReceivedStamp('run_control')));
             $result = $handled->last(HandledStamp::class)->getResult();
             $this->assertNull($result->refusalReason);
-            $alreadyReconciled = $childEnded && ('settled-repeat' === $id || null !== $contention);
+            $alreadyReconciled = $childEnded && ('settled-repeat' === $id || 'release' === $contention);
             $this->assertSame($alreadyReconciled ? 0 : 1, $result->activeOperationsRedriven);
             $row = $children->findByChildRunId($child);
             $this->assertSame($childEnded ? 'cancelled' : null, $row->terminalStatus);
@@ -621,7 +838,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         }
         if (!$childEnded) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 0, 'agent_end', ['reason' => 'cancelled']));
-            $last = $bus->dispatch(new RepairSession($run, true, 'settled-final'));
+            $last = $bus->dispatch($this->repairCommand($run, true, 'settled-final'));
             $bus->dispatch($last->with(new ReceivedStamp('run_control')));
             $this->assertSame('cancelled', $children->findByChildRunId($child)->terminalStatus);
             $this->assertStringNotContainsString('STALE_FORK', $render());
@@ -633,7 +850,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         yield 'cancelled parent, terminal child' => ['cancelled', true];
         yield 'idle parent, pending cancellation' => ['completed', false];
         yield 'worker progresses during child lock contention' => ['completed', true, 'release'];
-        yield 'refused child lock retains journaled repair' => ['completed', true, 'refuse'];
+        yield 'refused child lock requires explicit repair retry' => ['completed', true, 'refuse'];
     }
 
     public static function deferredRepairCases(): iterable
@@ -655,7 +872,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $followUp = $bus->dispatch(new ApplyCommand($run, 1, 'queued-input', 1, 'queued-input', CoreCommandKind::FollowUp, ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Continue after abandoning the fork.']]]]));
         $bus->dispatch($followUp->with(new ReceivedStamp('run_control')));
         $owner->ack($followUp);
-        $repair = $bus->dispatch(new RepairSession($run, true, 'unblock-parent'));
+        $repair = $bus->dispatch($this->repairCommand($run, true, 'unblock-parent'));
         $bus->dispatch($repair->with(new ReceivedStamp('run_control')));
         $owner->ack($repair);
         $llm = $container->get('messenger.transport.llm');
@@ -695,11 +912,11 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         [$run, , $children] = $this->seedDeferredRepair(1);
         $container = self::getContainer();
         $initializer = $container->get(OwnerRunInitializationMiddleware::class);
-        $initializer->initializeForOwner($children[0], new RepairSession($children[0], false, 'initialize'));
+        $initializer->initializeForOwner($children[0], $this->repairCommand($children[0], false, 'initialize'));
         $registry = $container->get(ActiveRunContextInterface::class);
         $registry->replaceCurrent($registry->requireLoaded($children[0])->with(['isStreaming' => true]));
         $bus = $container->get('agent.command.bus');
-        $repair = $bus->dispatch(new RepairSession($run, true, 'streaming-child'));
+        $repair = $bus->dispatch($this->repairCommand($run, true, 'streaming-child'));
         $handled = $bus->dispatch($repair->with(new ReceivedStamp('run_control')));
         $this->assertSame(SessionRepairRefusalReasonEnum::ActiveStreaming, $handled->last(HandledStamp::class)->getResult()->refusalReason);
         $this->assertSame([], $container->get('messenger.transport.llm')->getSent());
@@ -716,7 +933,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $completed = $childIds[1];
         $registry = $c->get(ActiveRunContextInterface::class);
         $store = $c->get(EventStoreInterface::class);
-        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($human, new RepairSession($human, false, 'human-setup'));
+        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($human, $this->repairCommand($human, false, 'human-setup'));
         $humanRequest = PendingHumanInputRequestDTO::toolCallFromPayload(
             ['question_id' => 'child-human', 'prompt' => 'Need confirmation?'],
             ['run_id' => $human, 'turn_no' => 1, 'step_id' => 'child-step-0', 'tool_call_id' => 'ask'],
@@ -734,7 +951,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             (string) $active => $store->allFor($active),
         ];
         $bus = $c->get('agent.command.bus');
-        $preview = $bus->dispatch(new RepairSession($run, false, 'human-preview'));
+        $preview = $bus->dispatch($this->repairCommand($run, false, 'human-preview'));
         $previewHandled = $bus->dispatch($preview->with(new ReceivedStamp('run_control')));
         $this->assertStringContainsString('would be cancelled', $previewHandled->last(HandledStamp::class)->getResult()->message);
         foreach ($before as $id => $events) {
@@ -745,14 +962,14 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         foreach ([$run, $human, $completed, $active] as $id) {
             $registry->release($id);
         }
-        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($human, new RepairSession($human, false, 'human-restore'));
+        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($human, $this->repairCommand($human, false, 'human-restore'));
         $registry->replaceCurrent($registry->requireLoaded($human)->with([
             'status' => RunStatus::WaitingHuman,
             'pendingHumanInputRequests' => [$humanRequest],
             'pendingToolCalls' => ['ask' => false],
             'activeStepId' => 'child-step-0',
         ]));
-        $apply = $bus->dispatch(new RepairSession($run, true, 'human-apply'));
+        $apply = $bus->dispatch($this->repairCommand($run, true, 'human-apply'));
         $applyHandled = $bus->dispatch($apply->with(new ReceivedStamp('run_control')));
         $this->assertStringContainsString('cancelled', $applyHandled->last(HandledStamp::class)->getResult()->message);
         $this->assertSame(RunStatus::WaitingHuman, $registry->requireLoaded($human)->status);
@@ -778,7 +995,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $active->loadRecovered($active->requireLoaded($run)->with(['status' => RunStatus::Cancelling, 'lastSeq' => $store->latestSequenceFor($run)]));
         $before = $store->latestSequenceFor($run);
         $bus = self::getContainer()->get('agent.command.bus');
-        $queued = $bus->dispatch(new RepairSession($run, true, 'apply-id'));
+        $queued = $bus->dispatch($this->repairCommand($run, true, 'apply-id'));
         $this->assertSame($before, $store->latestSequenceFor($run));
         $handled = $bus->dispatch($queued->with(new ReceivedStamp('run_control')));
         $result = $handled->last(HandledStamp::class)->getResult();
@@ -821,7 +1038,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     public function testSelectingHistoryRunsNoAfterTurnWorkEvenWhenTheUsageIsEligibleForCompaction(): void
     {
         $container = self::getContainer();
-        $run = $this->seedAFailedSessionOverTheCompactionThreshold('selection under compaction pressure');
+        $run = $this->seedSessionOverTheCompactionThreshold('selection under compaction pressure');
         $this->recoverCold($run);
         $this->assertSame(RunStatus::Failed, $container->get(ActiveRunContextInterface::class)->requireLoaded($run)->status);
 
@@ -842,7 +1059,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $registry = $container->get(ActiveRunContextInterface::class);
         $maintenance = $container->get(SessionMaintenanceHandler::class);
         // The user rewound the failed session to its second prompt and closed it.
-        $run = $this->seedAFailedSessionOverTheCompactionThreshold('attach after a selection');
+        $run = $this->seedSessionOverTheCompactionThreshold('attach after a selection');
         $this->recoverCold($run);
         $maintenance->select(new SelectHistoryEntry($run, 2, 'selection-before-close'));
         $this->assertSame(RunStatus::Completed, $registry->requireLoaded($run)->status);
@@ -864,7 +1081,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     {
         $container = self::getContainer();
         $registry = $container->get(ActiveRunContextInterface::class);
-        $run = $this->seedAFailedSessionOverTheCompactionThreshold('next prompt over the threshold');
+        $run = $this->seedSessionOverTheCompactionThreshold('next prompt over the threshold');
         $this->recoverCold($run);
         $container->get(SessionMaintenanceHandler::class)->attach(new AttachRun($run, [new AgentMessage('system', [['type' => 'text', 'text' => 'SYSTEM_PROMPT']])], 'attach-over-threshold'));
         $this->assertSame([], $this->handleEverythingQueuedForTheOwner(), 'Automatic compaction never revives a failed run, so attaching it queues nothing.');
@@ -931,7 +1148,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         ]);
         $before = file_get_contents($this->archivePath($run));
         $bus = $container->get('agent.command.bus');
-        $queued = $bus->dispatch(new RepairSession($run, true, 'recovery-request'));
+        $queued = $bus->dispatch($this->repairCommand($run, true, 'recovery-request'));
         try {
             $bus->dispatch($queued->with(new ReceivedStamp('run_control')));
             $this->fail('Invalid canonical recovery must fail.');
@@ -978,7 +1195,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertStringContainsString('Run /repair', $refused[0]->payload['error']);
         $this->assertNotAdmitted($run);
 
-        $handled = $bus->dispatch(new Envelope(new RepairSession($run, true, 'repair-torn'), [new ReceivedStamp('run_control')]));
+        $handled = $bus->dispatch(new Envelope($this->repairCommand($run, true, 'repair-torn'), [new ReceivedStamp('run_control')]));
         $result = $handled->last(HandledStamp::class)->getResult();
         $saved = $archive.'.incomplete-tail-'.\strlen($complete);
         $this->assertSame(\sprintf('Cut an incomplete tail of %d bytes left by an unclean shutdown and saved it to %s. History now ends at sequence %d; the next event is sequence %d.', \strlen($tail), $saved, $lastKept, $lastKept + $expectedNext), $result->tailRepair);
@@ -1028,7 +1245,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $before = file_get_contents($archive);
 
         try {
-            $container->get('agent.command.bus')->dispatch(new Envelope(new RepairSession($run, true, 'repair-invalid'), [new ReceivedStamp('run_control')]));
+            $container->get('agent.command.bus')->dispatch(new Envelope($this->repairCommand($run, true, 'repair-invalid'), [new ReceivedStamp('run_control')]));
             $this->fail('An invalid complete record must fail repair loudly.');
         } catch (HandlerFailedException $exception) {
             $this->assertStringContainsString($expected, $exception->getWrappedExceptions()[array_key_first($exception->getWrappedExceptions())]->getMessage());
@@ -1148,7 +1365,34 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $container->get(DeferredSubagentBatchRepository::class),
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
+            $container->get(ApplicationDbTransactionInterface::class),
         ));
+    }
+
+    private function repairCommand(string $run, bool $apply, string $id): RepairSession
+    {
+        return new RepairSession($run, $apply, $id, self::getContainer()->get(ApplicationDbTransactionInterface::class)->committedTransition($run));
+    }
+
+    private function completedForInterruptedDispatch(): RunState
+    {
+        $c = self::getContainer();
+        $run = $c->get(HatfieldSessionStore::class)->createSession('interrupted dispatch');
+        $c->get(AppConfig::class)->compaction = new CompactionConfig(autoEnabled: false, keepRecentTokens: 10, model: 'llama_cpp_test/test');
+        PreparedEventStoreSeeder::appendMany($c->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => [
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => str_repeat('old question ', 100)]]],
+                ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => str_repeat('old answer ', 100)]]],
+                ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'recent question']]],
+            ]]]),
+            RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'old-step']),
+            RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed']),
+        ]);
+        $c->get(OwnerRunInitializationMiddleware::class)->initializeForOwner($run, $this->repairCommand($run, false, 'init'));
+        $state = $c->get(ActiveRunContextInterface::class)->requireLoaded($run);
+        $this->assertSame(RunStatus::Completed, $state->status);
+
+        return $state;
     }
 
     private function consumeContendedRepair(Envelope $command, string $child, bool $refuse): void
@@ -1198,7 +1442,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             }
         };
         $transport->send($command);
-        $transport->send(new Envelope(new RepairSession($other, true, 'unrelated-repair')));
+        $transport->send(new Envelope($this->repairCommand($other, true, 'unrelated-repair')));
         $events = new EventDispatcher();
         $deadline = new TimeoutCancellation(5);
         $events->addListener(WorkerMessageReceivedEvent::class, static function (WorkerMessageReceivedEvent $event) use ($other, $entered, $deadline): void {
@@ -1246,7 +1490,13 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $this->assertTrue($progressed);
             if ($refuse) {
                 $this->assertNotNull($failure);
-                $this->assertNotNull($store->verifiedPendingTransition($command->getMessage()->runId), 'Refusal must retain the captured repair obligation.');
+                $runId = $command->getMessage()->runId;
+                $this->assertNull($store->verifiedPendingTransition($runId));
+                $replies = array_filter(iterator_to_array($c->get(InMemoryRuntimeEventSink::class)->drain($runId)), static fn ($event): bool => RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type && 'settled-apply' === $event->payload['commandId']);
+                $this->assertCount(1, $replies);
+                $reply = array_values($replies)[0];
+                $this->assertSame('failed', $reply->payload['status']);
+                $this->assertStringContainsString('Bounded child lock refusal.', $reply->payload['error']);
                 $reject = false;
             } else {
                 $this->assertNull($failure);
@@ -1383,10 +1633,10 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
     }
 
     /**
-     * A session whose last model answer measured a context at or above the compaction threshold, and whose last
-     * turn then failed: automatic compaction never revives a failed run, so that measurement is still unused.
+     * The last model answer reached the compaction threshold. The terminal
+     * session must not compact until the next prompt.
      */
-    private function seedAFailedSessionOverTheCompactionThreshold(string $prompt): string
+    private function seedSessionOverTheCompactionThreshold(string $prompt, string $reason = 'failed'): string
     {
         $container = self::getContainer();
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
@@ -1402,7 +1652,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'message' => $rawMessage('user', 'SECOND_PROMPT')]),
             RunEvent::forAppend($run, 2, 'turn_advanced', ['turn_no' => 2, 'step_id' => 'two']),
             RunEvent::forAppend($run, 2, 'llm_step_completed', ['assistant_message' => $rawMessage('assistant', 'SECOND_ASSISTANT'), 'usage' => $usage]),
-            RunEvent::forAppend($run, 2, 'agent_end', ['reason' => 'failed']),
+            RunEvent::forAppend($run, 2, 'agent_end', ['reason' => $reason]),
         ]);
 
         return $run;
@@ -1516,7 +1766,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
 
         return new SessionMaintenanceHandler($c->get(HistorySelectionServiceInterface::class), $c->get(SessionRepairServiceInterface::class), $c->get(InMemoryRuntimeEventSink::class),
             $c->get(StdoutRuntimeEventSink::class), false, $logger, $c->get(ActiveRunContextInterface::class), $c->get(RunMessageProcessor::class), $c->get(OwnerRunInitializationMiddleware::class),
-            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class));
+            $c->get(PendingTransitionRecovery::class), $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionBootstrapProducer::class), $c->get(RunLockManager::class), $c->get(ApplicationDbTransactionInterface::class));
     }
 
     /** Cold history ending where the reported session stopped: a turn advanced after tools, its model step in flight. */

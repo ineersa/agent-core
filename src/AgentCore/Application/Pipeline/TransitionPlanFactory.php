@@ -14,20 +14,19 @@ use Ineersa\AgentCore\Domain\Coordination\TransitionPlan;
 use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
 use Symfony\Component\Messenger\Envelope;
 
-/** Classifies captured transition work once for normal commit and recovery. */
+/** Classifies the live transition into transactional writes and after-release work. */
 final readonly class TransitionPlanFactory
 {
     /**
      * @param list<object> $effects
      * @param list<object> $actions
-     * @param list<object> $afterTurnActions
      */
-    public function create(string $runId, ?VerifiedTransitionDTO $verified, array $effects, array $actions, array $afterTurnActions = []): TransitionPlan
+    public function create(string $runId, VerifiedTransitionDTO $verified, array $effects, array $actions): TransitionPlan
     {
         $local = [];
         $sync = [];
         $messages = $effects;
-        foreach ([...$actions, ...$afterTurnActions] as $action) {
+        foreach ($actions as $action) {
             if ($action instanceof FinalizeToolBatchDTO || $action instanceof RegisterToolBatchDTO || $action instanceof DispatchLocalMetadataMessageDTO || CommandMailboxCoordinationFactory::isMailboxAction($action)) {
                 $local[] = $action;
                 if ($action instanceof RegisterToolBatchDTO) {

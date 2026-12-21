@@ -60,7 +60,7 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
         $message = $envelope->getMessage();
         $runId = match (true) {
             $message instanceof AbstractAgentBusMessage => $message->runId(),
-            $message instanceof AttachRun, $message instanceof RepairSession, $message instanceof SelectHistoryEntry => $message->runId,
+            $message instanceof AttachRun, $message instanceof SelectHistoryEntry => $message->runId,
             default => null,
         };
         if (null === $runId) {
@@ -70,7 +70,7 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
         $consume = fn (): Envelope => $this->locks->synchronized($runId, function () use ($runId, $message, $envelope, $stack): Envelope {
             // Attach prepares state and display together before applying its policy.
             // Other maintenance performs recovery inside its response boundary.
-            if (!$message instanceof RepairSession && !$message instanceof SelectHistoryEntry && !$message instanceof AttachRun) {
+            if (!$message instanceof SelectHistoryEntry && !$message instanceof AttachRun) {
                 $this->initializeForOwner($runId, $message);
             }
 

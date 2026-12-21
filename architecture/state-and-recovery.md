@@ -65,29 +65,53 @@ sequenceDiagram
     else Valid transition
         Handler-->>Processor: Next state, events, effects, actions
         Processor->>Commit: commit
-        Commit->>Log: Append events with prepared work (effects, actions, after-turn actions)
-        Commit->>Projection: Persist projection, then replace owner state
-        alt Projection fails
+        Commit->>Log: Stage exact sequenced JSONL suffix (if any)
+        Commit->>Final: Complete in-memory plan
+        Final->>Projection: Commit metadata, projection and append identity in SQLite
+        alt Transaction fails
             Projection-->>Commit: Release owner state, rethrow
-            Note over Log,Projection: Canonical append remains authoritative, journal is recovered before the next message
-        else Projection succeeds
-            Commit->>Final: complete
-            Final->>Bus: Coordination actions, e.g. AdvanceRun
-            Final->>Log: Apply local metadata, finalize journal
+            Note over Log,Projection: Discard uncommitted stage on recovery; retry input
+        else Transaction commits
+            Final->>Log: Complete exact append and publish cut
             Commit->>Commit: Release a terminal child from memory, run after-turn hooks
-            Final->>Bus: Effects, after the run lock is released
+            Final->>Bus: Wakeups and effects after run-lock release
             Note over Final,Bus: Send failure does not roll back history
         end
     end
 ```
 
-Events and all follow-up work are appended as one prepared transition. A handler
-that returns no new state can still commit effects or actions without events.
-Transition journals finish interrupted canonical appends and local coordination:
-`PendingTransitionRecovery` replays the finalizer, including its effects, before
-ordinary dispatch. They are not a persistent sending buffer for effects lost
-after finalization; that requires explicit `/repair`. After-turn hook failures
-are logged as local degradation.
+The owner holds the run lock through publication. `JsonlAppendJournal` stages
+only the new JSONL bytes and a manifest with the allocated sequences, run,
+predecessor, archive boundary and digests. Readers stop at that boundary while
+the manifest exists. The manifest digest is the transition identity. The
+application transaction commits it in `run_transition` with the corresponding
+mailbox, batch, approval, child and projection changes. This is one last decision
+per run, not an execution ledger. It survives controller startup and is removed
+on permanent deletion. Event-free commits advance the same revision without
+staging, only after the owner has ruled out a pending append. Manual repair checks
+the revision captured at submission under the owner lock so an unacknowledged
+delivery cannot replan work after its own commit or a newer turn.
+
+`PendingTransitionRecovery` checks SQLite under the owner lock. A different or
+absent decision means rollback: discard the stage only if the predecessor is
+unchanged and no suffix exists. A database read error leaves the evidence in
+place. A matching decision means finish the exact suffix, first checking any
+partial bytes against the stage. Removing the manifest publishes the complete
+cut; a leftover stage can be overwritten. Repeated recovery never reapplies SQL,
+replays callbacks or sends messages. This handles process crashes, not power
+loss or an atomic commit across files and SQLite.
+
+At `run_control` startup, reconcile one ownership snapshot before deferred
+recovery reads child cursors. Idle ticks check one run at a time. A still-pending
+child append blocks the cursor read and uses normal Messenger failure handling;
+retries are finite. Parent cancellation persists the first interruption intent
+and child backgrounding detaches the caller in the metadata transaction. Existing
+lifecycle recovery can resume from those rows and the child cursor.
+
+Prepared model requests remain in memory. An interrupted send may require
+explicit `/repair`; compaction retains `worker_request` in its canonical start
+event. Missing or corrupt committed staging blocks publication and cannot be
+reconstructed by `/repair`. After-turn observer failures are logged locally.
 
 ## Run status
 
@@ -214,12 +238,11 @@ continues on the shortened log and redrives the interrupted operation, normally
 the lost model step. The reply reports the bytes cut, where they were saved, the
 last kept sequence and the next sequence.
 
-Deferred-child repair is captured in the verified repair transition as interrupt,
-settle or cancel obligations. It cancels unfinished children and settles the
-existing parent call; it does not launch replacements. Completed children and
-artifacts remain. A parent-turn check prevents a captured repair plan from
-changing a newer batch. A send failure reports partial failure; some effects
-can already be running.
+Manual parent repair plans interrupt, settle or cancel operations in memory.
+Each child commits independently. If interrupted, another explicit `/repair`
+checks what remains against the current parent turn and child generation.
+Completed children and artifacts remain; repair does not launch replacements.
+The correlated result is emitted only after release callbacks return.
 
 ## Recovery-relevant events
 

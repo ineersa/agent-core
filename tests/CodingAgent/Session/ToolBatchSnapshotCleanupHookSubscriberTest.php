@@ -248,7 +248,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
             array_values($batch->pendingQueue),
             $batch->inFlight,
         )], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(),
-            ['run_id' => $runId, 'actions' => []],
+            $runId,
         ))();
         if ($batch->finalized || [] !== $batch->results || [] !== $batch->awaitingHumanInput || [] !== $batch->pendingQueue || [] !== $batch->inFlight) {
             $store->prepareChanges([new FinalizeToolBatchDTO(
@@ -259,17 +259,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
                 $batch->inFlight,
                 $batch->awaitingHumanInput,
                 $batch->finalized,
-            )], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(),
-                ['run_id' => $runId, 'actions' => [new FinalizeToolBatchDTO(
-                    $runId,
-                    $turnNo,
-                    $stepId,
-                    array_values($batch->pendingQueue),
-                    $batch->inFlight,
-                    $batch->awaitingHumanInput,
-                    $batch->finalized,
-                )]],
-            ))();
+            )], new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId))();
         }
     }
 
@@ -311,16 +301,16 @@ final class CleanupHookSubscriberNoOpEventStore implements PreparedTransitionEve
     /** @var array<string, VerifiedTransitionDTO> */
     private array $pending = [];
 
-    public function appendTransition(array $events, array $work): array
+    public function appendTransition(array $events, int $predecessorSeq): array
     {
-        $runId = $events[0]->runId ?? $work['run_id'] ?? null;
+        $runId = $events[0]->runId ?? null;
         if (!\is_string($runId) || '' === $runId) {
             throw new \InvalidArgumentException('Prepared transition requires run identity.');
         }
         $this->assertTransitionReady($runId);
         $this->pending[$runId] = new VerifiedTransitionDTO(
-            hash('sha256', serialize([$work, $events])),
-            $work,
+            hash('sha256', serialize($events)),
+            $runId,
             array_map(static fn (RunEvent $event): int => $event->seq, $events),
         );
 
@@ -346,7 +336,7 @@ final class CleanupHookSubscriberNoOpEventStore implements PreparedTransitionEve
         return [];
     }
 
-    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified): void
+    public function finalizeVerifiedTransition(string $runId, VerifiedTransitionDTO $verified, bool $committed): void
     {
         if (($this->pending[$runId]->identity ?? null) !== $verified->identity) {
             throw new \RuntimeException('Fixture transition identity mismatch.');

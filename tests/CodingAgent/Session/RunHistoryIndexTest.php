@@ -397,20 +397,20 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
 
     public function testOnlyVerifiedFinalizationPublishesIndexAndFailureDegradesLocally(): void
     {
-        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 0, 'run_started')], work: ['run_id' => 'indexed', 'predecessor_seq' => 0]);
+        $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 0, 'run_started')], expectedPredecessor: 0);
         $this->assertSame([], $this->sequences($this->log->indexedLines($this->path, 'indexed', 1, 100)));
         $pending = $this->log->verifiedPendingTransition($this->path, 'indexed');
         $this->assertNotNull($pending);
-        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending);
+        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending, true);
         $this->assertSame([1], $this->sequences($this->log->indexedLines($this->path, 'indexed', 1, 100)));
         $db = $this->db();
         $db->beginTransaction();
         $db->executeStatement('UPDATE index_meta SET version = version');
         try {
-            $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'turn_advanced')], work: ['run_id' => 'indexed', 'predecessor_seq' => 1]);
+            $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'turn_advanced')], expectedPredecessor: 1);
             $pending = $this->log->verifiedPendingTransition($this->path, 'indexed');
             $this->assertNotNull($pending);
-            $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending);
+            $this->log->finalizeVerifiedTransition($this->path, 'indexed', $pending, true);
             $this->assertFileDoesNotExist($this->path.'.append.pending.json');
             $this->assertFileExists(\dirname($this->path).'/history-index.sqlite.unavailable');
             $this->assertCount(1, array_filter($this->logger->records, static fn (array $r): bool => 'history_index.publication_failed' === $r['message']));
@@ -815,11 +815,11 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
             $this->assertGreaterThan(0, $this->readLines('index_presentation_rebuild'), $fault);
         }
         $this->logger->records = [];
-        $persisted = $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'llm_step_completed', ['assistant_message' => $this->presentationMessage('assistant', 'Unpublished')])], work: ['run_id' => 'indexed', 'predecessor_seq' => $this->publishedSequence]);
+        $persisted = $this->log->appendMany($this->path, [RunEvent::forAppend('indexed', 1, 'llm_step_completed', ['assistant_message' => $this->presentationMessage('assistant', 'Unpublished')])], expectedPredecessor: $this->publishedSequence);
         $this->assertEquals($expected, $reader->read('indexed', 0, 800));
         $verified = $this->log->verifiedPendingTransition($this->path, 'indexed');
         $this->assertNotNull($verified);
-        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $verified);
+        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $verified, true);
         $this->publishedSequence = $persisted[0]->seq;
         $this->assertSame('Unpublished', $reader->read('indexed', 0, 800)->assistantExcerpt);
         $this->assertSame(0, $this->readLines('index_presentation_rebuild'));
@@ -857,10 +857,10 @@ final class RunHistoryIndexTest extends IsolatedKernelTestCase
     /** @param list<RunEvent> $events */
     private function publish(array $events): void
     {
-        $persisted = $this->log->appendMany($this->path, $events, work: ['run_id' => 'indexed', 'predecessor_seq' => $this->publishedSequence]);
+        $persisted = $this->log->appendMany($this->path, $events, expectedPredecessor: $this->publishedSequence);
         $verified = $this->log->verifiedPendingTransition($this->path, 'indexed');
         $this->assertNotNull($verified);
-        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $verified);
+        $this->log->finalizeVerifiedTransition($this->path, 'indexed', $verified, true);
         $this->publishedSequence = $persisted[array_key_last($persisted)]->seq;
     }
 

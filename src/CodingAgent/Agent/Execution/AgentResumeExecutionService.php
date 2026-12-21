@@ -90,11 +90,11 @@ final class AgentResumeExecutionService
             }
             $entry = $this->resolveTargetIdentity($parentRunId, $task);
             $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $entry, $task->agent_id);
-            $entry = $this->resolveAndValidateTarget($parentRunId, $task);
+            $intent = $this->resolveAndValidateTarget($parentRunId, $task);
             $projection = $this->batchRepository->reserveBatch(
                 $lifecycleId, $parentRunId, $toolContext->turnNo(), $toolCallId, $toolContext->orderIndex(),
                 Clock::get()->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
-                $this->childIntentFor($entry, $task), $toolContext->parentModel(),
+                $intent, $toolContext->parentModel(),
             );
         }
         if ($projection->lifecycleId !== $lifecycleId
@@ -330,7 +330,7 @@ final class AgentResumeExecutionService
         }
     }
 
-    private function childIntentFor(AgentArtifactEntryDTO $entry, AgentResumeArgumentsDTO $task): DeferredSubagentBatchChildIntentDTO
+    private function childIntentFor(AgentArtifactEntryDTO $entry, AgentResumeArgumentsDTO $task, int $terminalSequence): DeferredSubagentBatchChildIntentDTO
     {
         $childRow = $this->childRepository->findByChildRunId($entry->agentRunId);
         $launchModel = $childRow?->launchModel;
@@ -350,6 +350,7 @@ final class AgentResumeExecutionService
             task: trim($task->task),
             launchModel: $launchModel,
             launchReasoning: $launchReasoning,
+            resumeAfterSequence: $terminalSequence,
         );
     }
 
@@ -372,7 +373,7 @@ final class AgentResumeExecutionService
         return $entry ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $task->agent_id), retryable: false);
     }
 
-    private function resolveAndValidateTarget(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO
+    private function resolveAndValidateTarget(string $parentRunId, AgentResumeArgumentsDTO $task): DeferredSubagentBatchChildIntentDTO
     {
         if ('' === trim($task->task)) {
             throw new ToolCallException('agent_resume task must be non-empty.', retryable: false);
@@ -429,7 +430,7 @@ final class AgentResumeExecutionService
 
         $this->assertContextBudgetAllowsResume($entry, $task->agent_id);
 
-        return $entry;
+        return $this->childIntentFor($entry, $task, $state->lastEventSequence);
     }
 
     /**

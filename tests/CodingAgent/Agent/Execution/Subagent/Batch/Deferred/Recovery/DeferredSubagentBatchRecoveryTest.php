@@ -8,19 +8,25 @@ use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
+use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
-use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
+use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -32,24 +38,18 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
-use Ineersa\CodingAgent\Config\AppConfig;
-use Ineersa\CodingAgent\Config\LoggingConfig;
-use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Runtime\Messenger\PendingTransitionRecoverySubscriber;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Clock\MockClock;
-use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -74,7 +74,8 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         /** @var DeferredSubagentChildRepository $childRepo */
         $childRepo = self::getContainer()->get(DeferredSubagentChildRepository::class);
         $factory = new DeferredSubagentBatchIdentityFactory();
-        $parent = 'parent-batch-gap-'.bin2hex(random_bytes(2));
+        $c = self::getContainer();
+        $parent = $c->get(HatfieldSessionStore::class)->createSession('gap recovery');
         $tool = 'tool-batch-gap';
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $c1 = $factory->childIdentity($parent, $tool, 1);
@@ -112,10 +113,17 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $batchRepo->persistInterruptionIntent($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
             $batchRepo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
         }
-        $this->writeChildEventLine($parent, $c1['artifactId'], $c1['childRunId'], 2, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 2]);
+        $c->get(AgentArtifactRegistry::class)->create($parent, $c1['artifactId'], $c1['childRunId'], 'g-one');
+        $ownership = $c->get(OwnedRunIdsProvider::class);
+        $this->assertSame([$parent, $c1['childRunId']], $ownership->forOwner($parent));
+        $events = $c->get(PreparedTransitionEventStoreInterface::class);
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($c1['childRunId'], 1, 'turn_advanced', ['turn_no' => 1]));
         $endSeq = 3;
         $reason = $parentSettled ? 'cancelled' : 'completed';
-        $this->writeChildEventLine($parent, $c1['artifactId'], $c1['childRunId'], $endSeq, RunEventTypeEnum::AgentEnd->value, ['reason' => $reason]);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $c1['childRunId'], 1, [
+            RunEvent::forAppend($c1['childRunId'], 2, 'turn_advanced', ['turn_no' => 2]),
+            RunEvent::forAppend($c1['childRunId'], 2, 'agent_end', ['reason' => $reason]),
+        ]);
 
         $bus = new TestMessageBus();
         $observe = new ObserveDeferredSubagentBatchChildTurnHandler(
@@ -151,6 +159,18 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $recoveryBus,
             new TestLogger(),
         );
+        if ($parentSettled) {
+            try {
+                $recovery->recover($lifecycle);
+                $this->fail('A pending child transition cannot be treated as an empty tail.');
+            } catch (\RuntimeException $error) {
+                $this->assertStringContainsString('requires coordination recovery', $error->getMessage());
+            }
+            $this->assertSame(1, $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1)->childEventCursor);
+        }
+        $startup = new PendingTransitionRecoverySubscriber($events, $c->get(PendingTransitionRecovery::class), $c->get(RunLockManager::class), $ownership, $parent, new TestLogger());
+        $startup->onStarted(new WorkerStartedEvent(new Worker(['run_control' => new InMemoryTransport()], new TestMessageBus())));
+        $this->assertSame(3, $events->latestSequenceFor($c1['childRunId']));
         $sql = self::getContainer()->get('test.sql_logger');
         $sql->records = [];
         $recovery->recover($lifecycle);
@@ -410,21 +430,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
     protected static function createKernel(array $options = []): Kernel
     {
         return new SqlLoggingKernel('test', false);
-    }
-
-    private function writeChildEventLine(string $parentRunId, string $artifactId, string $childRunId, int $seq, string $type, array $payload): void
-    {
-        $hatfieldSessionStore = new HatfieldSessionStore(
-            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default'), logging: new LoggingConfig(), cwd: (string) getcwd()),
-            entityManager: $this->createStub(EntityManagerInterface::class),
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $resolver = new SessionAgentArtifactPathResolver($hatfieldSessionStore);
-        $path = $resolver->eventsPath($parentRunId, $artifactId);
-        if (!is_dir(\dirname($path))) {
-            mkdir(\dirname($path), 0775, true);
-        }
-        $line = (new EventPayloadNormalizer())->normalize($childRunId, $seq, 1, $type, $payload);
-        file_put_contents($path, json_encode($line, \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
     }
 
     /**

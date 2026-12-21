@@ -170,6 +170,20 @@ Large tool outputs can have different lifetimes:
 current work, so first check whether a command or remote tool already performed
 its external action. Repair does not roll back effects or promise exactly-once
 execution. Restarting a worker alone is not repair of a stranded effect.
+On a finished session, `/repair` can retry a currently active manual compaction
+or request advancement for an eligible queued message. The normal mailbox
+checks still apply; repair does not start a new turn just because the session
+has finished.
+
+If the session changes before the request runs, Hatfield refuses the stale
+request. Run `/repair` again to check the current session.
+
+If a parent repair stops partway through cancelling deferred children, run
+`/repair` again. It checks which children still need attention, keeps completed
+results and does not launch replacements. Ordinary parent cancellation does not
+require this manual retry. If recovery reports missing or corrupt committed
+staging, `/repair` cannot reconstruct those bytes. Preserve the session and its
+matching application database for investigation.
 
 After an unclean shutdown such as a power loss, a session can fail to open with
 "Session history ends with an incomplete record". Run `/repair` in that session.
