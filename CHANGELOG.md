@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.4.0 (2026-12-21)
 
 ### Breaking changes
 
@@ -32,6 +32,35 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   (`registerToolCallRewriteHook()`), `Command\CommandRegistryInterface`, and
   the TUI context's `setStatus()`, `setExtensionWarning()` and
   `formatMuted()`.
+- **`hatfield --transport` is removed.** The in-process transport it selected
+  no longer worked; Hatfield always runs through its controller process.
+  Remove the option from scripts and aliases.
+- **An invalid `HATFIELD_BINARY_PATH` is now an error.** A value that names no
+  readable file used to be ignored, and Hatfield fell back to the running
+  PHAR or the source checkout. Correct the path or unset the variable.
+
+### Upgrade notes
+
+- The `task-workflow` plugin for Claude Code and AGY needs the Extension API
+  package of this release. Update the plugin after this release is published.
+  If a start reports that the installed Extension API does not match the
+  plugin version, start it again: it installs its dependencies again.
+
+### Changed
+
+- About 6,600 lines of unused or duplicated production code are removed,
+  with no intended change in behaviour beyond the items listed here.
+- Building from source: `scripts/build-distribution.sh` is replaced by
+  `castor distribution:build --static --verify`, which holds one build lock
+  across the PHAR, the native binary and verification.
+  `castor distribution:build-static` takes the same lock, and `SHA256SUMS`
+  lists every release artifact present in the output directory.
+
+### Fixed
+
+- The `task-workflow` plugin no longer keeps an installation whose host
+  cannot load against the installed Extension API. It reports the error and
+  installs again on the next start.
 
 ## 0.3.13 (2026-12-20)
 
