@@ -61,8 +61,16 @@ final readonly class McpCatalogRegisteringToolSetResolver implements ToolSetReso
         }
 
         // Fails closed: a run without a known relationship cannot be
-        // told apart from a parent, so it gets no tool set at all.
-        $parentRunId = $this->relationshipReader->readParentRunId($runId);
+        // told apart from a parent, so it gets no tool set at all.  The
+        // registry is shared, so the previous run's MCP tools are cleared
+        // first: schema readers must not see them for this run.
+        try {
+            $parentRunId = $this->relationshipReader->readParentRunId($runId);
+        } catch (\Throwable $e) {
+            $this->mcpToolRegistrar->clearRegistration();
+
+            throw $e;
+        }
 
         try {
             $this->mcpToolRegistrar->registerUsingCatalogFrom($runId, $runId, $parentRunId);

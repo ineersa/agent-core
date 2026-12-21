@@ -129,6 +129,44 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
         $this->assertContains('srv_calc', $result->allowListNames, 'MCP tool should be in execution allowlist');
     }
 
+    public function testUnknownRelationshipClearsThePreviousRunsMcpToolsBeforeFailing(): void
+    {
+        $registry = new ToolRegistry();
+        $inner = new class($registry) implements ToolSetResolverInterface {
+            public function __construct(private ToolRegistry $registry)
+            {
+            }
+
+            public function resolve(string $toolsRef, ?int $turnNo = null, ?string $runId = null): ActiveToolSet
+            {
+                return new ActiveToolSet(
+                    toolNames: $this->registry->activeToolNames(),
+                    allowListNames: $this->registry->activeToolNames(),
+                    executionModes: [],
+                );
+            }
+        };
+        $catalog = new McpToolCatalogDTO(runId: 'run-a', servers: [
+            'srv' => new McpServerCatalogEntryDTO('srv', 'stdio', McpServerCatalogStatusEnum::CONNECTED, tools: [
+                new McpToolDefinitionDTO('srv_calc', 'srv', 'calc', 'Calculator', []),
+            ]),
+        ]);
+        $registrar = new McpToolRegistrar($this->makeStore(['run-a' => $catalog]), $registry, $this->makeInvoker(), new TestLogger());
+        $resolver = $this->resolver($inner, $registrar, StubRunRelationshipReader::topLevel('run-a'), new TestLogger());
+
+        $this->assertContains('srv_calc', $resolver->resolve('toolset:run:run-a', runId: 'run-a')->toolNames);
+
+        try {
+            $resolver->resolve('toolset:run:run-b', runId: 'run-b');
+            $this->fail('An unknown relationship must fail the resolve.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Operational relationship for run "run-b" is missing.', $e->getMessage());
+        }
+
+        $this->assertNull($registry->toolDefinition('srv_calc'));
+        $this->assertNotContains('srv_calc', $registry->activeToolNames());
+    }
+
     public function testDelegatesWithoutRegistrationWhenNoRunId(): void
     {
         $registry = new ToolRegistry();
