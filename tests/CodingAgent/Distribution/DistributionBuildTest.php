@@ -131,7 +131,9 @@ BASH;
         $root = ProjectDir::get();
         require_once $root.'/.castor/helpers.php';
         require_once $root.'/.castor/distribution.php';
-        $directory = TestDirectoryIsolation::createProjectTempDir('distribution-lock');
+        // The tasks lock the checkout's own var/tmp, so the holder takes that lock.
+        $directory = distribution_root().'/var/tmp';
+        $refusal = \sprintf('Another distribution build holds the lock "distribution-build" in %s. Run again when it ends.', $directory);
         $release = new InputStream();
         $holder = new Process(
             [\PHP_BINARY, '-r', 'require getenv("CASTOR_DISTRIBUTION"); $lock = distribution_build_lock(getenv("LOCK_DIRECTORY")); echo "held\n"; fgets(STDIN); $lock->release();'],
@@ -141,13 +143,16 @@ BASH;
         $holder->setInput($release);
         try {
             $holder->start();
-            $holder->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'held'));
+            // Without a held lock the calls below would run real builds.
+            $this->assertTrue($holder->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'held')), $holder->getErrorOutput());
 
-            try {
-                distribution_build_lock($directory);
-                $this->fail('A second build must not run while the first holds the lock.');
-            } catch (\RuntimeException $refused) {
-                $this->assertSame(\sprintf('Another distribution build holds the lock "distribution-build" in %s. Run again when it ends.', $directory), $refused->getMessage());
+            foreach (['distribution:build' => distribution_build(...), 'distribution:build-static' => distribution_build_static(...)] as $task => $build) {
+                try {
+                    $build();
+                    $this->fail($task.' must not run while another build holds the lock.');
+                } catch (\RuntimeException $refused) {
+                    $this->assertSame($refusal, $refused->getMessage(), $task);
+                }
             }
 
             $release->close();
@@ -158,7 +163,35 @@ BASH;
             if ($holder->isRunning()) {
                 $holder->stop();
             }
-            TestDirectoryIsolation::removeDirectory($directory);
+        }
+    }
+
+    public function testPharChecksumsKeepANativeArtifactAlreadyInTheDistDirectory(): void
+    {
+        $root = ProjectDir::get();
+        require_once $root.'/.castor/helpers.php';
+        require_once $root.'/.castor/distribution.php';
+        $dist = TestDirectoryIsolation::createProjectTempDir('distribution-checksums');
+        try {
+            $native = distribution_artifact_name(distribution_host_target());
+            foreach (['hatfield.phar', $native] as $name) {
+                $this->assertSame(\strlen($name), file_put_contents($dist.'/'.$name, $name));
+            }
+
+            distribution_write_sha256sums($dist);
+
+            $listed = array_map(static fn (string $line): string => substr($line, 66), file($dist.'/SHA256SUMS', \FILE_IGNORE_NEW_LINES) ?: []);
+            sort($listed);
+            $this->assertSame([$native, 'hatfield.phar'], $listed);
+            ob_start();
+            try {
+                distribution_verify_sha256sums($dist);
+            } finally {
+                $verified = ob_get_clean();
+            }
+            $this->assertSame("SHA256SUMS verified for {$dist}\n", $verified);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dist);
         }
     }
 

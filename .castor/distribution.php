@@ -1390,13 +1390,11 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
     }
 }
 
-/**
- * @param list<string> $artifactNames
- */
-function distribution_write_sha256sums(string $distDir, array $artifactNames): string
+/** List every release artifact present in the dist directory, so a later verify finds each one. */
+function distribution_write_sha256sums(string $distDir): string
 {
     $lines = [];
-    foreach ($artifactNames as $name) {
+    foreach (HATFIELD_DIST_ARTIFACTS as $name) {
         if ('SHA256SUMS' === $name) {
             continue;
         }
@@ -1520,7 +1518,7 @@ function distribution_build(
     try {
         distribution_build_phar($output, $releaseVersion, $commit);
         if ($static) {
-            distribution_build_static(output: $output, releaseVersion: $releaseVersion, commit: $commit);
+            distribution_build_static_binary(target: null, output: $output, releaseVersion: $releaseVersion, commit: $commit, requireCachedRuntime: false);
         }
         if ($verify) {
             distribution_verify(output: $output, skipTopology: !$static, allowMissingNative: !$static);
@@ -1561,7 +1559,7 @@ function distribution_build_phar(?string $output, ?string $releaseVersion, ?stri
         expectedVersion: $expectedVersion,
         expectedCommit: $expectedCommit,
     );
-    distribution_write_sha256sums($dist, ['hatfield.phar']);
+    distribution_write_sha256sums($dist);
     echo "Distribution PHAR ready: {$dest}\n";
 }
 
@@ -1578,6 +1576,18 @@ function distribution_build_static(
     #[AsOption(description: 'Require the restored compiled runtime to pass verification instead of rebuilding')]
     bool $requireCachedRuntime = false,
 ): void {
+    // The lock is not re-entrant: distribution:build calls the unlocked body directly.
+    $lock = distribution_build_lock(distribution_root().'/var/tmp');
+    try {
+        distribution_build_static_binary($target, $output, $releaseVersion, $commit, $requireCachedRuntime);
+    } finally {
+        $lock->release();
+    }
+}
+
+/** Build the native binary; callers hold the distribution build lock. */
+function distribution_build_static_binary(?string $target, ?string $output, ?string $releaseVersion, ?string $commit, bool $requireCachedRuntime): void
+{
     $target ??= distribution_host_target();
     distribution_assert_host_can_build($target);
 
@@ -1613,7 +1623,7 @@ function distribution_build_static(
     );
     distribution_smoke_native_process_topology($out);
     (new Filesystem())->copy($built['work_dir'].'/provenance.json', $dist.'/runtime-'.$target.'.json', true);
-    distribution_write_sha256sums($dist, array_values(array_filter(HATFIELD_DIST_ARTIFACTS, static fn (string $name): bool => is_file($dist.'/'.$name))));
+    distribution_write_sha256sums($dist);
     echo "Static binary ready: {$out} (phar source={$resolved['source']})\n";
 }
 
@@ -1671,8 +1681,7 @@ function distribution_checksums(
     if (!is_dir($dist)) {
         throw new RuntimeException('Dist dir missing: '.$dist);
     }
-    $names = array_values(array_filter(HATFIELD_DIST_ARTIFACTS, static fn (string $name): bool => is_file($dist.'/'.$name)));
-    $path = distribution_write_sha256sums($dist, $names);
+    $path = distribution_write_sha256sums($dist);
     echo "Wrote {$path}\n";
 }
 
