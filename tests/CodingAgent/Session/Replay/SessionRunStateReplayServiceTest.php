@@ -25,13 +25,13 @@ use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
 use Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -61,7 +61,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
             $sources,
             new RunStateReducer($serializer, $codec, messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory()),
             new RuntimeEventMapper($dispatcher, $codec, $serializer),
-            $this->createStub(TranscriptProjectorInterface::class),
+            SessionProviderTestFactory::projector(),
             new NullLogger(),
             new InMemoryCommandStore(),
         ));

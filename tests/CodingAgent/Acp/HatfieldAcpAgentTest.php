@@ -42,6 +42,9 @@ use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Transport\Transport;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Acp\AcpConfigOptionMapper;
 use Ineersa\CodingAgent\Acp\AcpEventUpdateMapper;
@@ -74,14 +77,11 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateSubstitutor;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpConfigOptions;
 use Ineersa\CodingAgent\Tests\Acp\Support\RecordingAcpTransport;
 use Ineersa\CodingAgent\Tests\Acp\Support\SessionClientLocator;
@@ -323,10 +323,11 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $attaching->method('events')->willReturnCallback(static function () use (&$attachedReads): array {
             return array_shift($attachedReads) ?? [];
         });
-        $transcripts = $this->createMock(SessionTranscriptProviderInterface::class);
-        $transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([
-            new TranscriptBlock('u1', TranscriptBlockKindEnum::UserMessage, $sessionId, 1, 'Read notes.txt'),
-        ]));
+        $transcripts = self::getContainer()->get(SessionTranscriptProvider::class);
+        PreparedEventStoreSeeder::append(
+            self::getContainer()->get(PreparedTransitionEventStoreInterface::class),
+            RunEvent::forAppend($sessionId, 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'Read notes.txt']),
+        );
         $registry = new AcpSessionRegistry();
         $transport = new RecordingAcpTransport();
         $agent = new HatfieldAcpAgent(
@@ -878,7 +879,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             mapper: new AcpEventUpdateMapper(),
             questionMapper: new AcpQuestionMapper(),
             replayer: new AcpHistoryReplayer(),
-            transcripts: $this->createMock(SessionTranscriptProviderInterface::class),
+            transcripts: self::getContainer()->get(SessionTranscriptProvider::class),
             sessionStore: $store,
             logger: new NullLogger(),
         );
@@ -1162,8 +1163,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         ?PromptTemplateService $promptTemplates = null,
     ): HatfieldAcpAgent {
         $store = self::getContainer()->get(HatfieldSessionStore::class);
-        $transcripts = $this->createStub(SessionTranscriptProviderInterface::class);
-        $transcripts->method('transcriptAtPosition')->willReturn(new SessionTranscriptSnapshotDTO([]));
+        $transcripts = self::getContainer()->get(SessionTranscriptProvider::class);
         $logger ??= new NullLogger();
         $registry = new AcpSessionRegistry();
         $agent = new HatfieldAcpAgent(

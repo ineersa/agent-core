@@ -7,16 +7,16 @@ namespace Ineersa\Tui\Application;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
+use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Session\SessionHistoryProvider;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Ineersa\Tui\Command\CommandParser;
 use Ineersa\Tui\Command\McpReconnectAction;
 use Ineersa\Tui\Command\SlashCommandCatalog;
@@ -66,20 +66,20 @@ use Symfony\Component\Tui\Tui;
 final class TuiSessionCompositionFactory
 {
     public function __construct(
-        /** @var ContainerInterface Service locator: 'parent' + 'child' → fresh TranscriptProjectorInterface */
+        /** @var ContainerInterface Service locator: 'parent' + 'child' → fresh TranscriptProjector */
         private readonly ContainerInterface $projectors,
         private readonly SlashCommandCatalog $commandCatalog,
         private readonly DenormalizerInterface $denormalizer,
         private readonly RuntimeExceptionBoundary $boundary,
-        private readonly SessionTranscriptProviderInterface $sessionTranscriptProvider,
+        private readonly SessionTranscriptProvider $sessionTranscriptProvider,
         private readonly ModelSelectionService $modelService,
         private readonly ModelResolver $modelResolver,
         private readonly AppConfig $appConfig,
         private readonly LoggerInterface $logger,
         private readonly HatfieldSessionStore $sessionStore,
-        private readonly HistoryProviderInterface $historyProvider,
-        private readonly ChildRunTranscriptSnapshotProviderInterface $childSnapshotProvider,
-        private readonly ChildAgentEventsPathResolverInterface $childEventsPathResolver,
+        private readonly SessionHistoryProvider $historyProvider,
+        private readonly ChildRunTranscriptSnapshotProvider $childSnapshotProvider,
+        private readonly SessionAgentArtifactPathResolver $childEventsPathResolver,
         private readonly SessionEventsExportService $exportService,
         private readonly RuntimeQuestionEventHandler $runtimeQuestionEventHandler,
         private readonly QuestionOverlayPromptRenderer $questionPromptRenderer,
@@ -101,9 +101,9 @@ final class TuiSessionCompositionFactory
         AgentSessionClient $client,
     ): TuiSessionServices {
         // ── Fresh transcript projection scope (parent + child) ──
-        /** @var TranscriptProjectorInterface $parentProjector */
+        /** @var TranscriptProjector $parentProjector */
         $parentProjector = $this->projectors->get('parent');
-        /** @var TranscriptProjectorInterface $childProjector */
+        /** @var TranscriptProjector $childProjector */
         $childProjector = $this->projectors->get('child');
 
         $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer, $this->modelResolver);

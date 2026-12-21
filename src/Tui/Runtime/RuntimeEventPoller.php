@@ -8,7 +8,6 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -16,6 +15,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -54,7 +54,7 @@ final class RuntimeEventPoller
         private readonly TuiRuntimeEventApplier $eventApplier,
         private readonly LoggerInterface $logger,
         private readonly RuntimeExceptionBoundary $boundary,
-        private readonly SessionTranscriptProviderInterface $sessionTranscriptProvider,
+        private readonly SessionTranscriptProvider $sessionTranscriptProvider,
     ) {
         $this->appliedMemoryBoundaries = new AppliedMemoryBoundaryObservation();
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Application;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\LoggingConfig;
@@ -20,20 +21,19 @@ use Ineersa\CodingAgent\Logging\ProcessMemorySnapshotLogger;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadState;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -589,7 +589,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             $appConfig,
             self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
-        $historyProvider = $this->createStub(HistoryProviderInterface::class);
+        $historyProvider = SessionProviderTestFactory::history($sessionStore);
         $modelResolver = new ModelResolver($appConfig, $sessionStore, new NullLogger());
         $modelService = new ModelSelectionService(
             $appConfig,
@@ -610,15 +610,15 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             commandCatalog: new SlashCommandCatalog(),
             denormalizer: SubagentProgressSerializerTestSupport::denormalizer(),
             boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            sessionTranscriptProvider: $this->createStub(SessionTranscriptProviderInterface::class),
+            sessionTranscriptProvider: SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
             modelService: $modelService,
             modelResolver: $modelResolver,
             appConfig: $appConfig,
             logger: new NullLogger(),
             sessionStore: $sessionStore,
             historyProvider: $historyProvider,
-            childSnapshotProvider: $this->createStub(ChildRunTranscriptSnapshotProviderInterface::class),
-            childEventsPathResolver: $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            childSnapshotProvider: SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            childEventsPathResolver: new SessionAgentArtifactPathResolver($sessionStore),
             exportService: SessionEventsExportServiceFactory::create(),
             runtimeQuestionEventHandler: new RuntimeQuestionEventHandler(),
             questionPromptRenderer: new QuestionOverlayPromptRenderer(),

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool\Edit;
 
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\CodingAgent\Tool\Edit\Exception\StalePatchHunkException;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 
 use function Amp\delay;
@@ -19,7 +21,8 @@ final class PatchApplier
 
     public function __construct(
         private readonly ClockInterface $clock,
-        private readonly EditLockDiagnosticsService $lockDiagnostics,
+        private readonly LoggerInterface $logger,
+        private readonly StackToolExecutionContextAccessor $contexts,
         private readonly PatchFailureFormatter $failureFormatter,
         private readonly EditPatchParser $parser = new EditPatchParser(),
         private readonly EditPatchApplicator $patchApplicator = new EditPatchApplicator(),
@@ -95,8 +98,17 @@ final class PatchApplier
                 $checkpoint();
                 $elapsed = (float) $this->clock->now()->format('U.u') - (float) $startedAt->format('U.u');
                 if ($elapsed >= self::LOCK_WAIT_SECONDS) {
-                    $this->lockDiagnostics->logTimeout($targetPath, $stream, $elapsed, $attempts);
-                    throw new ToolCallException('[E_PATCH_LOCK_TIMEOUT] Target inode lock was not acquired within 5 seconds; target file is untouched. Contention diagnostics were logged.', retryable: false);
+                    $runId = $this->contexts->current()?->runId();
+                    $this->logger->warning('edit.inode_lock_timeout', [
+                        'component' => 'edit_tool',
+                        'event_type' => 'edit.inode_lock_timeout',
+                        'run_id' => $runId,
+                        'session_id' => $runId,
+                        'target_path' => $targetPath,
+                        'wait_seconds' => $elapsed,
+                        'attempts' => $attempts,
+                    ]);
+                    throw new ToolCallException('[E_PATCH_LOCK_TIMEOUT] Target inode lock was not acquired within 5 seconds; target file is untouched.', retryable: false);
                 }
                 ++$attempts;
                 $fileLocked = flock($stream, \LOCK_EX | \LOCK_NB, $wouldBlock);

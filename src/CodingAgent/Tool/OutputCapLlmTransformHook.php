@@ -60,24 +60,6 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             return $message;
         }
 
-        // Bash results recorded without model-facing text reach the model as
-        // their structured JSON. Keep that fallback within the output budget.
-        if (BashTool::NAME === $message->toolName && [] === $message->content
-            && null !== $map = $this->outputCap->capBashOutcome($message->structuredContent, $message->isError, $runId)) {
-            return $map === $message->structuredContent ? $message : new AgentMessage(
-                role: $message->role,
-                content: [],
-                timestamp: $message->timestamp,
-                name: $message->name,
-                toolCallId: $message->toolCallId,
-                toolName: $message->toolName,
-                details: $message->details,
-                isError: $message->isError,
-                metadata: $message->metadata,
-                structuredContent: $map,
-            );
-        }
-
         // Skip messages already capped by the primary tool-result processor.
         // Detection uses structured model_notifications in details instead of text markers.
         if ($this->hasDeliveryToolResultReplace(

@@ -5,23 +5,23 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Picker;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundWorkSnapshotDTO;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Picker\PickerOverlay;
@@ -474,19 +474,12 @@ final class SubagentLivePickerControllerTest extends TestCase
         $child = $state->subagentLiveCatalog->findByArtifactId('agent_snap');
         $this->assertNotNull($child);
 
-        $block = new TranscriptBlock(
-            'snap-b',
-            TranscriptBlockKindEnum::Progress,
-            'child-run-snap',
-            4,
-            'snapshot line',
-        );
-
-        $snapshotProvider = $this->createMock(ChildRunTranscriptSnapshotProviderInterface::class);
-        $snapshotProvider->expects($this->exactly(2))
-            ->method('snapshot')
+        $events = $this->createMock(EventStoreInterface::class);
+        $events->expects($this->exactly(2))
+            ->method('allFor')
             ->with('child-run-snap')
-            ->willReturn(new ChildRunTranscriptSnapshotDTO([$block], [], 4));
+            ->willReturn([new RunEvent('child-run-snap', 4, 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'snapshot line'])]);
+        $snapshotProvider = SessionProviderTestFactory::childSnapshots($events, new UserMessageProjectionSubscriber());
 
         $questionCoordinator = new QuestionCoordinator();
         $questionController = new QuestionController($questionCoordinator, $harness->screen());
@@ -497,7 +490,7 @@ final class SubagentLivePickerControllerTest extends TestCase
             $this->createStub(AgentSessionClient::class),
             new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer()),
             $snapshotProvider,
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            new SessionAgentArtifactPathResolver($this->sessionStore()),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,
@@ -875,8 +868,8 @@ final class SubagentLivePickerControllerTest extends TestCase
             $state,
             $client,
             new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer()),
-            $this->createStub(ChildRunTranscriptSnapshotProviderInterface::class),
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            new SessionAgentArtifactPathResolver($this->sessionStore()),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,
@@ -992,26 +985,12 @@ final class SubagentLivePickerControllerTest extends TestCase
             $state,
             $client,
             new SubagentLiveChildViewPoller(new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer()),
-            $this->createStub(ChildRunTranscriptSnapshotProviderInterface::class),
-            $this->childEventsPathResolver(),
+            SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            new SessionAgentArtifactPathResolver($this->sessionStore()),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,
         );
-    }
-
-    private function childEventsPathResolver(): ChildAgentEventsPathResolverInterface
-    {
-        return new class($this->sessionStore()) implements ChildAgentEventsPathResolverInterface {
-            public function __construct(private readonly HatfieldSessionStore $sessionStore)
-            {
-            }
-
-            public function eventsPath(string $parentSessionId, string $artifactId): string
-            {
-                return $this->sessionStore->resolveSessionsBasePath().'/'.$parentSessionId.'/artifacts/agents/'.$artifactId.'/events.jsonl';
-            }
-        };
     }
 
     private function sessionStore(): HatfieldSessionStore

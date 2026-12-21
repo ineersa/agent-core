@@ -9,10 +9,10 @@ use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\Tui\Runtime\DTO\FooterInvocationDTO;
@@ -23,7 +23,7 @@ use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
  *
  * Live RuntimeEventPoller applies events after the owner-produced bootstrap.
  * History-position transcript blocks are
- * assigned wholesale from SessionTranscriptProviderInterface, not from this projector.
+ * assigned wholesale from SessionTranscriptProvider, not from this projector.
  *
  * Wire array {@code subagent_progress} is denormalized once here before the typed
  * snapshot reaches {@see SubagentLiveCatalog}. Malformed present payloads fail visibly.
@@ -33,7 +33,7 @@ final readonly class TuiRuntimeEventApplier
     private TuiBootstrapAssembler $bootstrap;
 
     public function __construct(
-        private TranscriptProjectorInterface $projector,
+        private TranscriptProjector $projector,
         private DenormalizerInterface $denormalizer,
         // Only the main view projects the session footer; live children have their own model display.
         private ?ModelResolver $modelResolver,

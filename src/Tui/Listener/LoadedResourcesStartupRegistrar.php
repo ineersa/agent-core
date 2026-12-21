@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
+use Ineersa\CodingAgent\Runtime\Contract\LoadedResourcesSummaryDTO;
 use Ineersa\CodingAgent\Runtime\LoadedResources\LoadedResourcesSummaryBuilder;
 use Ineersa\Tui\Layout\InputPriority;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
+use Ineersa\Tui\Theme\ThemeRegistry;
 use Symfony\Component\Tui\Event\InputEvent;
 use Symfony\Component\Tui\Event\TickEvent;
 
@@ -19,6 +21,7 @@ final readonly class LoadedResourcesStartupRegistrar implements TuiListenerRegis
 {
     public function __construct(
         private LoadedResourcesSummaryBuilder $loadedResourcesSummaryBuilder,
+        private ThemeRegistry $themeRegistry,
     ) {
     }
 
@@ -27,22 +30,25 @@ final readonly class LoadedResourcesStartupRegistrar implements TuiListenerRegis
         $screen = $context->screen;
         $tui = $context->tui;
         $state = $context->state;
-        $provider = $this->loadedResourcesSummaryBuilder;
+        $buildSummary = fn (): LoadedResourcesSummaryDTO => $this->loadedResourcesSummaryBuilder->build(
+            $this->themeRegistry->getLoadedThemeResourceItems(),
+            $this->themeRegistry->getThemeResourceConflicts(),
+        );
 
         $loaded = false;
 
         if (!$state->resuming) {
-            $screen->setLoadedResourcesSummary($provider->build());
+            $screen->setLoadedResourcesSummary($buildSummary());
             $loaded = true;
         }
 
-        $context->ticks->add(static function (TickEvent $event) use ($screen, $tui, $state, $provider, $loaded): ?bool {
+        $context->ticks->add(static function (TickEvent $event) use ($screen, $tui, $state, $buildSummary, $loaded): ?bool {
             if ($loaded || $state->resuming) {
                 return null;
             }
 
             $loaded = true;
-            $screen->setLoadedResourcesSummary($provider->build());
+            $screen->setLoadedResourcesSummary($buildSummary());
             $tui->requestRender();
 
             return null;

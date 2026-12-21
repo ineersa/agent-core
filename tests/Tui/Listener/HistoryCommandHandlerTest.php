@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Listener;
 
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
-use Ineersa\CodingAgent\Runtime\Protocol\HistoryEntryView;
-use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
+use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Command\NoOp;
 use Ineersa\Tui\Command\SlashCommand;
 use Ineersa\Tui\Editor\PromptEditor;
@@ -26,6 +28,20 @@ use Symfony\Component\Tui\Tui;
 final class HistoryCommandHandlerTest extends TestCase
 {
     use TuiSessionSwitchServiceTrait;
+
+    private string $directory;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->directory = TestDirectoryIsolation::createProjectTempDir('history-command');
+    }
+
+    protected function tearDown(): void
+    {
+        TestDirectoryIsolation::removeDirectory($this->directory);
+        parent::tearDown();
+    }
 
     #[Test]
     public function testHandleReturnsNoOp(): void
@@ -53,15 +69,13 @@ final class HistoryCommandHandlerTest extends TestCase
 
     private function openablePicker(): HistoryPickerController
     {
-        $history = new HistoryView(
-            entries: [
-                new HistoryEntryView(turnNo: 1, text: 'Root turn', anchor: 1),
+        $provider = SessionProviderTestFactory::history(
+            ExplicitSessionStoreFactory::create($this->createStub(EntityManagerInterface::class), $this->directory),
+            [
+                RunEvent::forAppend('test-session', 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'Root turn']),
+                RunEvent::forAppend('test-session', 1, 'turn_advanced', ['turn_no' => 1]),
             ],
-            selectedAnchor: 1,
         );
-
-        $provider = $this->createStub(HistoryProviderInterface::class);
-        $provider->method('forSession')->willReturn($history);
 
         $switcher = $this->sessionSwitch();
         $tui = new Tui();

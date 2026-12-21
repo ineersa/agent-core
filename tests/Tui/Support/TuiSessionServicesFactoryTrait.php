@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\Tui\Tests\Support;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -17,15 +18,14 @@ use Ineersa\CodingAgent\Config\TuiTranscriptConfig;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\Tui\Application\TuiSessionServices;
 use Ineersa\Tui\Application\TuiSessionSwitchService;
@@ -87,8 +87,8 @@ trait TuiSessionServicesFactoryTrait
         ?AgentSessionClient $client = null,
         ?TuiSessionSwitchService $switch = null,
         ?SlashCommandCatalog $catalog = null,
-        ?TranscriptProjectorInterface $parentProjector = null,
-        ?TranscriptProjectorInterface $childProjector = null,
+        ?TranscriptProjector $parentProjector = null,
+        ?TranscriptProjector $childProjector = null,
         ?QuestionCoordinator $questionCoordinator = null,
         ?QuestionController $questionController = null,
         ?RuntimeEventPoller $parentPoller = null,
@@ -140,14 +140,14 @@ trait TuiSessionServicesFactoryTrait
         $registry = new SlashCommandRegistry($catalog);
 
         $denormalizer = $this->createStub(DenormalizerInterface::class);
-        $parentProjector ??= $this->createStub(TranscriptProjectorInterface::class);
-        $childProjector ??= $this->createStub(TranscriptProjectorInterface::class);
+        $parentProjector ??= SessionProviderTestFactory::projector();
+        $childProjector ??= SessionProviderTestFactory::projector();
         $parentApplier = new TuiRuntimeEventApplier($parentProjector, $denormalizer, null);
         $parentPoller ??= new RuntimeEventPoller(
             $parentApplier,
             new NullLogger(),
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
         $childPoller ??= new SubagentLiveChildViewPoller($childProjector, new NullLogger(), $denormalizer);
 
@@ -162,7 +162,7 @@ trait TuiSessionServicesFactoryTrait
             $tui,
             $screen,
             $state,
-            $this->createStub(HistoryProviderInterface::class),
+            SessionProviderTestFactory::history($sessionStore),
             $switch,
         );
         $subagentLivePicker ??= new SubagentLivePickerController(
@@ -171,8 +171,8 @@ trait TuiSessionServicesFactoryTrait
             $state,
             $client,
             $childPoller,
-            $this->createStub(ChildRunTranscriptSnapshotProviderInterface::class),
-            $this->createStub(ChildAgentEventsPathResolverInterface::class),
+            SessionProviderTestFactory::childSnapshots($this->createStub(EventStoreInterface::class)),
+            new SessionAgentArtifactPathResolver($sessionStore),
             SessionEventsExportServiceFactory::create(),
             $questionCoordinator,
             $questionController,

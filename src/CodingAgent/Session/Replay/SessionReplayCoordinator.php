@@ -10,9 +10,9 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Psr\Log\LoggerInterface;
@@ -27,7 +27,7 @@ final readonly class SessionReplayCoordinator
         private RunHistorySourceProviderInterface $eventStore,
         private RunStateReducer $reducer,
         private RuntimeEventMapper $mapper,
-        private TranscriptProjectorInterface $projector,
+        private TranscriptProjector $projector,
         private LoggerInterface $logger,
         private CommandStoreInterface $commands,
     ) {

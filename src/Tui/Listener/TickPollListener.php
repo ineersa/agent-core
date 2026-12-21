@@ -53,18 +53,6 @@ final class TickPollListener implements TuiListenerRegistrar
         $subagentLivePickerController = $services->subagentLivePicker;
         $memorySnapshotLogger = $this->memorySnapshotLogger;
 
-        // One-shot idle memory sample after a terminal/compaction boundary.
-        // Symfony TUI renders before onTick, so boundary samples in this tick
-        // are pre-next-frame. The idle sample waits for the following tick.
-        $idleMemoryCheckpointEmitted = false;
-        // Fresh/idle/terminal mounts never cross a live boundary before the
-        // first stable tick; schedule one idle sample then.
-        $pendingIdleMemoryCheckpoint = RunActivityStateEnum::Idle === $state->activity
-            || $state->activity->isTerminal();
-        $idleCheckpointPhase = $pendingIdleMemoryCheckpoint
-            ? 'next_tick_after_mount'
-            : 'next_tick_after_boundary';
-
         // Track native editor edits during attach/bootstrap. Widget onChange
         // appends; it does not replace PromptHistoryListener's onInput slot.
         $screen->editorWidget()->onChange(static function () use ($state): void {
@@ -73,7 +61,7 @@ final class TickPollListener implements TuiListenerRegistrar
             }
         });
 
-        $context->ticks->add(static function () use ($poller, $state, $client, $screen, $tui, $promptHistory, $questionCoordinator, $questionController, $subagentLiveChildPoller, $runtimeQuestionEventHandler, $subagentLivePickerController, $memorySnapshotLogger, &$pendingIdleMemoryCheckpoint, &$idleMemoryCheckpointEmitted, &$idleCheckpointPhase): ?bool {
+        $context->ticks->add(static function () use ($poller, $state, $client, $screen, $tui, $promptHistory, $questionCoordinator, $questionController, $subagentLiveChildPoller, $runtimeQuestionEventHandler, $subagentLivePickerController, $memorySnapshotLogger): ?bool {
             $activityBefore = $state->activity;
             $lastSeqBefore = $state->lastSeq;
             $onHitl = static function (RuntimeEvent $event) use ($client, $questionCoordinator, $runtimeQuestionEventHandler): void {
@@ -178,12 +166,6 @@ final class TickPollListener implements TuiListenerRegistrar
                 $appliedBoundaries = $poller->consumeAppliedMemoryBoundaryObservation();
                 $becameTerminal = $appliedBoundaries->activityBecameTerminal;
                 $compactionFinished = $appliedBoundaries->compactionSettled;
-                $workArrived = ($activityBefore->isTerminal() || RunActivityStateEnum::Idle === $activityBefore)
-                    && $state->activity->isActive();
-                if ($workArrived || $state->isCompacting) {
-                    $pendingIdleMemoryCheckpoint = false;
-                    $idleMemoryCheckpointEmitted = false;
-                }
 
                 if ($becameTerminal || $compactionFinished) {
                     $scope = ProcessMemorySnapshotLogger::parentTranscriptScope(
@@ -204,6 +186,7 @@ final class TickPollListener implements TuiListenerRegistrar
                         'is_compacting' => $state->isCompacting,
                         'checkpoint_phase' => 'pre_next_frame',
                     ] + $scope;
+                    // Symfony TUI renders before onTick, so these samples are pre-next-frame.
                     // Emit both kinds when one poll applied both; coalesce repeats.
                     if ($becameTerminal) {
                         $memorySnapshotLogger->checkpoint(
@@ -221,39 +204,6 @@ final class TickPollListener implements TuiListenerRegistrar
                             component: 'tui',
                             fields: $sharedFields,
                         );
-                    }
-                    $pendingIdleMemoryCheckpoint = true;
-                    $idleMemoryCheckpointEmitted = false;
-                    $idleCheckpointPhase = 'next_tick_after_boundary';
-                    // Immediate continuation after the observed boundary keeps the
-                    // boundary sample but skips idle until the next stable settle.
-                    if ($state->activity->isActive() || $state->isCompacting) {
-                        $pendingIdleMemoryCheckpoint = false;
-                        $idleMemoryCheckpointEmitted = false;
-                    }
-                } elseif ($pendingIdleMemoryCheckpoint && !$idleMemoryCheckpointEmitted) {
-                    $stableIdle = !$state->isCompacting
-                        && (RunActivityStateEnum::Idle === $state->activity || $state->activity->isTerminal())
-                        && !($state->subagentLiveView->active && $state->subagentLiveView->childActivity->isActive())
-                        && null === $transcriptChanges;
-                    if ($stableIdle) {
-                        $memorySnapshotLogger->checkpoint(
-                            eventType: 'tui.memory.idle',
-                            component: 'tui',
-                            fields: [
-                                'session_id' => $state->sessionId,
-                                'run_id' => $state->sessionId,
-                                'activity' => $state->activity->value,
-                                'last_seq' => $state->lastSeq,
-                                'is_compacting' => $state->isCompacting,
-                                'checkpoint_phase' => $idleCheckpointPhase,
-                            ] + ProcessMemorySnapshotLogger::parentTranscriptScope(
-                                $state->visibleQuestionOwnerRunId(),
-                                $state->subagentLiveView->active,
-                            ) + ProcessMemorySnapshotLogger::transcriptScalars($state->transcript),
-                        );
-                        $idleMemoryCheckpointEmitted = true;
-                        $pendingIdleMemoryCheckpoint = false;
                     }
                 }
             }

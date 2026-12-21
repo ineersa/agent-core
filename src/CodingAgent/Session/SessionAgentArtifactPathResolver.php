@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session;
 
-use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
-
 /**
  * Canonical filesystem path resolver for parent-scoped agent artifacts under session storage.
  *
@@ -15,7 +13,7 @@ use Ineersa\CodingAgent\Runtime\Contract\ChildAgentEventsPathResolverInterface;
  *
  * Does NOT create directories — callers mkdir when writing files.
  */
-final class SessionAgentArtifactPathResolver implements ChildAgentEventsPathResolverInterface
+final class SessionAgentArtifactPathResolver
 {
     /** Directory permission for artifact storage directories. */
     public const int DIR_PERMISSIONS = 0755;
@@ -63,6 +61,11 @@ final class SessionAgentArtifactPathResolver implements ChildAgentEventsPathReso
         return $this->sessionsBasePath.'/'.$parentRunId.'/'.$relative;
     }
 
+    /**
+     * Absolute path to .hatfield/sessions/<parentSessionId>/artifacts/agents/<artifactId>/events.jsonl.
+     *
+     * @throws \InvalidArgumentException when identifiers are unsafe
+     */
     public function eventsPath(string $parentSessionId, string $artifactId): string
     {
         $this->validatePathComponent($parentSessionId, 'parentRunId');

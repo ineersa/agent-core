@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session;
 
-use Ineersa\CodingAgent\Runtime\Contract\HistoryProviderInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryEntryView;
 use Ineersa\CodingAgent\Runtime\Protocol\HistoryView;
 
 /** Bounded indexed conversation pages. Full text is read only on selection. */
-final readonly class SessionHistoryProvider implements HistoryProviderInterface
+final readonly class SessionHistoryProvider
 {
     public function __construct(private SessionRunEventStore $eventStore, private RunHistoryIndex $historyIndex)
     {

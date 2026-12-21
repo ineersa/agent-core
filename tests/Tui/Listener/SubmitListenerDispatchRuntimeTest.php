@@ -15,15 +15,15 @@ use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptProviderInterface;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Contract\TranscriptProjectorInterface;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptChangeSet;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -323,13 +323,12 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Add regression tests.', $harness->plainScreenText());
         $this->assertStringContainsString('Also update the docs.', $harness->plainScreenText());
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
         $poller->poll($this->state, $this->client);
 
@@ -363,13 +362,12 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $this->assertSame([], $sent);
         $this->assertStringContainsString('Continue after compaction.', $harness->plainScreenText());
 
-        $projector = $this->createStub(TranscriptProjectorInterface::class);
-        $projector->method('drainChanges')->willReturn(TranscriptChangeSet::incremental([]));
+        $projector = SessionProviderTestFactory::projector();
         $poller = new RuntimeEventPoller(
             new TuiRuntimeEventApplier($projector, SubagentProgressSerializerTestSupport::denormalizer(), null),
             $this->logger,
             new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
-            $this->createStub(SessionTranscriptProviderInterface::class),
+            SessionProviderTestFactory::transcripts($this->createStub(RunHistorySourceProviderInterface::class)),
         );
         $poller->poll($this->state, $this->client);
         if (null !== $completion) {

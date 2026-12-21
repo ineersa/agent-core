@@ -201,7 +201,7 @@ values in diagnostics.
 
 `edit` waits at most five seconds for exclusive access to the target inode. If
 contention persists, it fails with `E_PATCH_LOCK_TIMEOUT` without modifying the
-file and logs a structured error; it does not schedule a delayed edit or retry
+file and logs a structured warning; it does not schedule a delayed edit or retry
 automatically. Investigate the competing writer before retrying.
 
 ## Bash results and timeouts
