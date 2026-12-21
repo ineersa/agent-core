@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactPathsDTO;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummary;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
-use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
@@ -21,8 +19,6 @@ use Symfony\Component\Clock\MonotonicClock;
 final readonly class DeferredSubagentBatchProgressSnapshotFactory
 {
     public function __construct(
-        private SubagentChildProgressSummaryBuilder $childProgressSummaryBuilder,
-        private SubagentProgressSnapshotBuilder $progressSnapshotBuilder,
         private AgentArtifactRegistry $artifacts,
         private LoggerInterface $logger,
         private ClockInterface $clock = new MonotonicClock(),
@@ -34,7 +30,10 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
      */
     public function buildNormalPayload(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
     {
-        return $this->buildSingleNormalPayload($batch);
+        $child = $this->requireExactlyOneChild($batch);
+        $cp = $child->childLifecycleProjection;
+
+        return $this->snapshot($batch, $child, null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running');
     }
 
     /**
@@ -45,23 +44,10 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
      */
     public function buildSingleForcedPayload(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind): SubagentProgressSnapshotDTO
     {
-        $child = $this->requireExactlyOneChild($batch);
-        $cp = $child->childLifecycleProjection;
-        $enrichment = null !== $cp
-            ? $this->childProgressSummaryBuilder->fromDeferredProjection($cp, $child->artifactId)
-            : $this->identityOnlyEnrichment($child);
-        $forcedStatus = DeferredSubagentInterruptionKindEnum::Timeout === $kind ? 'failed' : 'cancelled';
-
-        return $this->progressSnapshotBuilder->singleFromChildTurn(
-            $child->agentName,
-            $child->artifactId,
-            $child->childRunId,
-            $this->displayAgentId($batch, $child),
-            $child->task,
-            null !== $cp ? $cp->childTurnNo : 0,
-            $this->childElapsedMs($child, $batch),
-            $enrichment,
-            $forcedStatus,
+        return $this->snapshot(
+            $batch,
+            $this->requireExactlyOneChild($batch),
+            DeferredSubagentInterruptionKindEnum::Timeout === $kind ? 'failed' : 'cancelled',
         );
     }
 
@@ -74,31 +60,42 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
         return $batch->children[0];
     }
 
-    private function buildSingleNormalPayload(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
+    /**
+     * Map the child's lifecycle projection, or its launch identity before one exists, into the snapshot.
+     * The cache hit ratio is clamped to 0-100.
+     */
+    private function snapshot(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child, string $status): SubagentProgressSnapshotDTO
     {
-        $child = $this->requireExactlyOneChild($batch);
         $cp = $child->childLifecycleProjection;
-        $enrichment = null !== $cp
-            ? $this->childProgressSummaryBuilder->fromDeferredProjection($cp, $child->artifactId)
-            : $this->identityOnlyEnrichment($child);
 
-        $turnNo = null !== $cp ? $cp->childTurnNo : 0;
-        $elapsed = $this->childElapsedMs($child, $batch);
-
-        $status = null !== $cp
-            ? $this->mapChildProgressStatus($cp->childStatus)
-            : 'running';
-
-        return $this->progressSnapshotBuilder->singleFromChildTurn(
-            $child->agentName,
-            $child->artifactId,
-            $child->childRunId,
-            $this->displayAgentId($batch, $child),
-            $child->task,
-            $turnNo,
-            $elapsed,
-            $enrichment,
-            $status,
+        return new SubagentProgressSnapshotDTO(
+            status: $status,
+            agentName: $child->agentName,
+            artifactId: $child->artifactId,
+            agentRunId: $child->childRunId,
+            taskSummary: $child->task,
+            model: $cp->model ?? $child->launchModel,
+            reasoning: $cp->reasoning ?? $child->launchReasoning,
+            elapsedMs: $this->childElapsedMs($child, $batch),
+            turnNo: $cp->childTurnNo ?? 0,
+            toolCount: $cp->toolCount ?? 0,
+            llmStepCount: $cp->llmStepCount ?? 0,
+            inputTokens: $cp->inputTokens ?? 0,
+            latestInputTokens: $cp->latestInputTokens ?? 0,
+            outputTokens: $cp->outputTokens ?? 0,
+            reasoningTokens: $cp->reasoningTokens ?? 0,
+            totalTokens: $cp->totalTokens ?? 0,
+            recentTools: $cp->recentTools ?? [],
+            // The projection already holds zero cost, an unknown window and empty text as null.
+            cost: $cp?->cost,
+            contextWindow: $cp?->contextWindow,
+            artifactPath: AgentArtifactPathsDTO::forArtifactId($child->artifactId)->artifactDir,
+            assistantExcerpt: $cp?->assistantExcerpt,
+            activeTool: $cp?->activeToolLine,
+            cacheReadHitPercentage: null !== $cp?->cacheReadTokens && null !== $cp->cacheInputTokens && $cp->cacheInputTokens > 0
+                ? min(100.0, max(0.0, 100.0 * $cp->cacheReadTokens / $cp->cacheInputTokens))
+                : null,
+            agentId: $this->displayAgentId($batch, $child),
         );
     }
 
@@ -122,15 +119,6 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
 
             return null;
         }
-    }
-
-    private function identityOnlyEnrichment(DeferredSubagentChildProjectionDTO $child): SubagentChildProgressSummary
-    {
-        return $this->childProgressSummaryBuilder->fromLaunchIdentity(
-            $child->launchModel,
-            $child->launchReasoning,
-            $child->artifactId,
-        );
     }
 
     private function mapChildProgressStatus(RunStatus $status): string

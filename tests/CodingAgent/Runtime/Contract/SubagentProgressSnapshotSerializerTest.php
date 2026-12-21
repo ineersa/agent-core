@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Contract;
 
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummary;
-use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Protocol\JsonlCodec;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
@@ -26,9 +24,7 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
     #[DataProvider('cachePercentageWireCases')]
     public function testCachePercentageSurvivesJsonlRoundTrip(?float $percentage): void
     {
-        $builder = new SubagentProgressSnapshotBuilder();
-        $summary = new SubagentChildProgressSummary(model: 'test/model', reasoning: 'medium', cacheReadHitPercentage: $percentage);
-        $snapshot = $builder->singleFromChildTurn(agentName: 'scout', artifactId: 'a1', agentRunId: 'r1', agentId: null, taskSummary: 'Task', childTurnNo: 1, elapsedMs: 0, enrichment: $summary);
+        $snapshot = new SubagentProgressSnapshotDTO(status: 'running', agentName: 'scout', artifactId: 'a1', agentRunId: 'r1', taskSummary: 'Task', model: 'test/model', reasoning: 'medium', turnNo: 1, cacheReadHitPercentage: $percentage);
         $payload = SubagentProgressSerializerTestSupport::normalizer()->normalize($snapshot, null, [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
         $event = JsonlCodec::decodeEvent(JsonlCodec::encodeEvent(new RuntimeEvent(
             RuntimeEventTypeEnum::ToolExecutionOutputDelta->value, 'parent', 1, ['tool_call_id' => 'call1', 'subagent_progress' => $payload],
@@ -58,29 +54,27 @@ final class SubagentProgressSnapshotSerializerTest extends TestCase
 
     public function testNormalizeMatchesCanonicalKeysAndOmissions(): void
     {
-        $builder = new SubagentProgressSnapshotBuilder();
-        $snapshot = $builder->singleFromChildTurn(
+        $snapshot = new SubagentProgressSnapshotDTO(
+            status: 'running',
             agentName: 'scout',
             artifactId: 'agent_abc',
             agentRunId: 'child-run-1',
-            agentId: 'otter-4821',
             taskSummary: 'Inspect TUI',
-            childTurnNo: 2,
+            model: 'test/model',
+            reasoning: 'medium',
             elapsedMs: 1500,
-            enrichment: new SubagentChildProgressSummary(
-                model: 'test/model',
-                reasoning: 'medium',
-                toolCount: 3,
-                llmStepCount: 2,
-                inputTokens: 100,
-                latestInputTokens: 80,
-                contextWindow: 128000,
-                outputTokens: 40,
-                reasoningTokens: 10,
-                totalTokens: 150,
-                cost: 0.01,
-                recentTools: ['read: path="a.php"'],
-            ),
+            turnNo: 2,
+            toolCount: 3,
+            llmStepCount: 2,
+            inputTokens: 100,
+            latestInputTokens: 80,
+            outputTokens: 40,
+            reasoningTokens: 10,
+            totalTokens: 150,
+            recentTools: ['read: path="a.php"'],
+            cost: 0.01,
+            contextWindow: 128000,
+            agentId: 'otter-4821',
         );
 
         $payload = SubagentProgressSerializerTestSupport::normalizer()->normalize($snapshot, null, [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);

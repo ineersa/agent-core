@@ -12,9 +12,6 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
-use Ineersa\CodingAgent\Agent\Execution\SubagentProgressSnapshotBuilder;
-use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Exception\ServerException;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -374,24 +371,6 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $this->assertSame(7, $roundTrip->childTurnNo);
         $this->assertSame(18, $roundTrip->cacheReadTokens);
 
-        $summary = (new SubagentChildProgressSummaryBuilder())->fromDeferredProjection($roundTrip, 'agent_llm_steps');
-        $this->assertSame(3, $summary->llmStepCount);
-        $this->assertSame(60.0, $summary->cacheReadHitPercentage);
-
-        $snapshot = (new SubagentProgressSnapshotBuilder())->singleFromChildTurn(
-            agentName: 'scout',
-            artifactId: 'agent_llm_steps',
-            agentRunId: 'child-run-llm-steps',
-            agentId: null,
-            taskSummary: 'count steps',
-            childTurnNo: $roundTrip->childTurnNo,
-            elapsedMs: 1000,
-            enrichment: $summary,
-            status: 'completed',
-        );
-        $singlePayload = SubagentProgressSerializerTestSupport::normalizer()->normalize($snapshot);
-        $this->assertSame(3, $singlePayload['llm_step_count'] ?? null);
-        $this->assertSame(7, $singlePayload['turn_no'] ?? null);
-        $this->assertSame(60.0, $singlePayload['cache_read_hit_percentage'] ?? null);
+        $this->assertSame(30, $roundTrip->cacheInputTokens);
     }
 }

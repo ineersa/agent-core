@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
-use Ineersa\CodingAgent\Agent\Execution\SubagentChildProgressSummaryBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -127,7 +126,6 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'contextAccessor' => $container->get(StackToolExecutionContextAccessor::class),
             'logger' => $container->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),
-            'childProgressSummaryBuilder' => new SubagentChildProgressSummaryBuilder(),
             'appConfig' => $container->get(AppConfig::class),
             'modelResolver' => $container->get(ModelResolver::class),
             'mcpContext' => new McpContextBuilder($loader, $container->get('logger'), $filters, $registry),
