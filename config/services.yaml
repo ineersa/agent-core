@@ -597,12 +597,6 @@ services:
       $eventDispatcher: '@event_dispatcher'
       $logger: '@logger'
 
-  Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeWaitSubscriber:
-    arguments:
-      $receiverLocator: '@messenger.receiver_locator'
-    tags:
-      - { name: kernel.event_subscriber }
-
   # ─── Controller event loop ───
 
   # ShellCommandHandler validates the JSONL shell_command protocol and dispatches

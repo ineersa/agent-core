@@ -27,7 +27,6 @@ use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Exception\ZstdCodecUnavailableException;
 use Ineersa\CodingAgent\Runtime\Messenger\FiberMessageExecutionStrategy;
 use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand;
-use Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeWaitSubscriber;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -39,7 +38,6 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -54,7 +52,6 @@ use Symfony\Contracts\Service\ServiceProviderInterface;
 
 /**
  * @covers \Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeCommand
- * @covers \Ineersa\CodingAgent\Runtime\Messenger\LlmFiberConsumeWaitSubscriber
  */
 final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
 {
@@ -141,7 +138,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         $this->assertSame([], $manager->getUnitOfWork()->getIdentityMap());
     }
 
-    public function testCompiledContainerRegistersFiberLlmConsumeCommandAndWaitSubscriber(): void
+    public function testCompiledContainerRegistersFiberLlmConsumeCommand(): void
     {
         $container = self::getContainer();
 
@@ -174,19 +171,6 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
                 'Amp/UvDriver defers pcntl_alarm; Fiber llm keepalive must use Revolt EventLoop::repeat.',
             );
         }
-
-        /** @var EventDispatcherInterface $dispatcher */
-        $dispatcher = $container->get('event_dispatcher');
-        $found = false;
-        foreach ($dispatcher->getListeners() as $eventListeners) {
-            foreach ($eventListeners as $listener) {
-                if (\is_array($listener) && ($listener[0] ?? null) instanceof LlmFiberConsumeWaitSubscriber) {
-                    $found = true;
-                    break 2;
-                }
-            }
-        }
-        $this->assertTrue($found, 'LlmFiberConsumeWaitSubscriber must be registered on the event dispatcher.');
     }
 
     public function testExecuteUsesFixedLlmAdmissionLimit(): void
@@ -274,6 +258,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             new RoutableMessageBus($buses, $bus),
             $receivers,
             $dispatcher,
+            'test-session',
         );
 
         $output = new BufferedOutput();
@@ -325,6 +310,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             new RoutableMessageBus(new ServiceLocator(['default' => static fn (): MessageBusInterface => $bus]), $bus),
             new ServiceLocator(['llm' => static fn (): ReceiverInterface => $receiver]),
             new EventDispatcher(),
+            'test-session',
             $logger,
         );
         $output = new BufferedOutput();
@@ -460,7 +446,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             }
         });
         $buses = new ServiceLocator(['default' => static fn () => $bus]);
-        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), new ServiceLocator($factories), $dispatcher);
+        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), new ServiceLocator($factories), $dispatcher, 'test-session');
         $input = new ArrayInput(['--transport' => $role, '--memory-limit' => (string) (memory_get_usage(true) + 64 * 1024 * 1024)]);
         $input->bind($command->getDefinition());
         $output = new BufferedOutput();
@@ -543,7 +529,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         };
         $receivers = new ServiceLocator(['tool' => static fn () => $receiver, 'agent' => static fn () => $empty]);
         $buses = new ServiceLocator(['default' => static fn () => $bus]);
-        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), $receivers, $dispatcher);
+        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), $receivers, $dispatcher, 'test-session');
         // PHPUnit's earlier kernels can already exceed the production limit.
         // This proof measures the identity map, not the suite process's RSS.
         $input = new ArrayInput(['--transport' => 'tool', '--memory-limit' => (string) (memory_get_usage(true) + 64 * 1024 * 1024)]);
