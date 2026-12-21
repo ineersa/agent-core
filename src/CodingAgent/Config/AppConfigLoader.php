@@ -247,21 +247,14 @@ final class AppConfigLoader
             }
 
             if (('list' === $type || 'strict-list' === $type) && \is_array($value)) {
-                $strict = 'strict-list' === $type;
-                if ($strict && !array_is_list($value)) {
-                    throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected list of strings, got associative array.', $name));
-                }
+                // Only arrays are checked here: null and scalars pass through
+                // unchanged, so PromptsConfig and AgentsConfig reject them.
+                $items = 'strict-list' === $type
+                    ? PromptsConfig::strictPathList($value, $name)
+                    // Legacy list keys (e.g. tui.theme_paths) skip non-strings.
+                    : array_filter($value, \is_string(...));
                 $resolved = [];
-                foreach ($value as $index => $item) {
-                    if (!\is_string($item)) {
-                        if (!$strict) {
-                            continue; // Legacy list keys (e.g. tui.theme_paths) skip non-strings.
-                        }
-                        throw new \InvalidArgumentException(\sprintf('Invalid value for %s[%d]: expected a non-empty string, got %s.', $name, $index, get_debug_type($item)));
-                    }
-                    if ($strict && '' === trim($item)) {
-                        throw new \InvalidArgumentException(\sprintf('Invalid value for %s[%d]: expected a non-empty string, got blank string.', $name, $index));
-                    }
+                foreach ($items as $item) {
                     $resolved[] = $this->pathResolver->resolve($item, $cwd);
                 }
                 $accessor->setValue($data, $path, $resolved);
