@@ -32,8 +32,8 @@ final readonly class PrManager
         if (!\is_array($data) || !isset($data['number'], $data['headRepository']['nameWithOwner'], $data['headRefOid'], $data['url'])) {
             throw new TaskTransitionException('Invalid PR response; no state was inferred.');
         }
-        $repository = $this->repositoryName();
-        $expectedPrefix = 'https://'.$this->hostname().'/'.$repository.'/pull/';
+        $repository = $this->settings->repositoryPath();
+        $expectedPrefix = 'https://'.$this->settings->repositoryHost().'/'.$repository.'/pull/';
         if (!str_starts_with($data['url'], $expectedPrefix) || $repository !== $data['headRepository']['nameWithOwner']) {
             throw new TaskTransitionException('PR repository/head repository differs from the configured task repository.');
         }
@@ -51,8 +51,8 @@ final readonly class PrManager
     {
         // The paginated REST lookup distinguishes a failed query from a proven empty
         // result. It includes closed/merged PRs so uncertain creates are recoverable.
-        $endpoint = 'repos/'.$this->repositoryName().'/pulls?state=all&head='.rawurlencode(explode('/', $this->repositoryName())[0].':'.$branch).'&base='.rawurlencode($base).'&per_page=100';
-        $pages = json_decode($this->gh(['api', '--hostname', $this->hostname(), '--paginate', '--slurp', $endpoint], $control), true, 512, \JSON_THROW_ON_ERROR);
+        $endpoint = 'repos/'.$this->settings->repositoryPath().'/pulls?state=all&head='.rawurlencode(explode('/', $this->settings->repositoryPath())[0].':'.$branch).'&base='.rawurlencode($base).'&per_page=100';
+        $pages = json_decode($this->gh(['api', '--hostname', $this->settings->repositoryHost(), '--paginate', '--slurp', $endpoint], $control), true, 512, \JSON_THROW_ON_ERROR);
         if (!\is_array($pages)) {
             throw new TaskTransitionException('Invalid PR lookup response.');
         }
@@ -191,7 +191,7 @@ final readonly class PrManager
         $result = $this->exec->exec('gh', $args, new ExecOptionsDTO(
             cwd: $this->primaryRoot,
             timeout: $control?->remainingTimeoutSeconds(120.0) ?? 120.0,
-            env: ['GH_PROMPT_DISABLED' => '1', 'GH_HOST' => $this->hostname()],
+            env: ['GH_PROMPT_DISABLED' => '1', 'GH_HOST' => $this->settings->repositoryHost()],
             cancellationToken: $control?->cancellationToken,
         ));
         if (0 !== $result->exitCode || $result->timedOut || $result->cancelled) {
@@ -199,19 +199,5 @@ final readonly class PrManager
         }
 
         return $result->stdout;
-    }
-
-    private function repositoryName(): string
-    {
-        $parts = explode('/', $this->settings->repository);
-
-        return implode('/', \array_slice($parts, -2));
-    }
-
-    private function hostname(): string
-    {
-        $parts = explode('/', $this->settings->repository);
-
-        return 3 === \count($parts) ? $parts[0] : 'github.com';
     }
 }

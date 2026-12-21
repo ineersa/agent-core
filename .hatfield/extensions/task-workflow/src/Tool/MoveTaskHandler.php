@@ -133,8 +133,7 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
             }
             if ([] !== $branches) {
                 $branch = $branches[0]->branch;
-                $expectedRepository = implode('/', \array_slice(explode('/', $this->settings->repository), -2));
-                if ($branches[0]->repository !== $expectedRepository) {
+                if ($branches[0]->repository !== $this->settings->repositoryPath()) {
                     throw new TaskTransitionException('Linked branch belongs to another repository.');
                 }
             } else {
@@ -376,9 +375,8 @@ final readonly class MoveTaskHandler implements ContextualExtensionToolHandlerIn
     private function assertRemote(InvocationControl $control): void
     {
         $url = trim($this->gitOk(['remote', 'get-url', $this->settings->remote], $this->primaryRoot, $control)->stdout);
-        $parts = explode('/', $this->settings->repository);
-        $repository = implode('/', \array_slice($parts, -2));
-        $host = 3 === \count($parts) ? $parts[0] : 'github.com';
+        $repository = $this->settings->repositoryPath();
+        $host = $this->settings->repositoryHost();
         $normalized = preg_replace('~\.git$~', '', $url);
         if (!\in_array($normalized, ['git@'.$host.':'.$repository, 'https://'.$host.'/'.$repository, 'ssh://git@'.$host.'/'.$repository], true)) {
             throw new TaskTransitionException('Configured Git remote does not match the explicit GitHub repository/host.');
