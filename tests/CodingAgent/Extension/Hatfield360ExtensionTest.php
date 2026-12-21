@@ -461,6 +461,16 @@ final class Hatfield360ExtensionTest extends TestCase
         $this->schedules = [];
         $this->poll($extension, 0, 0);
         $this->assertSame([], $this->snapshot($extension)['schedules']);
+
+        // Overflow (>16) clamps snapshot schedules to null while turn.ended reports pendingWork: true;
+        // clearing back to [] must not be deduplicated away against the prior null snapshot.
+        $this->schedules = array_map(static fn (int $i): ScheduleDTO => new ScheduleDTO('s'.$i, 'Every minute', true, null), range(1, 17));
+        $extension->onTurnStarted(new TurnStartedEvent('42', 3, null));
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 4));
+        $this->assertArrayNotHasKey('schedules', $this->snapshot($extension));
+        $this->schedules = [];
+        $this->poll($extension, 0, 0);
+        $this->assertSame([], $this->snapshot($extension)['schedules']);
     }
 
     public function testChildWorkerWaitsHaveDistinctOccurrenceIdsAndRejectLateRequests(): void

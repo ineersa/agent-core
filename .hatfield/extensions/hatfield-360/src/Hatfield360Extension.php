@@ -699,7 +699,9 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             return;
         }
         // Usage enriches existing deliveries; it must not create a new polling cadence.
-        $fingerprint = hash('sha256', serialize($fields));
+        // Distinguish known-empty schedules ([]) from unknown/overflow (null) so
+        // null -> [] still emits schedules: [] once worker capabilities are confirmed.
+        $fingerprint = hash('sha256', serialize([$fields, [] === $this->schedules]));
         $retry = $deduplicate && $fingerprint === $this->lastSnapshotFingerprint;
         if ($retry && (!$polled || !$this->snapshotUnconfirmed || null !== $this->drain || (null !== $this->retryAt && $this->clock->now() < $this->retryAt))) {
             return;

@@ -385,15 +385,6 @@ appendFileSync(${JSON.stringify(deliveredLog)}, JSON.stringify({ argv: process.a
                 socket.write(JSON.stringify({ type: 'hello', ok: true, name: 'lead-1', worker: false }) + '\n');
             } else if (req.type === 'start') {
                 socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9' }) + '\n');
-            } else if (req.type === 'resume') {
-                const reply = req.prompt === 'with-meta'
-                    ? { provider: 'claude', requested: { model: 'opus', reasoning: null } }
-                    : req.prompt === 'unknown-req'
-                        ? { provider: 'hatfield', requested: null }
-                        : req.prompt === 'malformed'
-                            ? { provider: 42, requested: 'bad' }
-                            : {};
-                socket.write(JSON.stringify({ type: 'result', id: req.id, ok: true, worker: 'hawk-9', ...reply }) + '\n');
             }
         });
     });
