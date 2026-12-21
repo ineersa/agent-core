@@ -95,7 +95,14 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
         (new Filesystem())->dumpFile($custom.'/second.yaml', "name: registrar-custom\n");
         $themes = $this->themeRegistry([$custom]);
         $this->assertCount(1, $themes->getThemeCollisions());
-        $harness = new VirtualTuiHarness(columns: 400, rows: 60, sessionId: 'theme-summary');
+        $expectedLines = [
+            '[Themes]  '.implode(', ', $themes->getNames()),
+            'registrar-custom — '.$custom.'/first.yaml',
+            '⚠ registrar-custom: won '.$custom.'/first.yaml, ignored '.$custom.'/second.yaml',
+        ];
+        // Wide enough for the longest line plus its indentation, however deep the checkout is.
+        $columns = max(array_map(mb_strwidth(...), $expectedLines)) + 20;
+        $harness = new VirtualTuiHarness(columns: $columns, rows: 60, sessionId: 'theme-summary');
         $context = $this->buildTuiContext()
             ->withTui($harness->tui())
             ->withState(new TuiSessionState('theme-summary'))
@@ -107,9 +114,9 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
         $harness->screen()->toggleLoadedResourcesExpanded();
         $text = $harness->plainScreenText();
         $this->assertContains('catppuccin-mocha', $themes->getNames());
-        $this->assertStringContainsString('[Themes]  '.implode(', ', $themes->getNames()), $text);
-        $this->assertStringContainsString('registrar-custom — '.$custom.'/first.yaml', $text);
-        $this->assertStringContainsString('⚠ registrar-custom: won '.$custom.'/first.yaml, ignored '.$custom.'/second.yaml', $text);
+        foreach ($expectedLines as $line) {
+            $this->assertStringContainsString($line, $text);
+        }
     }
 
     #[Test]

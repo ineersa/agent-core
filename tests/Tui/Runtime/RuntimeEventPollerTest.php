@@ -806,10 +806,10 @@ final class RuntimeEventPollerTest extends TestCase
             $this->client,
             onHumanInputRequested: static function (): void {
                 throw new \RuntimeException('simulated overlay failure');
-                $this->assertSame([$humanInput, $cancelled], $this->projected);
             },
         );
 
+        $this->assertSame([$humanInput, $cancelled], $this->projected);
         $this->assertSame(11, $this->state->lastSeq);
         $this->assertSame(RunActivityStateEnum::Cancelled, $this->state->activity);
     }
