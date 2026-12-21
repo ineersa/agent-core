@@ -13,10 +13,9 @@ use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorProviderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookProviderInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 
 /**
- * Internal registry for tool call/result hooks registered by extensions.
+ * Internal registry for the hooks registered by extensions.
  *
  * Each registration is tagged with the owning extension class (when known)
  * so child-run filtering can drop unselected extension surfaces without
@@ -34,11 +33,6 @@ final class ExtensionHookRegistry implements PromptContributorProviderInterface,
      * @var list<array{hook: ToolCallHookInterface, owner: ?string}>
      */
     private array $toolCallHooks = [];
-
-    /**
-     * @var list<array{hook: ToolResultHookInterface, owner: ?string}>
-     */
-    private array $toolResultHooks = [];
 
     /**
      * @var list<array{hook: PromptContributorInterface, owner: ?string}>
@@ -81,21 +75,6 @@ final class ExtensionHookRegistry implements PromptContributorProviderInterface,
     public function toolCallHooks(?array $allowedOwnerClasses = null): array
     {
         return $this->filterHooks($this->toolCallHooks, $allowedOwnerClasses);
-    }
-
-    public function addToolResultHook(ToolResultHookInterface $hook): void
-    {
-        $this->toolResultHooks[] = ['hook' => $hook, 'owner' => ExtensionRegistrationContext::currentOwnerClass()];
-    }
-
-    /**
-     * @param list<string>|null $allowedOwnerClasses
-     *
-     * @return list<ToolResultHookInterface>
-     */
-    public function toolResultHooks(?array $allowedOwnerClasses = null): array
-    {
-        return $this->filterHooks($this->toolResultHooks, $allowedOwnerClasses);
     }
 
     public function addPromptContributor(PromptContributorInterface $contributor): void

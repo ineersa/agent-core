@@ -10,24 +10,16 @@ use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
-use Ineersa\AgentCore\Domain\Tool\ToolResult as DomainToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
-use Ineersa\CodingAgent\Tool\Event\ToolCallFailedEvent;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Approval\ApprovalAnswerHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
-use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
-use Symfony\AI\Agent\Toolbox\Event\ToolCallSucceeded;
-use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
@@ -458,197 +450,6 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             'message' => 'Tool "write" was denied: approval resume failed.',
             'error_type' => \LogicException::class,
         ], $refusal->result);
-    }
-
-    public function testTypedFailureResultHookSeesOriginalFlatArguments(): void
-    {
-        $seen = null;
-        $hook = new class($seen) implements ToolResultHookInterface {
-            public function __construct(private mixed &$seen)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                $this->seen = $context;
-
-                return ToolResultDecisionDTO::keep();
-            }
-        };
-
-        $registry = new ExtensionHookRegistry();
-        $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
-
-        // The app-owned failure event carries the exact rewritten flat
-        // provider ToolCall and the effective original exception.
-        $toolCall = new ToolCall('call-fail-typed', 'read', ['path' => './x.txt']);
-        $subscriber->onToolCallFailed(new ToolCallFailedEvent(
-            toolCall: $toolCall,
-            exception: new \RuntimeException('Invalid arguments provided for "read" tool.'),
-        ));
-
-        $this->assertNotNull($seen);
-        $this->assertSame('read', $seen->toolName);
-        $this->assertSame('call-fail-typed', $seen->toolCallId);
-        $this->assertTrue($seen->isError);
-        // Original flat rewritten provider arguments, never a resolved map.
-        $this->assertSame(['path' => './x.txt'], $seen->arguments);
-        $this->assertSame(\RuntimeException::class, $seen->details['error_type']);
-    }
-
-    public function testRawFailureResultHookSeesOriginalFlatArguments(): void
-    {
-        $seen = null;
-        $hook = new class($seen) implements ToolResultHookInterface {
-            public function __construct(private mixed &$seen)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                $this->seen = $context;
-
-                return ToolResultDecisionDTO::keep();
-            }
-        };
-
-        $registry = new ExtensionHookRegistry();
-        $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
-
-        // Raw tool with a legitimate top-level `arguments` field in its flat map.
-        $toolCall = new ToolCall('call-fail-raw', 'mcp_search', ['arguments' => ['q' => 'x'], 'query' => 'x']);
-        $subscriber->onToolCallFailed(new ToolCallFailedEvent(
-            toolCall: $toolCall,
-            exception: new \RuntimeException('server exploded'),
-        ));
-
-        $this->assertNotNull($seen);
-        $this->assertSame('mcp_search', $seen->toolName);
-        $this->assertTrue($seen->isError);
-        $this->assertSame(['arguments' => ['q' => 'x'], 'query' => 'x'], $seen->arguments);
-    }
-
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function testSucceededResultHookSeesOriginalFlatArgumentsAndPresentation(bool $typed): void
-    {
-        $seen = null;
-        $hook = new class($seen) implements ToolResultHookInterface {
-            public function __construct(private mixed &$seen)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                $this->seen = $context;
-
-                return ToolResultDecisionDTO::keep();
-            }
-        };
-
-        $registry = new ExtensionHookRegistry();
-        $registry->addToolResultHook($hook);
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp');
-
-        $toolCall = new ToolCall('call-ok', 'read', ['path' => './ok.txt']);
-        $content = [['type' => 'text', 'text' => 'ok']];
-        $value = $typed ? new DomainToolResult('call-ok', 'read', $content, ['raw_result' => 'private programmatic value']) : 'ok';
-        $result = new ToolResult($toolCall, $value);
-
-        $subscriber->onToolCallSucceeded(new ToolCallSucceeded(
-            tool: new class {
-            },
-            definition: new Tool(
-                reference: new ExecutionReference(self::class),
-                name: 'read',
-                description: 'test',
-                parameters: null,
-            ),
-            arguments: ['arguments' => $toolCall->getArguments()],
-            result: $result,
-        ));
-
-        $this->assertNotNull($seen);
-        $this->assertFalse($seen->isError);
-        $this->assertSame('call-ok', $seen->toolCallId);
-        $this->assertSame(['path' => './ok.txt'], $seen->arguments);
-        $this->assertSame($content, $seen->content);
-        $this->assertSame($typed ? [] : ['raw_result' => 'ok'], $seen->details);
-        $this->assertSame($value, $result->getResult());
-    }
-
-    #[TestWith([null, false])]
-    #[TestWith([[], false])]
-    #[TestWith([['value' => 42], false])]
-    #[TestWith([['error' => 'ambiguous'], true, false])]
-    #[TestWith([['value' => 42], false, false])]
-    public function testResultHooksSeeCanonicalMapUntilContentIsReplaced(?array $map, bool $error, bool $hasPresentation = true): void
-    {
-        $seen = [];
-        $registry = new ExtensionHookRegistry();
-        foreach ([ToolResultDecisionDTO::keep(), ToolResultDecisionDTO::replace(content: []), ToolResultDecisionDTO::keep()] as $decision) {
-            $registry->addToolResultHook(new class($seen, $decision) implements ToolResultHookInterface {
-                public function __construct(private array &$seen, private ToolResultDecisionDTO $decision)
-                {
-                }
-
-                public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-                {
-                    $this->seen[] = [$context->structuredContent, $context->isError, $context->content, $context->details];
-
-                    return $this->decision;
-                }
-            });
-        }
-        $content = $hasPresentation ? [['type' => 'text', 'text' => 'presentation']] : [];
-        $value = new DomainToolResult('call', 'fixture', $content, isError: $error, structuredContent: $map);
-        (new ExtensionToolHookEventSubscriber($registry, '/tmp'))->onToolCallSucceeded(new ToolCallSucceeded(
-            tool: new \stdClass(),
-            definition: new Tool(reference: new ExecutionReference(self::class), name: 'fixture', description: 'test', parameters: null),
-            arguments: [],
-            result: new ToolResult(new ToolCall('call', 'fixture', []), $value),
-        ));
-        $this->assertSame([[$map, $error, $content, []], [$map, $error, $content, []], [null, $error, [], []]], $seen);
-        $this->assertSame($map, $value->structuredContent);
-    }
-
-    public function testResultHookFailureIsLoggedAndSkipped(): void
-    {
-        $hook = new class implements ToolResultHookInterface {
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                throw new \RuntimeException('hook boom');
-            }
-        };
-
-        $registry = new ExtensionHookRegistry();
-        $registry->addToolResultHook($hook);
-        $logger = new TestLogger();
-        $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', logger: $logger);
-
-        $toolCall = new ToolCall('call-hook-fail', 'read', ['path' => './x.txt']);
-        $result = new ToolResult($toolCall, 'ok');
-
-        $subscriber->onToolCallSucceeded(new ToolCallSucceeded(
-            tool: new class {
-            },
-            definition: new Tool(
-                reference: new ExecutionReference(self::class),
-                name: 'read',
-                description: 'test',
-                parameters: null,
-            ),
-            arguments: ['arguments' => $toolCall->getArguments()],
-            result: $result,
-        ));
-
-        $this->assertCount(1, $logger->records);
-        $this->assertSame('error', $logger->records[0]['level']);
-        $this->assertSame('extension.tool_result_hook_failed', $logger->records[0]['context']['event_type']);
-        $this->assertSame('call-hook-fail', $logger->records[0]['context']['tool_call_id']);
-        $this->assertSame('RuntimeException', $logger->records[0]['context']['error_type']);
     }
 
     /**

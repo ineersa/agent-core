@@ -21,15 +21,13 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 
 /**
  * Public API surface that Hatfield exposes to enabled extensions.
  *
  * Extensions receive this interface via HatfieldExtensionInterface::register()
  * and may call registerTool() to contribute permanent tools, and
- * registerToolCallHook() / registerToolResultHook() to intercept tool
- * execution lifecycle.
+ * registerToolCallHook() to intercept tool calls before they run.
  *
  * This is the stable public contract for extension authors. All methods are
  * optional for v1; additional hooks may be added later without breaking
@@ -63,15 +61,6 @@ interface ExtensionApiInterface
      * @param ToolCallHookInterface $hook the hook implementation
      */
     public function registerToolCallHook(ToolCallHookInterface $hook): void;
-
-    /**
-     * Register a hook that is invoked after each tool call completes.
-     *
-     * Hooks run in registration order. Each hook sees the latest result state.
-     *
-     * @param ToolResultHookInterface $hook the hook implementation
-     */
-    public function registerToolResultHook(ToolResultHookInterface $hook): void;
 
     /**
      * Get extension settings by key.

@@ -4,10 +4,18 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool;
 
+use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
+use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
@@ -28,12 +36,12 @@ use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallArgumentsResolved;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallFailed;
@@ -50,6 +58,7 @@ use Symfony\AI\Agent\Toolbox\ToolResult;
 use Symfony\AI\Platform\Contract\Normalizer\ToolNormalizer;
 use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -1116,69 +1125,105 @@ final class RegistryBackedToolboxTest extends TestCase
         $this->assertSame('rewritten.png', $handler->seen);
     }
 
-    public function testTypedFailureDeliversRewrittenFlatArgsAndCallIdToExtensionResultHook(): void
+    public function testFailedCallReachesTheModelAndTheLogWithItsOriginalErrorThroughTheExtensionHooks(): void
     {
-        // Behavior-level proof of the failure path: a typed DTO tool fails
-        // after a rewrite hook; the extension result hook must see the exact
-        // rewritten flat provider arguments and the original tool call id
-        // (previously recovered via cross-event WeakMap state keyed by Tool
-        // definition; now carried by the app-owned ToolCallFailedEvent).
-        $seen = null;
-        $resultHook = new class($seen) implements ToolResultHookInterface {
-            public function __construct(private mixed &$seen)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                $this->seen = $context;
-
-                return ToolResultDecisionDTO::keep();
-            }
-        };
-
-        $hookRegistry = new ExtensionHookRegistry();
-        $hookRegistry->addToolResultHook($resultHook);
-
-        $dispatcher = new EventDispatcher();
-        $dispatcher->addSubscriber(new ExtensionToolHookEventSubscriber($hookRegistry, '/tmp'));
-
-        $registry = new ToolRegistry();
-        $registry->registerTool(
-            name: 'view_image',
-            description: 'View',
-            handler: new class {
-                public function __invoke(
-                    #[MapToolArguments]
-                    ViewImageArgumentsDTO $arguments,
-                ): string {
-                    throw new ToolCallException('rejected at runtime');
-                }
-            },
-            promptLine: 'view_image',
-        );
-
-        $rewriteProvider = $this->stubRewriteProvider('view_image', [
+        // A failing call with the extension hooks wired: the rewrite hook and the tool-call hook still run, in that
+        // order, and the handler's own error text reaches both the model-facing result and the log.
+        $hookRegistry = $this->stubRewriteProvider('failing', [
             new readonly class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
-                    return ['path' => 'rewritten.png'];
+                    return ['path' => 'rewritten.txt'];
                 }
             },
         ]);
+        $policy = new class implements ToolCallHookInterface {
+            /** @var list<array<string, mixed>> */
+            public array $seen = [];
 
-        $toolbox = $this->createToolbox($registry, $dispatcher, $rewriteProvider);
+            public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
+            {
+                $this->seen[] = $context->arguments;
 
-        $this->expectException(ToolCallException::class);
-        $toolbox->execute(new ToolCall('call-fail-hook', 'view_image', ['path' => 'original.png']));
+                return ToolCallDecisionDTO::allow();
+            }
+        };
+        $hookRegistry->addToolCallHook($policy);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ExtensionToolHookEventSubscriber($hookRegistry, '/tmp'));
 
-        $this->assertNotNull($seen);
-        $this->assertSame('call-fail-hook', $seen->toolCallId);
-        $this->assertSame('view_image', $seen->toolName);
-        $this->assertTrue($seen->isError);
-        $this->assertSame(['path' => 'rewritten.png'], $seen->arguments);
-        $this->assertSame(ToolCallException::class, $seen->details['error_type']);
-        $this->assertSame('rejected at runtime', $seen->details['message']);
+        $handler = new class {
+            /** @var list<array<string, mixed>> */
+            public array $seen = [];
+
+            public function __invoke(array $arguments): mixed
+            {
+                $this->seen[] = $arguments;
+
+                throw new \RuntimeException('disk quota exceeded on /srv/fixture');
+            }
+        };
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'failing', description: 'Failing', parametersJsonSchema: [], handler: $handler, promptLine: 'failing');
+
+        $logger = new TestLogger();
+        $toolbox = new RegistryBackedToolbox(
+            registry: $registry,
+            argumentResolver: new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()),
+            schemaFactory: NativeToolSchemaProbe::schemaFactory(),
+            eventDispatcher: $dispatcher,
+            rewriteHookProvider: $hookRegistry,
+            logger: $logger,
+        );
+        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: new StackToolExecutionContextAccessor(), toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+
+        $result = $executor->execute(ToolCallBuilder::create('call-failed-hooks')->withToolName('failing')->withArguments(['path' => 'original.txt'])->build());
+
+        $this->assertSame([['path' => 'rewritten.txt']], $policy->seen);
+        $this->assertSame([['path' => 'rewritten.txt']], $handler->seen);
+        $this->assertTrue($result->isError);
+        $this->assertStringContainsString('RuntimeException: disk quota exceeded on /srv/fixture', $result->content[0]['text']);
+        $records = array_values(array_filter($logger->records, static fn (array $record): bool => 'tool.handler_failed' === $record['message']));
+        $this->assertCount(1, $records);
+        $this->assertSame('call-failed-hooks', $records[0]['context']['tool_call_id']);
+        $this->assertSame(\RuntimeException::class, $records[0]['context']['exception_chain'][0]['class']);
+        $this->assertSame('disk quota exceeded on /srv/fixture', $records[0]['context']['exception_chain'][0]['message']);
+    }
+
+    public function testApprovalHookAsksAboutTheRewrittenCallAndTheHandlerWaits(): void
+    {
+        $hookRegistry = $this->stubRewriteProvider('bash', [
+            new readonly class implements ToolCallRewriteHookInterface {
+                public function rewriteArguments(ToolCallContextDTO $context): ?array
+                {
+                    return ['command' => 'rm -rf /tmp/rewritten'];
+                }
+            },
+        ]);
+        $hookRegistry->addToolCallHook(new class implements ToolCallHookInterface {
+            public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
+            {
+                return ToolCallDecisionDTO::requireApproval(prompt: 'Allow rm?', questionId: 'q-rewritten', schema: ['type' => 'string']);
+            }
+        });
+        $accessor = new StackToolExecutionContextAccessor();
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new ExtensionToolHookEventSubscriber($hookRegistry, '/tmp', $accessor));
+        $handler = $this->capturingHandler();
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $handler, promptLine: 'bash');
+        $toolbox = $this->createToolbox($registry, $dispatcher, $hookRegistry);
+
+        $result = $accessor->with(
+            new ToolContext(runId: 'run-1', turnNo: 1, toolCallId: 'call-approval', toolName: 'bash', cancellationToken: new NullCancellationToken(), timeoutSeconds: 30, stepId: 'step-1'),
+            static fn (): ToolResult => $toolbox->execute(new ToolCall('call-approval', 'bash', ['command' => 'rm -rf /tmp/original'])),
+        );
+
+        $suspension = $result->getResult();
+        $this->assertInstanceOf(ToolExecutionHumanInputSuspension::class, $suspension);
+        $this->assertSame('q-rewritten', $suspension->request->questionId);
+        $this->assertSame(['command' => 'rm -rf /tmp/rewritten'], $suspension->request->payload['arguments'] ?? null);
+        $this->assertNull($handler->lastArgs);
     }
 
     public function testNestedLegacyEnvelopeInputIsRejectedWithoutCompatibilityShim(): void

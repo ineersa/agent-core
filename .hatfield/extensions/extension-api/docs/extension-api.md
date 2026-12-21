@@ -140,7 +140,7 @@ are **not rolled back**, so a failed load can leave earlier registrations active
 | API | Purpose |
 |---|---|
 | `registerTool` | Permanent tools |
-| `registerToolCallHook` / `registerToolResultHook` | Pre/post tool hooks |
+| `registerToolCallHook` | Pre-execution tool hooks: allow, block, replace the result or ask for approval |
 | `registerToolCallRewriteHook` | Rewrite arguments for a named tool or `*` (all tools) |
 | `registerCommand` | Slash commands |
 | `registerPromptContributor` | System prompt injection |

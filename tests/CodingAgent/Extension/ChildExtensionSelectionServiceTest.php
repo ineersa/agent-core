@@ -34,7 +34,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -145,10 +144,6 @@ final class ChildExtensionSelectionServiceTest extends TestCase
                 }
 
                 public function registerToolCallHook(ToolCallHookInterface $hook): void
-                {
-                }
-
-                public function registerToolResultHook(ToolResultHookInterface $hook): void
                 {
                 }
 

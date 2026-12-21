@@ -22,7 +22,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Ineersa\HatfieldExt\TaskWorkflow\Exception\UnsupportedHostCapabilityException;
 
 /**
@@ -121,11 +120,6 @@ final class ClaudeExtensionHost implements ExtensionApiInterface
     }
 
     public function registerToolCallHook(ToolCallHookInterface $hook): void
-    {
-        throw UnsupportedHostCapabilityException::for(__FUNCTION__);
-    }
-
-    public function registerToolResultHook(ToolResultHookInterface $hook): void
     {
         throw UnsupportedHostCapabilityException::for(__FUNCTION__);
     }

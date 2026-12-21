@@ -79,12 +79,9 @@ a `hatfield tools` call as its error text, structured content or not.
 | `registerToolCallRewriteHook` | `ToolCallRewriteHookInterface` | `rewriteArguments(ToolCallContextDTO): ?array` |
 | `registerToolCallHook` | `ToolCallHookInterface` | `onToolCall(ToolCallContextDTO): ToolCallDecisionDTO` |
 | (same hook object) | `ApprovalAnswerHookInterface` | `onApprovalAnswered(ApprovalAnswerContextDTO): void`, `resolveApprovalAnswer(ApprovalAnswerContextDTO): ToolCallDecisionDTO` |
-| `registerToolResultHook` | `ToolResultHookInterface` | `onToolResult(ToolResultContextDTO): ToolResultDecisionDTO` |
 
 `ToolCallContextDTO` has `toolCallId`, `toolName`, `arguments`, `orderIndex`,
 nullable `runId`, `turnNo` and `cwd`, and `metadata` (an array, default `[]`).
-`ToolResultContextDTO` has `toolCallId`, `toolName`, `arguments`, `isError`, `content` blocks,
-`details`, `structuredContent`, nullable `runId`, `turnNo` and `cwd`, and `metadata` (no `orderIndex`).
 
 ## Tool-call hooks
 
@@ -116,23 +113,7 @@ see them. Hooks for the exact name run first, then `'*'` hooks, each group in re
 order; each receives the latest arguments. Return the full rewritten map, or `null` to leave it unchanged.
 Rewrite contexts set only `toolCallId`, `toolName`, `arguments` and `orderIndex`.
 
-Rewrite and result hooks receive the flat provider-visible argument map (typed built-ins and raw dynamic tools alike); rewrite hooks must return the same flat shape.
-
-## Tool-result hooks
-
-`registerToolResultHook()` runs after tool execution in registration order. Return
-`ToolResultDecisionDTO::keep()` or `ToolResultDecisionDTO::replace(?bool $isError,
-?array $content, ?array $details)`; later hooks see the replaced values. A throwing
-result hook is logged and skipped. The context exposes the canonical
-`structuredContent` (any JSON value) separately from `content` and `details`:
-`null` means absent, and `[]` means a present empty value. Replacing `content` sets `structuredContent` to `null` for later
-hooks, without changing the live result.
-
-**Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`
-events expose readonly result data, so replacement decisions from
-`ToolResultDecisionDTO` are **not applied** back to the live tool result even if the DTO
-exposes a replace kind. Write hooks for side effects/logging; do not rely on result
-mutation until a host release documents applied replacements.
+Rewrite and tool-call hooks receive the flat provider-visible argument map (typed built-ins and raw dynamic tools alike); rewrite hooks must return the same flat shape.
 
 ## Naming and safety
 

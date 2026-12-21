@@ -63,9 +63,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolInvocationContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
@@ -415,17 +412,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $this->assertSame([$hook], $hookRegistry->toolCallHooks());
     }
 
-    public function testRegisterToolResultHookForwardsToRegistry(): void
-    {
-        $hookRegistry = new ExtensionHookRegistry();
-        $bridge = $this->bridgeFor(new ToolRegistry(), hookRegistry: $hookRegistry);
-
-        $hook = $this->dummyToolResultHook();
-        $bridge->registerToolResultHook($hook);
-
-        $this->assertSame([$hook], $hookRegistry->toolResultHooks());
-    }
-
     public function testHookRegistrationOrderPreserved(): void
     {
         $hookRegistry = new ExtensionHookRegistry();
@@ -440,20 +426,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $bridge->registerToolCallHook($hookC);
 
         $this->assertSame([$hookA, $hookB, $hookC], $hookRegistry->toolCallHooks());
-    }
-
-    public function testToolResultHookRegistrationOrderPreserved(): void
-    {
-        $hookRegistry = new ExtensionHookRegistry();
-        $bridge = $this->bridgeFor(new ToolRegistry(), hookRegistry: $hookRegistry);
-
-        $hookA = $this->dummyToolResultHook('result_a');
-        $hookB = $this->dummyToolResultHook('result_b');
-
-        $bridge->registerToolResultHook($hookA);
-        $bridge->registerToolResultHook($hookB);
-
-        $this->assertSame([$hookA, $hookB], $hookRegistry->toolResultHooks());
     }
 
     public function testHooksCoexistWithToolRegistration(): void
@@ -472,16 +444,13 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 
         // Register hooks
         $callHook = $this->dummyToolCallHook('coexist_call');
-        $resultHook = $this->dummyToolResultHook('coexist_result');
         $bridge->registerToolCallHook($callHook);
-        $bridge->registerToolResultHook($resultHook);
 
         // Verify tools work
         $this->assertContains('coexist_tool', $registry->activeToolNames());
 
         // Verify hooks are stored
         $this->assertSame([$callHook], $hookRegistry->toolCallHooks());
-        $this->assertSame([$resultHook], $hookRegistry->toolResultHooks());
     }
 
     public function testSharedHookRegistryAcrossMultipleExtensions(): void
@@ -759,25 +728,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
             public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
             {
                 return ToolCallDecisionDTO::allow();
-            }
-
-            public function label(): string
-            {
-                return $this->label;
-            }
-        };
-    }
-
-    private function dummyToolResultHook(string $label = 'test'): ToolResultHookInterface
-    {
-        return new class($label) implements ToolResultHookInterface {
-            public function __construct(private readonly string $label)
-            {
-            }
-
-            public function onToolResult(ToolResultContextDTO $context): ToolResultDecisionDTO
-            {
-                return ToolResultDecisionDTO::keep();
             }
 
             public function label(): string

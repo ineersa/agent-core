@@ -22,7 +22,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Ineersa\HatfieldExt\TaskWorkflow\Tests\StubExec;
 
 final class TestExtensionApi implements ExtensionApiInterface
@@ -88,10 +87,6 @@ final class TestExtensionApi implements ExtensionApiInterface
     }
 
     public function registerToolCallHook(ToolCallHookInterface $hook): void
-    {
-    }
-
-    public function registerToolResultHook(ToolResultHookInterface $hook): void
     {
     }
 

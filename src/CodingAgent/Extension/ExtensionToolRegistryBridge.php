@@ -34,7 +34,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -162,17 +161,6 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
     public function registerToolCallHook(ToolCallHookInterface $hook): void
     {
         $this->hookRegistry->addToolCallHook($hook);
-    }
-
-    /**
-     * Register a tool result hook.
-     *
-     * Hooks are stored in registration order on the shared ExtensionHookRegistry
-     * so they can be iterated and dispatched after tool execution.
-     */
-    public function registerToolResultHook(ToolResultHookInterface $hook): void
-    {
-        $this->hookRegistry->addToolResultHook($hook);
     }
 
     public function getSettings(string $key): array

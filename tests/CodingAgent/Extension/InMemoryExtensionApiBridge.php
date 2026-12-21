@@ -27,7 +27,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\RegisteredToolInvokerInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolRegistrationDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolResultHookInterface;
 
 /**
  * In-memory test-double for ExtensionApiInterface.
@@ -61,13 +60,6 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
      * @var list<ToolCallHookInterface>
      */
     private array $toolCallHooks = [];
-
-    /**
-     * Registered tool result hooks, in registration order.
-     *
-     * @var list<ToolResultHookInterface>
-     */
-    private array $toolResultHooks = [];
 
     /** @var array<string, ExtensionAgentJobHandlerInterface> */
     private array $extensionAgentJobHandlers = [];
@@ -131,19 +123,6 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
     public function getToolCallHooks(): array
     {
         return $this->toolCallHooks;
-    }
-
-    public function registerToolResultHook(ToolResultHookInterface $hook): void
-    {
-        $this->toolResultHooks[] = $hook;
-    }
-
-    /**
-     * @return list<ToolResultHookInterface>
-     */
-    public function getToolResultHooks(): array
-    {
-        return $this->toolResultHooks;
     }
 
     public function getSettings(string $key): array
