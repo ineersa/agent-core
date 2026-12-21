@@ -23,11 +23,15 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
     model.
   - `Tui\TuiExtensionContextInterface::formatRolePrefix()` and
     `turnRowsInDisplayOrder()`.
+  - `Prompt\PromptContributorProviderInterface` and
+    `Tool\ToolCallRewriteHookProviderInterface`. Only Hatfield implemented
+    them.
 
-  Unchanged: `Agent\ThinkingLevelEnum`, the asynchronous extension-agent
-  jobs, tool-call hooks with approvals, and argument rewrite hooks
-  (`registerToolCallRewriteHook()`), and the TUI context's `setStatus()`,
-  `setExtensionWarning()` and `formatMuted()`.
+  Unchanged: `Agent\ThinkingLevelEnum`, asynchronous extension-agent jobs,
+  tool-call hooks with approvals, argument rewrite hooks
+  (`registerToolCallRewriteHook()`), `Command\CommandRegistryInterface`, and
+  the TUI context's `setStatus()`, `setExtensionWarning()` and
+  `formatMuted()`.
 
 ## 0.3.13 (2026-12-20)
 

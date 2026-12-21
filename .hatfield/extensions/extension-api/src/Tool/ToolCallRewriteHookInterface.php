@@ -18,7 +18,6 @@ namespace Ineersa\Hatfield\ExtensionApi\Tool;
  * (possibly already rewritten) arguments via the context.
  *
  * @see ToolCallContextDTO
- * @see ToolCallRewriteHookProviderInterface
  */
 interface ToolCallRewriteHookInterface
 {

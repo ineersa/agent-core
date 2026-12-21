@@ -9,10 +9,8 @@ use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionStartHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterTurnCommitHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorInterface;
-use Ineersa\Hatfield\ExtensionApi\Prompt\PromptContributorProviderInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookInterface;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookProviderInterface;
 
 /**
  * Internal registry for the hooks registered by extensions.
@@ -27,7 +25,7 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallRewriteHookProviderInterface;
  *
  * @internal this is app-internal wiring, not part of the public ExtensionApi
  */
-final class ExtensionHookRegistry implements PromptContributorProviderInterface, ToolCallRewriteHookProviderInterface
+final class ExtensionHookRegistry
 {
     /**
      * @var list<array{hook: ToolCallHookInterface, owner: ?string}>
@@ -104,6 +102,9 @@ final class ExtensionHookRegistry implements PromptContributorProviderInterface,
     }
 
     /**
+     * Hooks registered for the exact tool name, then hooks registered for the
+     * wildcard '*', each group in registration order.
+     *
      * @param list<string>|null $allowedOwnerClasses
      *
      * @return list<ToolCallRewriteHookInterface>
