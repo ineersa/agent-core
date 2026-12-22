@@ -396,6 +396,34 @@ final class OutputCapTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{32}\.txt$/', basename($path));
     }
 
+    public function testPersistReusesTheFileOfIdenticalTextAndRestoresAlteredContent(): void
+    {
+        $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir));
+        $path = $cap->persist('same output', 'test-run');
+        $scope = \dirname($path);
+        touch($scope, time() - 7200);
+        clearstatcache();
+
+        $this->assertSame($path, $cap->persist('same output', 'test-run'));
+        clearstatcache();
+        $this->assertGreaterThan(time() - 3600, filemtime($scope), 'Reuse must keep the scope fresh for the stale sweep.');
+        $this->assertNotSame($path, $cap->persist('other output', 'test-run'));
+        $this->assertCount(2, glob($scope.'/*.txt') ?: []);
+
+        // An interrupted write or an edited file must not be served as the full output.
+        file_put_contents($path, 'same');
+        $this->assertSame($path, $cap->persist('same output', 'test-run'));
+        $this->assertStringEqualsFile($path, 'same output');
+
+        $target = $this->tmpDir.'/target';
+        file_put_contents($target, 'same output');
+        unlink($path);
+        symlink($target, $path);
+        $this->assertSame($path, $cap->persist('same output', 'test-run'));
+        $this->assertFalse(is_link($path));
+        $this->assertStringEqualsFile($target, 'same output');
+    }
+
     public function testPersistThrowsOnUnwritableDirectory(): void
     {
         $cap = $this->outputCap(new OutputCapConfig(
@@ -442,9 +470,11 @@ final class OutputCapTest extends TestCase
     {
         @mkdir($this->tmpDir, 0750, true);
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, retentionSeconds: 3600));
-        $oldPath = $this->tmpDir.'/'.date('Ymd', time() - 7200).'-'.bin2hex(random_bytes(8)).'.txt';
+        $oldScope = $this->tmpDir.'/run-'.hash('sha256', 'crashed-run');
+        mkdir($oldScope, 0750);
+        $oldPath = $oldScope.'/output.txt';
         file_put_contents($oldPath, 'old data');
-        touch($oldPath, time() - 7200);
+        touch($oldScope, time() - 7200);
 
         $newPath = $cap->persist('new data', 'test-run');
         $this->assertFileDoesNotExist($oldPath);

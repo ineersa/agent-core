@@ -73,6 +73,11 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - `/repair` says that it cancelled running subagents. Before, it reported "No
   repairable corruption detected".
 - Deleting a session also deletes its subagent records from the project database.
+- An oversized tool result that is shortened only when it is sent to the model
+  no longer saves another full copy on every request. The copy is reused, so the
+  path in the notice also stays the same between requests.
+- The saved file of an oversized MCP result no longer holds the same text twice,
+  and the size in the notice is that of the text alone.
 
 ## 0.4.4 (2026-12-22)
 
