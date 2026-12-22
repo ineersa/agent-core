@@ -60,16 +60,20 @@ final class ParaTestWorkerIsolation
      *
      * A killed process cannot do that, and PHPUnit's own shutdown handler skips it when a test exits early.
      * The name therefore records the owner, and the next such process reclaims what dead owners left.
+     *
+     * A process started by another one inherits its HOME as the template. PHPUnit turns any stderr output of
+     * an isolated test process into a test error, so only the first process reclaims and reports failures.
      */
     public static function createSelfRemovingHome(string $templateHome): string
     {
         $pid = getmypid();
         $namespace = self::pidNamespace();
-        if (null !== $namespace) {
+        $inherited = '' !== $templateHome;
+        if (null !== $namespace && !$inherited) {
             self::reclaimAbandonedHomes(sys_get_temp_dir(), $namespace);
         }
         $home = self::createHome($templateHome, 'qa-worker-home'.(null !== $namespace ? '-'.$namespace.'-'.$pid : ''));
-        $remove = static function () use ($home, $pid): void {
+        $remove = static function () use ($home, $pid, $inherited): void {
             // Forked children inherit shutdown functions, but the HOME is still their parent's.
             if (getmypid() !== $pid) {
                 return;
@@ -77,7 +81,10 @@ final class ParaTestWorkerIsolation
             try {
                 TestDirectoryIsolation::removeDirectory($home);
             } catch (\Throwable $e) {
-                fwrite(\STDERR, 'Worker HOME cleanup failed: '.$e->getMessage()."\n");
+                // An inherited process leaves the HOME to the next first process, which retries and reports.
+                if (!$inherited) {
+                    fwrite(\STDERR, 'Worker HOME cleanup failed: '.$e->getMessage()."\n");
+                }
             }
         };
         // Registering again during shutdown runs it after the handlers that tests registered meanwhile.

@@ -118,6 +118,25 @@ final class ParaTestWorkerIsolationTest extends TestCase
         yield 'process of a QA run' => [['HATFIELD_QA_RUN_ID' => 'qa-owned-elsewhere'], $code, 7, 1];
     }
 
+    public function testCleanupFailureInInheritedProcessStaysOffStderr(): void
+    {
+        $temporary = TestDirectoryIsolation::createOsTempDir('inherited');
+        try {
+            // A moved HOME can no longer be removed by its owner.
+            $process = new Process(
+                [\PHP_BINARY, '-r', 'require $argv[1]; rename(getenv("HOME"), getenv("TMPDIR")."/moved");', \dirname(__DIR__, 2).'/paratest-bootstrap.php'],
+                $temporary,
+                ['TMPDIR' => $temporary, 'HATFIELD_QA_RUN_ID' => false, 'HATFIELD_QA_LANE' => false, 'HATFIELD_QA_TEST_HOME' => $temporary],
+            );
+            $process->mustRun();
+
+            $this->assertSame('', $process->getErrorOutput());
+            $this->assertDirectoryExists($temporary.'/moved');
+        } finally {
+            TestDirectoryIsolation::removeDirectory($temporary);
+        }
+    }
+
     public function testReclaimsOnlyHomesOfProvablyDeadOwners(): void
     {
         $namespace = ParaTestWorkerIsolation::pidNamespace();

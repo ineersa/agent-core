@@ -35,7 +35,7 @@ ANSI snapshots and failure diagnostics saved by the tmux harness are written to 
 
 PHPUnit or ParaTest started directly with `tests/paratest-bootstrap.php`, without `HATFIELD_QA_RUN_ID`, creates one HOME per process: `<system temp>/qa-worker-home-<pid namespace>-<pid>-<hex>/`. ParaTest creates one for its main process and one per worker. The process removes its HOME when it ends, also after failed tests, `--stop-on-failure` or a failed migration.
 
-A killed process cannot clean up. Ctrl+C on ParaTest kills its workers, a crashed worker makes it kill the others, and `exit()` or a fatal error inside a test skips the cleanup. The next process started this way removes such a HOME when it was created in the same pid namespace by the same user, its owner pid no longer exists, and no readable process environment mentions it. Anything uncertain is kept, as are directories without an owner in their name. The leftovers of the last interrupted run therefore stay until the next direct run, or until the system temporary directory is emptied.
+A killed process cannot clean up. Ctrl+C on ParaTest kills its workers, a crashed worker makes it kill the others, and `exit()` or a fatal error inside a test skips the cleanup. The next PHPUnit or ParaTest run started this way removes such a HOME when it was created in the same pid namespace by the same user, its owner pid no longer exists, and no readable process environment mentions it. Anything uncertain is kept, as are directories without an owner in their name. The leftovers of the last interrupted run therefore stay until the next direct run, or until the system temporary directory is emptied.
 
 ## What stays in the checkout
 
