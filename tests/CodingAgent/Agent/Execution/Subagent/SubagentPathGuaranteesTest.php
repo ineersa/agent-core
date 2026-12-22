@@ -822,6 +822,25 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report B');
     }
 
+    /** The call got an error as its result while its child already ran, and a parallel call keeps the parent's step open. */
+    public function testChildWhoseCallCouldNotBeRegisteredCanBeResumedAfterItEnded(): void
+    {
+        $this->path->failStatement('INSERT INTO deferred_subagent_batch', 'INSERT INTO tool_deferred_completion');
+        $children = $this->launchTwo();
+        $this->assertDelivered('call-1', 'database is locked', true);
+        $this->path->modelSays($children['call-1'], 'Report A');
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+        $this->path->modelSays($children['call-2'], 'Report B');
+        $this->assertDelivered('call-2', 'Report B');
+        $this->assertDelivered('call-1', 'database is locked', true);
+
+        $agentId = self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($children['call-1'])->agentId;
+        $this->assertStringContainsString('Report A', $this->retrieve('call-3', $agentId));
+        $this->resume('call-4', $agentId, 'next task');
+        $this->path->modelSays($children['call-1'], 'Report C');
+        $this->assertDelivered('call-4', 'Report C');
+    }
+
     public function testParentCancelLeavesABackgroundedChildRunning(): void
     {
         $child = $this->launch(['backgrounded' => true]);

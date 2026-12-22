@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
@@ -290,7 +291,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentChildRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
-            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $bus, $clock, new TestLogger(),
+            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get(ToolBatchStoreInterface::class), $bus, $clock, new TestLogger(),
         );
     }
 

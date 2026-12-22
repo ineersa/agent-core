@@ -35,6 +35,7 @@ use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
@@ -1432,7 +1433,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $c->set(DeferredSubagentBatchLifecycleService::class, new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentChildRepository::class), $eventStore, $c->get(DeferredChildRunEventProjector::class),
             $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
-            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class), new TestLogger(),
+            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get(ToolBatchStoreInterface::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class), new TestLogger(),
         ));
         $other = $c->get(HatfieldSessionStore::class)->createSession('unrelated repair');
         $store = $c->get(PreparedTransitionEventStoreInterface::class);

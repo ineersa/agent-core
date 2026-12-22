@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle;
 
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -44,6 +45,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         private DeferredSubagentBatchProgressDeliveryService $progressDelivery,
         private DeferredSubagentBatchCompletionService $completion,
         private CanonicalToolInvocationReader $invocations,
+        private ToolBatchStoreInterface $toolBatches,
         private MessageBusInterface $commandBus,
         private ClockInterface $clock,
         private LoggerInterface $logger,
@@ -142,10 +144,16 @@ final readonly class DeferredSubagentBatchLifecycleService
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
     }
 
-    /** The parent's current step still contains the call, so its worker, or a redelivery, can register it. */
+    /**
+     * The parent's current step still contains the call and it has no result yet, so its worker, or a redelivery, can
+     * register it. A call that got a result stays in the step until the calls beside it have theirs.
+     */
     private function awaitsRegistration(DeferredSubagentBatchProjectionDTO $batch): bool
     {
-        return $this->invocations->find($batch->parentRunId, $batch->parentToolCallId)?->turnNo === $batch->parentTurnNo;
+        $call = $this->invocations->find($batch->parentRunId, $batch->parentToolCallId);
+
+        return $call?->turnNo === $batch->parentTurnNo
+            && !isset($this->toolBatches->loadSchedule($batch->parentRunId, $call->turnNo, $call->stepId)?->completedIds[$batch->parentToolCallId]);
     }
 
     private function isOverdue(DeferredSubagentBatchProjectionDTO $batch): bool
