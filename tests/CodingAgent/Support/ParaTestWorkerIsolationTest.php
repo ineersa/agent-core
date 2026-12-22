@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Tests\Support;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\InputStream;
+use Symfony\Component\Process\Process;
 
 final class ParaTestWorkerIsolationTest extends TestCase
 {
@@ -74,6 +76,104 @@ final class ParaTestWorkerIsolationTest extends TestCase
                 TestDirectoryIsolation::removeDirectory($home);
             }
             TestDirectoryIsolation::removeDirectory($template);
+        }
+    }
+
+    /** @param array<string, string|false> $environment */
+    #[DataProvider('bootstrapOwners')]
+    public function testBootstrapRemovesItsHomeOnlyOutsideQaRun(array $environment, string $code, int $exitCode, int $remainingHomes): void
+    {
+        $temporary = TestDirectoryIsolation::createOsTempDir('raw');
+        try {
+            $process = new Process(
+                [\PHP_BINARY, '-r', 'require $argv[1];'.$code, \dirname(__DIR__, 2).'/paratest-bootstrap.php'],
+                $temporary,
+                ['TMPDIR' => $temporary, 'HATFIELD_QA_LANE' => false, ...$environment],
+            );
+            $process->run();
+
+            $this->assertSame($exitCode, $process->getExitCode(), $process->getOutput().$process->getErrorOutput());
+            $this->assertStringNotContainsString('cleanup failed', $process->getErrorOutput());
+            $this->assertCount($remainingHomes, glob($temporary.'/qa-worker-home-*') ?: []);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($temporary);
+        }
+    }
+
+    /** @return iterable<string, array{array<string, string|false>, string, int, int}> */
+    public static function bootstrapOwners(): iterable
+    {
+        // The forked child inherits the cleanup, and the late handler writes to HOME during shutdown.
+        $code = <<<'PHP'
+            $home = getenv('HOME');
+            register_shutdown_function(static function () use ($home): void { mkdir($home.'/late/nested', recursive: true); });
+            $child = pcntl_fork();
+            if (0 === $child) {
+                exit(0);
+            }
+            pcntl_waitpid($child, $status);
+            exit(is_file($home.'/.hatfield/settings.yaml') ? 7 : 8);
+            PHP;
+        yield 'raw process' => [['HATFIELD_QA_RUN_ID' => false], $code, 7, 0];
+        yield 'process of a QA run' => [['HATFIELD_QA_RUN_ID' => 'qa-owned-elsewhere'], $code, 7, 1];
+    }
+
+    public function testReclaimsOnlyHomesOfProvablyDeadOwners(): void
+    {
+        $namespace = ParaTestWorkerIsolation::pidNamespace();
+        $this->assertNotNull($namespace);
+        $dead = new Process([\PHP_BINARY, '-r', '']);
+        $dead->start();
+        $deadPid = $dead->getPid();
+        $dead->wait();
+
+        $temporary = TestDirectoryIsolation::createOsTempDir('reclaim');
+        $name = static fn (string $ns, int $pid, string $digit): string => $temporary.'/qa-worker-home-'.$ns.'-'.$pid.'-'.str_repeat($digit, 16);
+        $abandoned = $name($namespace, $deadPid, '1');
+        $kept = [
+            'owner alive' => $name($namespace, getmypid(), '2'),
+            'surviving descendant' => $name($namespace, $deadPid, '3'),
+            'other namespace' => $name($namespace.'0', $deadPid, '4'),
+            'locked by another process' => $name($namespace, $deadPid, '5'),
+            'old-style name' => $temporary.'/qa-worker-home-'.str_repeat('6', 16),
+            'longer name' => $abandoned.'-copy',
+            'symlink target' => $temporary.'/target',
+        ];
+        $input = new InputStream();
+        $survivor = new Process(['cat'], env: ['HATFIELD_CACHE_DIR' => $kept['surviving descendant'].'/.hatfield/cache'], input: $input);
+        try {
+            foreach ([$abandoned, ...$kept] as $directory) {
+                TestDirectoryIsolation::ensureDirectory($directory.'/.hatfield');
+                file_put_contents($directory.'/.hatfield/settings.yaml', '');
+            }
+            $link = $name($namespace, $deadPid, '7');
+            symlink($kept['symlink target'], $link);
+            $lock = fopen($kept['locked by another process'], 'rb');
+            $this->assertIsResource($lock);
+            $this->assertTrue(flock($lock, \LOCK_EX));
+            // One echoed byte proves that cat runs with its own environment.
+            $input->write('x');
+            $survivor->start();
+            $survivor->waitUntil(static fn (string $type, string $output): bool => 'x' === $output);
+
+            ParaTestWorkerIsolation::reclaimAbandonedHomes($temporary, $namespace);
+
+            $this->assertDirectoryDoesNotExist($abandoned);
+            foreach ($kept as $case => $directory) {
+                $this->assertFileExists($directory.'/.hatfield/settings.yaml', $case);
+            }
+            $this->assertTrue(is_link($link));
+
+            fclose($lock);
+            $input->close();
+            $survivor->wait();
+            ParaTestWorkerIsolation::reclaimAbandonedHomes($temporary, $namespace);
+            $this->assertDirectoryDoesNotExist($kept['surviving descendant']);
+            $this->assertDirectoryDoesNotExist($kept['locked by another process']);
+        } finally {
+            $input->close();
+            $survivor->stop(0);
+            TestDirectoryIsolation::removeDirectory($temporary);
         }
     }
 }

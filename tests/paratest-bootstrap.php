@@ -45,7 +45,11 @@ $lane = getenv('HATFIELD_QA_LANE') ?: '';
 $root = dirname(__DIR__);
 
 // ── Isolated HOME for Symfony kernel (never use developer ~/.hatfield) ──
-$qaTestHome = ParaTestWorkerIsolation::createHome(getenv('HATFIELD_QA_TEST_HOME') ?: '');
+$templateHome = getenv('HATFIELD_QA_TEST_HOME') ?: '';
+// A QA run removes its whole directory; outside one, the process must clean up itself.
+$qaTestHome = '' === $qaRunId
+    ? ParaTestWorkerIsolation::createSelfRemovingHome($templateHome)
+    : ParaTestWorkerIsolation::createHome($templateHome);
 foreach (['HOME', 'HATFIELD_QA_TEST_HOME'] as $name) {
     putenv($name.'='.$qaTestHome);
     $_ENV[$name] = $qaTestHome;
@@ -53,7 +57,7 @@ foreach (['HOME', 'HATFIELD_QA_TEST_HOME'] as $name) {
 }
 
 // ── Per-process DB path ──
-// Absolute and inside the disposable HOME, so it is removed with the QA run.
+// Absolute and inside the disposable HOME, so it is removed with it.
 $dbPath = $qaTestHome.'/'.ParaTestWorkerIsolation::appDatabaseFilename($qaRunId, $lane, $token);
 putenv("HATFIELD_TEST_DATABASE_PATH={$dbPath}");
 $_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
@@ -61,7 +65,7 @@ $_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
 // ── Per-process container cache ──
 // Must be absolute: Kernel resolves a relative cache root against the runtime
 // cwd, so every isolated test cwd would compile its own container again.
-// Inside the disposable HOME it is also removed with the QA run.
+// Inside the disposable HOME it is also removed with it.
 $cacheDir = $qaTestHome.'/'.ParaTestWorkerIsolation::cacheDirectory($qaRunId, $lane, $token);
 putenv("HATFIELD_CACHE_DIR={$cacheDir}");
 $_ENV['HATFIELD_CACHE_DIR'] = $cacheDir;
