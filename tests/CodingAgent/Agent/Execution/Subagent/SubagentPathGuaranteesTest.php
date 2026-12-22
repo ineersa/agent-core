@@ -980,6 +980,18 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(['call-1' => ['subagent', 'completed', $child, true], 'call-2' => ['agent_resume', 'failed', $child, true]], $cards);
     }
 
+    public function testResultOfAChildLaunchedBeforeTheUpgradeHasNoAgentIdLine(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement('UPDATE deferred_subagent_child SET agent_id = NULL WHERE child_run_id = ?', [$child]);
+        $this->path->modelSays($child, 'Report A');
+
+        $results = $this->path->results($this->parent, 'call-1');
+        $this->assertCount(1, $results);
+        $this->assertSame('Subagent scout completed.', $results[0]['result']['details']['handoff_summary']);
+        $this->assertStringNotContainsString('agent_id', json_encode($results, \JSON_THROW_ON_ERROR));
+    }
+
     /** The run ends with the first result it gets, and answers the call beside it itself: that result has no snapshot. */
     public function testEveryCancelledParallelCallHasItsCardAfterTheSessionIsReopened(): void
     {

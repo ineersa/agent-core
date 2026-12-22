@@ -128,7 +128,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
             if (!$isError && AgentArtifactStatusEnum::Completed === $outcome->status) {
-                $details['handoff_summary'] = \sprintf("Subagent %s completed.\nagent_id: %s", $identity->displayName, $agentId);
+                $details['handoff_summary'] = \sprintf('Subagent %s completed.', $identity->displayName).(null === $agentId ? '' : "\nagent_id: ".$agentId);
             }
         }
         $this->commandBus->dispatch(new CompleteDeferredToolCall(
