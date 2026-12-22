@@ -1430,7 +1430,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $observed->expects($this->atLeastOnce())->method('createLock')->with('hatfield-run-'.$child)->willReturn($lock);
         $eventStore = HistoryEventStoreFactory::create($c->get(HatfieldSessionStore::class), locks: $observed, children: $c->get(AgentChildRunDirectory::class));
         $c->set(DeferredSubagentBatchLifecycleService::class, new DeferredSubagentBatchLifecycleService(
-            $c->get(DeferredSubagentBatchRepository::class), $eventStore, $c->get(DeferredChildRunEventProjector::class),
+            $c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentChildRepository::class), $eventStore, $c->get(DeferredChildRunEventProjector::class),
             $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
             $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class), new TestLogger(),
         ));

@@ -125,7 +125,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $sql->records = [];
         $service->advance($lifecycle);
         $childReads = array_filter($sql->records, static fn (array $row): bool => str_starts_with($row['context']['sql'] ?? '', 'SELECT') && str_contains($row['context']['sql'], 'deferred_subagent_child'));
-        $this->assertCount(2, $childReads, 'One fresh cursor read and one read of the stored result.');
+        $this->assertCount(3, $childReads, 'One fresh cursor read, one check that the child still belongs to the call and one read of the stored result.');
 
         $child1Recovered = $batchRepo->findByLifecycleId($lifecycle)?->child;
         $this->assertSame($endSeq, $child1Recovered?->childEventCursor);
@@ -288,7 +288,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $c = self::getContainer();
 
         return new DeferredSubagentBatchLifecycleService(
-            $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
+            $c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentChildRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
             $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $bus, $clock, new TestLogger(),
         );

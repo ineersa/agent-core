@@ -36,7 +36,9 @@ use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
+use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 /** What the subagent path promises its parent, whatever the path looks like inside. */
@@ -612,6 +614,33 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-2', 'Report B');
         $this->assertSame('completed', $this->storedChildStatus());
         $this->assertNotContains('cancel', array_column([...$this->path->payloads($child, 'agent_command_applied'), ...$this->path->payloads($child, 'agent_command_rejected')], 'kind'));
+    }
+
+    /** A retry can deliver the wake-up of the old call after the child has received its next task and before it starts it. */
+    public function testLateWakeUpOfAnEarlierCallDoesNotEndTheNextResume(): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        $late = $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+        $this->path->pump();
+
+        $this->path->beforeOwnerSend(static function (object $message) use ($child, &$late): void {
+            if (null !== $late && $message instanceof AdvanceRun && $child === $message->runId()) {
+                [$wakeUp, $late] = [$late, null];
+                self::getContainer()->get('agent.command.bus')->dispatch(new Envelope($wakeUp, [new ReceivedStamp('run_control')]));
+            }
+        });
+        $this->resume('call-2', $this->agentId('call-1'));
+        $this->assertNull($late);
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-2', 'Report B');
+        $this->assertSame('completed', $this->storedChildStatus());
     }
 
     public function testResumeThatArrivesWhileTheChildRunsTheNextOneIsRefused(): void

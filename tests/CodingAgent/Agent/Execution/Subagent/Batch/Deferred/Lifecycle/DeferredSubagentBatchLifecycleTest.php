@@ -1102,7 +1102,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $c = self::getContainer();
 
         return new DeferredSubagentBatchLifecycleService(
-            $repo, $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
+            $repo, $c->get(DeferredSubagentChildRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $c->get(DeferredToolCompletionRepositoryInterface::class),
             $progress, $completion, $c->get(CanonicalToolInvocationReader::class), $commandBus, $clock ?? $c->get(ClockInterface::class), $logger ?? new TestLogger(),
         );

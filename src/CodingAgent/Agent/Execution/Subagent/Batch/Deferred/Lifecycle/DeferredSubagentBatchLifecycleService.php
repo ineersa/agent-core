@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Psr\Log\LoggerInterface;
@@ -36,6 +37,7 @@ final readonly class DeferredSubagentBatchLifecycleService
 {
     public function __construct(
         private DeferredSubagentBatchRepository $batchRepository,
+        private DeferredSubagentChildRepository $childRepository,
         private SessionRunEventStore $eventStore,
         private DeferredChildRunEventProjector $projector,
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
@@ -205,6 +207,10 @@ final readonly class DeferredSubagentBatchLifecycleService
         }
         // Until a resume starts, the row keeps what the child ended with, also when the child refused a command.
         if ($projection->lastCommittedSeq === $child->childEventCursor || RunStatus::Queued === $projection->childStatus) {
+            return $batch;
+        }
+        // The child belongs to its latest invocation. Checked after the read, which then holds nothing of a later one.
+        if ($batchLifecycleId !== $this->childRepository->findLatestLifecycleId($child->childRunId)) {
             return $batch;
         }
 
