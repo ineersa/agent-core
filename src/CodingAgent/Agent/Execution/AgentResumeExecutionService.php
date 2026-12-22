@@ -78,6 +78,7 @@ final class AgentResumeExecutionService
         $toolCallId = $toolContext->toolCallId();
         $lifecycleId = $this->identityFactory->batchLifecycleId($parentRunId, $toolCallId);
         $projection = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $redelivered = null !== $projection;
         if (null === $projection) {
             $this->relationshipReader->requireKnownTopLevel($parentRunId);
             $depthBlock = $this->depthGuard->checkLaunchAllowed();
@@ -115,7 +116,7 @@ final class AgentResumeExecutionService
         if ($requestedTask !== trim($child->task)) {
             throw new ToolCallException('agent_resume task does not match its prepared reservation.', retryable: false);
         }
-        if ($this->childRepository->findEntryByAgentId($parentRunId, $task->agent_id)?->artifactId !== $child->artifactId) {
+        if ($child->agentId !== $task->agent_id) {
             throw new ToolCallException('agent_resume agent_id does not match its prepared reservation.', retryable: false);
         }
 
@@ -126,13 +127,33 @@ final class AgentResumeExecutionService
         // evidence for this intent; unrelated child status is not.
         try {
             $event = $this->resumeCommands->find($child->childRunId, $commandKey);
-            if (RunEventTypeEnum::AgentCommandRejected->value === $event?->type) {
-                throw new ToolCallException('The resume follow_up command was rejected.', retryable: false);
-            }
         } catch (\Throwable $exception) {
+            if ($redelivered) {
+                // Intentional local degradation: an earlier attempt may have sent the continuation, so it is neither
+                // sent again nor failed. The registered call waits for the child, under its deadline. If the
+                // continuation was never sent, the call ends by that deadline or by a parent cancel.
+                $this->logger->error('agent_resume.evidence_unreadable', [
+                    'run_id' => $parentRunId,
+                    'session_id' => $parentRunId,
+                    'tool_call_id' => $toolCallId,
+                    'lifecycle_id' => $lifecycleId,
+                    'child_run_id' => $child->childRunId,
+                    'component' => 'agent.execution',
+                    'event_type' => 'agent_resume.evidence_unreadable',
+                    'exception_class' => $exception::class,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                return new DeferredToolCompletionOutcome($lifecycleId);
+            }
             $this->failResume($parentRunId, $toolCallId, $lifecycleId);
 
             throw $exception;
+        }
+        if (RunEventTypeEnum::AgentCommandRejected->value === $event?->type) {
+            $this->failResume($parentRunId, $toolCallId, $lifecycleId);
+
+            throw new ToolCallException('The resume follow_up command was rejected.', retryable: false);
         }
         if (null !== $event) {
             $this->batchRepository->applyLaunchSuccessState($lifecycleId, $event->createdAt);

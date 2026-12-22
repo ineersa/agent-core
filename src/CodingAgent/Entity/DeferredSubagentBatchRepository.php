@@ -112,19 +112,20 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         }
 
         // The child's row says its status, as read from the child's event log. A resume counts
-        // from its own start: whatever ended before it is history, unless it was interrupted before the child started it.
+        // from its own start: whatever ended before it is history. One interrupted before that start has only its interruption.
         $latest = DeferredSubagentChildRepository::LATEST_INVOCATION;
 
         return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<SQL
             SELECT batch.backgrounded_at, batch.started_at,
-                CASE WHEN child.child_event_cursor <= batch.resume_after_sequence AND batch.interruption_kind IS NULL THEN NULL ELSE child.terminal_completed_at END AS terminal_completed_at,
+                CASE WHEN child.child_event_cursor <= batch.resume_after_sequence THEN IIF(batch.interruption_kind IS NULL, NULL, batch.updated_at) ELSE child.terminal_completed_at END AS terminal_completed_at,
                 child.child_run_id, child.artifact_id, child.agent_id, child.agent_name, CASE WHEN batch.resumed_child_run_id IS NULL THEN child.task ELSE batch.resume_task END AS task,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.model'), child.launch_model) AS model,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.reasoning'), child.launch_reasoning) AS reasoning,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.latest_input_tokens'), 0) AS latest_input_tokens,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.context_window'), 0) AS context_window,
                 CASE WHEN batch.launch_status = :failed_launch THEN :failed_status
-                    WHEN child.child_event_cursor <= batch.resume_after_sequence AND batch.interruption_kind IS NULL THEN :running_status
+                    WHEN child.child_event_cursor <= batch.resume_after_sequence THEN
+                        CASE batch.interruption_kind WHEN :timeout THEN :failed_status WHEN :parent_cancelled THEN :cancelled_status ELSE :running_status END
                     ELSE COALESCE(json_extract(child.child_lifecycle_projection, '$.child_status'), 'queued') END AS status
             FROM $from
             JOIN deferred_subagent_batch batch ON batch.lifecycle_id = $latest
@@ -136,6 +137,9 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             'failed_launch' => DeferredSubagentBatchLaunchStatusEnum::Failed->value,
             'failed_status' => RunStatus::Failed->value,
             'running_status' => RunStatus::Running->value,
+            'cancelled_status' => RunStatus::Cancelled->value,
+            'timeout' => DeferredSubagentInterruptionKindEnum::Timeout->value,
+            'parent_cancelled' => DeferredSubagentInterruptionKindEnum::ParentCancelled->value,
         ] + $parameters, $types);
     }
 

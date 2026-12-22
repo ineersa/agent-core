@@ -479,6 +479,22 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(AgentArtifactStatusEnum::Running, $this->entry($parent, 'agent_1')?->status);
     }
 
+    public function testAReservedResumeDoesNotDependOnAnotherReadOfTheChild(): void
+    {
+        $parent = $this->parentSession('entry-unreadable');
+        $this->seedTerminalChild($parent, 'agent_1', 'child-1', latestInputTokens: 10, contextWindow: 200_000);
+        $task = new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_1'), task: 'continue');
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        // From the reservation on, the child's entry cannot be read.
+        $db->executeStatement("CREATE TEMP TRIGGER unreadable_entry AFTER INSERT ON deferred_subagent_batch BEGIN UPDATE deferred_subagent_batch SET outcome = 'unreadable' WHERE id = NEW.id; END");
+        try {
+            $resume = $this->resume($parent, $task);
+        } finally {
+            $db->executeStatement('DROP TRIGGER unreadable_entry');
+        }
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Launched, self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByLifecycleId($resume->deferredId)?->launchStatus);
+    }
+
     public function testLaunchSuccessPersistenceFailureLeavesDeferredResumeRecoverable(): void
     {
         $parent = $this->parentSession('launch-success-persist-failure');

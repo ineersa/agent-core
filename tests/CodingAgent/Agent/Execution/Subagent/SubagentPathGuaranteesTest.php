@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
@@ -338,7 +339,9 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
         $this->assertDelivered('call-2', 'cancel', true);
         $this->assertSame('completed', $this->storedChildStatus());
-        $this->assertSame('completed', self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent, includeHistory: true)[0]['status']);
+        $listed = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent, includeHistory: true)[0];
+        $this->assertSame(['continue', 'cancelled'], [$listed['task'], $listed['status']], 'The list shows the resume that never ran, not the end of the call before.');
+        $this->assertNotNull($listed['terminal_completed_at']);
 
         $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
         $this->path->pump();
@@ -364,6 +367,51 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertStopRequested($child);
         $this->path->modelSays($child, 'Report B');
         $this->assertSame('cancelled', $this->storedChildStatus());
+    }
+
+    /** The redelivered call cannot tell whether the child has the continuation. The child does, so it must stay supervised. */
+    #[DataProvider('abandonments')]
+    public function testResumeSentBeforeACrashStaysSupervisedWhenItsEvidenceIsUnreadable(bool $parentCancel): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        $this->redeliverWithoutHistoryIndex($child);
+        $this->assertTrue($this->path->awaitsModel($child), 'The child runs the continuation.');
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+
+        $parentCancel ? self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent) : $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+        $this->assertStopRequested($child);
+        $this->path->modelSays($child, 'Report B');
+        $this->assertSame('cancelled', $this->storedChildStatus());
+        $this->assertDelivered('call-2', $parentCancel ? 'cancel' : 'timed out', true);
+    }
+
+    public function testResumeNeverSentBeforeACrashLeavesTheChildResumableWhenItsEvidenceIsUnreadable(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, false);
+        $this->redeliverWithoutHistoryIndex($child);
+        $this->assertFalse($this->path->awaitsModel($child));
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $runner->cancel($this->parent);
+        $this->path->pump();
+        $this->assertDelivered('call-2', 'cancel', true);
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertSame([], $this->path->payloads($child, 'agent_command_rejected'));
+
+        $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $this->resume('call-3', $agentId);
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-3', 'Report B');
     }
 
     public function testParentCancelLeavesABackgroundedChildRunning(): void
@@ -471,6 +519,18 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         self::$kernel->shutdown();
         self::bootKernel(['environment' => 'test', 'debug' => false]);
         $this->path->restart(self::getContainer());
+    }
+
+    /** The worker cannot look for the continuation in the child's log, because the index of that log does not open. */
+    private function redeliverWithoutHistoryIndex(string $child): void
+    {
+        $index = \dirname(self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($child)->path).'/history-index.sqlite';
+        rename($index, $index.'.away');
+        mkdir($index);
+        $this->path->redeliverTool(pump: false);
+        rmdir($index);
+        rename($index.'.away', $index);
+        $this->path->pump();
     }
 
     private function childRunId(): string
