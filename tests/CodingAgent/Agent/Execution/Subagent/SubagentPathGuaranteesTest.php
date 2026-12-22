@@ -187,6 +187,34 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-1', 'Report A');
     }
 
+    /** The timed-out call already has its result, so nothing waits for this child any more. */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testChildOfASettledCallIsFollowedToItsEndAfterAControllerRestart(bool $stopped): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->assertTrue($this->path->handleNext());
+        if (!$stopped) {
+            $this->path->takeOwnerMessage(ApplyCommand::class);
+        }
+        $this->path->pump();
+        $this->assertDelivered('call-1', 'timed out', true);
+        if ($stopped) {
+            $this->assertStopRequested($child);
+            $this->path->modelSays($child, 'Too late', pump: false);
+            $this->assertTrue($this->path->handleNext());
+        }
+        $this->restart();
+
+        if (!$stopped) {
+            $this->assertStopRequested($child);
+            $this->path->modelSays($child, 'Too late');
+        }
+        $this->assertSame('cancelled', $this->storedChildStatus());
+        $this->assertSame([], self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent));
+    }
+
     /** No later trigger exists here: the clock stands still, so no timer is due, and nothing restarts. */
     public function testWakeUpOfTheLastChildCommitCanReadThatCommit(): void
     {

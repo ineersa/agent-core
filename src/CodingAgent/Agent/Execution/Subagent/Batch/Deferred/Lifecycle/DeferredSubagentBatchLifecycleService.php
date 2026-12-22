@@ -65,7 +65,8 @@ final readonly class DeferredSubagentBatchLifecycleService
             return;
         }
         if (null !== $batch->terminalCompletionEnqueuedAt) {
-            // A resume can start after its interrupted call was settled.
+            // An interrupted call does not wait for its child to stop. The cancel can be lost, or arrive before the
+            // child's start.
             $this->cancelInterrupted($batch);
 
             return;

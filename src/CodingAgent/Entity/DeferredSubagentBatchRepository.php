@@ -392,7 +392,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     /** @return list<DeferredSubagentBatch> */
     public function findSettledHeadersWithUnfinishedChildren(string $parentRunId): array
     {
-        // Explicit repair only, never the periodic background-row refresh.
+        // Start-up and explicit repair only, never the periodic background-row refresh.
         $lifecycleIds = $this->getEntityManager()->getConnection()->fetchFirstColumn(
             'SELECT batch.lifecycle_id FROM deferred_subagent_child child
              JOIN deferred_subagent_batch batch ON batch.lifecycle_id = '.DeferredSubagentChildRepository::LATEST_INVOCATION.'

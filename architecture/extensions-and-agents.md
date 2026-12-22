@@ -236,6 +236,10 @@ Live progress is a transient `tool_execution.output_delta` event and is never st
 The final snapshot travels in the details of the tool result, so a replayed card takes
 its last state from there.
 
+Start-up also wakes a settled invocation whose child was not seen to end. An interrupted
+call gets its result before its child stops, and the cancel or the last wake-up can be
+lost.
+
 Queued deadlines survive a restart in the session queue. Start-up sends them again,
 because a release before this one queued them as a message that no longer exists.
 

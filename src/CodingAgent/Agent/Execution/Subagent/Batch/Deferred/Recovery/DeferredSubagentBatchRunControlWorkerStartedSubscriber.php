@@ -13,7 +13,8 @@ use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
- * On run_control worker start, wake the unfinished invocations for this controller session only.
+ * On run_control worker start, wake the unfinished invocations for this controller session only, and the settled
+ * ones whose child was still running or stopping: the wake-up that records its end can be lost as well.
  */
 #[AsEventListener(event: WorkerStartedEvent::class)]
 final readonly class DeferredSubagentBatchRunControlWorkerStartedSubscriber
@@ -45,6 +46,9 @@ final readonly class DeferredSubagentBatchRunControlWorkerStartedSubscriber
             if (null !== $batch->deadlineAt) {
                 $this->lifecycle->scheduleTimeout($batch->lifecycleId, $batch->deadlineAt);
             }
+        }
+        foreach ($this->batchRepository->findSettledHeadersWithUnfinishedChildren($sessionId) as $batch) {
+            $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId));
         }
     }
 }

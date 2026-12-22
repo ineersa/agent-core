@@ -49,7 +49,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   starting. Its child could keep running unnoticed.
 - When a tool worker crashes during a `subagent` or `agent_resume` call and the
   parent is then cancelled, the child can be resumed again.
-- A child stopped by a timeout is recorded as finished without `/repair`.
+- A child stopped by a timeout is recorded as finished without `/repair`, also when
+  Hatfield was closed before the child stopped.
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.
 - The card of a finished foreground subagent shows its status, usage and model
