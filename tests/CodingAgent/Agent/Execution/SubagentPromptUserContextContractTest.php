@@ -78,7 +78,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $parentState = new RunState(
             runId: $parentRunId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0,
             pendingToolCalls: [],
@@ -193,7 +192,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $container->get(ToolFilterRuntimeConfig::class)->applyToRegistry($registry);
         $parentRunId = 'parent-cli-child';
         $parentState = new RunState(
-            runId: $parentRunId, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0,
+            runId: $parentRunId, status: RunStatus::Running, turnNo: 0, lastSeq: 0,
             pendingToolCalls: [], errorMessage: null,
             messages: [new AgentMessage(role: 'system', content: [['type' => 'text', 'text' => 'parent-system']])],
             activeStepId: 'parent-step', model: 'test-model',
@@ -245,7 +244,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $parentState = new RunState(
             runId: 'parent-mcp',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0,
             pendingToolCalls: [],
@@ -363,7 +361,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         $parentState = new RunState(
             runId: 'parent-no-agents-def',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0,
             pendingToolCalls: [],

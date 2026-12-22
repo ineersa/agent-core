@@ -80,7 +80,7 @@ final readonly class HistorySelectionService implements HistorySelectionServiceI
             }
 
             $rebuiltState = $replayResult->rebuiltState;
-            $rebuiltState = $rebuiltState->with(['turnNo' => $positionTurnNo, 'version' => $state->version]);
+            $rebuiltState = $rebuiltState->with(['turnNo' => $positionTurnNo]);
             $rebuiltState = $this->runCommit->commit($state, $rebuiltState, [$positionEvent], dispatchAfterTurnHooks: false);
             $newSeq = $rebuiltState->lastSeq;
 

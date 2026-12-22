@@ -90,7 +90,7 @@ final readonly class SubmissionRunHandler implements RunMessageHandler
         ]);
 
         return new HandlerResult(
-            $state->with(['lastSeq' => $state->lastSeq + 1, 'version' => $state->version + 1]), [$event],
+            $state->with(['lastSeq' => $state->lastSeq + 1]), [$event],
             postCommitEffects: [$this->completion($receipt), $this->delivery($receipt)],
         );
     }

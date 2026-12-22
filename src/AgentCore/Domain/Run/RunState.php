@@ -23,7 +23,6 @@ final readonly class RunState
     public function __construct(
         public string $runId,
         public RunStatus $status,
-        public int $version = 0,
         public int $turnNo = 0,
         public int $lastSeq = 0,
         public array $pendingToolCalls = [],
@@ -80,7 +79,6 @@ final readonly class RunState
      * @param array{
      *     runId?: string,
      *     status?: RunStatus,
-     *     version?: int,
      *     turnNo?: int,
      *     lastSeq?: int,
      *     pendingToolCalls?: array<string, bool>,

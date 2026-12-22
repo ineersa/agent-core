@@ -392,7 +392,6 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // Atomically replace RunState.messages with the compacted list.
         $nextState = $state->with([
             'status' => $finalStatus,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'messages' => $compactResult->compactedMessages,
             'activeStepId' => null,
@@ -441,7 +440,6 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
 
         return $state->with([
             'status' => $status ?? $state->status,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $count,
             'activeStepId' => $clearActiveStepId ? null : $state->activeStepId,
             'currentOperation' => $clearActiveStepId ? null : $state->currentOperation,

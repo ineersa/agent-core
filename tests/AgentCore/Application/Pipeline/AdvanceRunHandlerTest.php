@@ -43,7 +43,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-advance-handler-1')
             ->withStatus(RunStatus::Running)
-            ->withVersion(7)
             ->withTurnNo(2)
             ->withLastSeq(11)
             ->withActiveStepId('turn-2-step')
@@ -59,7 +58,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Running, $result->nextState->status);
-        $this->assertSame(8, $result->nextState->version);
         $this->assertSame(12, $result->nextState->turnNo);
         $this->assertSame(13, $result->nextState->lastSeq);
         $this->assertSame('turn-12-step', $result->nextState->activeStepId);
@@ -157,7 +155,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-cancel-advance')
             ->withStatus(RunStatus::Cancelled)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(10)
             ->withMessages([new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])])
@@ -215,7 +212,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-waiting-human-advance')
             ->withStatus(RunStatus::WaitingHuman)
-            ->withVersion(5)
             ->withTurnNo(22)
             ->withLastSeq(278)
             ->withMessages([new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Please confirm']])])
@@ -267,7 +263,6 @@ final class AdvanceRunHandlerTest extends TestCase
         // Initial state: turnNo=0 (as after StartRun)
         $state = RunStateBuilder::create('run-root-turn')
             ->withStatus(RunStatus::Running)
-            ->withVersion(1)
             ->withTurnNo(0)
             ->withLastSeq(3)
             ->build();
@@ -309,7 +304,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-cancel-noop')
             ->withStatus(RunStatus::Cancelled)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(10)
             ->withMessages([new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])])
@@ -345,7 +339,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-pending-tools')
             ->withStatus(RunStatus::Running)
-            ->withVersion(5)
             ->withTurnNo(2)
             ->withLastSeq(10)
             ->withActiveStepId('turn-2-step')
@@ -385,7 +378,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-mixed-tools')
             ->withStatus(RunStatus::Running)
-            ->withVersion(6)
             ->withTurnNo(2)
             ->withLastSeq(12)
             ->withActiveStepId('turn-2-step')
@@ -428,7 +420,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-all-resolved')
             ->withStatus(RunStatus::Running)
-            ->withVersion(7)
             ->withTurnNo(2)
             ->withLastSeq(14)
             ->withActiveStepId('turn-2-step')
@@ -490,7 +481,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-compact-completed')
             ->withStatus(RunStatus::Completed)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(10)
             ->build();
@@ -578,7 +568,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-steer-completed')
             ->withStatus(RunStatus::Completed)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(10)
             ->build();
@@ -624,7 +613,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-cancel-append-advance')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(4)
             ->withTurnNo(1)
             ->withLastSeq(20)
             ->withActiveStepId('stale-cancel-step')
@@ -689,7 +677,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-post-cancel-append')
             ->withStatus(RunStatus::Cancelled)
-            ->withVersion(5)
             ->withTurnNo(1)
             ->withLastSeq(21)
             ->build();
@@ -736,7 +723,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-cancel-tools-pending')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(4)
             ->withTurnNo(1)
             ->withLastSeq(20)
             ->withPendingToolCalls(['tool-call-1' => false])
@@ -779,7 +765,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create($runId)
             ->withStatus(RunStatus::Running)
-            ->withVersion(8)
             ->withTurnNo(1)
             ->withLastSeq(10)
             ->withActiveStepId('history-select-step')

@@ -152,7 +152,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         );
 
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
         ]);
 
@@ -202,7 +201,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         $runId = $message->runId();
 
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => $reason,
         ]);
@@ -282,7 +280,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
             return new HandlerResult(
                 nextState: $state->with([
-                    'version' => $state->version + 1,
                     'lastSeq' => $state->lastSeq + \count($events),
                 ]),
                 events: $events,
@@ -309,7 +306,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => RunStatus::Cancelling,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'errorMessage' => $reason,
             'currentToolCalls' => array_map(
@@ -358,7 +354,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         );
 
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
         ]);
 
@@ -481,7 +476,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => [] !== $remainingRequests ? RunStatus::WaitingHuman : RunStatus::Running,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => null,
             'messages' => $messages,
@@ -575,7 +569,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => [] !== $remainingRequests ? RunStatus::WaitingHuman : RunStatus::Running,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => null,
             'currentToolCalls' => array_map(
@@ -735,7 +728,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             // Terminal/safe boundary: apply immediately.
 
             $nextState = $state->with([
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + 1,
             ]);
 
@@ -770,7 +762,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         );
 
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
         ]);
 
@@ -947,7 +938,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
     {
         return $state->with([
             'status' => RunStatus::Cancelled,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $eventCount,
             'pendingToolCalls' => [],
             'currentToolCalls' => [],

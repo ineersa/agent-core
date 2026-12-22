@@ -217,7 +217,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
         return new RunState(
             runId: $runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 1,
             pendingToolCalls: [],

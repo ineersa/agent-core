@@ -113,7 +113,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         ];
         $this->persistRunEvents($run, (new EventFactory())->eventsFromSpecs($run, 1, 1, $specs));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState($run, RunStatus::Running, version: 1, turnNo: 1, lastSeq: \count($specs), activeStepId: 'step', pendingToolCalls: ['host' => false]));
+        $store->loadRecovered(new RunState($run, RunStatus::Running, turnNo: 1, lastSeq: \count($specs), activeStepId: 'step', pendingToolCalls: ['host' => false]));
         $bus = new TestMessageBus();
         $service = $this->createService($store, commandBus: $bus);
 
@@ -140,7 +140,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Completed,
-            version: 1,
             turnNo: 1,
             lastSeq: 3,
             model: 'test-model'));
@@ -208,7 +207,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Failed,
-            version: 1,
             turnNo: $turnNo,
             lastSeq: 6,
             activeStepId: $stepId,
@@ -264,7 +262,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ]],
         ]));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Running, version: 1, turnNo: 1, lastSeq: 2, activeStepId: $stepId));
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Running, turnNo: 1, lastSeq: 2, activeStepId: $stepId));
         $bus = new TestMessageBus();
         $service = $this->createService($store, dispatcherBus: $bus);
 
@@ -327,7 +325,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ]],
         ]));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Compacting, version: 1, turnNo: 4, lastSeq: 4, activeStepId: 'compact-step'));
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Compacting, turnNo: 4, lastSeq: 4, activeStepId: 'compact-step'));
         $bus = new TestMessageBus();
 
         $result = $this->createService($store, dispatcherBus: $bus)->repair($runId, true, Uuid::v4()->toRfc4122());
@@ -353,7 +351,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         ));
         $this->persistActiveToolBatchEvents($runId, $stepId, waitingHuman: true);
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::WaitingHuman, version: 1, turnNo: 3, lastSeq: 4, activeStepId: $stepId));
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::WaitingHuman, turnNo: 3, lastSeq: 4, activeStepId: $stepId));
         $bus = new TestMessageBus();
         $service = $this->createService($store, dispatcherBus: $bus, toolBatchStore: $batchStore);
         $before = $this->readEvents($runId);
@@ -372,7 +370,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['payload' => ['messages' => []]]],
         ]));
         $store = new TestActiveRunContext();
-        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Running, version: 1, lastSeq: 1));
+        $store->loadRecovered(new RunState(runId: $runId, status: RunStatus::Running, lastSeq: 1));
         $bus = new TestMessageBus();
         $service = $this->createService($store, commandBus: $bus);
         $before = $this->readEvents($runId);
@@ -552,7 +550,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Completed,
-            version: 1,
             turnNo: 1,
             lastSeq: 4,
             model: 'test-model'));
@@ -583,7 +580,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 33,
             lastSeq: \count($events),
             pendingToolCalls: [self::TOOL_CALL_ID => false],
@@ -616,7 +612,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Cancelling,
-            version: 1,
             turnNo: $turnNo,
             lastSeq: \count($events),
             activeStepId: self::STEP_ID,
@@ -684,7 +679,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Cancelling,
-            version: 1,
             turnNo: 33,
             lastSeq: \count($events),
             activeStepId: $secondStep,
@@ -1033,7 +1027,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $runStore->loadRecovered(new RunState(
             runId: $runId,
             status: RunStatus::Cancelling,
-            version: 1,
             turnNo: 33,
             lastSeq: $eventCount,
             pendingToolCalls: $unresolvedTool ? [self::TOOL_CALL_ID => false] : [self::TOOL_CALL_ID => true],

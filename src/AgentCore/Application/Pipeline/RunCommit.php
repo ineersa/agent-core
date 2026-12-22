@@ -79,7 +79,6 @@ final readonly class RunCommit
             if ([] !== $persistedEvents) {
                 $lastPersisted = $persistedEvents[array_key_last($persistedEvents)];
                 $committedState = $nextState->with([
-                    'version' => $nextState->version + 1,
                     'lastSeq' => $lastPersisted->seq,
                 ]);
             }

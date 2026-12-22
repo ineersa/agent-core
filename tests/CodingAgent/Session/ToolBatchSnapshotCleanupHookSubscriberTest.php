@@ -114,7 +114,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
         $activeRunContext->loadRecovered($prev);
         $commit = $this->createRunCommit($store, $activeRunContext);
 
-        $next = new RunState(runId: 'run-1', status: RunStatus::Running, version: $prev->version + 1, turnNo: 1, lastSeq: 2, model: 'test-model');
+        $next = new RunState(runId: 'run-1', status: RunStatus::Running, turnNo: 1, lastSeq: 2, model: 'test-model');
         $events = [
             new RunEvent('run-1', 1, 1, RunEventTypeEnum::ToolBatchCommitted->value, [
                 'count' => 1,
@@ -228,7 +228,7 @@ final class ToolBatchSnapshotCleanupHookSubscriberTest extends TestCase
             actionValidator: new CoordinationActionValidator(),
         );
         $this->expectExceptionMessage('append failed');
-        $commit->commit($previous, new RunState('run-1', RunStatus::Running, version: 1, turnNo: 1, model: 'test-model'), [new RunEvent('run-1', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'subagent-call', 'result' => ['tool_name' => 'subagent']]])]);
+        $commit->commit($previous, new RunState('run-1', RunStatus::Running, turnNo: 1, model: 'test-model'), [new RunEvent('run-1', 1, 1, RunEventTypeEnum::ToolExecutionEnd->value, ['tool_result' => ['tool_call_id' => 'subagent-call', 'result' => ['tool_name' => 'subagent']]])]);
     }
 
     /** @param list<AfterTurnCommitEventSummary> $events */

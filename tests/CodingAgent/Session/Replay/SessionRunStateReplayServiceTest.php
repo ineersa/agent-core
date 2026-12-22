@@ -87,7 +87,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 1, // current — matches max event seq
             model: 'test-model',
@@ -104,7 +103,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0, // stale — behind max event seq
             model: 'test-model',
@@ -652,7 +650,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0,
             model: 'test-model',
@@ -661,33 +658,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $result = $this->service->rebuildIfStale($state, $this->runId);
         $this->assertNotNull($result->rebuiltState);
         $this->assertSame(3, $result->rebuiltState->lastSeq);
-    }
-
-    // ── Replay preserves stored version ────────────────────────────────────
-
-    public function testRebuiltStatePreservesStoredVersion(): void
-    {
-        $this->appendEvent('run_started', 1, ['step_id' => 's1', 'payload' => ['messages' => []]]);
-        $state = new RunState(
-            runId: $this->runId,
-            status: RunStatus::Running,
-            version: 5,
-            turnNo: 0,
-            lastSeq: 0,
-            model: 'test-model',
-        );
-
-        $result = $this->service->rebuildIfStale($state, $this->runId);
-        $this->assertSame(5, $result->rebuiltState->version);
-    }
-
-    public function testRebuiltFromQueuedHasVersionZero(): void
-    {
-        $this->appendEvent('run_started', 1, ['step_id' => 's1', 'payload' => ['messages' => []]]);
-        $state = RunState::queued($this->runId);
-
-        $result = $this->service->rebuildIfStale($state, $this->runId);
-        $this->assertSame(0, $result->rebuiltState->version);
     }
 
     // ── Multiple messages from run_started ──────────────────────────────────
@@ -817,7 +787,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 0,
             lastSeq: 0,
             model: 'test-model',
@@ -1138,7 +1107,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Completed,
-            version: 10,
             turnNo: 2,
             lastSeq: 11,
             model: 'test-model',
@@ -1266,7 +1234,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = new RunState(
             runId: $this->runId,
             status: RunStatus::Completed,
-            version: 10,
             turnNo: 3,
             lastSeq: 18,
             model: 'test-model',

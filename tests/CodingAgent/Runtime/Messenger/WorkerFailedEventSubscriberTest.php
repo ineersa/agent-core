@@ -120,7 +120,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $activeContext->expects($this->once())
             ->method('requireLoaded')
             ->with(self::RUN_ID)
-            ->willReturn(new RunState(runId: self::RUN_ID, status: RunStatus::Failed, version: 5, model: 'test-model'));
+            ->willReturn(new RunState(runId: self::RUN_ID, status: RunStatus::Failed, model: 'test-model'));
         $activeContext->expects($this->never())->method('replaceCurrent');
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
         $eventStore->expects($this->never())->method('appendTransition');
@@ -141,7 +141,6 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
             ->method('replaceCurrent')
             ->with($this->callback(static fn (RunState $state): bool => self::RUN_ID === $state->runId
                 && RunStatus::Failed === $state->status
-                && 1 === $state->version
                 && 1 === $state->lastSeq));
 
         $eventStore = $this->createMock(PreparedTransitionEventStoreInterface::class);
@@ -170,7 +169,6 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $existingState = new RunState(
             runId: self::RUN_ID,
             status: RunStatus::Running,
-            version: 3,
             turnNo: 2,
             lastSeq: 5,
             model: 'test-model',
@@ -182,7 +180,6 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
             ->method('replaceCurrent')
             ->with($this->callback(static fn (RunState $state): bool => self::RUN_ID === $state->runId
                 && RunStatus::Failed === $state->status
-                && 4 === $state->version
                 && 6 === $state->lastSeq
                 && str_contains($state->errorMessage ?? '', 'transition failed')));
 
@@ -205,7 +202,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
     #[Test]
     public function logsProjectionFailureAfterCanonicalTerminalEventWithoutThrowing(): void
     {
-        $currentState = new RunState(runId: self::RUN_ID, status: RunStatus::Running, version: 3, turnNo: 1, lastSeq: 4, model: 'test-model');
+        $currentState = new RunState(runId: self::RUN_ID, status: RunStatus::Running, turnNo: 1, lastSeq: 4, model: 'test-model');
         $activeContext = $this->createMock(ActiveRunContextInterface::class);
         $activeContext->method('requireLoaded')->willReturn($currentState);
         $activeContext->expects($this->once())
@@ -257,7 +254,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
     {
         $runId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('failure fixture');
         $active = self::getContainer()->get(ActiveRunContextInterface::class);
-        $active->loadRecovered(new RunState($runId, RunStatus::Running, version: 3, turnNo: 2, model: 'test-model'));
+        $active->loadRecovered(new RunState($runId, RunStatus::Running, turnNo: 2, model: 'test-model'));
         $batches = self::getContainer()->get(ToolBatchStoreInterface::class);
         $seed = static function (ToolBatchStoreInterface $batches, string $runId, int $turnNo, string $stepId): void {
             $register = new RegisterToolBatchDTO($runId, $turnNo, $stepId, [], [], [], []);
@@ -283,7 +280,6 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $this->assertSame('handler failed', $events[0]->payload['error']);
         $state = $active->requireLoaded($runId);
         $this->assertSame(RunStatus::Failed, $state->status);
-        $this->assertSame(4, $state->version);
         $this->assertSame($events[0]->seq, $state->lastSeq);
         $operational = self::getContainer()->get(RunOperationalStatusReaderInterface::class)->findOperationalStatus($runId);
         $this->assertSame(RunStatus::Failed, $operational?->status);

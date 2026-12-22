@@ -69,7 +69,6 @@ final readonly class StartRunHandler implements RunMessageHandler
         $nextState = new RunState(
             runId: $state->runId,
             status: RunStatus::Running,
-            version: $state->version + 1,
             turnNo: 0,
             lastSeq: $state->lastSeq + 1,
             pendingToolCalls: [],

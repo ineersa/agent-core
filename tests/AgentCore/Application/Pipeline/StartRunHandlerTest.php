@@ -29,7 +29,6 @@ final class StartRunHandlerTest extends TestCase
 
         $state = RunStateBuilder::create('run-start-handler-1')
             ->withStatus(RunStatus::Queued)
-            ->withVersion(4)
             ->withTurnNo(3)
             ->withLastSeq(9)
             ->withPendingToolCalls(['legacy-call' => true])
@@ -54,7 +53,6 @@ final class StartRunHandlerTest extends TestCase
 
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Running, $result->nextState->status);
-        $this->assertSame(5, $result->nextState->version);
         $this->assertSame(0, $result->nextState->turnNo);
         $this->assertSame(10, $result->nextState->lastSeq);
         $this->assertSame('start-step-1', $result->nextState->activeStepId);
@@ -88,7 +86,6 @@ final class StartRunHandlerTest extends TestCase
         $shellMessage = new AgentMessage(role: 'tool', content: [['type' => 'text', 'text' => 'shell output']]);
         $shellOnly = RunStateBuilder::create('run-shell-only-start')
             ->withStatus(RunStatus::Completed)
-            ->withVersion(8)
             ->withTurnNo(0)
             ->withLastSeq(8)
             ->withMessages([$shellMessage])
@@ -102,7 +99,6 @@ final class StartRunHandlerTest extends TestCase
 
         $this->assertNotNull($initialized->nextState);
         $this->assertSame(RunStatus::Running, $initialized->nextState->status);
-        $this->assertSame(9, $initialized->nextState->version);
         $this->assertSame(9, $initialized->nextState->lastSeq);
         $this->assertSame([$shellMessage], $initialized->nextState->messages);
         $this->assertNotNull($initialized->nextState->model);
@@ -122,7 +118,6 @@ final class StartRunHandlerTest extends TestCase
 
         $cancelled = RunStateBuilder::create('run-cancel-before-start')
             ->withStatus(RunStatus::Cancelled)
-            ->withVersion(2)
             ->withTurnNo(0)
             ->withLastSeq(3)
             ->withModel(null)
@@ -148,7 +143,6 @@ final class StartRunHandlerTest extends TestCase
 
         $cancelling = RunStateBuilder::create('run-cancelling-before-start')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(1)
             ->withTurnNo(0)
             ->withLastSeq(1)
             ->withModel(null)

@@ -74,7 +74,6 @@ final class SessionMaintenanceHandlerTest extends IsolatedKernelTestCase
         $activeRunContext->loadRecovered(new RunState(
             runId: self::RUN_ID,
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 3,
             model: 'test-model',
@@ -82,7 +81,6 @@ final class SessionMaintenanceHandlerTest extends IsolatedKernelTestCase
         $rebuiltState = new RunState(
             runId: self::RUN_ID,
             status: RunStatus::Running,
-            version: 2,
             turnNo: 0,
             lastSeq: 4,
             model: 'test-model',

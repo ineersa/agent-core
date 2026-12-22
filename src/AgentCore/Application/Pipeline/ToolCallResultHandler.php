@@ -206,7 +206,6 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
             $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $eventSpecs);
             $nextState = $state->with([
                 'status' => RunStatus::Cancelled,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => [],
                 'currentToolCalls' => [],
@@ -320,7 +319,6 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
 
         $nextState = $state->with([
             'status' => $status,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'pendingToolCalls' => $pendingToolCalls,
             'currentToolCalls' => $currentToolCalls,
@@ -367,7 +365,6 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
         return new HandlerResult(
             nextState: $state->with([
                 'status' => $standalone ? RunStatus::Completed : $state->status,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => $standalone ? [] : $state->pendingToolCalls,
                 'pendingShellToolCalls' => $pendingShellToolCalls,
@@ -437,7 +434,6 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
         return new HandlerResult(
             nextState: $state->with([
                 'status' => RunStatus::WaitingHuman,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'currentToolCalls' => $this->withToolStatus($state->currentToolCalls, $message->toolCallId, RunOperationalToolCallStatusEnum::WaitingHuman),
                 'pendingHumanInputRequests' => $pendingHumanInputRequests,

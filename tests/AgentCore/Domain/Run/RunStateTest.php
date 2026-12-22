@@ -70,7 +70,6 @@ final class RunStateTest extends TestCase
         $state = new RunState(
             runId: 'run-with',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 2,
             lastSeq: 9,
             pendingToolCalls: ['call-1' => false],
@@ -89,11 +88,10 @@ final class RunStateTest extends TestCase
 
         $this->assertEquals($state, $state->with());
 
-        $next = $state->with(['status' => RunStatus::Completed, 'version' => 4, 'errorMessage' => null, 'currentOperation' => null]);
+        $next = $state->with(['status' => RunStatus::Completed, 'errorMessage' => null, 'currentOperation' => null]);
 
         $expected = get_object_vars($state);
         $expected['status'] = RunStatus::Completed;
-        $expected['version'] = 4;
         $expected['errorMessage'] = null;
         $expected['currentOperation'] = null;
         $this->assertEquals($expected, get_object_vars($next));

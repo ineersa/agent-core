@@ -457,7 +457,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         // Replace RunState.messages with compacted messages.
         $nextState = $afterStartState->with([
             'status' => $finalStatus,
-            'version' => $afterStartState->version + 1,
             'lastSeq' => $afterStartState->lastSeq + \count($compactedEvents),
             'messages' => $compactResult->compactedMessages,
             'activeStepId' => null,
@@ -529,7 +528,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
 
         return $state->with([
             'status' => $status ?? $state->status,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $count,
             'activeStepId' => $activeStepId ?? $state->activeStepId,
         ]);
