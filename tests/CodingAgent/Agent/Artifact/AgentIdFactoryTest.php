@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
 
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactPathsDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use PHPUnit\Framework\TestCase;
 
@@ -51,21 +48,5 @@ final class AgentIdFactoryTest extends TestCase
                 $this->assertStringContainsString('no agent_id left', $exception->getMessage());
             }
         }
-    }
-
-    public function testIndexKeysEntriesByTheirRegistryPosition(): void
-    {
-        $factory = new AgentIdFactory();
-        $entries = [$this->entry('agent_one'), $this->entry('agent_two')];
-
-        $index = $factory->index('parent', $entries);
-
-        $this->assertSame([$factory->forPosition('parent', 0), $factory->forPosition('parent', 1)], array_keys($index));
-        $this->assertSame(['agent_one', 'agent_two'], array_map(static fn (AgentArtifactEntryDTO $entry): string => $entry->artifactId, array_values($index)));
-    }
-
-    private function entry(string $artifactId): AgentArtifactEntryDTO
-    {
-        return new AgentArtifactEntryDTO($artifactId, 'parent', 'run-'.$artifactId, 'scout', AgentArtifactStatusEnum::Pending, AgentArtifactPathsDTO::forArtifactId($artifactId), new \DateTimeImmutable());
     }
 }

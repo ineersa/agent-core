@@ -6,8 +6,8 @@ namespace Ineersa\CodingAgent\Session\Diagnostics;
 
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Psr\Log\LoggerInterface;
@@ -29,7 +29,7 @@ final class SessionPromptCacheInspectionService
     public function __construct(
         private readonly HatfieldSessionStore $hatfieldSessionStore,
         private readonly SessionRunEventStore $parentEventStore,
-        private readonly AgentArtifactRegistry $artifactRegistry,
+        private readonly DeferredSubagentChildRepository $children,
         private readonly AgentChildRunEventStoreFactory $childEventStoreFactory,
         private readonly PromptCacheDiagnosticsStore $diagnosticsStore,
         private readonly LoggerInterface $logger,
@@ -55,8 +55,11 @@ final class SessionPromptCacheInspectionService
             $this->parentEventStore->allFor($sessionId),
             $this->diagnosticsStore->readForRun($sessionId),
         );
-        foreach ($this->artifactRegistry->list($sessionId) as $entry) {
-            $this->collectChild($families, $sessionId, $entry);
+        foreach ($this->children->findChildRunIds($sessionId) as $childRunId) {
+            $entry = $this->children->findEntry($childRunId);
+            if (null !== $entry) {
+                $this->collectChild($families, $sessionId, $entry);
+            }
         }
 
         return ['found' => true, 'session_id' => $sessionId, 'families' => array_values($families)];

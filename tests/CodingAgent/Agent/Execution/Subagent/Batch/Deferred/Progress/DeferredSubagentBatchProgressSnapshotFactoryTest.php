@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
@@ -15,7 +13,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Clock\MockClock;
@@ -26,66 +23,15 @@ use Symfony\Component\Clock\MockClock;
  */
 final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKernelTestCase
 {
-    public function testSnapshotsCarryTheReservedAgentIdFromOneRegistrySnapshot(): void
+    public function testSnapshotCarriesTheAgentIdAndTheInternalIdentity(): void
     {
-        $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('progress agent_id');
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create($parent, 'agent_other', 'child-other', 'scout');
-        $registry->create($parent, 'agent_1', 'child-1', 'scout');
-        $factory = $this->factory(new MockClock(new \DateTimeImmutable('2026-01-01T00:05:00Z')));
         $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $batch = $this->singleBatch(
-            child: $this->child(1, 'child-1', 'agent_1', $started, null, $this->projection(RunStatus::Running, toolCount: 1, totalTokens: 10)),
-            startedAt: $started,
-            parentRunId: $parent,
-        );
+        $child = $this->child(1, 'child-1', 'agent_1', $started, null, null);
+        $factory = $this->factory(new MockClock());
+        $snapshot = $factory->build($this->singleBatch(child: new DeferredSubagentChildProjectionDTO(...['agentId' => 'otter-4821'] + get_object_vars($child)), startedAt: $started));
 
-        $agentId = $registry->agentIdOf($parent, 'agent_1');
-        $this->assertNotNull($agentId);
-        $this->assertSame($agentId, $factory->build($batch)->agentId);
-        // Internal identity stays on the snapshot for runtime control.
-        $this->assertSame('agent_1', $factory->build($batch)->artifactId);
-        $this->assertSame('child-1', $factory->build($batch)->agentRunId);
-    }
-
-    public function testInterruptionBeforeReservationHasNoAgentId(): void
-    {
-        $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('progress unreserved');
-        $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $batch = $this->singleBatch(
-            child: $this->child(1, 'child-1', 'agent_1', $started, null, null),
-            startedAt: $started,
-            parentRunId: $parent,
-            interruption: DeferredSubagentInterruptionKindEnum::ParentCancelled,
-        );
-
-        $this->assertNull($this->factory(new MockClock())->build($batch)->agentId);
-    }
-
-    public function testUnreadableRegistryDropsOnlyTheCardHandleAndLogsWhy(): void
-    {
-        $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('progress corrupt registry');
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create($parent, 'agent_1', 'child-1', 'scout');
-        $path = self::getContainer()->get(SessionAgentArtifactPathResolver::class)->registryPath($parent);
-        $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
-        $this->assertFalse(is_link($path));
-        file_put_contents($path, 'corrupt');
-        $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $batch = $this->singleBatch(
-            child: $this->child(1, 'child-1', 'agent_1', $started, null, null),
-            startedAt: $started,
-            parentRunId: $parent,
-        );
-        $logger = new TestLogger();
-
-        $snapshot = $this->factory(new MockClock(), $logger)->build($batch);
-
-        $this->assertNull($snapshot->agentId);
-        $this->assertSame('agent_1', $snapshot->artifactId);
-        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level'] && 'deferred_subagent_batch.progress_agent_id_unavailable' === $record['message']));
-        $this->assertNotSame([], $warnings);
-        $this->assertStringContainsString('Corrupt registry.json', $warnings[0]['context']['error']);
+        $this->assertSame(['otter-4821', 'agent_1', 'child-1'], [$snapshot->agentId, $snapshot->artifactId, $snapshot->agentRunId]);
+        $this->assertNull($factory->build($this->singleBatch(child: $child, startedAt: $started))->agentId);
     }
 
     /**
@@ -223,11 +169,9 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         yield [RunStatus::Cancelled];
     }
 
-    private function factory(MockClock $clock, ?TestLogger $logger = null): DeferredSubagentBatchProgressSnapshotFactory
+    private function factory(MockClock $clock): DeferredSubagentBatchProgressSnapshotFactory
     {
         return new DeferredSubagentBatchProgressSnapshotFactory(
-            self::getContainer()->get(AgentArtifactRegistry::class),
-            $logger ?? new TestLogger(),
             $clock,
         );
     }

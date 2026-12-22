@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\ORM\Mapping as ORM;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 
@@ -50,6 +51,17 @@ class DeferredSubagentBatch
 
     #[ORM\Column(name: 'terminal_completion_enqueued_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $terminalCompletionEnqueuedAt = null;
+
+    /** What the parent was told, set with terminal_completion_enqueued_at. Null for invocations settled by 0.4.3. */
+    #[ORM\Column(name: 'outcome', type: 'string', length: 32, enumType: AgentArtifactStatusEnum::class, nullable: true)]
+    public ?AgentArtifactStatusEnum $outcome = null;
+
+    /** Shortened. The handoff file has the full text. Not nullable, for the same reason as resume_task. */
+    #[ORM\Column(name: 'outcome_summary', type: 'text', options: ['default' => ''])]
+    public string $outcomeSummary = '';
+
+    #[ORM\Column(name: 'outcome_failure_reason', type: 'text', options: ['default' => ''])]
+    public string $outcomeFailureReason = '';
 
     #[ORM\Column(name: 'backgrounded_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $backgroundedAt = null;

@@ -4,42 +4,27 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Artifact;
 
-use Symfony\Component\Validator\Constraints as Assert;
-
 /**
- * Immutable metadata for one parent-scoped agent artifact / child run.
- *
- * Holds the canonical artifact identity, lifecycle status, agent provenance,
- * timestamps, and relative filesystem paths.
- *
- * Built by {@see AgentArtifactRegistry} during create/update operations.
- *
- * Serializable to/from JSON via Symfony Serializer with snake_case
- * field names.  The {@see AgentArtifactPathsDTO} is nested under the
- * "paths" key in serialized form.
+ * One child run as its parent's tools see it, read from the child's row and its latest invocation.
  */
 final readonly class AgentArtifactEntryDTO
 {
-    /** @param ?string $summary short completion/failure summary */
+    /**
+     * @param ?string $agentId null for a child launched by 0.4.3 or older
+     * @param string  $summary short text of the latest outcome; the handoff file has all of it
+     */
     public function __construct(
-        #[Assert\NotBlank(normalizer: 'trim', message: 'artifact_id must not be blank')]
         public string $artifactId,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'parent_run_id must not be blank')]
         public string $parentRunId,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'agent_run_id must not be blank')]
         public string $agentRunId,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'agent_name must not be blank')]
         public string $agentName,
+        public ?string $agentId,
         public AgentArtifactStatusEnum $status,
-        #[Assert\Valid]
-        public AgentArtifactPathsDTO $paths,
         public \DateTimeImmutable $createdAt,
         public ?\DateTimeImmutable $startedAt = null,
         public ?\DateTimeImmutable $completedAt = null,
-        public ?string $summary = null,
-        public ?string $failureReason = null,
-        // Survives resume so old immutable handoff publication cannot restore terminal status.
-        public int $terminalPublicationSequence = 0,
+        public string $summary = '',
+        public string $failureReason = '',
     ) {
     }
 }

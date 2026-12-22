@@ -145,7 +145,7 @@ final class SessionAwareModelResolverTest extends IsolatedKernelTestCase
     public function testCodexChildUsesPersistedUuidV7CacheKey(string $runId): void
     {
         $repository = static::getContainer()->get(DeferredSubagentChildRepository::class);
-        $repository->insertReservedChild('cache-key-batch', new DeferredSubagentBatchChildIntentDTO(
+        $repository->insertReservedChild('cache-key-batch', 'parent', new DeferredSubagentBatchChildIntentDTO(
             childRunId: $runId,
             artifactId: 'agent_cache_key',
             agentName: 'worker',

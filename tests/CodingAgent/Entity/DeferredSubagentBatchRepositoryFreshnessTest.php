@@ -9,6 +9,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
@@ -229,7 +230,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         );
 
         $this->expectException(OptimisticLockException::class);
-        $this->repository->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $cachedVersion);
+        $this->repository->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $cachedVersion, AgentArtifactStatusEnum::Completed);
     }
 
     #[Test]

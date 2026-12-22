@@ -109,12 +109,6 @@ parameters:
 			path: src/AgentCore/Domain/Run/StartRunInput.php
 
 		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 2
-			path: src/CodingAgent/Agent/Artifact/AgentArtifactRegistry.php
-
-		-
 			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Agent\\Definition\\AgentDefinitionDiscovery is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1

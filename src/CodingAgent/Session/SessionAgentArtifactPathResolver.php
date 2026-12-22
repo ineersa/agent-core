@@ -47,13 +47,6 @@ final class SessionAgentArtifactPathResolver
         return $this->resolveArtifactsBasePath($parentRunId).'/'.$artifactId;
     }
 
-    public function registryPath(string $parentRunId): string
-    {
-        $this->validatePathComponent($parentRunId, 'parentRunId');
-
-        return $this->sessionsBasePath.'/'.$parentRunId.'/'.self::AGENTS_SUBDIR.'/registry.json';
-    }
-
     public function absolutePath(string $parentRunId, string $relative): string
     {
         $this->validatePathComponent($parentRunId, 'parentRunId');

@@ -45,7 +45,6 @@ final class DeferredSubagentBatchLaunchServiceFactory
             'appConfig' => null,
             'modelResolver' => null,
             'batchRepository' => null,
-            'artifactFinalizer' => null,
             // Prefer container services for selection validation + owner-tagged tools.
             'childExtensionSelection' => null,
             'toolRegistry' => null,
@@ -54,7 +53,7 @@ final class DeferredSubagentBatchLaunchServiceFactory
 
         $args = array_merge($defaults, $overrides);
 
-        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'artifactFinalizer', 'childExtensionSelection', 'toolRegistry'] as $required) {
+        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'childExtensionSelection', 'toolRegistry'] as $required) {
             if (null === $args[$required]) {
                 throw new \InvalidArgumentException(\sprintf('DeferredSubagentBatchLaunchServiceFactory requires override "%s".', $required));
             }
@@ -101,7 +100,6 @@ final class DeferredSubagentBatchLaunchServiceFactory
             $args['batchRepository'],
             $identityFactory,
             $args['artifactRegistry'],
-            $args['artifactFinalizer'],
             $args['operationalStatusReader'] ?? new NullRunOperationalStatusReader(),
             $args['agentRunner'],
             $args['contextAccessor'],

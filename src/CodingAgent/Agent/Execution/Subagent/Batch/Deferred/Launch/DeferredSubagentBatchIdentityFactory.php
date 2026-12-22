@@ -21,6 +21,12 @@ final class DeferredSubagentBatchIdentityFactory
         return Uuid::v5(Uuid::fromString(self::BATCH_NAMESPACE), $name)->toRfc4122();
     }
 
+    /** An invocation has one handoff, so its id follows from the invocation. */
+    public function handoffId(string $lifecycleId): string
+    {
+        return Uuid::v5(Uuid::fromString(Uuid::NAMESPACE_URL), $lifecycleId)->toRfc4122();
+    }
+
     /**
      * @return array{childRunId: string, artifactId: string}
      */

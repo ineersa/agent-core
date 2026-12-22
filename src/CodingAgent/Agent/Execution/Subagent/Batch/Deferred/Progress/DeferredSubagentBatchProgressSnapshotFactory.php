@@ -6,20 +6,16 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactPathsDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
-use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 
 /** Pure payload assembly for deferred invocation progress. */
 final readonly class DeferredSubagentBatchProgressSnapshotFactory
 {
     public function __construct(
-        private AgentArtifactRegistry $artifacts,
-        private LoggerInterface $logger,
         private ClockInterface $clock,
     ) {
     }
@@ -66,30 +62,8 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             cacheReadHitPercentage: null !== $cp?->cacheReadTokens && null !== $cp->cacheInputTokens && $cp->cacheInputTokens > 0
                 ? min(100.0, max(0.0, 100.0 * $cp->cacheReadTokens / $cp->cacheInputTokens))
                 : null,
-            agentId: $this->displayAgentId($batch, $child),
+            agentId: $child->agentId,
         );
-    }
-
-    private function displayAgentId(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child): ?string
-    {
-        try {
-            return $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId);
-        } catch (\RuntimeException $exception) {
-            // Intentional local degradation: the card label is display-only and
-            // must not stop progress delivery. Agent tools and the completion
-            // still report the registry error itself.
-            $this->logger->warning('deferred_subagent_batch.progress_agent_id_unavailable', [
-                'batch_lifecycle_id' => $batch->lifecycleId,
-                'parent_run_id' => $batch->parentRunId,
-                'child_run_id' => $child->childRunId,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.progress_agent_id_unavailable',
-                'exception_class' => $exception::class,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return null;
-        }
     }
 
     private function mapChildProgressStatus(RunStatus $status): string

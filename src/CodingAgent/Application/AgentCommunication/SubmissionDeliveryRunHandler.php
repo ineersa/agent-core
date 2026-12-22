@@ -16,18 +16,16 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Tool\AgentSteerTool;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionProvenanceDTO;
-use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
-use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
 {
-    public function __construct(private SubmissionReceiptRepository $receipts, private SubmissionDeliveryPolicy $policy, private RunHistorySourceProviderInterface $sources, private EventFactory $events, private NormalizerInterface $normalizer, private ApplyCommandHandler $commands, private AgentArtifactRegistry $artifacts, private LoggerInterface $logger)
+    public function __construct(private SubmissionReceiptRepository $receipts, private SubmissionDeliveryPolicy $policy, private RunHistorySourceProviderInterface $sources, private EventFactory $events, private NormalizerInterface $normalizer, private ApplyCommandHandler $commands, private AgentChildRunDirectory $children)
     {
     }
 
@@ -54,7 +52,7 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
             'tool_name' => $receipt->toolName, 'lifecycle_id' => $receipt->lifecycleId];
         $notice = AgentSteerTool::NAME !== $receipt->toolName;
         // The parent names a notifying child by the agent_id its agent tools accept.
-        $agentId = $notice ? $this->noticeAgentId($receipt, $state->runId) : null;
+        $agentId = $notice ? $this->children->locate($receipt->childRunId)?->agentId : null;
         if (null !== $agentId) {
             $provenance['agent_id'] = $agentId;
         }
@@ -84,30 +82,5 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
             null === $reason ? RunEventTypeEnum::AgentCommandQueued->value : RunEventTypeEnum::AgentCommandRejected->value, $payload);
 
         return new HandlerResult($state->with(['lastSeq' => $state->lastSeq + 1]), [$event], postCommitActions: $actions);
-    }
-
-    private function noticeAgentId(SubmissionReceiptDTO $receipt, string $parentRunId): ?string
-    {
-        // Intentional local degradation: the agent_id only labels an already
-        // authenticated notice, so its delivery or refusal proceeds without it.
-        $context = [
-            'run_id' => $parentRunId,
-            'source_run_id' => $receipt->sourceRunId,
-            'lifecycle_id' => $receipt->lifecycleId,
-            'component' => 'agent_communication',
-            'event_type' => 'agent_communication.notice_agent_id_unavailable',
-        ];
-        try {
-            $agentId = $this->artifacts->agentIdOfRun($parentRunId, $receipt->childRunId);
-        } catch (\RuntimeException $exception) {
-            $this->logger->warning('agent_communication.notice_agent_id_unavailable', $context + ['exception_class' => $exception::class, 'error' => $exception->getMessage()]);
-
-            return null;
-        }
-        if (null === $agentId) {
-            $this->logger->warning('agent_communication.notice_agent_id_unavailable', $context + ['error' => 'Child run has no agent artifact reservation.']);
-        }
-
-        return $agentId;
     }
 }

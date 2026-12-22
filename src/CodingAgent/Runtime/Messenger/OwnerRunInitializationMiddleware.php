@@ -17,8 +17,6 @@ use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Run\RunState;
-use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO;
@@ -43,7 +41,6 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
         private AgentChildRunDirectory $children,
         private RunLockManager $locks,
         private LoggerInterface $logger,
-        private AgentArtifactRegistry $artifacts,
         private PendingTransitionRecovery $transitionRecovery,
         private RunOperationalStatusReaderInterface $operationalStatus,
         private AgentResumeCommandReader $resumeCommands,
@@ -84,23 +81,6 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
             }
 
             $handled = $stack->next()->handle($envelope, $stack);
-            // Enqueue is not acceptance. Promote only after the owner committed
-            // StartRun; deterministic launch redelivery can safely reach here again.
-            if ($message instanceof StartRun && null !== $this->events->latestSequenceFor($runId)) {
-                $child = $this->children->locate($runId);
-                $status = $this->operationalStatus->findOperationalStatus($runId)?->status;
-                if (null !== $child && RunStatus::Running === $status) {
-                    try {
-                        $entry = $this->artifacts->promoteToRunningForwardOnly($child->parentRunId, $child->artifactId, new \DateTimeImmutable());
-                        if (null !== $entry) {
-                            $this->children->register($entry);
-                        }
-                    } catch (\Throwable $exception) {
-                        $this->logger->warning('child_run.artifact_running_persist_failed', ['run_id' => $runId, 'parent_run_id' => $child->parentRunId, 'artifact_id' => $child->artifactId, 'component' => 'run_control', 'event_type' => 'child_run.artifact_running_persist_failed', 'exception_class' => $exception::class]);
-                    }
-                }
-            }
-
             if ($message instanceof StartRun || $message instanceof CompleteSubmissionDTO) {
                 $this->releaseTerminalChild($runId);
             }

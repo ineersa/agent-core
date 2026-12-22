@@ -6,10 +6,10 @@ namespace Ineersa\CodingAgent\Runtime\Controller;
 
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Runtime\Projection\ActivityTimeFormatter;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -64,7 +64,7 @@ final class BackgroundProcessCompletionPoller
         private readonly MessageBusInterface $commandBus,
         private readonly RuntimeEventEmitter $emitter,
         private readonly LoggerInterface $logger,
-        private readonly AgentArtifactRegistry $artifactRegistry,
+        private readonly DeferredSubagentChildRepository $children,
         private readonly BackgroundCompletionReceiptRepository $receipts,
         ?string $sessionId = null,
     ) {
@@ -100,25 +100,17 @@ final class BackgroundProcessCompletionPoller
      */
     public function resolveOwnedSessionIds(string $parentSessionId): array
     {
-        $ids = [$parentSessionId];
-        $seen = [$parentSessionId => true];
-
         try {
-            foreach ($this->artifactRegistry->childRunIds($parentSessionId) as $childRunId) {
-                if ('' !== $childRunId && !isset($seen[$childRunId])) {
-                    $seen[$childRunId] = true;
-                    $ids[] = $childRunId;
-                }
-            }
+            return [$parentSessionId, ...$this->children->findChildRunIds($parentSessionId)];
         } catch (\Throwable $e) {
-            $this->logger->warning('bg_process_completion.artifact_list_failed', [
+            $this->logger->warning('bg_process_completion.child_list_failed', [
                 'component' => 'bg_process_completion.poller',
-                'event_type' => 'bg_process_completion.artifact_list_failed',
+                'event_type' => 'bg_process_completion.child_list_failed',
                 'exception_class' => $e::class,
             ]);
         }
 
-        return $ids;
+        return [$parentSessionId];
     }
 
     private function poll(): void

@@ -23,8 +23,6 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -86,8 +84,8 @@ final class AgentResumeExecutionService
             if (null !== $depthBlock) {
                 throw new ToolCallException($depthBlock, retryable: false);
             }
-            $entry = $this->resolveTargetIdentity($parentRunId, $task);
-            $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $entry, $task->agent_id);
+            $this->resolveTargetIdentity($parentRunId, $task);
+            $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $task->agent_id);
             $intent = $this->resolveAndValidateTarget($parentRunId, $task);
             $projection = $this->batchRepository->reserveBatch(
                 $lifecycleId, $parentRunId, $toolContext->turnNo(), $toolCallId, $toolContext->orderIndex(),
@@ -117,7 +115,7 @@ final class AgentResumeExecutionService
         if ($requestedTask !== trim($child->task)) {
             throw new ToolCallException('agent_resume task does not match its prepared reservation.', retryable: false);
         }
-        if ($this->artifactRegistry->findByAgentId($parentRunId, $task->agent_id)?->artifactId !== $child->artifactId) {
+        if ($this->childRepository->findEntryByAgentId($parentRunId, $task->agent_id)?->artifactId !== $child->artifactId) {
             throw new ToolCallException('agent_resume agent_id does not match its prepared reservation.', retryable: false);
         }
 
@@ -136,30 +134,18 @@ final class AgentResumeExecutionService
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
 
-        $entry = $this->artifactRegistry->get($parentRunId, $child->artifactId);
-        if (null === $entry || $entry->agentRunId !== $child->childRunId) {
-            throw new ToolCallException(\sprintf('Prepared agent_resume child "%s" is unavailable.', $task->agent_id), retryable: false);
-        }
-
         // Interruption can commit after local reservation and before launch.
-        // Read fresh intent before changing the artifact or dispatching follow-up.
+        // Read fresh intent before dispatching follow-up.
         if (null !== $this->batchRepository->findByLifecycleId($lifecycleId)?->interruptionKind) {
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
 
-        $failure = 'agent_resume could not mark the child running.';
+        $failure = 'agent_resume could not bind the continuation to the current parent lifetime.';
         try {
-            $this->artifactRegistry->update(
-                parentRunId: $parentRunId,
-                artifactId: $child->artifactId,
-                status: AgentArtifactStatusEnum::Running,
-                startedAt: $this->clock->now(),
-            );
             // The continuation belongs to the current parent lifetime before anything runs in it, so
             // cancellation, steering and child notices reach it. Without that binding nothing is
-            // dispatched and the child returns to its prior terminal state; a binding left by a
-            // dispatch that then failed authorizes nothing, because no control accepts a terminal child.
-            $failure = 'agent_resume could not bind the continuation to the current parent lifetime.';
+            // dispatched; a binding left by a dispatch that then failed authorizes nothing, because
+            // no control accepts a terminal child.
             $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $child->artifactId);
 
             $failure = 'agent_resume failed to follow_up the child.';
@@ -178,7 +164,7 @@ final class AgentResumeExecutionService
                 payload: ['message' => $this->normalizer->normalize($message)],
             ));
         } catch (\Throwable $exception) {
-            $this->failResume($parentRunId, $toolCallId, $lifecycleId, $child);
+            $this->failResume($parentRunId, $toolCallId, $lifecycleId);
 
             throw $exception instanceof ToolCallException ? $exception : new ToolCallException($failure, retryable: false, previous: $exception);
         }
@@ -204,51 +190,37 @@ final class AgentResumeExecutionService
 
     /**
      * The continuation did not start, so the child is again what its last invocation made it, and still resumable.
-     * A failed restore is logged, never hidden; the caller still reports why the resume failed.
+     * A write that fails is logged, never hidden; the caller still reports why the resume failed.
      */
-    private function failResume(string $parentRunId, string $toolCallId, string $lifecycleId, DeferredSubagentChildProjectionDTO $child): void
+    private function failResume(string $parentRunId, string $toolCallId, string $lifecycleId): void
     {
         try {
             $this->batchRepository->applyLaunchFailure($lifecycleId);
-            $previous = $this->batchRepository->findLatestOfChild($child->childRunId);
-            $this->artifactRegistry->update(
-                parentRunId: $parentRunId,
-                artifactId: $child->artifactId,
-                status: match ($previous?->interruptionKind) {
-                    DeferredSubagentInterruptionKindEnum::Timeout => AgentArtifactStatusEnum::Failed,
-                    DeferredSubagentInterruptionKindEnum::ParentCancelled => AgentArtifactStatusEnum::Cancelled,
-                    null => AgentArtifactStatusEnum::from((string) $previous?->child?->terminalStatus),
-                },
-            );
-        } catch (\Throwable $restoreFailure) {
-            $this->logger->warning('agent_resume.child_restore_failed', [
+        } catch (\Throwable $exception) {
+            $this->logger->warning('agent_resume.launch_failure_persist_failed', [
                 'run_id' => $parentRunId,
                 'tool_call_id' => $toolCallId,
-                'child_run_id' => $child->childRunId,
-                'artifact_id' => $child->artifactId,
+                'lifecycle_id' => $lifecycleId,
                 'component' => 'agent.execution',
-                'event_type' => 'agent_resume.child_restore_failed',
-                'exception_class' => $restoreFailure::class,
+                'event_type' => 'agent_resume.launch_failure_persist_failed',
+                'exception_class' => $exception::class,
             ]);
         }
     }
 
     /**
      * Same-child duplicates are refused from the registered tool batch order.
-     * The earliest call naming a resolved child may resume; later calls naming
+     * The earliest call naming a child may resume; later calls naming
      * that child stay refused even after the winner finishes.
      *
-     * One pass reads sibling invocations together and indexes the parent registry once.
-     * Only identities are compared here, and no cooperative wait follows the
-     * registry read, so one read is consistent for this decision. Eligibility
-     * is re-read fresh in resolveAndValidateTarget() before reservation.
+     * Only identities are compared here. Eligibility is re-read fresh in
+     * resolveAndValidateTarget() before reservation.
      */
     private function assertCanonicalSameChildBatchPermission(
         string $runId,
         int $turnNo,
         string $stepId,
         string $toolCallId,
-        AgentArtifactEntryDTO $entry,
         string $agentId,
     ): void {
         if ('' === trim($stepId)) {
@@ -266,7 +238,6 @@ final class AgentResumeExecutionService
         // Every stored invocation is decoded with its integrity checks, but the
         // schedule stays authoritative for membership and order.
         $calls = $this->toolBatches->loadCalls($runId, $turnNo, $stepId);
-        $registry = $this->artifactRegistry->indexByAgentId($runId);
         $winnerToolCallId = null;
         $winnerOrder = null;
         foreach ($schedule->expectedOrder as $candidateToolCallId => $orderIndex) {
@@ -291,20 +262,7 @@ final class AgentResumeExecutionService
                 ]);
                 continue;
             }
-            try {
-                $candidate = $this->resolveTargetIdentity($runId, $arguments, $registry);
-            } catch (ToolCallException $error) {
-                // Unresolvable siblings stay out of the canonical winner set.
-                $this->logger->debug('agent_resume.batch_sibling_identity_unresolved', [
-                    'run_id' => $runId,
-                    'tool_call_id' => $candidateToolCallId,
-                    'component' => 'agent.execution',
-                    'event_type' => 'agent_resume.batch_sibling_identity_unresolved',
-                    'exception_class' => $error::class,
-                ]);
-                continue;
-            }
-            if ($candidate->artifactId !== $entry->artifactId) {
+            if ($arguments->agent_id !== $agentId) {
                 continue;
             }
             if (null === $winnerOrder || $orderIndex < $winnerOrder || ($orderIndex === $winnerOrder && $candidateToolCallId < (string) $winnerToolCallId)) {
@@ -337,14 +295,10 @@ final class AgentResumeExecutionService
         );
     }
 
-    /** @param array<string, AgentArtifactEntryDTO>|null $registry one indexed read for a winner-selection pass; null reads the registry */
-    private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task, ?array $registry = null): AgentArtifactEntryDTO
+    private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO
     {
-        $entry = null === $registry
-            ? $this->artifactRegistry->findByAgentId($parentRunId, $task->agent_id)
-            : $registry[$task->agent_id] ?? null;
-
-        return $entry ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $task->agent_id), retryable: false);
+        return $this->childRepository->findEntryByAgentId($parentRunId, $task->agent_id)
+            ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $task->agent_id), retryable: false);
     }
 
     private function resolveAndValidateTarget(string $parentRunId, AgentResumeArgumentsDTO $task): DeferredSubagentBatchChildIntentDTO
@@ -358,6 +312,7 @@ final class AgentResumeExecutionService
         // A parent reattach starts a new parent lifetime, but the same parent keeps its own children: the launch
         // lifetime is not an eligibility rule for continuation. The continuation is bound to the current lifetime
         // when it starts, so cancellation and steering reach it while it runs.
+        // An ended child counts as running until its result is sent: that result is built from the child's row.
         if (AgentArtifactStatusEnum::Running === $entry->status) {
             throw new ToolCallException(\sprintf('Child "%s" is already in flight (status=%s).', $task->agent_id, $entry->status->value), retryable: false);
         }
@@ -402,12 +357,6 @@ final class AgentResumeExecutionService
             throw new ToolCallException(\sprintf('Child "%s" is not terminal (status=%s). Wait for completion before resuming.', $task->agent_id, $state->status->value), retryable: false);
         }
 
-        // The result of the ended invocation is built from the child's row, so the row must not move on before it is sent.
-        $latest = $this->batchRepository->findLatestOfChild($entry->agentRunId);
-        if (null !== $latest && null === $latest->terminalCompletionEnqueuedAt) {
-            throw new ToolCallException(\sprintf('Child "%s" is already in flight (its result is not delivered yet).', $task->agent_id), retryable: false);
-        }
-
         $this->assertContextBudgetAllowsResume($entry, $task->agent_id);
 
         return $this->childIntentFor($entry, $task, $state->lastEventSequence);
@@ -430,8 +379,7 @@ final class AgentResumeExecutionService
 
         $child = $this->childRepository->findByChildRunId($entry->agentRunId);
         $projection = $child?->childLifecycleProjection;
-        if (null === $child || null === $projection || $child->artifactId !== $entry->artifactId
-            || $this->childRepository->findParentRunId($entry->agentRunId) !== $parentRunId
+        if (null === $child || null === $projection
             || !$projection->childStatus->isTerminal() || $projection->childStatus->value !== $child->terminalStatus) {
             return null;
         }

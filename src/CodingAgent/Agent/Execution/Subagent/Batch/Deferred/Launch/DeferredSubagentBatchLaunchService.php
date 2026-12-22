@@ -11,10 +11,7 @@ use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Psr\Log\LoggerInterface;
@@ -33,7 +30,6 @@ final readonly class DeferredSubagentBatchLaunchService
         private DeferredSubagentBatchRepository $batchRepository,
         private DeferredSubagentBatchIdentityFactory $identityFactory,
         private AgentArtifactRegistry $artifactRegistry,
-        private SubagentChildRunArtifactFinalizer $artifactFinalizer,
         private RunOperationalStatusReaderInterface $statuses,
         private AgentRunnerInterface $agentRunner,
         private StackToolExecutionContextAccessor $contextAccessor,
@@ -81,7 +77,7 @@ final readonly class DeferredSubagentBatchLaunchService
         if (null === $this->statuses->findOperationalStatus($intent->childRunId)) {
             $identity = new ChildRunIdentityDTO($parentRunId, $intent->childRunId, $intent->artifactId, $agentName, $task);
             try {
-                $this->artifactRegistry->create($parentRunId, $intent->artifactId, $intent->childRunId, $agentName);
+                $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $intent->artifactId);
                 $input = $this->preparation->startInput($identity, $definition, $intent, $context->launchContext());
                 $startedAt = $this->clock->now();
                 $this->agentRunner->start($input);
@@ -112,9 +108,8 @@ final readonly class DeferredSubagentBatchLaunchService
     }
 
     /**
-     * Cancels a child that already runs and records the launch failure once. A
-     * terminal artifact keeps its outcome. A failing abort is logged only, so
-     * the caller still reports the launch failure itself.
+     * Cancels a child that already runs. A failing abort is logged only, so the
+     * caller still reports the launch failure itself.
      */
     private function abort(ChildRunIdentityDTO $identity, string $toolCallId, \Throwable $cause): void
     {
@@ -126,21 +121,9 @@ final readonly class DeferredSubagentBatchLaunchService
                 'exception_class' => $cause::class,
             ]);
 
-            $status = $this->artifactRegistry->get($identity->parentRunId, $identity->artifactId)?->status;
-            if (!\in_array($status, [AgentArtifactStatusEnum::Pending, AgentArtifactStatusEnum::Running], true)) {
-                return;
-            }
-
-            if (AgentArtifactStatusEnum::Running === $status) {
+            if (false === ($this->statuses->findOperationalStatus($identity->childRunId)?->status->isTerminal() ?? true)) {
                 $this->agentRunner->cancel($identity->childRunId, 'Subagent launch aborted after failure.');
             }
-
-            $this->artifactFinalizer->apply(new ChildRunTerminalOutcomeDTO(
-                $identity,
-                AgentArtifactStatusEnum::Failed,
-                summary: 'Child run failed to start.',
-                failureReason: $cause->getMessage(),
-            ));
         } catch (\Throwable $abortFailure) {
             $this->logger->warning('deferred_subagent_batch.launch_abort_failed', [
                 'run_id' => $identity->parentRunId,

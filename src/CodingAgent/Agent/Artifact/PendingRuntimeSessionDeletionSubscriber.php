@@ -34,9 +34,8 @@ final readonly class PendingRuntimeSessionDeletionSubscriber
             return;
         }
         // Permanent deletion dispatches inside the session metadata transaction.
-        // Discover descendants before shutdown listeners dispose ownership evidence.
         $runs = $this->ownership->forOwner($event->sessionId);
-        // Nested child registries can live outside the numeric owner's tree.
+        // The files of nested children live outside the numeric owner's tree.
         // Pass only captured paths to the existing post-transaction removal.
         $event->payloadDirectories = array_map(fn (string $runId): string => \dirname($this->paths->resolveToolBatchesDirectory($runId)).'/tool-payloads', $runs);
         $this->entityManager->createQueryBuilder()->delete(CommandRecord::class, 'c')
@@ -49,11 +48,21 @@ final readonly class PendingRuntimeSessionDeletionSubscriber
             ->where('b.runId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
         $this->entityManager->createQueryBuilder()->delete(BackgroundCompletionReceipt::class, 'r')
             ->where('r.rootRunId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
+        // HatfieldSessionStore removes these paths and the owner tree only after
+        // this metadata transaction succeeds. No filesystem deletion happens here.
+    }
+
+    /** Last: the other shutdown listeners find the children's processes and files through these rows. */
+    #[AsEventListener(priority: -1024)]
+    public function deleteChildren(ControllerSessionShutdownEvent $event): void
+    {
+        if (!$event->permanentDeletion) {
+            return;
+        }
+        $runs = $this->ownership->forOwner($event->sessionId);
         $this->entityManager->createQueryBuilder()->delete(DeferredSubagentChild::class, 's')
             ->where('s.childRunId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
         $this->entityManager->createQueryBuilder()->delete(DeferredSubagentBatch::class, 'i')
             ->where('i.parentRunId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
-        // HatfieldSessionStore removes these paths and the owner tree only after
-        // this metadata transaction succeeds. No filesystem deletion happens here.
     }
 }

@@ -14,7 +14,6 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
@@ -122,11 +121,10 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
         $sessions = $container->get(HatfieldSessionStore::class);
-        $artifacts = $container->get(AgentArtifactRegistry::class);
         for ($i = 0; $i < 3; ++$i) {
             $parent = $sessions->createSession('synthetic catalog');
             for ($j = 0; $j < 3; ++$j) {
-                $artifacts->create($parent, 'agent_'.$j, 'child-'.$i.'-'.$j, 'scout');
+                ChildRunFixture::create($container, $parent, 'agent_'.$i.'_'.$j, 'child-'.$i.'-'.$j, 'scout');
             }
         }
         $run = $sessions->createSession('synthetic owner');
@@ -179,7 +177,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         return new ChildAwareEventStore(
             $container->get(SessionRunEventStore::class),
             $container->get(AgentChildRunEventStoreFactory::class),
-            new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class), $container->get(AgentArtifactRegistry::class)),
+            new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class)),
             $container->get(HatfieldSessionStore::class),
         );
     }

@@ -6,11 +6,14 @@ namespace Ineersa\CodingAgent\Tests\Support;
 
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Psr\Container\ContainerInterface;
 
-/** Seeds a child run as a launch does: batch reservation first, then its artifact. */
+/** Seeds the rows of a child run, and the outcome of its invocation. */
 final class ChildRunFixture
 {
     public static function create(
@@ -20,17 +23,20 @@ final class ChildRunFixture
         string $childRunId,
         string $agentName = 'scout',
     ): AgentArtifactEntryDTO {
-        self::reserve($container, $parentRunId, $artifactId, $childRunId, $agentName);
-
-        return $container->get(AgentArtifactRegistry::class)->create($parentRunId, $artifactId, $childRunId, $agentName);
-    }
-
-    /** The batch reservation alone, for tests that create the artifact through a lifecycle service. */
-    public static function reserve(ContainerInterface $container, string $parentRunId, string $artifactId, string $childRunId, string $agentName = 'scout'): void
-    {
         $container->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             $artifactId.'-batch', $parentRunId, 1, $artifactId.'-call', 0, new \DateTimeImmutable('+1 hour'),
             new DeferredSubagentBatchChildIntentDTO($childRunId, $artifactId, $agentName, 'task', 'model', 'medium'),
         );
+
+        return $container->get(DeferredSubagentChildRepository::class)->findEntry($childRunId) ?? throw new \LogicException('Reserved child is missing.');
+    }
+
+    /** The result of the child's latest invocation was sent, after its handoff was written. */
+    public static function settle(ContainerInterface $container, string $childRunId, AgentArtifactStatusEnum $outcome, string $summary = '', ?string $handoff = null, string $failureReason = ''): void
+    {
+        $batches = $container->get(DeferredSubagentBatchRepository::class);
+        $batch = $batches->findLatestOfChild($childRunId);
+        $container->get(AgentArtifactRegistry::class)->storeHandoff($batch->parentRunId, $batch->child()->artifactId, new DeferredSubagentBatchIdentityFactory()->handoffId($batch->lifecycleId), $handoff ?? $summary);
+        $batches->markTerminalCompletionEnqueued($batch->lifecycleId, new \DateTimeImmutable(), $batch->projectionVersion, $outcome, $summary, $failureReason);
     }
 }

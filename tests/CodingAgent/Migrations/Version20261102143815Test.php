@@ -35,11 +35,11 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
         $children = $historicalSchema->getTable('deferred_subagent_child');
         $children->addColumn('batch_index', Types::INTEGER, ['default' => 1]);
         $children->addColumn('launch_status', Types::STRING, ['length' => 32, 'default' => 'launched']);
+        $children->dropColumn('agent_id');
         $children->dropIndex('idx_child_batch');
         $children->dropIndex('idx_child_active');
         $children->addUniqueIndex(['batch_lifecycle_id', 'batch_index'], 'uniq_deferred_subagent_child_batch_index');
         $children->addIndex(['terminal_status', 'terminal_completed_at', 'launch_status', 'batch_lifecycle_id'], 'idx_child_active');
-        $manager->migrateSchema($historicalSchema);
         $root = $container->get(HatfieldSessionStore::class)->createSession('migration');
         $container->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             lifecycleId: 'migration-batch', parentRunId: $root, parentTurnNo: 1,
@@ -50,6 +50,7 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
         $correlation = new DeferredToolCompletionCorrelation('migration-deferred', $root, 1, 'step', 1, 'key', 'host', 'code_mode', [], 0);
         TestToolBatchRegistration::registerDeferredInvocation($container->get(ToolBatchStoreInterface::class), $correlation);
         $container->get(DeferredToolCompletionRepository::class)->registerPending($correlation);
+        $manager->migrateSchema($historicalSchema);
         $tables = ['deferred_subagent_child', 'tool_deferred_completion'];
         $before = [];
         $indexes = [];

@@ -13,7 +13,6 @@ use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\Builder\RunStateBuilder;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionFactory;
@@ -44,10 +43,9 @@ final class SubmissionFixture
         $this->child = 'child-'.Uuid::v7();
         $this->artifact = 'artifact-'.Uuid::v7();
         $this->lifecycle = 'batch-'.Uuid::v7();
-        $entry = $container->get(AgentArtifactRegistry::class)->create($this->parent, $this->artifact, $this->child, 'scout');
-        $container->get(AgentChildRunDirectory::class)->register($entry);
-        $this->agentId = $container->get(AgentArtifactRegistry::class)->agentIdOf($this->parent, $this->artifact) ?? throw new \LogicException('Reserved child has no agent_id.');
-        $container->get(DeferredSubagentBatchRepository::class)->reserveBatch($this->lifecycle, $this->parent, 1, 'spawn', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($this->child, $this->artifact, 'scout', 'task', 'model', 'medium'));
+        $batch = $container->get(DeferredSubagentBatchRepository::class)->reserveBatch($this->lifecycle, $this->parent, 1, 'spawn', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($this->child, $this->artifact, 'scout', 'task', 'model', 'medium'));
+        $this->agentId = $batch->child()->agentId ?? throw new \LogicException('Reserved child has no agent_id.');
+        $container->get(AgentArtifactRegistry::class)->bindToCurrentParentLifetime($this->parent, $this->artifact);
         $this->parentState = RunStateBuilder::running($this->parent)->withTurnNo(1)->withLastSeq(3)->withActiveStepId('step')->withPendingToolCalls(['spawn' => false, 'steer' => false])->build();
         $this->childState = RunStateBuilder::running($this->child)->withTurnNo(1)->withLastSeq(3)->withActiveStepId('step')->withPendingToolCalls(['notice' => false])->build()->with(['parentRunId' => $this->parent]);
         foreach ([$this->parentState, $this->childState] as $state) {

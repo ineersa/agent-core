@@ -24,6 +24,7 @@ final readonly class DeferredSubagentChildProjectionDTO
         public ?\DateTimeImmutable $terminalCompletedAt,
         public ?string $terminalStatus,
         public int $projectionVersion,
+        public ?string $agentId = null,
     ) {
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Application\AgentCommunication;
 
+use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
@@ -21,8 +22,8 @@ use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\AcceptSubmissionDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\DeliverSubmissionDTO;
@@ -31,14 +32,15 @@ use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionDeliveryRunHand
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionReceiptRepository;
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\SerializerInterface;
 
@@ -219,7 +221,7 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         $batches = $c->get(DeferredSubagentBatchRepository::class);
         $batch = $batches->findByLifecycleId($f->lifecycle);
         Assert::assertNotNull($batch);
-        $batches->markTerminalCompletionEnqueued($f->lifecycle, new \DateTimeImmutable(), $batch->projectionVersion);
+        $batches->markTerminalCompletionEnqueued($f->lifecycle, new \DateTimeImmutable(), $batch->projectionVersion, AgentArtifactStatusEnum::Completed);
         $advance = $c->get(AdvanceRunHandler::class)->handle(new AdvanceRun($f->parent, 1, 'blocked', 1, 'blocked'), $result->nextState);
         Assert::assertSame([], $advance->events);
         $boundary = $c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($result->nextState->with(['pendingToolCalls' => []]));
@@ -286,32 +288,23 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         Assert::assertSame($result->nextState->messages, $boundary->state->messages);
     }
 
-    public static function unreadableAgentIds(): iterable
-    {
-        foreach (['missing entry' => false, 'corrupt registry' => true] as $fault => $corrupt) {
-            yield $fault.', admitted' => [$corrupt, false];
-            yield $fault.', rejected' => [$corrupt, true];
-        }
-    }
-
-    #[DataProvider('unreadableAgentIds')]
-    public function testAuthenticatedNoticeStillReachesItsParentWhenTheAgentIdIsUnavailable(bool $corrupt, bool $fullMailbox): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testNoticeOfAChildWithoutAnAgentIdStillReachesItsParent(bool $fullMailbox): void
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
+        // As for a child launched by 0.4.3.
+        $c->get(Connection::class)->update('deferred_subagent_child', ['agent_id' => null], ['child_run_id' => $f->child]);
         $delivery = $this->accept($f, true);
-        $path = $c->get(SessionAgentArtifactPathResolver::class)->registryPath($f->parent);
-        $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
-        $this->assertFalse(is_link($path));
-        $corrupt ? file_put_contents($path, 'corrupt') : unlink($path);
         $mailbox = $c->get(CommandStoreInterface::class);
         for ($i = 0; $fullMailbox && $i < 100; ++$i) {
             $mailbox->enqueue(new PendingCommand($f->parent, CoreCommandKind::AppendMessage, 'existing-'.$i, []));
         }
-        $logger = new TestLogger();
         $handler = new SubmissionDeliveryRunHandler(
             $c->get(SubmissionReceiptRepository::class), $c->get(SubmissionDeliveryPolicy::class), $c->get(RunHistorySourceProviderInterface::class),
-            $c->get(EventFactory::class), $c->get(SerializerInterface::class), $c->get(ApplyCommandHandler::class), $c->get(AgentArtifactRegistry::class), $logger,
+            $c->get(EventFactory::class), $c->get(SerializerInterface::class), $c->get(ApplyCommandHandler::class),
+            new AgentChildRunDirectory($c->get(DeferredSubagentChildRepository::class)),
         );
 
         $result = $handler->handle($delivery, $f->parentState);
@@ -328,12 +321,6 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
             Assert::assertStringStartsWith(\sprintf('Agent message from child (informational notice), activity %s. ', $f->lifecycle), $message['content'][0]['text']);
             Assert::assertSame($provenance, $message['metadata']['agent_communication']);
         }
-        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level']));
-        Assert::assertCount(1, $warnings);
-        Assert::assertSame('agent_communication.notice_agent_id_unavailable', $warnings[0]['message']);
-        Assert::assertSame($f->parent, $warnings[0]['context']['run_id']);
-        Assert::assertSame($f->child, $warnings[0]['context']['source_run_id']);
-        Assert::assertStringContainsString($corrupt ? 'Corrupt registry.json' : 'no agent artifact reservation', $warnings[0]['context']['error']);
     }
 
     private function accept(SubmissionFixture $f, bool $notice = false): DeliverSubmissionDTO

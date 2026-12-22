@@ -16,7 +16,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
@@ -92,9 +92,8 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
 
         if ($parentSettled) {
             $batchRepo->claimInterruption($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled);
-            $batchRepo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
+            $batchRepo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion, AgentArtifactStatusEnum::Cancelled);
         }
-        $c->get(AgentArtifactRegistry::class)->create($parent, $c1['artifactId'], $c1['childRunId'], 'g-one');
         $ownership = $c->get(OwnedRunIdsProvider::class);
         $this->assertSame([$parent, $c1['childRunId']], $ownership->forOwner($parent));
         $events = $c->get(PreparedTransitionEventStoreInterface::class);

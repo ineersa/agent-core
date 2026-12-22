@@ -144,6 +144,28 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
         $this->assertSame([$launch, 'fresh task', 44, null, null], [$row['batch_lifecycle_id'], $row['task'], (int) $row['child_event_cursor'], $row['terminal_status'], $row['terminal_completed_at']]);
     }
 
+    #[Test]
+    public function everyChildOfAParentKeepsItsOwnAgentId(): void
+    {
+        $agentId = fn (string $run): ?string => $this->childRepository->findEntry($run)?->agentId;
+        [, $first] = $this->reserveOneChild('known-parent', 'one');
+        [, $second] = $this->reserveOneChild('known-parent', 'two');
+        [, $other] = $this->reserveOneChild('other-parent', 'one');
+        $this->reserveOneChild('known-parent', 'one');
+
+        // Frozen: a changed derivation would rename the handles models already hold.
+        $this->assertSame(['camel-6184', 'caribou-4103'], [$agentId($first), $agentId($second)]);
+        $this->assertSame([$first, $second], $this->childRepository->findChildRunIds('known-parent'));
+        $this->assertSame($second, $this->childRepository->findEntryByAgentId('known-parent', 'caribou-4103')?->agentRunId);
+        $this->assertNull($this->childRepository->findEntryByAgentId('known-parent', $agentId($other)), 'A handle names only a child of its own parent.');
+
+        // Children launched by 0.4.3 have no agent_id; later siblings still get one of their own.
+        $this->connection->update('deferred_subagent_child', ['agent_id' => null], ['child_run_id' => $first]);
+        [, $third] = $this->reserveOneChild('known-parent', 'three');
+        $this->assertNull($agentId($first));
+        $this->assertSame('cheetah-2022', $agentId($third));
+    }
+
     /**
      * @return array{0: string, 1: string}
      */

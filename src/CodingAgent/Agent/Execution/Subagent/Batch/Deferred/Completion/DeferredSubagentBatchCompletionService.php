@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion
 
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
@@ -26,7 +25,6 @@ final readonly class DeferredSubagentBatchCompletionService
     public function __construct(
         private SubagentChildRunHandoffRenderer $handoffRenderer,
         private DeferredSubagentBatchCompletionDispatcher $completionDispatcher,
-        private AgentArtifactRegistry $artifactRegistry,
         private RunPresentationReader $presentationReader,
         private LoggerInterface $logger,
     ) {
@@ -41,9 +39,7 @@ final readonly class DeferredSubagentBatchCompletionService
         }
 
         $identity = $this->identity($batch);
-        // A child that reached a terminal status ran, so its reservation exists.
-        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId)
-            ?? throw new \LogicException('Terminal child has no agent artifact reservation.');
+        $agentId = $batch->child()->agentId;
 
         [$outcome, $presentation] = match ($projection->childStatus) {
             RunStatus::Completed => $this->completed($identity, $agentId, $projection),
@@ -61,7 +57,7 @@ final readonly class DeferredSubagentBatchCompletionService
 
         $this->completionDispatcher->dispatchSingleCompletion(
             batch: $batch,
-            artifactOutcome: $outcome,
+            outcome: $outcome,
             presentation: $presentation,
             isError: false,
             errorEnvelope: null,
@@ -73,8 +69,7 @@ final readonly class DeferredSubagentBatchCompletionService
     public function completeInterrupted(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind, array $progress): void
     {
         $identity = $this->identity($batch);
-        // Interruption can precede the child's reservation; it then has no agent_id.
-        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
+        $agentId = $batch->child()->agentId;
         $childPresentation = $this->childPresentation($identity);
 
         if (DeferredSubagentInterruptionKindEnum::Timeout === $kind) {
@@ -101,7 +96,7 @@ final readonly class DeferredSubagentBatchCompletionService
         $cancelled = DeferredSubagentInterruptionKindEnum::ParentCancelled === $kind ? ['cancelled' => true] : [];
         $this->completionDispatcher->dispatchSingleCompletion(
             batch: $batch,
-            artifactOutcome: $outcome,
+            outcome: $outcome,
             presentation: $presentation,
             isError: true,
             errorEnvelope: [
@@ -113,7 +108,7 @@ final readonly class DeferredSubagentBatchCompletionService
     }
 
     /** @return array{ChildRunTerminalOutcomeDTO, string} */
-    private function completed(ChildRunIdentityDTO $identity, string $agentId, DeferredChildRunLifecycleProjectionDTO $projection): array
+    private function completed(ChildRunIdentityDTO $identity, ?string $agentId, DeferredChildRunLifecycleProjectionDTO $projection): array
     {
         $text = trim($projection->assistantResultText ?? '');
         $summary = '' !== $text ? $text : 'Completed with status completed.';
@@ -129,7 +124,7 @@ final readonly class DeferredSubagentBatchCompletionService
     }
 
     /** @return array{ChildRunTerminalOutcomeDTO, string} */
-    private function failed(ChildRunIdentityDTO $identity, string $agentId, DeferredChildRunLifecycleProjectionDTO $projection): array
+    private function failed(ChildRunIdentityDTO $identity, ?string $agentId, DeferredChildRunLifecycleProjectionDTO $projection): array
     {
         $reason = $projection->errorMessage ?? 'Run failed without error message.';
 

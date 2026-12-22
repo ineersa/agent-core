@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Application\BackgroundCompletion;
 
+use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
@@ -19,8 +20,6 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionConsumptionPolicy;
 use Ineersa\CodingAgent\Application\BackgroundCompletion\BackgroundCompletionDispositionEnum;
@@ -29,13 +28,13 @@ use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletio
 use Ineersa\CodingAgent\Application\BackgroundCompletion\DTO\BackgroundCompletionReceiptDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -176,25 +175,18 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
         $this->assertSame($provenance, $message->metadata['background_completion']);
     }
 
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function testChildCompletionStillForwardsWhenTheOwnerAgentIdIsUnavailable(bool $corrupt): void
+    public function testCompletionOfAChildWithoutAnAgentIdIsStillForwarded(): void
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
+        // As for a child launched by 0.4.3.
+        $c->get(Connection::class)->update('deferred_subagent_child', ['agent_id' => null], ['child_run_id' => $f->child]);
         $f->append($f->child, 4, 1, 'agent_end', ['reason' => 'completed']);
         $child = $f->childState->with(['lastSeq' => 4, 'status' => RunStatus::Completed]);
-        // The owner was already located; only its label lookup later fails.
-        $this->assertNotNull($c->get(AgentChildRunDirectory::class)->locate($f->child));
-        $path = $c->get(SessionAgentArtifactPathResolver::class)->registryPath($f->parent);
-        $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
-        $this->assertFalse(is_link($path));
-        $corrupt ? file_put_contents($path, 'corrupt') : unlink($path);
-        $logger = new TestLogger();
         $handler = new BackgroundCompletionRunHandler(
-            $c->get(BackgroundCompletionReceiptRepository::class), $c->get(AgentChildRunDirectory::class), $c->get(AgentArtifactRegistry::class),
+            $c->get(BackgroundCompletionReceiptRepository::class), new AgentChildRunDirectory($c->get(DeferredSubagentChildRepository::class)),
             $c->get(ApplyCommandHandler::class), $c->get(SerializerInterface::class), $c->get(ValidatorInterface::class),
-            $c->get(CommandStoreInterface::class), $c->get(BackgroundCompletionConsumptionPolicy::class), $c->get(EventFactory::class), $logger,
+            $c->get(CommandStoreInterface::class), $c->get(BackgroundCompletionConsumptionPolicy::class), $c->get(EventFactory::class),
         );
         $origin = ['kind' => 'bash', 'tool_call_id' => 'original-call', 'process_id' => 71, 'pid' => 1234];
 
@@ -206,12 +198,6 @@ final class BackgroundCompletionRunHandlerTest extends IsolatedKernelTestCase
         $this->assertSame($f->child, $forward->sourceRunId);
         $this->assertSame($origin, $forward->origin);
         $this->assertSame("Background completion from child owner scout. The child was not resumed.\n\nExact producer body", $forward->text);
-        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level']));
-        $this->assertCount(1, $warnings);
-        $this->assertSame('background_completion.owner_agent_id_unavailable', $warnings[0]['message']);
-        $this->assertSame($f->child, $warnings[0]['context']['run_id']);
-        $this->assertSame($f->parent, $warnings[0]['context']['parent_run_id']);
-        $this->assertStringContainsString($corrupt ? 'Corrupt registry.json' : 'no agent artifact reservation', $warnings[0]['context']['error']);
     }
 
     private function commit(RunState $state, HandlerResult $result): void

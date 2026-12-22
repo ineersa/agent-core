@@ -587,7 +587,7 @@ services:
   Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller:
     arguments:
       # Parent controller session from HATFIELD_SESSION_ID; poll loop scopes refresh
-      # and notifications to that session plus child agent run IDs from the artifact registry.
+      # and notifications to that session plus its child agent run IDs.
       $sessionId: '%env(HATFIELD_SESSION_ID)%'
 
   # Stream observer delegates to Symfony EventDispatcher with per-delta subscribers.

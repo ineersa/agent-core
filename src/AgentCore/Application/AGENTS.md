@@ -144,7 +144,7 @@ When routing, handlers, projector flow, or subscriber contracts change, update t
 
 Only `StartRun`, first-shell `ApplyShellCommand`, and cancellation of a reserved child before start can create new state. Creation rejects prior operational sequence/status or non-pending child artifact evidence when canonical history is missing. It preserves child parent/owner identity. Ordinary follow-up and attach require canonical recovery, not queued-on-miss. Maintenance may return its existing empty-history refusal without admitting state. Recovery rejects absent products, zero-sequence products, and mismatched run identities.
 
-Child launch enqueue leaves its artifact Pending. The owner promotes it to Running only after canonical StartRun acceptance, using durable operational status rather than requiring the child to remain loaded in the owner registry. Launch redelivery uses the existing deterministic StartRun identity; Pending does not authorize ordinary commands to recreate missing history.
+A child is Pending until the first of its events is projected; no owner writes that status. Launch redelivery uses the existing deterministic StartRun identity; Pending does not authorize ordinary commands to recreate missing history.
 
 First-shell controller entry reserves a real parent session before submission when the supplied identity is an opaque process label. It reports the resulting numeric identity in the existing `run.started` event. Registered children and numeric parent identities are not replaced.
 

@@ -7,7 +7,11 @@ namespace Ineersa\CodingAgent\Entity;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Symfony\Component\Clock\ClockInterface;
@@ -26,11 +30,19 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     public const string LATEST_INVOCATION = "COALESCE((SELECT resume.lifecycle_id FROM deferred_subagent_batch resume
         WHERE resume.resumed_child_run_id = child.child_run_id AND resume.launch_status <> 'failed' ORDER BY resume.id DESC LIMIT 1), child.batch_lifecycle_id)";
 
+    /** A child as its parent's tools see it: its status is the outcome of its latest invocation. */
+    private const string ENTRY = 'SELECT child.artifact_id, launch.parent_run_id, child.child_run_id, child.agent_name, child.agent_id, child.created_at, child.child_event_cursor,
+            batch.launch_status, batch.resumed_child_run_id, batch.started_at, batch.terminal_completion_enqueued_at, batch.outcome, batch.outcome_summary, batch.outcome_failure_reason
+        FROM deferred_subagent_child child
+        JOIN deferred_subagent_batch launch ON launch.lifecycle_id = child.batch_lifecycle_id
+        JOIN deferred_subagent_batch batch ON batch.lifecycle_id = '.self::LATEST_INVOCATION;
+
     public function __construct(
         ManagerRegistry $registry,
         private readonly SerializerInterface $serializer,
         private readonly ValidatorInterface $validator,
         private readonly ClockInterface $clock,
+        private readonly AgentIdFactory $agentIds,
     ) {
         parent::__construct($registry, DeferredSubagentChild::class);
     }
@@ -50,19 +62,6 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         $lifecycleId = $this->getEntityManager()->getConnection()->fetchOne('SELECT '.self::LATEST_INVOCATION.' FROM deferred_subagent_child child WHERE child.child_run_id = ?', [$childRunId]);
 
         return false === $lifecycleId ? null : (string) $lifecycleId;
-    }
-
-    /** Every child run is reserved here before its artifact exists. */
-    public function findParentRunId(string $childRunId): ?string
-    {
-        $parent = $this->getEntityManager()->getConnection()->fetchOne(
-            'SELECT batch.parent_run_id FROM deferred_subagent_child child
-             JOIN deferred_subagent_batch batch ON batch.lifecycle_id = child.batch_lifecycle_id
-             WHERE child.child_run_id = ?',
-            [$childRunId],
-        );
-
-        return false === $parent ? null : (string) $parent;
     }
 
     public function findProviderCacheKey(string $childRunId): ?string
@@ -127,13 +126,42 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         ]);
     }
 
-    public function insertReservedChild(string $batchLifecycleId, DeferredSubagentBatchChildIntentDTO $intent): void
+    /** Null when the run is not a child, which includes every parent session. */
+    public function findEntry(string $childRunId): ?AgentArtifactEntryDTO
+    {
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative(self::ENTRY.' WHERE child.child_run_id = ?', [$childRunId]);
+
+        return false === $row ? null : $this->entry($row);
+    }
+
+    /** An agent_id names a child only within its parent. */
+    public function findEntryByAgentId(string $parentRunId, string $agentId): ?AgentArtifactEntryDTO
+    {
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative(self::ENTRY.' WHERE launch.parent_run_id = ? AND child.agent_id = ?', [$parentRunId, $agentId]);
+
+        return false === $row ? null : $this->entry($row);
+    }
+
+    /** @return list<string> in launch order */
+    public function findChildRunIds(string $parentRunId): array
+    {
+        return array_map(strval(...), $this->getEntityManager()->getConnection()->fetchFirstColumn(
+            'SELECT child.child_run_id FROM deferred_subagent_batch launch
+             JOIN deferred_subagent_child child ON child.batch_lifecycle_id = launch.lifecycle_id
+             WHERE launch.parent_run_id = ? ORDER BY child.id',
+            [$parentRunId],
+        ));
+    }
+
+    /** Runs in the reservation transaction, after its first write: no other launch can take the same position. */
+    public function insertReservedChild(string $batchLifecycleId, string $parentRunId, DeferredSubagentBatchChildIntentDTO $intent): void
     {
         $now = $this->clock->now()->format('Y-m-d H:i:s');
         $this->getEntityManager()->getConnection()->insert('deferred_subagent_child', [
             'batch_lifecycle_id' => $batchLifecycleId,
             'child_run_id' => $intent->childRunId,
             'artifact_id' => $intent->artifactId,
+            'agent_id' => $this->agentIds->forPosition($parentRunId, \count($this->findChildRunIds($parentRunId))),
             'agent_name' => $intent->agentName,
             'task' => $intent->task,
             'launch_model' => $intent->launchModel,
@@ -175,6 +203,31 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     }
 
     /** @param array<string, mixed> $row */
+    private function entry(array $row): AgentArtifactEntryDTO
+    {
+        $settledAt = $row['terminal_completion_enqueued_at'];
+
+        return new AgentArtifactEntryDTO(
+            artifactId: $row['artifact_id'],
+            parentRunId: $row['parent_run_id'],
+            agentRunId: $row['child_run_id'],
+            agentName: $row['agent_name'],
+            agentId: $row['agent_id'],
+            status: match (true) {
+                null !== $row['outcome'] => AgentArtifactStatusEnum::from($row['outcome']),
+                DeferredSubagentBatchLaunchStatusEnum::Failed->value === $row['launch_status'] => AgentArtifactStatusEnum::Failed,
+                null === $row['resumed_child_run_id'] && null === $settledAt && 0 === (int) $row['child_event_cursor'] => AgentArtifactStatusEnum::Pending,
+                default => AgentArtifactStatusEnum::Running,
+            },
+            createdAt: new \DateTimeImmutable($row['created_at']),
+            startedAt: null === $row['started_at'] ? null : new \DateTimeImmutable($row['started_at']),
+            completedAt: null === $settledAt ? null : new \DateTimeImmutable($settledAt),
+            summary: $row['outcome_summary'],
+            failureReason: $row['outcome_failure_reason'],
+        );
+    }
+
+    /** @param array<string, mixed> $row */
     private function snapshot(array $row): DeferredSubagentChildProjectionDTO
     {
         return new DeferredSubagentChildProjectionDTO(
@@ -190,6 +243,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
             terminalCompletedAt: null === $row['terminal_completed_at'] ? null : new \DateTimeImmutable($row['terminal_completed_at']),
             terminalStatus: $row['terminal_status'],
             projectionVersion: (int) $row['projection_version'],
+            agentId: $row['agent_id'],
         );
     }
 }

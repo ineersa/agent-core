@@ -162,7 +162,9 @@ An `agent_id` resolves only among the children of the current parent session,
 and it stays the same for the child's whole life, including resumes. A different
 parent session may independently use the same `agent_id` for its own child.
 Tools never look outside the current parent session, and they refuse an
-`agent_id` that it has not assigned.
+`agent_id` that it has not assigned. Children launched by Hatfield 0.4.3 or older
+have no `agent_id` in this version: their cards and history still open, but the
+agent tools cannot address them.
 
 New tool results name children by `agent_id`; `agent_retrieve` with
 `mode=debug` still returns the internal artifact and run IDs. Handoffs archived
@@ -255,7 +257,8 @@ The `agent_id` resolves only in the current parent session; one it has not assig
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 
 Retrieval results are native structured maps with identity, status, and
-mode-specific fields; the model reads the same map as TOON text. When no handoff
+mode-specific fields; the model reads the same map as TOON text. `mode=metadata` describes the latest call
+that launched or resumed the child. When no handoff
 is available yet for a pending or running child, the text reminds the model that
 background results arrive automatically. History contains
 bounded message records, not Markdown rows to parse. `mode=debug` adds the

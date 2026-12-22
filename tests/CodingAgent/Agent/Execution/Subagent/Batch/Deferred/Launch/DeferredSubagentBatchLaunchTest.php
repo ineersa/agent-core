@@ -31,12 +31,12 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchPreparationService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReader;
@@ -127,10 +127,10 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $parentRunId = 'parent-batch-runtime-failure';
         $toolCallId = 'call-batch-runtime-failure';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
-        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
-            $registry->update($parentRunId, $child['artifactId'], AgentArtifactStatusEnum::Running);
+        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($states, $child): never {
+            $states->replace(new RunState($child['childRunId'], RunStatus::Running));
             throw new \RuntimeException('start failed after running transition');
         });
         $agentRunner->expects($this->once())->method('cancel')->with($child['childRunId'], $this->anything());
@@ -151,10 +151,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
         $this->assertNotNull($batch?->child);
-        $entry = $registry->get($parentRunId, $child['artifactId']);
-        $this->assertSame(AgentArtifactStatusEnum::Failed, $entry?->status);
-        $this->assertSame('start failed after running transition', $entry->failureReason);
-        $this->assertSame('Child run failed to start.', $entry->summary);
+        $this->assertSame(AgentArtifactStatusEnum::Failed, self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($child['childRunId'])?->status);
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('previously failed');
         $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch('batch-one', 'One'));
@@ -225,15 +222,15 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $this->assertSame('high', $started?->metadata?->reasoning);
     }
 
-    public function testRuntimeStartFailureKeepsAnOutcomeTheChildAlreadyRecorded(): void
+    public function testRuntimeStartFailureDoesNotCancelAnEndedChild(): void
     {
         $parentRunId = 'parent-batch-terminal-guard';
         $toolCallId = 'call-batch-terminal-guard';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
-        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
-            $registry->update($parentRunId, $child['artifactId'], AgentArtifactStatusEnum::Completed, summary: 'Finished');
+        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($states, $child): never {
+            $states->replace(new RunState($child['childRunId'], RunStatus::Completed));
             throw new \RuntimeException('start reported a failure late');
         });
         $agentRunner->expects($this->never())->method('cancel');
@@ -245,11 +242,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         } catch (ToolCallException $e) {
             $this->assertStringContainsString('start reported a failure late', $e->getMessage());
         }
-
-        $entry = $registry->get($parentRunId, $child['artifactId']);
-        $this->assertSame(AgentArtifactStatusEnum::Completed, $entry?->status);
-        $this->assertSame('Finished', $entry->summary);
-        $this->assertNull($entry->failureReason);
     }
 
     public function testAFailingAbortIsLoggedAndTheLaunchFailureIsStillReported(): void
@@ -257,10 +249,10 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $parentRunId = 'parent-batch-abort-failure';
         $toolCallId = 'call-batch-abort-failure';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $agentRunner = $this->createStub(AgentRunnerInterface::class);
-        $agentRunner->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
-            $registry->update($parentRunId, $child['artifactId'], AgentArtifactStatusEnum::Running);
+        $agentRunner->method('start')->willReturnCallback(static function () use ($states, $child): never {
+            $states->replace(new RunState($child['childRunId'], RunStatus::Running));
             throw new \RuntimeException('original start failure');
         });
         $agentRunner->method('cancel')->willThrowException(new \RuntimeException('cancel failed'));
@@ -346,7 +338,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             instructions: 'x',
         );
 
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $pathResolver = self::getContainer()->get(SessionAgentArtifactPathResolver::class);
         $batchLaunch = $this->buildBatchLaunchService(
             $agentRunner,
@@ -377,11 +368,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $this->assertNotNull($batch);
         $this->assertNotNull($batch->child);
 
-        $entries = $registry->list($parentRunId);
-        $this->assertCount(1, $entries);
-        foreach ($entries as $entry) {
-            $this->assertSame(AgentArtifactStatusEnum::Failed, $entry->status);
-        }
+        $this->assertSame(AgentArtifactStatusEnum::Failed, self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($batch->child->childRunId)?->status);
     }
 
     public function testLaunchSkipsPrepareAndStartWhenInterruptionIntentAlreadyPersisted(): void
@@ -490,7 +477,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             self::getContainer()->get(DeferredSubagentBatchRepository::class),
             $identityFactory,
             self::getContainer()->get(AgentArtifactRegistry::class),
-            self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
             self::getContainer()->get(RunOperationalStatusReaderInterface::class),
             $agentRunner,
             self::getContainer()->get(StackToolExecutionContextAccessor::class),

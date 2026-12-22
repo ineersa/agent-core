@@ -28,7 +28,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -462,7 +461,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'hatfieldToolsContext' => self::getContainer()->get(HatfieldToolsContextBuilder::class),
             'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
-            'artifactFinalizer' => self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
             'toolRegistry' => self::getContainer()->get(ToolRegistry::class),
         ], $prepare);

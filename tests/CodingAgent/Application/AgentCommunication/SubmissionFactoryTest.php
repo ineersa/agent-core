@@ -42,8 +42,7 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
         $factory = self::getContainer()->get(SubmissionFactory::class);
         // Another parent's child is not addressable here, even by its real handle.
         $foreign = new SubmissionFixture(self::getContainer());
-        $foreignAgentId = self::getContainer()->get(AgentArtifactRegistry::class)->agentIds($foreign->parent);
-        foreach (['otter-0001', ...array_values($foreignAgentId)] as $agentId) {
+        foreach (['otter-0001', $foreign->agentId] as $agentId) {
             if ($agentId === $f->agentId) {
                 continue;
             }

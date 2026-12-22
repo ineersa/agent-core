@@ -4,9 +4,20 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Migrations;
 
-use DoctrineMigrations\Version20261222044009;
+use DoctrineMigrations\Version20261222154454;
+use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
+use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Psr\Log\NullLogger;
 
@@ -17,7 +28,7 @@ final class SubagentTablesUpgradeTest extends PerMethodIsolatedKernelTestCase
     {
         $connection = self::getContainer()->get('doctrine')->getConnection();
         $migrate = static function (string $direction) use ($connection): void {
-            $migration = new Version20261222044009($connection, new NullLogger());
+            $migration = new Version20261222154454($connection, new NullLogger());
             $migration->{$direction}($connection->createSchemaManager()->introspectSchema());
             foreach ($migration->getSql() as $query) {
                 $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
@@ -44,5 +55,24 @@ final class SubagentTablesUpgradeTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame([[$resumedChild['task'], $resumedChild['child_run_id']]], array_map(
             static fn (array $row): array => [$row['task'], $row['child_run_id']], $batches->findOwnedChildStatuses('1', includeHistory: true),
         ));
+
+        // Old children have no agent_id. The unfinished call, whose deadline passed, still gets its one result.
+        $children = self::getContainer()->get(DeferredSubagentChildRepository::class);
+        $this->assertNull($children->findEntry($runningChild['child_run_id'])?->agentId);
+        $call = $tables['deferred_subagent_batch'][2];
+        $sessions = self::getContainer()->get(HatfieldSessionStore::class);
+        $this->assertSame(['1', '2'], [$sessions->createSession('first'), $sessions->createSession('second')]);
+        $correlation = new DeferredToolCompletionCorrelation($unfinished, '2', (int) $call['parent_turn_no'], 'step', 1, 'key', $call['parent_tool_call_id'], 'subagent', [], 0);
+        TestToolBatchRegistration::registerDeferredInvocation(self::getContainer()->get(ToolBatchStoreInterface::class), $correlation);
+        self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class)->registerPending($correlation);
+        PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend('2', 0, 'run_started'),
+            RunEvent::forAppend('2', (int) $call['parent_turn_no'], 'llm_step_completed', ['step_id' => 'step', 'assistant_message' => ['tool_calls' => [['id' => $call['parent_tool_call_id']]]]]),
+        ]);
+        self::getContainer()->get(DeferredSubagentBatchLifecycleService::class)->advance($unfinished);
+        $settled = $batches->findByLifecycleId($unfinished);
+        $this->assertSame(DeferredSubagentInterruptionKindEnum::Timeout, $settled?->interruptionKind);
+        $this->assertNotNull($settled->terminalCompletionEnqueuedAt);
+        $this->assertSame(AgentArtifactStatusEnum::Failed, $children->findEntry($runningChild['child_run_id'])?->status);
     }
 }

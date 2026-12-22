@@ -18,35 +18,23 @@ use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
-use Symfony\Component\Clock\NativeClock;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\FlockStore;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
-use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
-use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
-use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
-use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
-use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
-use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
-use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
-use Symfony\Component\Serializer\Serializer;
 use Symfony\Component\Validator\ValidatorBuilder;
 
 #[CoversClass(AgentArtifactRetrievalService::class)]
 final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
 {
     private HatfieldSessionStore $hatfieldSessionStore;
-    private AgentArtifactRegistry $registry;
-    private AgentChildRunDirectory $directory;
 
     protected function setUp(): void
     {
@@ -55,30 +43,6 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         /** @var HatfieldSessionStore $store */
         $store = self::getContainer()->get(HatfieldSessionStore::class);
         $this->hatfieldSessionStore = $store;
-
-        $serializer = new Serializer(
-            [new DateTimeNormalizer(), new BackedEnumNormalizer(), new ObjectNormalizer(
-                classMetadataFactory: ($__cmf = new ClassMetadataFactory(new AttributeLoader())),
-                nameConverter: new MetadataAwareNameConverter($__cmf, new CamelCaseToSnakeCaseNameConverter()),
-            )],
-            [new JsonEncoder()],
-        );
-
-        $validator = (new ValidatorBuilder())->enableAttributeMapping()->getValidator();
-        $pathResolver = new SessionAgentArtifactPathResolver($this->hatfieldSessionStore);
-
-        $this->registry = new AgentArtifactRegistry(
-            pathResolver: $pathResolver,
-            serializer: $serializer,
-            validator: $validator,
-            lockFactory: new LockFactory(new FlockStore()),
-            clock: new NativeClock(),
-        );
-
-        $this->directory = new AgentChildRunDirectory(
-            children: self::getContainer()->get(DeferredSubagentChildRepository::class),
-            artifactRegistry: $this->registry,
-        );
     }
 
     public function testRetrievesCompletedHandoffByAgentId(): void
@@ -86,13 +50,13 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-a';
         $artifactId = 'agent_done';
         $childRun = 'child-run-1';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Completed, summary: 'ok', handoffContent: "## Result\n\nFound routing config.");
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Completed, 'ok', "## Result\n\nFound routing config.");
 
         $service = $this->makeService();
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'handoff']));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'handoff']));
 
-        $this->assertSame($this->registry->agentIdOf($parent, $artifactId), $out['agent_id']);
+        $this->assertSame($this->agentId($childRun), $out['agent_id']);
         $this->assertSame('scout', $out['agent_name']);
         $this->assertArrayNotHasKey('artifact_id', $out);
         $this->assertArrayNotHasKey('agent_run_id', $out);
@@ -106,16 +70,11 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-b';
         $artifactId = 'agent_fail';
         $childRun = 'child-run-2';
-        $this->registry->create($parent, $artifactId, $childRun, 'reviewer');
-        $this->registry->update(
-            $parent,
-            $artifactId,
-            status: AgentArtifactStatusEnum::Failed,
-            failureReason: 'Child attempted unsupported human interaction.',
-        );
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'reviewer');
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Failed, failureReason: 'Child attempted unsupported human interaction.');
 
         $service = $this->makeService();
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'metadata']));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'metadata']));
 
         $this->assertSame('failed', $out['status']);
         $this->assertSame('Child attempted unsupported human interaction.', $out['failure_reason']);
@@ -123,15 +82,15 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
 
     public function testResolvesOnlyAmongTheCallingParentsChildren(): void
     {
-        $this->registry->create('parent-other', 'agent_other_first', 'other-run-1', 'worker');
-        $this->registry->create('parent-other', 'agent_other_second', 'other-run-2', 'worker');
-        $this->registry->create('parent-current', 'agent_current', 'current-run', 'worker');
-        $this->registry->update('parent-current', 'agent_current', handoffContent: 'current handoff');
-        $foreign = $this->registry->agentIdOf('parent-other', 'agent_other_second');
+        ChildRunFixture::create(self::getContainer(), 'parent-other', 'agent_other_first', 'other-run-1', 'worker');
+        ChildRunFixture::create(self::getContainer(), 'parent-other', 'agent_other_second', 'other-run-2', 'worker');
+        ChildRunFixture::create(self::getContainer(), 'parent-current', 'agent_current', 'current-run', 'worker');
+        ChildRunFixture::settle(self::getContainer(), 'current-run', AgentArtifactStatusEnum::Completed, 'current handoff');
+        $foreign = $this->agentId('other-run-2');
         $this->assertNotNull($foreign);
 
         $service = $this->makeService();
-        $out = $service->retrieve('parent-current', $this->args(['agent_id' => $this->registry->agentIdOf('parent-current', 'agent_current')]));
+        $out = $service->retrieve('parent-current', $this->args(['agent_id' => $this->agentId('current-run')]));
         $this->assertSame('current handoff', $out['handoff']);
 
         try {
@@ -179,8 +138,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('event summaries');
         $artifactId = 'agent_events';
         $childRun = 'child-events';
-        $entry = $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        self::getContainer()->get(AgentChildRunDirectory::class)->register($entry);
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
         $eventStore = self::getContainer()->get(PreparedTransitionEventStoreInterface::class);
 
         $secret = 'RAW_TOOL_OUTPUT_SECRET_12345';
@@ -218,13 +176,13 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
                 }
             });
         $service = $this->makeService(eventStore: $observed);
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'events', 'limit' => 5]));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'events', 'limit' => 5]));
 
         $this->assertSame(25, $out['event_count']);
         $this->assertSame([21, 22, 23, 24, 25], array_column($out['events'], 'seq'));
         $this->assertStringNotContainsString($secret, json_encode($out, \JSON_THROW_ON_ERROR));
         $this->assertStringContainsString('tool end: bash', $out['events'][0]['summary']);
-        $metadata = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'metadata']));
+        $metadata = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'metadata']));
         $this->assertSame(25, $metadata['event_count']);
     }
 
@@ -233,7 +191,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('history summaries');
         $artifactId = 'agent_hist';
         $childRun = 'child-hist';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
 
         $secret = 'FULL_PROMPT_SECRET_XYZ';
         $toolSecret = 'RAW_TOOL_OUTPUT_HISTORY_SECRET_999';
@@ -246,12 +204,10 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
             $messages[] = new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'short user message '.$i]]);
         }
 
-        $entry = $this->registry->get($parent, $artifactId);
-        $this->directory->register($entry);
         $eventStore = self::getContainer()->get(EventStoreInterface::class);
         PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRun, 0, RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => array_map(static fn (AgentMessage $m): array => $m->toArray(), $messages)]]));
         $service = $this->makeService(eventStore: $eventStore);
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'history', 'limit' => 3]));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'history', 'limit' => 3]));
 
         $this->assertSame(30, $out['eligible_message_count']);
         $this->assertSame(['user', 'user', 'user'], array_column($out['messages'], 'role'));
@@ -265,13 +221,13 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-debug';
         $artifactId = 'agent_debug_paths';
         $childRun = 'child-debug-run';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
 
         $isolatedRoot = (string) getcwd();
         $this->assertNotSame('', $isolatedRoot);
 
         $service = $this->makeService();
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'debug']));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'debug']));
 
         $this->assertSame('debug', $out['mode']);
         // Internal identities remain available to diagnostics only.
@@ -289,14 +245,14 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-cancel-retrieve';
         $artifactId = 'agent_cancel_handoff';
         $childRun = 'child-cancel-retrieve';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Cancelled, summary: 'Cancelled by parent run.', handoffContent: "# Subagent handoff\n\nStatus: cancelled\nArtifact: {$artifactId}\n\n## Partial context\n\n- turn_no: 2\n\n## Retrieval\n\nUse agent_retrieve");
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Cancelled, 'Cancelled by parent run.', "# Subagent handoff\n\nStatus: cancelled\nArtifact: {$artifactId}\n\n## Partial context\n\n- turn_no: 2\n\n## Retrieval\n\nUse agent_retrieve");
 
         $service = $this->makeService();
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'handoff']));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'handoff']));
 
         $this->assertSame('cancelled', $out['status']);
-        $this->assertSame($this->registry->agentIdOf($parent, $artifactId), $out['agent_id']);
+        $this->assertSame($this->agentId($childRun), $out['agent_id']);
         $this->assertStringContainsString('Partial context', $out['handoff']);
     }
 
@@ -305,15 +261,14 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = $this->hatfieldSessionStore->createSession('cancel metadata');
         $artifactId = 'agent_cancel_meta';
         $childRun = 'child-cancel-meta';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        $this->registry->update($parent, $artifactId, status: AgentArtifactStatusEnum::Cancelled, summary: 'Child run was cancelled.');
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Cancelled, 'Child run was cancelled.');
 
-        $this->directory->register($this->registry->get($parent, $artifactId));
         $events = self::getContainer()->get(EventStoreInterface::class);
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($childRun, 4, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 4]));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($childRun, 4, RunEventTypeEnum::AgentEnd->value, ['reason' => 'cancelled']));
         $service = $this->makeService(eventStore: $events);
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'metadata']));
+        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->agentId($childRun), 'mode' => 'metadata']));
 
         $this->assertSame('cancelled', $out['status']);
         $this->assertSame(4, $out['child_state']['turn_no']);
@@ -325,27 +280,16 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $parent = 'parent-handoff-history';
         $artifactId = 'agent_hist_retrieve';
         $childRun = 'child-hist-retrieve';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        $this->registry->update(
-            $parent,
-            $artifactId,
-            status: AgentArtifactStatusEnum::Completed,
-            summary: 'first done',
-            handoffContent: '# First archive body',
-        );
-        $firstId = $this->registry->listHandoffHistory($parent, $artifactId)[0]['id'];
-        $this->registry->update(
-            $parent,
-            $artifactId,
-            status: AgentArtifactStatusEnum::Completed,
-            summary: 'second done',
-            handoffContent: '# Latest handoff body',
-        );
+        ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Completed, 'first done', '# First archive body');
+        $firstId = new DeferredSubagentBatchIdentityFactory()->handoffId($artifactId.'-batch');
+        self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('resume', $parent, 2, 'resume', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($childRun, $artifactId, 'scout', 'more', 'model', 'medium', resumeAfterSequence: 1));
+        ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Completed, 'second done', '# Latest handoff body');
 
         $service = $this->makeService();
 
         $list = $service->retrieve($parent, $this->args([
-            'agent_id' => $this->registry->agentIdOf($parent, $artifactId),
+            'agent_id' => $this->agentId($childRun),
             'mode' => 'handoff_history',
         ]));
         $this->assertSame($firstId, $list['handoffs'][0]['id']);
@@ -354,7 +298,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('# Latest handoff body', json_encode($list, \JSON_THROW_ON_ERROR));
 
         $body = $service->retrieve($parent, $this->args([
-            'agent_id' => $this->registry->agentIdOf($parent, $artifactId),
+            'agent_id' => $this->agentId($childRun),
             'mode' => 'handoff_history',
             'handoff_id' => $firstId,
         ]));
@@ -362,7 +306,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('# First archive body', $body['handoff']);
 
         $latest = $service->retrieve($parent, $this->args([
-            'agent_id' => $this->registry->agentIdOf($parent, $artifactId),
+            'agent_id' => $this->agentId($childRun),
             'mode' => 'handoff',
         ]));
         $this->assertStringContainsString('# Latest handoff body', $latest['handoff']);
@@ -374,12 +318,20 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $presentation = new RunPresentationReader($eventStore, self::getContainer()->get(RunLockManager::class), new ReplayAssistantMessageFactory(), self::getContainer()->get(ToolExecutionEndPayloadCodec::class), sources: self::getContainer()->get(RunHistorySourceProviderInterface::class));
 
         return new AgentArtifactRetrievalService(
-            artifactRegistry: $this->registry,
+            artifactRegistry: self::getContainer()->get(AgentArtifactRegistry::class),
+            children: self::getContainer()->get(DeferredSubagentChildRepository::class),
+            invocations: self::getContainer()->get(DeferredSubagentBatchRepository::class),
+            identities: new DeferredSubagentBatchIdentityFactory(),
             presentationReader: $presentation,
             eventStore: $eventStore,
             logger: self::getContainer()->get('logger'),
             toolExecutionEndPayloadCodec: self::getContainer()->get(ToolExecutionEndPayloadCodec::class),
         );
+    }
+
+    private function agentId(string $childRun): string
+    {
+        return self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($childRun)?->agentId ?? throw new \LogicException('No such child.');
     }
 
     /**

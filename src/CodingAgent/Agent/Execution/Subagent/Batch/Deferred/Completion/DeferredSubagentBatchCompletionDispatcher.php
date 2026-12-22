@@ -11,9 +11,9 @@ use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\DTO\SubagentChildRunArtifactPublicationDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Tool\OutputCap;
@@ -33,7 +33,8 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private MessageBusInterface $commandBus,
         private LoggerInterface $logger,
         private ToolLaunchInputStoreInterface $launchInputStore,
-        private SubagentChildRunArtifactFinalizer $artifactFinalizer,
+        private SubagentChildRunHandoffRenderer $handoffRenderer,
+        private DeferredSubagentBatchIdentityFactory $identities,
         private OutputCap $outputCap,
         private AgentArtifactRegistry $artifactRegistry,
         private ClockInterface $clock,
@@ -46,31 +47,40 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
      */
     public function dispatchSingleCompletion(
         DeferredSubagentBatchProjectionDTO $batch,
-        ChildRunTerminalOutcomeDTO $artifactOutcome,
+        ChildRunTerminalOutcomeDTO $outcome,
         string $presentation,
         bool $isError,
         ?array $errorEnvelope,
         array $progress,
     ): void {
         // Repeating this after a crash is harmless: the outcome follows from the stored interruption or the ended child,
-        // the publication reuses the handoff of this invocation, and the child cannot be resumed before the mark below.
-        $publication = $this->artifactFinalizer->preparePublication($artifactOutcome, $batch->lifecycleId);
-        if (AgentArtifactStatusEnum::Cancelled === $publication->status) {
-            $this->artifactFinalizer->logChildCancelled($publication->identity);
-        }
-        $this->artifactFinalizer->publish($publication);
-
+        // the handoff written first is reused, and the child cannot be resumed before the mark below.
         $lifecycleId = $batch->lifecycleId;
         $parentRunId = $batch->parentRunId;
         $parentToolCallId = $batch->parentToolCallId;
-        $identity = $publication->identity;
-        $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
-        $map = $this->completionMap($publication, $agentId);
+        $identity = $outcome->identity;
+        $agentId = $batch->child()->agentId;
+        if (AgentArtifactStatusEnum::Cancelled === $outcome->status) {
+            $this->logger->info('subagent_execution.cancelled', [
+                'component' => 'agent.execution',
+                'event_type' => 'subagent_execution.cancelled',
+                'agent_name' => $identity->displayName,
+                'artifact_id' => $identity->artifactId,
+            ]);
+        }
+        $handoffId = $this->identities->handoffId($lifecycleId);
+        $handoff = $this->artifactRegistry->storeHandoff($parentRunId, $identity->artifactId, $handoffId, $this->handoffRenderer->buildHandoffMarkdown(
+            status: $outcome->status,
+            summary: $outcome->summary,
+            failureReason: $outcome->failureReason,
+            agentId: $agentId,
+            agentName: $identity->displayName,
+            childPresentation: $outcome->childPresentation,
+        ));
+        $map = $this->completionMap($outcome, $handoff, $handoffId, $agentId);
         if (true === $map['handoff_omitted'] && null !== $agentId) {
             // Without the handoff id, retrieval returns the latest handoff after a resume.
-            $presentation .= null !== $publication->handoffId
-                ? \sprintf("\nRetrieve this exact handoff: agent_retrieve agent_id=%s mode=handoff_history handoff_id=%s", $agentId, $publication->handoffId)
-                : \sprintf("\nRetrieve this handoff: agent_retrieve agent_id=%s mode=handoff", $agentId);
+            $presentation .= \sprintf("\nRetrieve this exact handoff: agent_retrieve agent_id=%s mode=handoff_history handoff_id=%s", $agentId, $handoffId);
         }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         // Registration makes execution redelivery independent of launch input.
@@ -101,13 +111,13 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                     ]],
                 ],
             ));
-            $this->markTerminalEnqueued($batch);
+            $this->markTerminalEnqueued($batch, $outcome);
 
             return;
         }
 
         if (DeferredToolCompletionStatusEnum::Completed === $deferredStatus) {
-            $this->markTerminalEnqueued($batch);
+            $this->markTerminalEnqueued($batch, $outcome);
 
             return;
         }
@@ -116,7 +126,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         $details = [...$errorEnvelope['details'] ?? [], 'subagent_progress' => $progress];
         if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
-            if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
+            if (!$isError && AgentArtifactStatusEnum::Completed === $outcome->status) {
                 $details['handoff_summary'] = \sprintf("Subagent %s completed.\nagent_id: %s", $identity->displayName, $agentId);
             }
         }
@@ -129,40 +139,41 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             structuredContent: $map,
         ));
 
-        $this->markTerminalEnqueued($batch);
+        $this->markTerminalEnqueued($batch, $outcome);
     }
 
     /** @return array<string, mixed> */
-    private function completionMap(SubagentChildRunArtifactPublicationDTO $publication, ?string $agentId): array
+    private function completionMap(ChildRunTerminalOutcomeDTO $outcome, string $handoff, string $handoffId, ?string $agentId): array
     {
-        $diagnostic = $publication->failureReason ?? (AgentArtifactStatusEnum::Cancelled === $publication->status ? $publication->summary : null);
+        $diagnostic = $outcome->failureReason ?? (AgentArtifactStatusEnum::Cancelled === $outcome->status ? $outcome->summary : null);
         $message = null === $diagnostic ? null : mb_substr($diagnostic, 0, 500);
         $map = [
             ...null !== $agentId ? ['agent_id' => $agentId] : [],
-            'status' => $publication->status->value,
-            'handoff' => '' === trim($publication->handoffContent) ? null : $publication->handoffContent,
+            'status' => $outcome->status->value,
+            'handoff' => '' === trim($handoff) ? null : $handoff,
             'handoff_omitted' => false,
             ...null !== $message ? ['message' => $message] : [],
         ];
         if (null !== $map['handoff'] && !$this->outputCap->fitsDocumentMap($map, 50_000)) {
-            $map['handoff'] = null;
-            $map['handoff_omitted'] = true;
-            $map['mode'] = null === $publication->handoffId ? 'handoff' : 'handoff_history';
-            if (null !== $publication->handoffId) {
-                $map['handoff_id'] = $publication->handoffId;
-            }
-            $map['retrieval_hint'] = 'Use agent_retrieve with this agent_id to inspect the handoff.';
+            $map = ['handoff' => null, 'handoff_omitted' => true] + $map + [
+                'mode' => 'handoff_history',
+                'handoff_id' => $handoffId,
+                'retrieval_hint' => 'Use agent_retrieve with this agent_id to inspect the handoff.',
+            ];
         }
 
         return $map;
     }
 
-    private function markTerminalEnqueued(DeferredSubagentBatchProjectionDTO $batch): void
+    private function markTerminalEnqueued(DeferredSubagentBatchProjectionDTO $batch, ChildRunTerminalOutcomeDTO $outcome): void
     {
         $this->batchRepository->markTerminalCompletionEnqueued(
             batchLifecycleId: $batch->lifecycleId,
             enqueuedAt: $this->clock->now(),
             expectedProjectionVersion: $batch->projectionVersion,
+            outcome: $outcome->status,
+            summary: $outcome->summary,
+            failureReason: $outcome->failureReason,
         );
     }
 }

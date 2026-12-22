@@ -42,10 +42,10 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         }
         $entityManager->flush();
 
-        $repository->insertReservedChild('migration-cache-batch', new DeferredSubagentBatchChildIntentDTO(
+        $repository->insertReservedChild('migration-cache-batch', 'parent', new DeferredSubagentBatchChildIntentDTO(
             'child-one', 'agent_one', 'worker', 'one', 'test/model', 'medium',
         ));
-        $repository->insertReservedChild('migration-terminal-batch', new DeferredSubagentBatchChildIntentDTO(
+        $repository->insertReservedChild('migration-terminal-batch', 'parent', new DeferredSubagentBatchChildIntentDTO(
             'child-two', 'agent_two', 'worker', 'two', 'test/model', 'medium',
         ));
         $connection->executeStatement('UPDATE deferred_subagent_child SET child_event_cursor = 42, child_lifecycle_projection = ?', ['{"input_tokens":100}']);
@@ -83,7 +83,7 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         $em->flush();
         $childId = Uuid::v4()->toRfc4122();
         $repository = $container->get(DeferredSubagentChildRepository::class);
-        $repository->insertReservedChild('old-batch', new DeferredSubagentBatchChildIntentDTO(
+        $repository->insertReservedChild('old-batch', 'parent', new DeferredSubagentBatchChildIntentDTO(
             $childId, 'agent_resume', 'fork', 'old task', 'test/model', 'medium',
         ));
         $store = $container->get(AgentChildRunEventStoreFactory::class)->create('migration-parent', $childId, 'agent_resume');
@@ -159,5 +159,7 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         foreach ($up->getSql() as $query) {
             $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());
         }
+        // The rebuild dropped a column that a later migration adds.
+        $connection->executeStatement('ALTER TABLE deferred_subagent_child ADD COLUMN agent_id VARCHAR(32) DEFAULT NULL');
     }
 }

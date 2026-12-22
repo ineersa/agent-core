@@ -15,23 +15,19 @@ declare(strict_types=1);
 require dirname(__DIR__, 5).'/vendor/autoload.php';
 
 use DAMA\DoctrineTestBundle\Doctrine\DBAL\StaticDriver;
-use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
-use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\JsonlAppendJournal;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Messenger\Worker;
-use Symfony\Component\Uid\Uuid;
 
 [$script, $cwd, $database, $marker] = $argv + [null, null, null, null];
 if (!is_string($cwd) || '' === $cwd || !is_string($database) || '' === $database || !is_string($marker) || '' === $marker) {
@@ -81,25 +77,9 @@ $fork = 'a-fork-'.$run;
 $deferred = 'b-deferred-'.$run;
 $nestedDeferred = 'c-nested-deferred-'.$run;
 $nestedFork = 'd-nested-fork-'.$run;
-$artifacts = $setup->get(AgentArtifactRegistry::class);
 foreach ([[$run, $fork], [$run, $deferred], [$fork, $nestedDeferred], [$deferred, $nestedFork]] as [$parent, $childRun]) {
-    $artifacts->create($parent, 'artifact-'.$childRun, $childRun, 'test');
+    ChildRunFixture::create($setup, $parent, 'artifact-'.$childRun, $childRun, 'test');
 }
-$manager = $setup->get(EntityManagerInterface::class);
-foreach ([[$run, $deferred], [$fork, $nestedDeferred]] as [$parent, $childRun]) {
-    $batch = new DeferredSubagentBatch();
-    $batch->lifecycleId = Uuid::v7()->toRfc4122();
-    $batch->parentRunId = $parent;
-    $batch->parentToolCallId = 'pending-child';
-    $manager->persist($batch);
-    $child = new DeferredSubagentChild();
-    $child->batchLifecycleId = $batch->lifecycleId;
-    $child->childRunId = $childRun;
-    $child->launchModel = 'test/model';
-    $child->launchReasoning = 'none';
-    $manager->persist($child);
-}
-$manager->flush();
 $runs = $setup->get(OwnedRunIdsProvider::class)->forOwner($run);
 $events = $setup->get(PreparedTransitionEventStoreInterface::class);
 foreach ($runs as $ownedRun) {

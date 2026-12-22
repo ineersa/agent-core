@@ -29,7 +29,7 @@ final class BackgroundProcessRepository extends ServiceEntityRepository
         return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<'SQL'
             SELECT process.id, process.pid, process.command, process.session_id,
                 process.status, process.finished_at, process.started_at,
-                child.agent_name AS owner_name, child.artifact_id AS owner_artifact_id
+                child.agent_name AS owner_name, child.agent_id AS owner_agent_id
             FROM background_process process
             LEFT JOIN deferred_subagent_child child ON child.child_run_id = process.session_id
             LEFT JOIN deferred_subagent_batch batch ON batch.lifecycle_id = child.batch_lifecycle_id

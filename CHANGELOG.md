@@ -5,6 +5,14 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Upgrade notes
+
+- This upgrade is one way. Before upgrading, stop every running Hatfield session
+  in the project: the first start migrates the project database.
+- Children launched before the upgrade have no `agent_id` any more. Sessions with
+  such children open and continue as before, but `agent_resume`, `agent_retrieve`,
+  `agent_steer` and `agent_cancel` cannot address them.
+
 ### Changed
 
 - A `subagent` or `agent_resume` call that times out now returns an error result.
@@ -17,8 +25,12 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   upgrade with a launch still queued, `/repair` starts it again.
 - The progress of a running child is no longer stored in the parent session. Its
   last state is stored with the tool result. Cards of older sessions still show.
-- Hatfield no longer writes `metadata.json` for a child, and `agent_retrieve` in
-  `debug` mode no longer returns `metadata_path`. Existing files are left alone.
+- The children of a session are kept only in the project database. Hatfield no
+  longer writes `registry.json`, or `metadata.json` and `handoffs/index.json` for
+  a child; existing files are left alone. Handoff files are unchanged.
+  `agent_retrieve` in `debug` mode no longer returns `metadata_path`.
+- `agent_retrieve` in `metadata` mode describes the child's latest call only.
+  After a resume it no longer shows the failure reason of an earlier call.
 
 ### Fixed
 

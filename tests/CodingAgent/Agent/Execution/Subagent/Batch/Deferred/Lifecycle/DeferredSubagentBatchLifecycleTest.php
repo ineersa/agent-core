@@ -50,6 +50,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
@@ -70,7 +71,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\ClaimParentCancellationDTO;
@@ -79,6 +79,7 @@ use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
 use Ineersa\CodingAgent\Application\Pipeline\BackgroundChildInvocationHandler;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionContext;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
@@ -89,6 +90,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\OutputCap;
@@ -121,7 +123,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $run = $identity['childRunId'];
         $intent = new DeferredSubagentBatchChildIntentDTO($run, $identity['artifactId'], 'scout', 'inspect', 'llama_cpp_test/test', 'medium');
         $repo->reserveBatch($lifecycle, $parent, 1, 'launch', 0, new \DateTimeImmutable($timeout ? '-1 minute' : '+600 seconds'), $intent);
-        $c->get(AgentArtifactRegistry::class)->create($parent, $identity['artifactId'], $run, 'scout');
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
         $previous = new RunState($run, RunStatus::Running, turnNo: 1, parentRunId: $parent);
         $c->get(ActiveRunContextInterface::class)->loadRecovered($previous);
@@ -135,7 +136,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $service = $c->get(DeferredSubagentBatchLifecycleService::class);
         if ($resume) {
             $service->advance($lifecycle);
-            $repo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $repo->findByLifecycleId($lifecycle)->projectionVersion);
+            $repo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $repo->findByLifecycleId($lifecycle)->projectionVersion, AgentArtifactStatusEnum::Completed);
             $lifecycle = $factory->batchLifecycleId($parent, 'resume');
             $repo->reserveBatch($lifecycle, $parent, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($run, $identity['artifactId'], 'scout', 'inspect more', 'llama_cpp_test/test', 'medium', resumeAfterSequence: 2));
             $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
@@ -292,7 +293,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 's-nat', task: 'Do work', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
-        $this->ensureArtifactReserved($parent, $c1['childRunId'], $c1['artifactId'], 's-nat', 'Do work');
 
         $active = self::getContainer()->get(ActiveRunContextInterface::class);
         $previous = new RunState(
@@ -366,7 +366,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertFileExists($inputPath);
             $this->assertCount(0, $commandBus->messages, 'No completion before deferred registration');
             $this->assertSame([], $appended);
-            $this->assertSame([], self::getContainer()->get(AgentArtifactRegistry::class)->listHandoffHistory($parent, $c1['artifactId']));
+            $this->assertSame([], $this->handoffs($parent, $c1['artifactId']));
         }
 
         $deferred = self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class);
@@ -411,7 +411,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $map = $complete->structuredContent;
         // The model reads the presentation; the map stays script data.
         $this->assertCount(1, $complete->content);
-        $agentId = self::getContainer()->get(AgentArtifactRegistry::class)->agentIdOf($parent, $c1['artifactId']);
+        $agentId = $this->entry($c1['childRunId'])->agentId;
         $this->assertNotNull($agentId);
         $this->assertMatchesRegularExpression('/^Subagent s-nat (was )?'.$scenario.'\b.*\nagent_id: '.$agentId.'\n/', $complete->content[0]['text']);
         $this->assertSame($agentId, $map['agent_id']);
@@ -420,9 +420,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString($c1['artifactId'], $complete->content[0]['text']);
         $this->assertStringNotContainsString($c1['childRunId'], $complete->content[0]['text']);
 
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $art = $registry->get($parent, $c1['artifactId']);
-        $this->assertNotNull($art);
+        $art = $this->entry($c1['childRunId']);
         if ('completed' === $scenario) {
             $this->assertSame(AgentArtifactStatusEnum::Completed, $art->status);
             $this->assertSame('completed', $map['status']);
@@ -435,23 +433,25 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
             $this->assertSame('failed', $map['status']);
             $this->assertOmittedCanonicalResult($complete, 'boom-msg');
-            $this->assertStringContainsString('boom-msg', $registry->readHandoff($parent, $c1['artifactId']));
+            $this->assertStringContainsString('boom-msg', $this->handoffs($parent, $c1['artifactId'])[0]);
         } else {
             $this->assertSame(AgentArtifactStatusEnum::Cancelled, $art->status);
             $this->assertSame('cancelled', $map['status']);
             $this->assertSame(['subagent_progress' => $payload, 'handoff_markdown' => $map['handoff']], $complete->details);
         }
 
-        $this->assertCount(1, $registry->listHandoffHistory($parent, $c1['artifactId']));
+        $this->assertCount(1, $this->handoffs($parent, $c1['artifactId']));
         $commandBus->messages = [];
         $delivery->advance($lifecycle);
         $this->assertFileDoesNotExist($inputPath);
         $this->assertCount(0, $commandBus->messages);
-        $this->assertCount(1, $registry->listHandoffHistory($parent, $c1['artifactId']));
+        $this->assertCount(1, $this->handoffs($parent, $c1['artifactId']));
         if ('failed' === $scenario) {
-            $registry->update($parent, $c1['artifactId'], handoffContent: 'Newer handoff after resume');
-            $this->assertSame('Newer handoff after resume', $registry->readHandoff($parent, $c1['artifactId']));
-            $retrieved = self::getContainer()->get(AgentArtifactRetrievalService::class)->retrieve($parent, new AgentRetrieveArgumentsDTO(
+            $repo->reserveBatch('resume', $parent, 3, 'resume', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($c1['childRunId'], $c1['artifactId'], 's-nat', 'more', 'test/model', 'medium', resumeAfterSequence: 2));
+            ChildRunFixture::settle(self::getContainer(), $c1['childRunId'], AgentArtifactStatusEnum::Completed, 'Newer handoff after resume');
+            $retrieval = self::getContainer()->get(AgentArtifactRetrievalService::class);
+            $this->assertSame('Newer handoff after resume', $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(agent_id: $map['agent_id'], mode: 'handoff'))['handoff']);
+            $retrieved = $retrieval->retrieve($parent, new AgentRetrieveArgumentsDTO(
                 agent_id: $map['agent_id'], mode: $map['mode'], handoff_id: $map['handoff_id'],
             ));
             $this->assertSame($map['handoff_id'], $retrieved['handoff_id']);
@@ -486,7 +486,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 's-int', task: 'Interrupt me', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
         $repo->applyLaunchSuccessState($lifecycle, $startedAt);
-        $this->ensureArtifactReserved($parent, $c1['childRunId'], $c1['artifactId'], 's-int', 'Interrupt me');
 
         if ('running_projection' === $variant) {
             $this->appendChildEvents($c1['childRunId'], [RunEventTypeEnum::LlmStepCompleted->value, [
@@ -616,12 +615,11 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $complete = $commandBus->messages[0];
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
         $map = $complete->structuredContent;
-        $this->assertSame(self::getContainer()->get(AgentArtifactRegistry::class)->agentIdOf($parent, $c1['artifactId']), $map['agent_id']);
+        $this->assertSame($this->entry($c1['childRunId'])->agentId, $map['agent_id']);
         $this->assertCount(1, $complete->content);
         $this->assertStringContainsString("\nagent_id: {$map['agent_id']}", $complete->content[0]['text']);
 
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $art = $registry->get($parent, $c1['artifactId']);
+        $art = $this->entry($c1['childRunId']);
         $batchDone = $repo->findByLifecycleId($lifecycle);
 
         if ('timeout' === $kind) {
@@ -629,10 +627,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertStringContainsString('timed out', $complete->error['message'] ?? '');
             $this->assertArrayNotHasKey('cancelled', $complete->error);
             $this->assertOmittedCanonicalResult($complete, 'Child run timed out.');
-            $this->assertStringContainsString('timed out', strtolower($registry->readHandoff($parent, $c1['artifactId'])));
+            $this->assertStringContainsString('timed out', strtolower($this->handoffs($parent, $c1['artifactId'])[0]));
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
             $this->assertSame('Child run timed out.', $art->failureReason);
-            $this->assertSame('Timed out after '.$timeoutSecs.'s.', $art->summary ?? '');
+            $this->assertSame('Timed out after '.$timeoutSecs.'s.', $art->summary);
         } else {
             $this->assertTrue($complete->isError);
             $this->assertTrue($complete->details['cancelled'] ?? false);
@@ -684,7 +682,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         if (isset($snapshot)) {
             $this->assertSame(0, $snapshot->getBackgroundSnapshot()->activeSubagents);
         }
-        $this->assertEquals($art, $registry->get($parent, $c1['artifactId']));
+        $this->assertEquals($art, $this->entry($c1['childRunId']));
         $lifecycleService->advance($lifecycle);
         $this->assertSame([], $commandBus->messages);
     }
@@ -717,7 +715,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $lifecycle = $identities->batchLifecycleId($parent, 'call');
         ['childRunId' => $childRunId, 'artifactId' => $artifactId] = $identities->childIdentity($parent, 'call');
         $repo->reserveBatch($lifecycle, $parent, 1, 'call', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($childRunId, $artifactId, 'scout', 'inspect', 'test/model', 'medium'));
-        $this->ensureArtifactReserved($parent, $childRunId, $artifactId, 'scout', 'inspect');
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
         $this->appendChildEvents($childRunId, [RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 1]]);
         $path = self::getContainer()->get(SessionAgentArtifactPathResolver::class)->eventsPath($parent, $artifactId);
@@ -754,7 +751,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
             childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 'scout', task: 'Late start', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
-        $this->ensureArtifactReserved($parent, $c1['childRunId'], $c1['artifactId'], 'scout', 'Late start');
 
         $batch = $repo->findByLifecycleId($lifecycle);
         $this->assertNotNull($batch);
@@ -837,8 +833,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertTrue($complete->details['cancelled'] ?? false);
         $this->assertStringStartsWith('Subagent scout cancelled by parent run.', $complete->content[0]['text']);
 
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $this->assertSame(AgentArtifactStatusEnum::Cancelled, $registry->get($parent, $c1['artifactId'])->status);
+        $this->assertSame(AgentArtifactStatusEnum::Cancelled, $this->entry($c1['childRunId'])->status);
     }
 
     /** @return iterable<string, array{bool}> */
@@ -880,7 +875,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
         $this->assertSame(DeferredToolCompletionStatusEnum::Pending, $deferred->status($lifecycle));
         $this->assertNotNull($deferred->findMetadataByDeferredId($lifecycle)?->readyAt);
-        $this->ensureArtifactReserved($parent, $c1['childRunId'], $c1['artifactId'], 'scout', 'Child task');
 
         $this->appendChildEvents($c1['childRunId'],
             [RunEventTypeEnum::LlmStepCompleted->value, [
@@ -973,7 +967,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 'scout', task: 'Resume task', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
-        $this->ensureArtifactReserved($parent, $c1['childRunId'], $c1['artifactId'], 'scout', 'Resume task');
 
         $this->appendChildEvents($c1['childRunId'],
             [RunEventTypeEnum::LlmStepCompleted->value, [
@@ -1072,8 +1065,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $child = $factory->childIdentity($parent, 'call');
         $repo = $container->get(DeferredSubagentBatchRepository::class);
         $repo->reserveBatch($id, $parent, 1, 'call', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'inspect', 'deepseek/deepseek-v4-flash', 'medium'));
-        // Launch follows the child's artifact reservation, which assigns its agent_id.
-        $container->get(AgentArtifactRegistry::class)->create($parent, $child['artifactId'], $child['childRunId'], 'scout');
         $repo->applyLaunchSuccessState($id, new \DateTimeImmutable());
         $correlation = new DeferredToolCompletionCorrelation($id, $parent, 1, 'step', 1, 'key', 'call', $toolName, ['backgrounded' => true], 0);
         $state = new RunState($parent, RunStatus::Running, turnNo: 1, pendingToolCalls: ['call' => false], activeStepId: 'step');
@@ -1099,7 +1090,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $result = $container->get(ToolExecutionEndPayloadCodec::class)->fromEventPayload($end->payload)->result;
         $this->assertStringContainsString('Child invocation moved to background', $result['content'][0]['text']);
         $this->assertStringContainsString('Do not poll', $result['content'][0]['text']);
-        $agentId = $container->get(AgentArtifactRegistry::class)->agentIdOf($parent, $child['artifactId']);
+        $agentId = $this->entry($child['childRunId'])->agentId;
         $this->assertNotNull($agentId);
         $this->assertSame(['agent_id', 'status', 'message'], array_keys($result['structuredContent']));
         $this->assertSame('backgrounded', $result['structuredContent']['status']);
@@ -1121,7 +1112,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertSame([], $handler->handle($request, $state)->events, 'Duplicate launch intent cannot acknowledge twice.');
         $this->assertSame(DeferredToolCompletionStatusEnum::Completed, $container->get(DeferredToolCompletionRepositoryInterface::class)->status($id));
         $late = new TestMessageBus();
-        $dispatcher = new DeferredSubagentBatchCompletionDispatcher($container->get(DeferredToolCompletionRepositoryInterface::class), $repo, $late, new TestLogger(), $container->get(ToolLaunchInputStoreInterface::class), $container->get(SubagentChildRunArtifactFinalizer::class), $container->get(OutputCap::class), $container->get(AgentArtifactRegistry::class), $container->get(ClockInterface::class));
+        $dispatcher = new DeferredSubagentBatchCompletionDispatcher($container->get(DeferredToolCompletionRepositoryInterface::class), $repo, $late, new TestLogger(), $container->get(ToolLaunchInputStoreInterface::class), $container->get(SubagentChildRunHandoffRenderer::class), $factory, $container->get(OutputCap::class), $container->get(AgentArtifactRegistry::class), $container->get(ClockInterface::class));
         $outcome = new ChildRunTerminalOutcomeDTO(new ChildRunIdentityDTO($parent, $child['childRunId'], $child['artifactId'], 'scout', 'inspect'), AgentArtifactStatusEnum::Completed, summary: 'HANDOFF');
         $dispatcher->dispatchSingleCompletion(
             $repo->findByLifecycleId($id),
@@ -1153,8 +1144,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
     private function createSnapshotFactory(): DeferredSubagentBatchProgressSnapshotFactory
     {
         return new DeferredSubagentBatchProgressSnapshotFactory(
-            self::getContainer()->get(AgentArtifactRegistry::class),
-            new TestLogger(),
             self::getContainer()->get(ClockInterface::class),
         );
     }
@@ -1191,10 +1180,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertSame('handoff_history', $map['mode']);
         // The model reads only the text, so it must name the exact handoff.
         $this->assertStringContainsString('agent_retrieve agent_id='.$map['agent_id'].' mode=handoff_history handoff_id='.$map['handoff_id'], $completion->content[0]['text']);
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $artifactId = $registry->findByAgentId($correlation->runId, $map['agent_id'])?->artifactId;
-        $this->assertNotNull($artifactId);
-        $this->assertStringContainsString($diagnostic, $registry->readHandoffHistoryEntry($correlation->runId, $artifactId, $map['handoff_id']));
+        $retrieved = self::getContainer()->get(AgentArtifactRetrievalService::class)->retrieve($correlation->runId, new AgentRetrieveArgumentsDTO(
+            agent_id: $map['agent_id'], mode: 'handoff_history', handoff_id: $map['handoff_id'],
+        ));
+        $this->assertStringContainsString($diagnostic, $retrieved['handoff']);
     }
 
     private function buildLifecycle(TestMessageBus $commandBus, ?RuntimeEventSinkInterface $sink = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null, ?RunPresentationReader $presentationReader = null, ?AgentRunnerInterface $agentRunner = null, ?ClockInterface $clock = null): DeferredSubagentBatchLifecycleService
@@ -1212,7 +1201,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $commandBus,
             $completionLogger ?? new TestLogger(),
             $launchInputStore ?? self::getContainer()->get(ToolLaunchInputStoreInterface::class),
-            self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
+            self::getContainer()->get(SubagentChildRunHandoffRenderer::class),
+            new DeferredSubagentBatchIdentityFactory(),
             null === $docCap ? self::getContainer()->get(OutputCap::class) : new OutputCap(new OutputCapConfig(docCap: $docCap), new LockFactory(new InMemoryStore()), new TestLogger(), self::getContainer()->get(ToolRuntime::class)),
             self::getContainer()->get(AgentArtifactRegistry::class),
             self::getContainer()->get(ClockInterface::class),
@@ -1220,7 +1210,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $completion = new DeferredSubagentBatchCompletionService(
             self::getContainer()->get(SubagentChildRunHandoffRenderer::class),
             $completionDispatcher,
-            self::getContainer()->get(AgentArtifactRegistry::class),
             $presentationReader ?? self::getContainer()->get(RunPresentationReader::class),
             $completionLogger ?? new TestLogger(),
         );
@@ -1247,7 +1236,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $lifecycle = $identities->batchLifecycleId($parent, 'call');
         ['childRunId' => $childRunId, 'artifactId' => $artifactId] = $identities->childIdentity($parent, 'call');
         $repo->reserveBatch($lifecycle, $parent, 1, 'call', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($childRunId, $artifactId, 'scout', 'inspect', 'test/model', 'medium'));
-        $this->ensureArtifactReserved($parent, $childRunId, $artifactId, 'scout', 'inspect');
         $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
         $batch = $repo->findByLifecycleId($lifecycle);
         $this->registerCorrelation(new DeferredToolCompletionCorrelation($lifecycle, $parent, 1, 'step', 1, 'key', 'call', 'subagent', [], 0));
@@ -1255,7 +1243,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
         $this->buildLifecycle(new TestMessageBus(), completionLogger: $logger, presentationReader: $reader($childRunId))->advance($lifecycle);
 
-        return self::getContainer()->get(AgentArtifactRegistry::class)->readHandoff($parent, $artifactId);
+        return $this->handoffs($parent, $artifactId)[0];
     }
 
     /** @param array{string, array<string, mixed>} ...$events type and payload, committed to the child's own log */
@@ -1272,13 +1260,14 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class)->registerPending($correlation);
     }
 
-    private function ensureArtifactReserved(
-        string $parentRunId,
-        string $childRunId,
-        string $artifactId,
-        string $agentName,
-        string $task,
-    ): void {
-        self::getContainer()->get(AgentArtifactRegistry::class)->create($parentRunId, $artifactId, $childRunId, $agentName);
+    private function entry(string $childRunId): AgentArtifactEntryDTO
+    {
+        return self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($childRunId) ?? throw new \LogicException('No such child.');
+    }
+
+    /** @return list<string> the handoff files of a child */
+    private function handoffs(string $parentRunId, string $artifactId): array
+    {
+        return array_map(file_get_contents(...), glob(self::getContainer()->get(SessionAgentArtifactPathResolver::class)->resolveArtifactDir($parentRunId, $artifactId).'/handoffs/*'));
     }
 }

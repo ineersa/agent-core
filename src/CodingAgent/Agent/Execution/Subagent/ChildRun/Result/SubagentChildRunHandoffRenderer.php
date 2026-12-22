@@ -72,12 +72,12 @@ final class SubagentChildRunHandoffRenderer
             null === $agentId ? '' : "\nUse agent_retrieve (metadata/events/history) for partial child details.");
     }
 
-    public function formatChildCancelledMessage(string $displayName, string $agentId): string
+    public function formatChildCancelledMessage(string $displayName, ?string $agentId): string
     {
         return \sprintf("Subagent %s was cancelled.\n%sStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $displayName, $this->agentIdLine($agentId));
     }
 
-    public function formatCompletedResult(string $displayName, string $agentId, string $model, string $reasoning, string $finalMessages): string
+    public function formatCompletedResult(string $displayName, ?string $agentId, string $model, string $reasoning, string $finalMessages): string
     {
         $text = \sprintf(
             "Subagent %s completed.\n%s%s\n\nHandoff:\n\n%s",
@@ -90,7 +90,7 @@ final class SubagentChildRunHandoffRenderer
         return $this->limitInlineHandoff($text, $agentId, 'completed', $this->modelLine($model, $reasoning));
     }
 
-    public function formatFailedResult(string $displayName, string $agentId, string $model, string $reasoning, string $errorMsg): string
+    public function formatFailedResult(string $displayName, ?string $agentId, string $model, string $reasoning, string $errorMsg): string
     {
         $text = \sprintf("Subagent %s failed: %s\n%s%s",
             $displayName, $errorMsg, $this->agentIdLine($agentId), $this->modelLine($model, $reasoning));

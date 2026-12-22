@@ -63,7 +63,7 @@ use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
@@ -776,7 +776,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $batchId = $factory->batchLifecycleId($run, 'old-fork');
         $identity = $factory->childIdentity($run, 'old-fork');
         $child = $identity['childRunId'];
-        $c->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'fork');
         $batches = $c->get(DeferredSubagentBatchRepository::class);
         $children = $c->get(DeferredSubagentChildRepository::class);
         $batches->reserveBatch($batchId, $run, 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($child, $identity['artifactId'], 'fork', 'STALE_FORK', 'llama_cpp_test/test', 'medium'));
@@ -789,12 +788,12 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $cursor = 1; // The stored projection predates the canonical cancel command.
         $batches->applyBatchChildLifecycleProjection($batchId, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 0, $cursor, 'llama_cpp_test/test', 'medium'), $children->findByChildRunId($child)->projectionVersion, $batches->findByLifecycleId($batchId)->projectionVersion);
         $batches->claimInterruption($batchId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
-        $batches->markTerminalCompletionEnqueued($batchId, new \DateTimeImmutable(), $batches->findByLifecycleId($batchId)->projectionVersion);
+        $batches->markTerminalCompletionEnqueued($batchId, new \DateTimeImmutable(), $batches->findByLifecycleId($batchId)->projectionVersion, AgentArtifactStatusEnum::Cancelled);
         $foreignBatch = $factory->batchLifecycleId('other-owner', 'old-fork');
         $foreignChild = $factory->childIdentity('other-owner', 'old-fork');
         $batches->reserveBatch($foreignBatch, 'other-owner', 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($foreignChild['childRunId'], $foreignChild['artifactId'], 'fork', 'FOREIGN_FORK', 'llama_cpp_test/test', 'medium'));
         $batches->applyLaunchSuccessState($foreignBatch, new \DateTimeImmutable());
-        $batches->markTerminalCompletionEnqueued($foreignBatch, new \DateTimeImmutable(), $batches->findByLifecycleId($foreignBatch)->projectionVersion);
+        $batches->markTerminalCompletionEnqueued($foreignBatch, new \DateTimeImmutable(), $batches->findByLifecycleId($foreignBatch)->projectionVersion, AgentArtifactStatusEnum::Completed);
         if ($childEnded) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 0, 'agent_end', ['reason' => 'cancelled']));
         }
@@ -1570,7 +1569,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             ));
             $identity = $factory->childIdentity($run, $toolId);
             $childIds[] = $child = $identity['childRunId'];
-            $container->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'scout');
             $intent = new DeferredSubagentBatchChildIntentDTO($child, $identity['artifactId'], 'scout', 'Finish existing work.', 'llama_cpp_test/test', 'medium');
             $batches = $container->get(DeferredSubagentBatchRepository::class);
             $batches->reserveBatch($lifecycle, $run, 1, $toolId, $call->orderIndex, Clock::get()->now()->modify('+1 hour'), $intent);

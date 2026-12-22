@@ -182,7 +182,7 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
     private function decodeStored(array $wire): ?DeferredChildRunLifecycleProjectionDTO
     {
         $children = self::getContainer()->get(DeferredSubagentChildRepository::class);
-        $children->insertReservedChild('batch', new DeferredSubagentBatchChildIntentDTO('child', 'agent_1', 'scout', 'task', 'test/model', 'medium'));
+        $children->insertReservedChild('batch', 'parent', new DeferredSubagentBatchChildIntentDTO('child', 'agent_1', 'scout', 'task', 'test/model', 'medium'));
         self::getContainer()->get(Connection::class)->update('deferred_subagent_child', ['child_lifecycle_projection' => json_encode($wire, \JSON_THROW_ON_ERROR)], ['child_run_id' => 'child']);
 
         return $children->findByChildRunId('child')?->childLifecycleProjection;

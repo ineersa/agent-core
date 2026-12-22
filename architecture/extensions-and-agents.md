@@ -108,14 +108,14 @@ controller's `InProcessAgentSessionClient` does not publish runtime events.
 flowchart TD
     Parent[Parent model tool call] --> Kind{Tool name}
     Kind -->|subagent| Definition[Resolve named definition and task]
-    Kind -->|agent_resume| Existing[Resolve parent-owned child artifact]
+    Kind -->|agent_resume| Existing[Resolve parent-owned child by agent_id]
     Definition --> Policy[Model, reasoning, tools, MCP, skills, extensions]
     Existing --> Resume[Continue existing child run]
     Policy --> Create[Create distinct child session and run identity]
     Create --> Deferred[Deferred batch supervision]
     Resume --> Deferred
     Deferred --> Execute[Child runs on shared controller pools]
-    Execute --> Artifact[Persist parent-scoped handoff and metadata]
+    Execute --> Artifact[Write the handoff file and store the outcome]
     Artifact --> Settle[Settle waiting parent tool call]
     Retrieve[agent_retrieve] -->|Read only| Artifact
     Cancel[agent_cancel] -->|"Main-only: active direct child"| Stop[Request child run cancellation]
@@ -178,7 +178,7 @@ sequenceDiagram
         RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage
     end
     alt Child ended before an interruption was claimed
-        RC->>Artifact: Finalize handoff, metadata, bounded summaries
+        RC->>Artifact: Write the invocation's handoff file
         RC->>RC: CompleteDeferredToolCall, or DeliverBackgroundCompletionDTO if backgrounded
     else Claimed cancellation, or deadline passed
         RC->>Batch: Claim the timeout if nothing is claimed
@@ -189,11 +189,14 @@ sequenceDiagram
 ```
 
 Launch is idempotent. Every identity derives from the parent run and tool call, the
-artifact reservation accepts the same child again, and the child ignores a second
+reservation accepts the same child again, and the child ignores a second
 `StartRun`. A redelivered call therefore continues where the first attempt died. A
 committed child event also proves the launch when the tool worker could not record it.
 
-The child keeps one database row, owned by the call that launched it. An `agent_resume`
+The child keeps one database row, owned by the call that launched it. That row holds
+its `agent_id`; no file repeats it. The only files besides the child's event log are
+one immutable handoff per invocation and the parent's `lifetimes.json`, which records
+the children that the current parent lifetime launched or resumed. An `agent_resume`
 adds an invocation that names the child, its own task and the event sequence it starts
 after; the child row changes only when the child's log does. A child's current
 invocation is its latest resume that did not fail, or its launch. A resume that cannot

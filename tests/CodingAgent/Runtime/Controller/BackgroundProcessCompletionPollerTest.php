@@ -17,7 +17,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Application\Pipeline\BackgroundCompletionHandler;
@@ -25,6 +24,7 @@ use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Entity\BackgroundCompletionReceiptRepository;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
@@ -101,16 +101,13 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
-    public function testOwnedIdsKeepParentFirstAndDeduplicateChildrenAcrossSnapshots(): void
+    public function testOwnedIdsKeepParentFirstAndFollowNewChildren(): void
     {
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create('owned-parent', 'agent_parent_alias', 'owned-parent', 'scout');
-        $registry->create('owned-parent', 'agent_first', 'child', 'scout');
-        $registry->create('owned-parent', 'agent_duplicate', 'child', 'scout');
+        ChildRunFixture::create(self::getContainer(), 'owned-parent', 'agent_first', 'child', 'scout');
         $poller = $this->createPoller(self::getContainer()->get(ProcessStore::class), self::getContainer()->get(BackgroundProcessManager::class), 'different-configured-parent');
         $this->assertSame(['owned-parent', 'child'], $poller->resolveOwnedSessionIds('owned-parent'));
         $this->assertSame(['owned-parent', 'child'], $poller->resolveOwnedSessionIds('owned-parent'));
-        $registry->create('owned-parent', 'agent_new', 'new-child', 'scout');
+        ChildRunFixture::create(self::getContainer(), 'owned-parent', 'agent_new', 'new-child', 'scout');
         $this->assertSame(['owned-parent', 'child', 'new-child'], $poller->resolveOwnedSessionIds('owned-parent'));
     }
 
@@ -450,7 +447,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
                 logger: $this->createStub(LoggerInterface::class),
             ),
             logger: $this->createStub(LoggerInterface::class),
-            artifactRegistry: self::getContainer()->get(AgentArtifactRegistry::class),
+            children: self::getContainer()->get(DeferredSubagentChildRepository::class),
             receipts: self::getContainer()->get(BackgroundCompletionReceiptRepository::class),
             sessionId: '',
         );
@@ -522,13 +519,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
 
     public function testPollNotifiesChildSessionBackgroundCompletion(): void
     {
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create(
-            parentRunId: 'test-poller-run',
-            artifactId: 'agent_child_bg',
-            agentRunId: 'child-run-bg',
-            agentName: 'scout',
-        );
+        ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'agent_child_bg', 'child-run-bg');
 
         $logPath = $this->tmpDir.'/child-bg.log';
         file_put_contents($logPath, "child background output\n");
@@ -713,9 +704,8 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
     #[TestWith([100])]
     public function testEmptyOwnedTreeUsesOneCandidateSelect(int $children): void
     {
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         for ($index = 0; $index < $children; ++$index) {
-            $registry->create('test-poller-run', 'historical-'.$index, 'child-'.$index, 'test');
+            ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'historical-'.$index, 'child-'.$index, 'test');
         }
         $this->persistProcess(900001, $this->tmpDir.'/foreign.log', 'foreign', new \DateTimeImmutable(), new \DateTimeImmutable(), 0, BackgroundProcessStatusEnum::Finished, 'foreign');
         $logger = self::getContainer()->get('test.sql_logger');
@@ -726,7 +716,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         (new \ReflectionMethod($poller, 'poll'))->invoke($poller);
 
         $selects = array_filter($logger->records, static fn (array $record): bool => str_starts_with($record['context']['sql'] ?? '', 'SELECT'));
-        $this->assertCount(3, $selects, 'Historical children must not add per-child SELECTs.');
+        $this->assertCount(4, $selects, 'Historical children must not add per-child SELECTs.');
         $this->assertCount(2, array_filter($selects, static fn (array $record): bool => str_contains($record['context']['sql'], 'FROM background_process ')));
         $this->assertCount(1, array_filter($selects, static fn (array $record): bool => str_contains($record['context']['sql'], 'FROM background_completion_receipt ')));
         $this->assertSame([], $this->sentCommands);
@@ -874,8 +864,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
 
     public function testArtifactOwnershipSurvivesProjectionResetAndDiscoversIndependentChild(): void
     {
-        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create('test-poller-run', 'retained-artifact', 'retained-child', 'test');
+        ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'retained-artifact', 'retained-child', 'test');
         $repository = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $repository->replace(new RunState('test-poller-run', RunStatus::Completed));
         $repository->replace(new RunState('retained-child', RunStatus::Completed, parentRunId: 'test-poller-run'));
@@ -890,7 +879,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $poll->invoke($poller);
         $this->assertSame([], $this->sentCommands);
         // This independently registered child has never had an operational projection.
-        $registry->create('test-poller-run', 'independent-artifact', 'independent-child', 'test');
+        ChildRunFixture::create(self::getContainer(), 'test-poller-run', 'independent-artifact', 'independent-child', 'test');
         foreach (['test-poller-run', 'retained-child', 'independent-child', 'foreign'] as $index => $runId) {
             $logPath = $this->tmpDir.'/ownership-'.$index.'.log';
             file_put_contents($logPath, 'owned completion '.$index);
@@ -1024,7 +1013,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
                 logger: $this->createStub(LoggerInterface::class),
             ),
             logger: $logger ?? $this->createStub(LoggerInterface::class),
-            artifactRegistry: self::getContainer()->get(AgentArtifactRegistry::class),
+            children: self::getContainer()->get(DeferredSubagentChildRepository::class),
             receipts: self::getContainer()->get(BackgroundCompletionReceiptRepository::class),
             sessionId: $controllerSessionId,
         );

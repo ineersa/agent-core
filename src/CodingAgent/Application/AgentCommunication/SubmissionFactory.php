@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionInputDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -27,6 +28,7 @@ final readonly class SubmissionFactory
 {
     public function __construct(
         private AgentArtifactRegistry $artifacts,
+        private DeferredSubagentChildRepository $children,
         private DeferredSubagentBatchRepository $batches,
         private RunOperationalStatusReaderInterface $statuses,
         private CanonicalToolInvocationReader $invocations,
@@ -64,7 +66,7 @@ final readonly class SubmissionFactory
             if (null === $input->agent_id) {
                 throw new ToolCallException('agent_steer requires the child\'s agent_id.', retryable: false);
             }
-            $entry = $this->artifacts->findByAgentId($runId, $input->agent_id);
+            $entry = $this->children->findEntryByAgentId($runId, $input->agent_id);
             if (null === $entry) {
                 throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $input->agent_id), retryable: false);
             }
