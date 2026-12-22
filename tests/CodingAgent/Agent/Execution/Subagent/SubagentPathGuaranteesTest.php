@@ -578,6 +578,32 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report C');
     }
 
+    /** Release 0.4.4 kept these calls in a queue of their own. After an upgrade nothing delivers them again. */
+    #[TestWith(['subagent'])]
+    #[TestWith(['agent_resume'])]
+    public function testLaunchedCallThatNeverRegisteredAndIsNotRedeliveredStillGetsItsResult(string $tool): void
+    {
+        $call = ['subagent', ['agent' => 'scout', 'task' => 'inspect']];
+        if ('agent_resume' === $tool) {
+            $this->path->modelSays($this->launch(), 'Report A');
+            $call = ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']];
+        }
+        $this->path->modelCalls($this->parent, ['call-2' => $call]);
+        $worker = $this->path->toolWorker();
+        // It dies after it recorded the launch, and before it takes the run lock for the registration.
+        $this->path->runUntil($worker, 'UPDATE deferred_subagent_batch SET launch_status', 'FROM run_operational_state');
+        unset($worker);
+        gc_collect_cycles();
+        $this->path->pump();
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        $this->assertSame('launched', $db->fetchOne("SELECT launch_status FROM deferred_subagent_batch WHERE parent_tool_call_id = 'call-2'"));
+        $this->restart();
+        $this->path->modelSays($this->childRunId(), 'Report B');
+
+        $this->assertDelivered('call-2', 'Report B');
+        $this->assertTrue($this->path->awaitsModel($this->parent));
+    }
+
     /** @return iterable<string, array{string, string}> */
     public static function lateReservations(): iterable
     {

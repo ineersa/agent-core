@@ -41,6 +41,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 - A subagent launch interrupted by a crash now continues with one running child.
   Before, the repeated launch could fail while its child kept running.
+- A `subagent` or `agent_resume` call that an earlier release left unfinished in a
+  crash gets its result when the session is opened again.
 - An `agent_resume` that cannot start leaves the child as it was, so it can be
   resumed again.
 - An `agent_resume` that failed because the project database could not be read or
