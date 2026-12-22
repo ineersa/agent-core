@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
  * Structured progress is retained as a runtime DTO; no Symfony, Protocol,
  * TUI, or AgentCore orchestration is needed here.
  *
- * The {@see TranscriptProjector} facade in ProjectionPipeline injects
+ * The {@see TranscriptProjector} facade in ProjectionPipeline owns
  * this and feeds blocks from Symfony subscriber handlers.
  */
 final class TranscriptProjectionState

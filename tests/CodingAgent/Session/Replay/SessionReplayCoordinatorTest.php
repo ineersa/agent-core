@@ -116,7 +116,8 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertCount(1, $result->state->messages);
         $this->assertNotEmpty($result->blocks);
         $this->assertSame(filesize($this->path), $result->endOffset);
-        $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
+        // Each replay projects into fresh state, so a repeated one yields the same view.
+        $this->assertEquals($result->blocks, $this->coordinator->reconstruct(RunState::queued('coordinated'), withTranscript: true)?->blocks);
     }
 
     public function testRewindingToFirstPromptDropsTheArchivedTimer(): void
@@ -206,7 +207,8 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->write(1, 0, 'run_started', ['payload' => ['messages' => [$this->message('root')]]]);
         $this->write(3, 1, 'turn_advanced', ['turn_no' => 1]);
         $this->write(5, 1, 'agent_end', ['reason' => 'completed']);
-        $this->coordinator->reconstruct(RunState::queued('coordinated'));
+        $clean = $this->coordinator->reconstruct(RunState::queued('coordinated'), withTranscript: true);
+        $this->assertNotEmpty($clean?->blocks);
         $bytes = file_get_contents($this->path);
         $this->assertIsString($bytes);
         file_put_contents($this->path, str_replace('"seq":3', '"seq":4', $bytes));
@@ -216,7 +218,9 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('does not match', $exception->getMessage());
         }
-        $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
+        // The failed read leaves no blocks for the next one.
+        file_put_contents($this->path, $bytes);
+        $this->assertEquals($clean->blocks, $this->coordinator->reconstruct(RunState::queued('coordinated'), withTranscript: true)?->blocks);
     }
 
     public function testHistoricalSelectionFencesArchivedOperationsOnPreviewAndColdRecovery(): void
@@ -272,7 +276,6 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         $this->assertContains('tool_result_complete-2', $ids);
         $this->assertCount(4, $view->state->messages);
         $this->assertSame([], $view->state->pendingToolCalls);
-        $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
     }
 
     public function testHistoricalGoalToolCallsAndFollowUpsReplayAndRender(): void
@@ -328,7 +331,6 @@ final class SessionReplayCoordinatorTest extends IsolatedKernelTestCase
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('no compatible replay records', $exception->getMessage());
         }
-        $this->assertSame([], static::getContainer()->get('owner.replay.transcript_projector')->blocks());
     }
 
     #[DataProvider('questionCancellation')]

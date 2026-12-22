@@ -8,9 +8,10 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\ChildRunTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /**
- * Full-stream child run replay projection using an isolated TranscriptProjector instance.
+ * Full-stream child run replay projection using its own TranscriptProjector instance.
  *
  * Does not apply retained-history filtering (unlike SessionTranscriptProvider).
  */
@@ -19,7 +20,7 @@ final readonly class ChildRunTranscriptSnapshotProvider
     public function __construct(
         private EventStoreInterface $eventStore,
         private RuntimeEventMapper $eventMapper,
-        private TranscriptProjector $transcriptProjector,
+        private EventDispatcherInterface $eventDispatcher,
     ) {
     }
 
@@ -43,18 +44,13 @@ final readonly class ChildRunTranscriptSnapshotProvider
             }
         }
 
-        $this->transcriptProjector->reset();
-
+        $projector = new TranscriptProjector($this->eventDispatcher);
         foreach ($replayEvents as $runtimeEvent) {
-            $this->transcriptProjector->accept($runtimeEvent);
+            $projector->accept($runtimeEvent);
         }
 
-        $blocks = $this->transcriptProjector->blocks();
-        // The shared projector must not retain the child's blocks after the snapshot returns.
-        $this->transcriptProjector->reset();
-
         return new ChildRunTranscriptSnapshotDTO(
-            $blocks,
+            $projector->blocks(),
             $replayEvents,
             $maxSeq,
         );

@@ -20,9 +20,7 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogStoreInterface;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\AssistantStreamProjectionSubscriber;
-use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -54,7 +52,6 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -100,10 +97,7 @@ final class TuiSessionCompositionTest extends TestCase
         );
 
         $this->factory = new TuiSessionCompositionFactory(
-            projectors: new ServiceLocator([
-                'parent' => fn (): TranscriptProjector => $this->makeProjector(),
-                'child' => fn (): TranscriptProjector => $this->makeProjector(),
-            ]),
+            eventDispatcher: $this->projectionDispatcher(),
             commandCatalog: new SlashCommandCatalog(),
             denormalizer: SubagentProgressSerializerTestSupport::denormalizer(),
             boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),
@@ -177,13 +171,13 @@ final class TuiSessionCompositionTest extends TestCase
         $this->assertFalse($scope2->promptHistory->isNavigating());
     }
 
-    private function makeProjector(): TranscriptProjector
+    private function projectionDispatcher(): EventDispatcher
     {
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(new UserMessageProjectionSubscriber());
         $dispatcher->addSubscriber(new AssistantStreamProjectionSubscriber());
 
-        return new TranscriptProjector($dispatcher, new TranscriptProjectionState());
+        return $dispatcher;
     }
 
     private function tui(): Tui

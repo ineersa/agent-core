@@ -31,7 +31,6 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
 use Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
-use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -61,7 +60,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
             $sources,
             new RunStateReducer($serializer, $codec, messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory()),
             new RuntimeEventMapper($dispatcher, $codec, $serializer),
-            SessionProviderTestFactory::projector(),
+            $dispatcher,
             new NullLogger(),
             new InMemoryCommandStore(),
         ));

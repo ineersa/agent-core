@@ -16,12 +16,15 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
  * Accepts typed {@see RuntimeEvent} instances, wraps them in a
  * {@see TranscriptProjectionEvent}, and dispatches through Symfony's
  * EventDispatcher to family-grouped subscriber classes.
+ *
+ * Not a shared service: every replay, snapshot and session creates its own
+ * projector, so no projection state crosses them.
  */
 final readonly class TranscriptProjector
 {
     public function __construct(
         private EventDispatcherInterface $eventDispatcher,
-        private TranscriptProjectionState $state,
+        private TranscriptProjectionState $state = new TranscriptProjectionState(),
     ) {
     }
 
