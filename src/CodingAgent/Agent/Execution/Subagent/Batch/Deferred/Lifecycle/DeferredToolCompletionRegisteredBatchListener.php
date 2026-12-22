@@ -33,13 +33,14 @@ final readonly class DeferredToolCompletionRegisteredBatchListener
         if (null !== $batch->interruptionKind) {
             return;
         }
+        // First: once the call is in the background, a redelivery after a crash no longer gets here.
+        if (null !== $batch->deadlineAt) {
+            $this->lifecycle->scheduleTimeout($batch->lifecycleId, $batch->deadlineAt);
+        }
         if (true === ($correlation->arguments['backgrounded'] ?? false)) {
             // Registration must precede owner admission; the owner rechecks
             // terminal races before acknowledging this exact invocation.
             $this->commandBus->dispatch(new BackgroundChildInvocationDTO($correlation->runId, $batch->lifecycleId, $correlation->toolCallId));
-        }
-        if (null !== $batch->deadlineAt) {
-            $this->lifecycle->scheduleTimeout($batch->lifecycleId, $batch->deadlineAt);
         }
     }
 }

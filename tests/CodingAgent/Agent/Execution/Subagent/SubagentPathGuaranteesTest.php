@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
+use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
@@ -360,6 +361,22 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertStringContainsString('from-the-child', json_encode($result['result']['content'], \JSON_THROW_ON_ERROR));
         $this->path->modelSays($child, 'Report A');
         $this->assertDelivered('call-1', 'Report A');
+    }
+
+    /** The redelivered call is already settled in the background, so nothing after the crash sets the timer again. */
+    public function testBackgroundedChildKeepsItsDeadlineWhenTheToolWorkerDies(): void
+    {
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect', 'backgrounded' => true]]]);
+        $this->path->killToolWorkerAt(BackgroundChildInvocationDTO::class, true);
+        $this->path->pump();
+        $this->path->redeliverTool();
+        $this->assertDelivered('call-1', 'moved to background');
+        $child = $this->childRunId();
+        $this->assertTrue($this->path->awaitsModel($child));
+
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+        $this->assertStopRequested($child);
     }
 
     public function testBackgroundCompletionIsDeliveredOnce(): void

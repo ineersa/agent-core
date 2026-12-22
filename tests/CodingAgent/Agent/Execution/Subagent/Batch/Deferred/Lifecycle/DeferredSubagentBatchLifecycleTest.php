@@ -148,12 +148,12 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertCount($backgrounded ? 3 : 2, $regBus->messages);
         $this->assertInstanceOf(DeliverDeferredSubagentBatchLifecycleMessage::class, $regBus->messages[0]);
         if ($backgrounded) {
-            $request = $regBus->messages[1];
+            $request = $regBus->messages[2];
             $this->assertInstanceOf(BackgroundChildInvocationDTO::class, $request);
             $this->assertSame($lifecycle, $request->lifecycleId);
             $this->assertSame($tool, $request->toolCallId);
         }
-        $this->assertEquals(new DeliverDeferredSubagentBatchLifecycleMessage($lifecycle), $regBus->messages[$backgrounded ? 2 : 1], 'The timer is the same wake-up.');
+        $this->assertEquals(new DeliverDeferredSubagentBatchLifecycleMessage($lifecycle), $regBus->messages[1], 'The timer is the same wake-up.');
 
         // The parent commit claims the intent; a later registration only wakes the invocation.
         $hook = new DeferredSubagentBatchParentCancelHookSubscriber($repo);
@@ -944,7 +944,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $handler = $container->get(BackgroundChildInvocationHandler::class);
         $this->registerCorrelation($correlation);
         $listener(new DeferredToolCompletionRegisteredEvent($correlation));
-        $request = $bus->messages[1];
+        $request = $bus->messages[2];
         $this->assertInstanceOf(BackgroundChildInvocationDTO::class, $request);
         if ($terminalFirst) {
             $batch = $repo->findByLifecycleId($id);
