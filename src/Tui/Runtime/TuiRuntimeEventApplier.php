@@ -213,7 +213,6 @@ final readonly class TuiRuntimeEventApplier
             RuntimeEventTypeEnum::RunCancelled->value,
             RuntimeEventTypeEnum::TurnCancelled->value,
             RuntimeEventTypeEnum::RunFailed->value,
-            RuntimeEventTypeEnum::TurnFailed->value,
         ], true)) {
             // Cancel/fail terminals drop any still-pending queued commands from the
             // ending turn; they will not be applied on the discarded tail.
@@ -222,7 +221,7 @@ final readonly class TuiRuntimeEventApplier
             $state->isCompacting = false;
         }
 
-        if (\in_array($event->type, [RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::TurnFailed->value], true)
+        if (RuntimeEventTypeEnum::RunFailed->value === $event->type
             && [] !== $state->queuedFollowUps) {
             // Failure must not start another turn or leave hidden input that a
             // later compaction could dispatch. Return it to the user's editor.

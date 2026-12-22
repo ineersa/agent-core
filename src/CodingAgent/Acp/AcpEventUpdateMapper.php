@@ -28,8 +28,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
  * Maps the runtime events of a session to ACP session updates.
  *
  * A prompt turn ends on the terminal run event only: run.completed, run.failed or run.cancelled.
- * turn.completed and turn.failed have no producer, and turn.cancelled only reports the aborted LLM
- * step that precedes run.cancelled.
+ * turn.cancelled only reports the aborted LLM step that precedes run.cancelled.
  *
  * What the assistant streams goes out as it comes, and a completion (of a block, then of its
  * message) goes out with the part of it that did not stream: the runtime reports complete text

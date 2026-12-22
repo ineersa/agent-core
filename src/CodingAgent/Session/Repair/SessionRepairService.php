@@ -34,7 +34,7 @@ use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RepairResult;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
-use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
+use Ineersa\CodingAgent\Session\History\HistoryReplayPlan;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Exception\ExceptionInterface as SerializerException;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -59,7 +59,6 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
         private NormalizerInterface&DenormalizerInterface $serializer,
         private RunCommit $runCommit,
         private CommandMailboxPolicy $mailbox,
-        private HistoryReplayFilter $historyReplayFilter,
         private DeferredSubagentBatchRepository $deferredBatches,
         private DeferredToolCompletionRepository $deferred,
         private RunHistorySourceProviderInterface $sources,
@@ -186,7 +185,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
     /** @param list<RunEvent> $events */
     private function retainedReplay(string $runId, array $events): RunState
     {
-        return $this->runStateReducer->replay(RunState::queued($runId), $this->historyReplayFilter->filter($events))->with([
+        return $this->runStateReducer->replay(RunState::queued($runId), HistoryReplayPlan::filter($events))->with([
             'lastSeq' => $this->replayEventPreparer->maxSequence($events),
         ]);
     }
@@ -573,13 +572,9 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
             }
         }
 
-        $persisted = $hypotheticalReplay->with([
-            'version' => $storedState->version,
-        ]);
-
         return new SessionRepairPlan(
             $storedState,
-            $persisted,
+            $hypotheticalReplay,
             $proposedEvents,
             $leadingActions,
             new RepairResult(
@@ -595,7 +590,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function terminalReasonIs(array $sorted, RunState $replayed, RunStatus $status, string $reason): bool
     {
-        $sorted = $this->historyReplayFilter->filter($sorted);
+        $sorted = HistoryReplayPlan::filter($sorted);
         if ($status === $replayed->status) {
             return true;
         }
@@ -730,7 +725,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function hasCancellationContext(array $events): bool
     {
-        $events = $this->historyReplayFilter->filter($events);
+        $events = HistoryReplayPlan::filter($events);
         foreach ($events as $event) {
             if (RunEventTypeEnum::AgentCommandApplied->value !== $event->type) {
                 continue;
@@ -754,7 +749,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function llmStepRemainedIncomplete(array $events, RunState $replayed): bool
     {
-        $events = $this->historyReplayFilter->filter($events);
+        $events = HistoryReplayPlan::filter($events);
         $operation = $replayed->currentOperation;
         if (null === $operation || [] !== $replayed->pendingShellToolCalls) {
             return false;
@@ -779,7 +774,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function hasDurableToolEnd(array $events, string $toolCallId): bool
     {
-        $events = $this->historyReplayFilter->filter($events);
+        $events = HistoryReplayPlan::filter($events);
         foreach ($events as $event) {
             if (!\in_array($event->type, [RunEventTypeEnum::ToolExecutionEnd->value, RunEventTypeEnum::ToolCallAcknowledged->value], true)) {
                 continue;
@@ -825,7 +820,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function toolCallInfoFromEvents(array $events): array
     {
-        $events = $this->historyReplayFilter->filter($events);
+        $events = HistoryReplayPlan::filter($events);
         $map = [];
 
         foreach ($events as $event) {
@@ -873,7 +868,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
      */
     private function currentOperationRedrive(string $runId, bool $apply, array $events, RunState $state, array $leadingActions): RepairResult|SessionRepairPlan|null
     {
-        $events = $this->historyReplayFilter->filter($events);
+        $events = HistoryReplayPlan::filter($events);
         $effects = [];
         $operation = $state->currentOperation;
         $standaloneShellOperation = false;
@@ -940,7 +935,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
 
         // Explicit repair authorizes these ordinary sends. Canonical start events
         // establish identity and input, not whether an external tool already acted.
-        return new SessionRepairPlan($stored, $state->with(['version' => $stored->version]), [], $leadingActions, new RepairResult(false, false, 'Active operation redrive requested. Sends run after owner-lock release; failed sends produce a runtime error notification. External effects may already have occurred.', activeOperationsRedriven: \count($effects)), $effects);
+        return new SessionRepairPlan($stored, $state, [], $leadingActions, new RepairResult(false, false, 'Active operation redrive requested. Sends run after owner-lock release; failed sends produce a runtime error notification. External effects may already have occurred.', activeOperationsRedriven: \count($effects)), $effects);
     }
 
     private function repairAdvance(RunState $state): AdvanceRun

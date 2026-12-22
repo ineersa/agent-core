@@ -43,7 +43,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
     {
         $container = static::getContainer();
         $logger = new TestLogger();
-        $coordinator = new SessionReplayCoordinator($container->get(RunHistorySourceProviderInterface::class), $container->get(RunStateReducer::class), $container->get(RuntimeEventMapper::class), $container->get('owner.replay.transcript_projector'), $logger, $container->get(CommandStoreInterface::class));
+        $coordinator = new SessionReplayCoordinator($container->get(RunHistorySourceProviderInterface::class), $container->get(RunStateReducer::class), $container->get(RuntimeEventMapper::class), $container->get('event_dispatcher'), $logger, $container->get(CommandStoreInterface::class));
         $container->set(SessionReplayCoordinator::class, $coordinator);
         $sink = new RecordingRuntimeEventSink();
         $container->set(SessionMaintenanceHandler::class, new SessionMaintenanceHandler(
@@ -82,7 +82,6 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(1, $registry->requireLoaded($run)->turnNo);
         $this->assertNull($registry->requireLoaded($run)->currentOperation);
         $this->assertCount(1, array_filter($logger->records, static fn ($record): bool => 'session_replay.reconstructed' === $record['message']));
-        $this->assertSame([], $container->get('owner.replay.transcript_projector')->blocks());
         $body = file_get_contents($sessions->resolveSessionsBasePath().'/'.$run.'/runtime/bootstrap/'.$cut['bootstrap_id'].'.jsonl');
         $this->assertNotFalse($body);
         $this->assertStringContainsString('old prompt', $body);
@@ -90,7 +89,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         $container->get(SessionBootstrapSpoolStore::class)->cancel($run);
     }
 
-    public function testWarmPreparationKeepsTheExactOwnerStateAndReleasesTemporaryProjection(): void
+    public function testWarmPreparationKeepsTheExactOwnerState(): void
     {
         $container = static::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('warm bootstrap');
@@ -106,7 +105,6 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame($owner, $producer->prepare($run));
         $descriptor = $producer->seal();
         $this->assertSame($owner, $container->get(ActiveRunContextInterface::class)->requireLoaded($run));
-        $this->assertSame([], $container->get('owner.replay.transcript_projector')->blocks());
         $container->get(SessionBootstrapSpoolStore::class)->acknowledge($descriptor);
     }
 

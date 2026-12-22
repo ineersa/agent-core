@@ -26,8 +26,6 @@ use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeErrorCaptureConfig;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
-use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
@@ -66,7 +64,6 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
-use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -603,10 +600,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         );
         $sessionInit = new SessionInitializer($sessionStore, new TranscriptBlockFactory(), $modelService, $modelResolver);
         $composition = new TuiSessionCompositionFactory(
-            projectors: new ServiceLocator([
-                'parent' => static fn (): TranscriptProjector => new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),
-                'child' => static fn (): TranscriptProjector => new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState()),
-            ]),
+            eventDispatcher: new EventDispatcher(),
             commandCatalog: new SlashCommandCatalog(),
             denormalizer: SubagentProgressSerializerTestSupport::denormalizer(),
             boundary: new RuntimeExceptionBoundary(new RuntimeErrorCaptureConfig(), new NullLogger()),

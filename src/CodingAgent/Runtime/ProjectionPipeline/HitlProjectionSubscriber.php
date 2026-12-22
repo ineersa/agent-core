@@ -10,9 +10,8 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
- * Projects human-input and approval events into Question and Approval
- * transcript blocks, including status transitions (answered/rejected,
- * approved/rejected).
+ * Projects human-input events, approvals included, into Question transcript
+ * blocks and marks the answered ones.
  */
 final readonly class HitlProjectionSubscriber implements EventSubscriberInterface
 {
@@ -21,14 +20,8 @@ final readonly class HitlProjectionSubscriber implements EventSubscriberInterfac
         return [
             RuntimeEventTypeEnum::HumanInputRequested->value => 'onHumanInputRequested',
             RuntimeEventTypeEnum::HumanInputAnswered->value => 'onHumanInputAnswered',
-            RuntimeEventTypeEnum::HumanInputRejected->value => 'onHumanInputRejected',
-            RuntimeEventTypeEnum::ApprovalRequested->value => 'onApprovalRequested',
-            RuntimeEventTypeEnum::ApprovalApproved->value => 'onApprovalApproved',
-            RuntimeEventTypeEnum::ApprovalRejected->value => 'onApprovalRejected',
         ];
     }
-
-    // ── Human input (questions) ──────────────────────────────────────────────
 
     public function onHumanInputRequested(TranscriptProjectionEvent $event): void
     {
@@ -93,102 +86,6 @@ final readonly class HitlProjectionSubscriber implements EventSubscriberInterfac
 
         $state->updateBlock($blockId, $block->with(
             text: $block->text.('' !== $answer ? " → {$answer}" : ' → (answered)'),
-            meta: $meta,
-        ));
-    }
-
-    public function onHumanInputRejected(TranscriptProjectionEvent $event): void
-    {
-        $p = $event->payload();
-        $state = $event->state;
-        $questionId = (string) ($p['question_id'] ?? '');
-        $blockId = 'hitl_'.$questionId;
-        $block = $state->getBlock($blockId);
-
-        if (null === $block) {
-            return;
-        }
-
-        $meta = $block->meta;
-        $meta['status'] = 'rejected';
-
-        $state->updateBlock($blockId, $block->with(
-            text: $block->text.' (rejected)',
-            meta: $meta,
-        ));
-    }
-
-    // ── Approval ─────────────────────────────────────────────────────────────
-
-    public function onApprovalRequested(TranscriptProjectionEvent $event): void
-    {
-        $p = $event->payload();
-        $state = $event->state;
-        $requestId = (string) ($p['request_id'] ?? '');
-        $prompt = (string) ($p['prompt'] ?? '');
-        $blockId = 'approval_'.$requestId;
-
-        $meta = [
-            'request_id' => $requestId,
-            'prompt' => $prompt,
-            'status' => 'pending',
-        ];
-        if (isset($p['tool_call_id'])) {
-            $meta['tool_call_id'] = $p['tool_call_id'];
-        }
-        if (isset($p['tool_name'])) {
-            $meta['tool_name'] = $p['tool_name'];
-        }
-
-        $state->addBlock(new TranscriptBlock(
-            id: $blockId,
-            kind: TranscriptBlockKindEnum::Approval,
-            runId: $event->runId(),
-            seq: $state->nextSeq(),
-            text: "Approve: {$prompt}",
-            meta: $meta,
-            streaming: false,
-        ));
-    }
-
-    public function onApprovalApproved(TranscriptProjectionEvent $event): void
-    {
-        $p = $event->payload();
-        $state = $event->state;
-        $requestId = (string) ($p['request_id'] ?? '');
-        $blockId = 'approval_'.$requestId;
-        $block = $state->getBlock($blockId);
-
-        if (null === $block) {
-            return;
-        }
-
-        $meta = $block->meta;
-        $meta['status'] = 'approved';
-
-        $state->updateBlock($blockId, $block->with(
-            text: $block->text.' ✓',
-            meta: $meta,
-        ));
-    }
-
-    public function onApprovalRejected(TranscriptProjectionEvent $event): void
-    {
-        $p = $event->payload();
-        $state = $event->state;
-        $requestId = (string) ($p['request_id'] ?? '');
-        $blockId = 'approval_'.$requestId;
-        $block = $state->getBlock($blockId);
-
-        if (null === $block) {
-            return;
-        }
-
-        $meta = $block->meta;
-        $meta['status'] = 'rejected';
-
-        $state->updateBlock($blockId, $block->with(
-            text: $block->text.' ✗',
             meta: $meta,
         ));
     }

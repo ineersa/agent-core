@@ -135,7 +135,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
             $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $eventSpecs);
             $nextState = $state->with([
                 'status' => RunStatus::Cancelled,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => [],
                 'currentToolCalls' => [],
@@ -198,7 +197,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
 
             $nextState = $state->with([
                 'status' => RunStatus::Failed,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($eventSpecs),
                 'pendingToolCalls' => [],
                 'currentToolCalls' => [],
@@ -273,7 +271,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                 toolName: $toolCall['name'],
                 args: $toolCall['args'],
                 orderIndex: $toolCall['order_index'],
-                toolIdempotencyKey: $toolCall['tool_idempotency_key'],
                 mode: $policy['mode']->value,
                 timeoutSeconds: $policy['timeout_seconds'],
                 argSchema: $toolSchemas[$toolCall['name']] ?? null,
@@ -345,12 +342,10 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
 
             $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $eventSpecs);
 
-            // The mailbox result is the same lineage as $state (same version/
-            // lastSeq), so with() on it is equivalent to the previous mixed
-            // construction.
+            // The mailbox result is the same lineage as $state (same lastSeq), so
+            // with() on it is equivalent to the previous mixed construction.
             $nextState = $stateAfterBoundary->with([
                 'status' => $shouldContinue ? RunStatus::Running : RunStatus::Completed,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => [],
                 'currentToolCalls' => [],
@@ -389,7 +384,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
 
         $nextState = $state->with([
             'status' => RunStatus::Running,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'pendingToolCalls' => $pendingToolCalls,
             'currentToolCalls' => $currentToolCalls,

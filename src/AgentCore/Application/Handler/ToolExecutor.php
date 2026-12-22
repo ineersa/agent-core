@@ -67,7 +67,6 @@ final class ToolExecutor implements ToolExecutorInterface
         $policy = $this->resolvePolicy($toolCall);
         $runId = $this->runId($toolCall);
         $cancelToken = $this->cancellationToken($toolCall);
-        $toolIdempotencyKey = $toolCall->toolIdempotencyKey;
 
         if (null !== $runId) {
             $existingByCall = $this->resultStore->findByRunToolCall($runId, $toolCall->toolCallId);
@@ -76,28 +75,7 @@ final class ToolExecutor implements ToolExecutorInterface
                     toolCall: $toolCall,
                     existing: $existingByCall,
                     policy: $policy,
-                    toolIdempotencyKey: $toolIdempotencyKey,
-                    reason: 'run_tool_call_dedupe',
                 );
-            }
-        }
-
-        if (null !== $toolIdempotencyKey && '' !== $toolIdempotencyKey) {
-            $existingByToolIdempotency = $this->resultStore->findByToolAndIdempotencyKey($toolCall->toolName, $toolIdempotencyKey);
-            if (null !== $existingByToolIdempotency) {
-                $reused = $this->reuseResult(
-                    toolCall: $toolCall,
-                    existing: $existingByToolIdempotency,
-                    policy: $policy,
-                    toolIdempotencyKey: $toolIdempotencyKey,
-                    reason: 'tool_idempotency_reuse',
-                );
-
-                if (null !== $runId) {
-                    $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $reused);
-                }
-
-                return $reused;
             }
         }
 
@@ -105,7 +83,6 @@ final class ToolExecutor implements ToolExecutorInterface
             return $this->rememberAndReturn(
                 toolCall: $toolCall,
                 policy: $policy,
-                toolIdempotencyKey: $toolIdempotencyKey,
                 result: $this->errorResult(
                     toolCallId: $toolCall->toolCallId,
                     toolName: $toolCall->toolName,
@@ -174,7 +151,7 @@ final class ToolExecutor implements ToolExecutorInterface
         // Per-tool timeoutSeconds is cooperative ToolContext metadata only: ToolExecutor
         // never rewrites a successful handler result based on elapsed duration.
         if ($this->isHumanInputSuspension($result)) {
-            return $this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs);
+            return $this->withExecutionMetadata($result, $policy, $durationMs);
         }
 
         // Processors promote extension control flags before cancellation
@@ -226,7 +203,6 @@ final class ToolExecutor implements ToolExecutorInterface
         return $this->rememberAndReturn(
             toolCall: $toolCall,
             policy: $policy,
-            toolIdempotencyKey: $toolIdempotencyKey,
             result: $result,
             durationMs: $durationMs,
         );
@@ -389,26 +365,25 @@ final class ToolExecutor implements ToolExecutorInterface
     private function rememberAndReturn(
         ToolCall $toolCall,
         ToolExecutionPolicy $policy,
-        ?string $toolIdempotencyKey,
         ToolResult $result,
         ?float $durationMs = null,
     ): ToolResult {
         // Processing and cancellation arbitration have already finished.
         // Coordination markers retain their separate in-process dedupe path.
         if ($this->isDeferredOutcomeResult($result)) {
-            $coordinationResult = $this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs);
+            $coordinationResult = $this->withExecutionMetadata($result, $policy, $durationMs);
             $runId = $this->runId($toolCall);
             if (null !== $runId) {
-                $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $coordinationResult);
+                $this->resultStore->remember($runId, $toolCall->toolCallId, $coordinationResult);
             }
 
             return $coordinationResult;
         }
-        $normalized = ToolResultText::finalize($this->withExecutionMetadata($result, $policy, $toolIdempotencyKey, $durationMs));
+        $normalized = ToolResultText::finalize($this->withExecutionMetadata($result, $policy, $durationMs));
 
         $runId = $this->runId($toolCall);
         if (null !== $runId) {
-            $this->resultStore->remember($runId, $toolCall->toolCallId, $toolCall->toolName, $toolIdempotencyKey, $normalized);
+            $this->resultStore->remember($runId, $toolCall->toolCallId, $normalized);
         }
 
         return $normalized;
@@ -418,8 +393,6 @@ final class ToolExecutor implements ToolExecutorInterface
         ToolCall $toolCall,
         ToolResult $existing,
         ToolExecutionPolicy $policy,
-        ?string $toolIdempotencyKey,
-        string $reason,
     ): ToolResult {
         $reused = new ToolResult(
             toolCallId: $toolCall->toolCallId,
@@ -430,13 +403,12 @@ final class ToolExecutor implements ToolExecutorInterface
             structuredContent: $existing->structuredContent,
         );
 
-        return $this->withExecutionMetadata($reused, $policy, $toolIdempotencyKey, null, $reason);
+        return $this->withExecutionMetadata($reused, $policy, null, 'run_tool_call_dedupe');
     }
 
     private function withExecutionMetadata(
         ToolResult $result,
         ToolExecutionPolicy $policy,
-        ?string $toolIdempotencyKey,
         ?float $durationMs,
         ?string $reusedReason = null,
     ): ToolResult {
@@ -446,10 +418,6 @@ final class ToolExecutor implements ToolExecutorInterface
 
         $details['mode'] = $policy->mode->value;
         $details['timeout_seconds'] = $policy->timeoutSeconds;
-
-        if (null !== $toolIdempotencyKey && '' !== $toolIdempotencyKey) {
-            $details['tool_idempotency_key'] = $toolIdempotencyKey;
-        }
 
         if (null !== $durationMs) {
             $details['duration_ms'] = max(0, (int) round($durationMs));

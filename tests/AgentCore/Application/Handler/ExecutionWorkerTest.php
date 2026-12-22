@@ -165,7 +165,6 @@ final class ExecutionWorkerTest extends TestCase
             toolName: 'web_search',
             args: ['query' => 'symfony lock'],
             orderIndex: 0,
-            toolIdempotencyKey: 'tool-invocation-1',
         ));
 
         $this->assertSame('call-1', $result->toolCallId);
@@ -199,7 +198,7 @@ final class ExecutionWorkerTest extends TestCase
             details: [],
             isError: false,
         );
-        $store->remember('run-release-1', 'call-release-1', 'web_search', 'tool-release-1', $stored);
+        $store->remember('run-release-1', 'call-release-1', $stored);
 
         $worker = new ExecuteToolCallWorker(new TestMessageBus(), new TestLogger(),
             new FakeToolExecutor(),
@@ -218,11 +217,9 @@ final class ExecutionWorkerTest extends TestCase
             toolName: 'web_search',
             args: [],
             orderIndex: 0,
-            toolIdempotencyKey: 'tool-release-1',
         ));
 
         $this->assertNull($store->findByRunToolCall('run-release-1', 'call-release-1'));
-        $this->assertNull($store->findByToolAndIdempotencyKey('web_search', 'tool-release-1'));
     }
 
     public function testToolWorkerReleasesDeferredMarkerAfterDurableRegistration(): void
@@ -235,7 +232,7 @@ final class ExecutionWorkerTest extends TestCase
             details: ['raw_result' => new DeferredToolCompletionOutcome('deferred-1')],
             isError: false,
         );
-        $store->remember('run-deferred-1', 'call-deferred-1', 'subagent', 'tool-deferred-1', $marker);
+        $store->remember('run-deferred-1', 'call-deferred-1', $marker);
         $executor = new class($marker) implements ToolExecutorInterface {
             public function __construct(private ToolResult $result)
             {
@@ -256,11 +253,10 @@ final class ExecutionWorkerTest extends TestCase
         $worker(new ExecuteToolCall(
             runId: 'run-deferred-1', turnNo: 1, stepId: 'step-1', attempt: 1,
             idempotencyKey: 'idempotency-1', toolCallId: 'call-deferred-1', toolName: 'subagent',
-            args: [], orderIndex: 0, toolIdempotencyKey: 'tool-deferred-1',
+            args: [], orderIndex: 0,
         ));
 
         $this->assertNull($store->findByRunToolCall('run-deferred-1', 'call-deferred-1'));
-        $this->assertNull($store->findByToolAndIdempotencyKey('subagent', 'tool-deferred-1'));
     }
 
     /**

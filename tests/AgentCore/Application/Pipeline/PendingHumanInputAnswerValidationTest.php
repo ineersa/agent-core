@@ -87,7 +87,6 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
     {
         $state = RunStateBuilder::running('run-hitl-nonhead')
             ->withStatus(RunStatus::WaitingHuman)
-            ->withVersion(4)
             ->withTurnNo(1)
             ->withLastSeq(8)
             ->withPendingHumanInputRequests([
@@ -144,7 +143,6 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
             $this->humanResponse('run-hitl-late', 'ah_gone', 'too late'),
             RunStateBuilder::running('run-hitl-late')
                 ->withStatus(RunStatus::Cancelled)
-                ->withVersion(4)
                 ->withTurnNo(1)
                 ->withLastSeq(8)
                 ->withPendingHumanInputRequests([])
@@ -242,7 +240,6 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
             $this->humanResponse('run-hitl-late-log', 'ah_gone', 'too late'),
             RunStateBuilder::running('run-hitl-late-log')
                 ->withStatus(RunStatus::Cancelled)
-                ->withVersion(4)
                 ->withTurnNo(1)
                 ->withLastSeq(8)
                 ->withPendingHumanInputRequests([])
@@ -332,7 +329,6 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
     {
         return RunStateBuilder::running($runId)
             ->withStatus(RunStatus::WaitingHuman)
-            ->withVersion(4)
             ->withTurnNo(1)
             ->withLastSeq(8)
             ->withPendingHumanInputRequests([

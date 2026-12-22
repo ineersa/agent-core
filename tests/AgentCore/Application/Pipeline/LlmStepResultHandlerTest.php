@@ -76,7 +76,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-llm-handler-1',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 4,
             activeStepId: 'turn-1-step',
@@ -118,7 +117,6 @@ final class LlmStepResultHandlerTest extends TestCase
 
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Running, $result->nextState->status);
-        $this->assertSame(4, $result->nextState->version);
         $this->assertSame(6, $result->nextState->lastSeq);
         $this->assertSame(['tool-call-1' => false], $result->nextState->pendingToolCalls);
         $this->assertCount(1, $result->nextState->currentToolCalls);
@@ -176,7 +174,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-abort-test',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 4,
             activeStepId: 'abort-step',
@@ -274,7 +271,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-abort-text',
             status: RunStatus::Running,
-            version: 2,
             turnNo: 1,
             lastSeq: 3,
             activeStepId: 'abort-text-step',
@@ -359,7 +355,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-stop-boundary-compact',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 4,
             activeStepId: 'turn-1-step',
@@ -445,7 +440,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-empty-asst',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 4,
             activeStepId: 'turn-1-step',
@@ -538,7 +532,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-auto-retry-1',
             status: RunStatus::Running,
-            version: 2,
             turnNo: 1,
             lastSeq: 3,
             activeStepId: 'step-1',
@@ -618,7 +611,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-overflow',
             status: RunStatus::Running,
-            version: 2,
             turnNo: 1,
             lastSeq: 3,
             activeStepId: 'step-1',
@@ -711,7 +703,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-nonretryable',
             status: RunStatus::Running,
-            version: 2,
             turnNo: 1,
             lastSeq: 3,
             activeStepId: 'step-1',
@@ -787,7 +778,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-parallel-max',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 4,
             activeStepId: 'turn-1-step',
@@ -879,7 +869,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-launch-ctx',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 7,
             lastSeq: 1,
             activeStepId: 'step-launch',
@@ -948,7 +937,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-blank-model',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 1,
             activeStepId: 'step-1',
@@ -978,7 +966,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $childState = new RunState(
             runId: 'run-blank-model',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 1,
             activeStepId: 'step-1',
@@ -1030,7 +1017,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-timeout-null',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 1,
             activeStepId: 'step-1',

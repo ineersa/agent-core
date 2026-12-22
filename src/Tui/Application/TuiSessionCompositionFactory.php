@@ -41,8 +41,8 @@ use Ineersa\Tui\Runtime\SubagentLiveChildViewPoller;
 use Ineersa\Tui\Runtime\TuiRuntimeEventApplier;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
-use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Tui\Tui;
 
@@ -54,10 +54,9 @@ use Symfony\Component\Tui\Tui;
  * switch service, and parent/child transcript projectors are new
  * instances — nothing from a previous session is reused.
  *
- * Fresh projectors are obtained per call from a Symfony service locator
- * holding non-shared `tui.session.{parent,child}_transcript_projector`
- * services, so parent runtime polling and subagent child-view polling
- * never share projection state with each other or a prior session.
+ * Parent runtime polling and subagent child-view polling get their own
+ * projectors, so they never share projection state with each other or a
+ * prior session.
  *
  * PromptHistory is seeded by InteractiveMode after the initial transcript
  * is rebuilt with this scope's parent applier (the transcript does not
@@ -66,8 +65,7 @@ use Symfony\Component\Tui\Tui;
 final class TuiSessionCompositionFactory
 {
     public function __construct(
-        /** @var ContainerInterface Service locator: 'parent' + 'child' → fresh TranscriptProjector */
-        private readonly ContainerInterface $projectors,
+        private readonly EventDispatcherInterface $eventDispatcher,
         private readonly SlashCommandCatalog $commandCatalog,
         private readonly DenormalizerInterface $denormalizer,
         private readonly RuntimeExceptionBoundary $boundary,
@@ -101,12 +99,7 @@ final class TuiSessionCompositionFactory
         AgentSessionClient $client,
     ): TuiSessionServices {
         // ── Fresh transcript projection scope (parent + child) ──
-        /** @var TranscriptProjector $parentProjector */
-        $parentProjector = $this->projectors->get('parent');
-        /** @var TranscriptProjector $childProjector */
-        $childProjector = $this->projectors->get('child');
-
-        $parentEventApplier = new TuiRuntimeEventApplier($parentProjector, $this->denormalizer, $this->modelResolver);
+        $parentEventApplier = new TuiRuntimeEventApplier(new TranscriptProjector($this->eventDispatcher), $this->denormalizer, $this->modelResolver);
         $parentPoller = new RuntimeEventPoller(
             $parentEventApplier,
             $this->logger,
@@ -114,7 +107,7 @@ final class TuiSessionCompositionFactory
             $this->sessionTranscriptProvider,
         );
         $childPoller = new SubagentLiveChildViewPoller(
-            $childProjector,
+            new TranscriptProjector($this->eventDispatcher),
             $this->logger,
             $this->denormalizer,
         );

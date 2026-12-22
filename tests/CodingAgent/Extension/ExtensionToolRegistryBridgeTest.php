@@ -134,20 +134,34 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
 
         $temporary = $store->createSession('temporary', temporary: true);
         $kept = $store->createSession('kept');
-        // A persisted child row carries its parent session row.
-        $child = $store->createSession('child');
-        $store->updateMetadata($child, ['parent_id' => $temporary]);
         // Native children have no row: only the operational parent link leads to the root.
         $projection->replace(new RunState('native-child', RunStatus::Running, parentRunId: $temporary));
         $projection->replace(new RunState('native-grandchild', RunStatus::Running, parentRunId: 'native-child'));
         $projection->replace(new RunState('kept-native-child', RunStatus::Running, parentRunId: $kept));
 
         $this->assertTrue($bridge->isTemporarySession($temporary));
-        $this->assertTrue($bridge->isTemporarySession($child), 'A persisted child inherits its parent session status');
         $this->assertTrue($bridge->isTemporarySession('native-child'), 'A native child inherits its root session status');
         $this->assertTrue($bridge->isTemporarySession('native-grandchild'));
         $this->assertFalse($bridge->isTemporarySession($kept));
         $this->assertFalse($bridge->isTemporarySession('kept-native-child'));
+    }
+
+    public function testSessionRowDecidesRunIdentityBeforeTheOperationalProjection(): void
+    {
+        $session = self::getContainer()->get(HatfieldSessionStore::class)->createSession('top level', temporary: true);
+        $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
+        $bridge = self::getContainer()->get(ExtensionToolRegistryBridge::class);
+
+        // Controller startup clears the projection before it invokes hooks.
+        $this->assertNull($projection->findRelationship($session));
+        $this->assertFalse($bridge->isChildRun($session));
+        $this->assertTrue($bridge->isTemporarySession($session));
+
+        $projection->replace(new RunState($session, RunStatus::Running, parentRunId: 'other'));
+        $projection->replace(new RunState('native-child', RunStatus::Running, parentRunId: $session));
+        $this->assertFalse($bridge->isChildRun($session), 'The projection must not outvote the session row.');
+        $this->assertTrue($bridge->isTemporarySession($session));
+        $this->assertTrue($bridge->isChildRun('native-child'));
     }
 
     public function testRunWithoutAnyRootSessionIsNotReportedAsKept(): void

@@ -47,7 +47,6 @@ final class RunCommitLoggingTest extends TestCase
         $next = new RunState(
             runId: 'run-1',
             status: RunStatus::Running,
-            version: $previous->version + 1,
             turnNo: 1,
             lastSeq: 0,
             model: 'test-model',
@@ -62,7 +61,6 @@ final class RunCommitLoggingTest extends TestCase
         $this->assertSame(1, $eventStore->appendManyCalls);
         $this->assertCount(2, $eventStore->appended);
         $this->assertSame(2, $activeRunContext->requireLoaded('run-1')->lastSeq);
-        $this->assertSame($next->version + 1, $activeRunContext->requireLoaded('run-1')->version);
 
         $messages = array_column($logger->records, 'message');
         $this->assertContains('persistence.events_committed', $messages);
@@ -74,7 +72,7 @@ final class RunCommitLoggingTest extends TestCase
         $activeRunContext = new TestActiveRunContext();
         $previous = RunState::queued('run-1');
         $activeRunContext->loadRecovered($previous);
-        $next = $previous->with(['status' => RunStatus::Running, 'version' => $previous->version + 1]);
+        $next = $previous->with(['status' => RunStatus::Running]);
 
         (new RunCommit(
             activeRunContext: $activeRunContext,

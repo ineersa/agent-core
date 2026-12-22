@@ -181,26 +181,7 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
                 'reason' => $failureReason,
             ]);
 
-            $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, [[
-                'type' => RunEventTypeEnum::ContextCompactionFailed->value,
-                'payload' => [
-                    'reason' => $failureReason,
-                    'message' => $userMessage,
-                    'messages_replaced' => false,
-                    'trigger' => $message->trigger,
-                    'operation_idempotency_key' => $message->idempotencyKey(),
-                ],
-            ]]);
-
-            // When the pre-LLM guard triggers compaction and prepare() fails
-            // structurally, the pending LLM turn must still resume on original
-            // messages — otherwise the run remains Running with no active step
-            // and the user message is never answered.
-            return new HandlerResult(
-                nextState: $this->incrementState($state, $events)->with(['lastAppliedCompactionKey' => $message->idempotencyKey()]),
-                events: $events,
-                effects: $this->continueAfterCompactionEffects($runId, $state->turnNo, $message->continueAfterCompaction),
-            );
+            return $this->fail($state, $message, $failureReason, $userMessage);
         }
 
         $resolvedModel = $runtimeSettings->model ?? $activeModelStr;
@@ -227,35 +208,16 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
 
         // Hook cancel: emit context_compaction_failed, no worker dispatch.
         if ($hookResult->cancels()) {
-            $cancelReason = 'hook_cancelled: '.$hookResult->cancelReason;
-
             $this->logger->info('Compaction cancelled by before-compaction hook.', [
                 'event_type' => 'compaction.hook.cancelled',
                 'run_id' => $runId,
                 'hook_reason' => $hookResult->cancelReason,
             ]);
 
-            $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, [[
-                'type' => RunEventTypeEnum::ContextCompactionFailed->value,
-                'payload' => [
-                    'reason' => $cancelReason,
-                    'message' => 'Compaction cancelled: '.$hookResult->cancelReason,
-                    'messages_replaced' => false,
-                    'trigger' => $message->trigger,
-                    'cancelled' => true,
-                    'hook_metadata' => $hookResult->metadata,
-                    'operation_idempotency_key' => $message->idempotencyKey(),
-                ],
-            ]]);
-
-            // When the pre-LLM guard triggers compaction and a before-compaction
-            // hook cancels it, the pending LLM turn must still resume on original
-            // messages — otherwise the run remains Running with no active step.
-            return new HandlerResult(
-                nextState: $this->incrementState($state, $events)->with(['lastAppliedCompactionKey' => $message->idempotencyKey()]),
-                events: $events,
-                effects: $this->continueAfterCompactionEffects($runId, $state->turnNo, $message->continueAfterCompaction),
-            );
+            return $this->fail($state, $message, 'hook_cancelled: '.$hookResult->cancelReason, 'Compaction cancelled: '.$hookResult->cancelReason, [
+                'cancelled' => true,
+                'hook_metadata' => $hookResult->metadata,
+            ]);
         }
 
         // Effective custom instructions: original + hook additional.
@@ -457,7 +419,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         // Replace RunState.messages with compacted messages.
         $nextState = $afterStartState->with([
             'status' => $finalStatus,
-            'version' => $afterStartState->version + 1,
             'lastSeq' => $afterStartState->lastSeq + \count($compactedEvents),
             'messages' => $compactResult->compactedMessages,
             'activeStepId' => null,
@@ -465,23 +426,39 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             'lastAppliedCompactionKey' => $message->idempotencyKey(),
         ]);
 
-        // Pre-LLM guard replacement must continue the LLM turn.
-        $effects = [];
-        if ($message->continueAfterCompaction) {
-            $continueStepId = \sprintf('advance-%d', hrtime(true));
-            $effects[] = new AdvanceRun(
-                runId: $runId,
-                turnNo: $nextState->turnNo,
-                stepId: $continueStepId,
-                attempt: 1,
-                idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $nextState->turnNo, $continueStepId)),
-            );
-        }
-
         return new HandlerResult(
             nextState: $nextState,
             events: array_merge($startedEvents, $compactedEvents),
-            effects: $effects,
+            // Pre-LLM guard replacement must continue the LLM turn.
+            effects: $this->continueAfterCompactionEffects($runId, $state->turnNo, $message->continueAfterCompaction),
+        );
+    }
+
+    /**
+     * Record a compaction that ends before a worker starts. The run keeps its
+     * status and messages.
+     *
+     * @param array<string, mixed> $details additional failure payload
+     */
+    private function fail(RunState $state, CompactRun $message, string $reason, string $userMessage, array $details = []): HandlerResult
+    {
+        $runId = $message->runId();
+        $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, [[
+            'type' => RunEventTypeEnum::ContextCompactionFailed->value,
+            'payload' => [
+                'reason' => $reason,
+                'message' => $userMessage,
+                'messages_replaced' => false,
+                'trigger' => $message->trigger,
+                ...$details,
+                'operation_idempotency_key' => $message->idempotencyKey(),
+            ],
+        ]]);
+
+        return new HandlerResult(
+            nextState: $this->incrementState($state, $events)->with(['lastAppliedCompactionKey' => $message->idempotencyKey()]),
+            events: $events,
+            effects: $this->continueAfterCompactionEffects($runId, $state->turnNo, $message->continueAfterCompaction),
         );
     }
 
@@ -529,7 +506,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
 
         return $state->with([
             'status' => $status ?? $state->status,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $count,
             'activeStepId' => $activeStepId ?? $state->activeStepId,
         ]);

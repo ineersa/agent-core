@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageHandlerLogComponentInterfac
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
-use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
@@ -90,76 +89,13 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 // Do NOT log raw error message — may contain provider URLs.
                 'has_user_message' => isset($message->error['user_message']) && '' !== $message->error['user_message'],
             ]);
-            $reason = 'model_error';
             $userMessage = \is_string($message->error['user_message'] ?? null) && '' !== $message->error['user_message']
                 ? $message->error['user_message']
                 : (\is_string($message->error['message'] ?? null) && '' !== $message->error['message']
                     ? $message->error['message']
                     : 'Summarization model call failed.');
 
-            // Resolve Compacting status: when the compaction was holding
-            // a pending LLM turn (continueAfterCompaction, pre-LLM guard),
-            // the run stays Running so the turn can proceed.  Maintenance
-            // compaction (after-turn hook, manual) returns to terminal.
-            //
-            // PRESERVE Cancelling: if cancel was accepted during
-            // compaction, the incoming state is Cancelling and must not
-            // be overwritten.  The active step is cleared (no more work),
-            // so transition to Cancelled without emitting AdvanceRun.
-            $errorFinalStatus = match (true) {
-                RunStatus::Cancelling === $state->status => RunStatus::Cancelled,
-                $message->continueAfterCompaction => RunStatus::Running,
-                default => RunStatus::Completed,
-            };
-
-            // When a pending LLM turn was held open (pre-LLM guard) and
-            // compaction failed, dispatch AdvanceRun so the pending turn
-            // proceeds on the original (uncompacted) messages.  The
-            // pre-LLM guard's turn-level dedup prevents immediate re-fire.
-            // Do NOT advance when Cancelling — the run has been cancelled
-            // and the Cancelled resolution above is terminal.
-            $errorEffects = [];
-            if (RunStatus::Cancelling !== $state->status && $message->continueAfterCompaction) {
-                $continueStepId = \sprintf('advance-%d', hrtime(true));
-                $errorEffects[] = new AdvanceRun(
-                    runId: $runId,
-                    turnNo: $state->turnNo,
-                    stepId: $continueStepId,
-                    attempt: 1,
-                    idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
-                );
-            }
-
-            // Build event specs: context_compaction_failed FIRST, then
-            // optional agent_end LAST so terminal Cancelled wins in replay.
-            $errorSpecs = [[
-                'type' => RunEventTypeEnum::ContextCompactionFailed->value,
-                'payload' => [
-                    'reason' => $reason,
-                    'message' => $userMessage,
-                    'messages_replaced' => false,
-                    'step_id' => $message->stepId(),
-                    'model' => $message->model,
-                    'thinking_level' => $message->modelOptions['thinking_level'] ?? null,
-                    'trigger' => $message->trigger,
-                    'continue_after_compaction' => $message->continueAfterCompaction,
-                ],
-            ]];
-
-            if (RunStatus::Cancelling === $state->status) {
-                $errorSpecs[] = [
-                    'type' => RunEventTypeEnum::AgentEnd->value,
-                    'payload' => ['reason' => 'cancelled'],
-                ];
-            }
-
-            $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $errorSpecs);
-
-            return new HandlerResult(
-                nextState: $this->incrementState($state, $events, clearActiveStepId: true, status: $errorFinalStatus, completedRequestKey: $message->idempotencyKey()),
-                events: $events,
-                effects: $errorEffects,
-            );
+            return $this->fail($state, $message, 'model_error', $userMessage);
         }
 
         // Empty or whitespace-only summary → emit failure, preserve messages.
@@ -174,60 +110,8 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 'reason' => 'empty_summary',
                 'step_id' => $message->stepId(),
             ]);
-            // Resolve Compacting status: same policy as model_error path.
-            // Preserve Cancelling → Cancelled when no more work remains.
-            $emptyFinalStatus = match (true) {
-                RunStatus::Cancelling === $state->status => RunStatus::Cancelled,
-                $message->continueAfterCompaction => RunStatus::Running,
-                default => RunStatus::Completed,
-            };
 
-            // Same continuation policy as model_error path: when a pending
-            // LLM turn was held open and compaction failed on empty summary,
-            // dispatch AdvanceRun so the turn proceeds on original messages.
-            // Do NOT advance when Cancelling.
-            $emptyEffects = [];
-            if (RunStatus::Cancelling !== $state->status && $message->continueAfterCompaction) {
-                $continueStepId = \sprintf('advance-%d', hrtime(true));
-                $emptyEffects[] = new AdvanceRun(
-                    runId: $runId,
-                    turnNo: $state->turnNo,
-                    stepId: $continueStepId,
-                    attempt: 1,
-                    idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
-                );
-            }
-
-            // Build event specs: context_compaction_failed FIRST, then
-            // optional agent_end LAST so terminal Cancelled wins in replay.
-            $emptySpecs = [[
-                'type' => RunEventTypeEnum::ContextCompactionFailed->value,
-                'payload' => [
-                    'reason' => 'empty_summary',
-                    'message' => 'Compaction failed: summarization model returned an empty summary.',
-                    'messages_replaced' => false,
-                    'step_id' => $message->stepId(),
-                    'model' => $message->model,
-                    'thinking_level' => $message->modelOptions['thinking_level'] ?? null,
-                    'trigger' => $message->trigger,
-                    'continue_after_compaction' => $message->continueAfterCompaction,
-                ],
-            ]];
-
-            if (RunStatus::Cancelling === $state->status) {
-                $emptySpecs[] = [
-                    'type' => RunEventTypeEnum::AgentEnd->value,
-                    'payload' => ['reason' => 'cancelled'],
-                ];
-            }
-
-            $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $emptySpecs);
-
-            return new HandlerResult(
-                nextState: $this->incrementState($state, $events, clearActiveStepId: true, status: $emptyFinalStatus, completedRequestKey: $message->idempotencyKey()),
-                events: $events,
-                effects: $emptyEffects,
-            );
+            return $this->fail($state, $message, 'empty_summary', 'Compaction failed: summarization model returned an empty summary.');
         }
 
         // Success: build compacted messages and replace RunState.messages.
@@ -287,56 +171,12 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 'messages_retained' => $compactResult->messagesRetained,
             ]);
 
-            $ineffectiveFinalStatus = match (true) {
-                RunStatus::Cancelling === $state->status => RunStatus::Cancelled,
-                $message->continueAfterCompaction => RunStatus::Running,
-                default => RunStatus::Completed,
-            };
-
-            $ineffectiveEffects = [];
-            if (RunStatus::Cancelling !== $state->status && $message->continueAfterCompaction) {
-                $continueStepId = \sprintf('advance-%d', hrtime(true));
-                $ineffectiveEffects[] = new AdvanceRun(
-                    runId: $runId,
-                    turnNo: $state->turnNo,
-                    stepId: $continueStepId,
-                    attempt: 1,
-                    idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
-                );
-            }
-
-            $ineffectiveSpecs = [[
-                'type' => RunEventTypeEnum::ContextCompactionFailed->value,
-                'payload' => [
-                    'reason' => 'ineffective_compaction',
-                    'message' => 'Compaction did not reduce context size — messages were preserved.',
-                    'messages_replaced' => false,
-                    'step_id' => $message->stepId(),
-                    'model' => $message->model,
-                    'thinking_level' => $message->modelOptions['thinking_level'] ?? null,
-                    'trigger' => $message->trigger,
-                    'continue_after_compaction' => $message->continueAfterCompaction,
-                    'estimated_tokens_before' => $compactResult->tokenEstimateBefore,
-                    'estimated_tokens_after' => $compactResult->tokenEstimateAfter,
-                    'messages_compacted' => $compactResult->messagesCompacted,
-                    'messages_retained' => $compactResult->messagesRetained,
-                ],
-            ]];
-
-            if (RunStatus::Cancelling === $state->status) {
-                $ineffectiveSpecs[] = [
-                    'type' => RunEventTypeEnum::AgentEnd->value,
-                    'payload' => ['reason' => 'cancelled'],
-                ];
-            }
-
-            $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $ineffectiveSpecs);
-
-            return new HandlerResult(
-                nextState: $this->incrementState($state, $events, clearActiveStepId: true, status: $ineffectiveFinalStatus, completedRequestKey: $message->idempotencyKey()),
-                events: $events,
-                effects: $ineffectiveEffects,
-            );
+            return $this->fail($state, $message, 'ineffective_compaction', 'Compaction did not reduce context size — messages were preserved.', [
+                'estimated_tokens_before' => $compactResult->tokenEstimateBefore,
+                'estimated_tokens_after' => $compactResult->tokenEstimateAfter,
+                'messages_compacted' => $compactResult->messagesCompacted,
+                'messages_retained' => $compactResult->messagesRetained,
+            ]);
         }
 
         // Serialize compacted messages to array representation for the
@@ -392,7 +232,6 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // Atomically replace RunState.messages with the compacted list.
         $nextState = $state->with([
             'status' => $finalStatus,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'messages' => $compactResult->compactedMessages,
             'activeStepId' => null,
@@ -425,27 +264,73 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
     }
 
     /**
-     * @param list<RunEvent> $events
-     * @param bool           $clearActiveStepId when true, set activeStepId to null (terminal outcome)
-     * @param RunStatus|null $status            null = preserve current; non-null = override
+     * Record a failed compaction: original messages stay, the step is cleared.
      *
-     * NOTE: this uses a boolean clear flag (false=preserve, true=clear),
-     * which inverts CompactRunHandler::incrementState()'s nullable-string
-     * semantics (null=preserve, non-null=override). The flag form is used
-     * because model_error/empty_summary/success paths genuinely clear the
-     * step while stale_result paths genuinely preserve it.
+     * @param array<string, mixed> $details additional failure payload
      */
-    private function incrementState(RunState $state, array $events, bool $clearActiveStepId = false, ?RunStatus $status = null, ?string $completedRequestKey = null): RunState
+    private function fail(RunState $state, CompactionStepResult $message, string $reason, string $userMessage, array $details = []): HandlerResult
     {
-        $count = \count($events);
+        $runId = $message->runId();
 
-        return $state->with([
-            'status' => $status ?? $state->status,
-            'version' => $state->version + 1,
-            'lastSeq' => $state->lastSeq + $count,
-            'activeStepId' => $clearActiveStepId ? null : $state->activeStepId,
-            'currentOperation' => $clearActiveStepId ? null : $state->currentOperation,
-            'lastAppliedCompactionKey' => $completedRequestKey ?? $state->lastAppliedCompactionKey,
-        ]);
+        // context_compaction_failed FIRST, then optional agent_end LAST so
+        // terminal Cancelled wins in replay.
+        $specs = [[
+            'type' => RunEventTypeEnum::ContextCompactionFailed->value,
+            'payload' => [
+                'reason' => $reason,
+                'message' => $userMessage,
+                'messages_replaced' => false,
+                'step_id' => $message->stepId(),
+                'model' => $message->model,
+                'thinking_level' => $message->modelOptions['thinking_level'] ?? null,
+                'trigger' => $message->trigger,
+                'continue_after_compaction' => $message->continueAfterCompaction,
+                ...$details,
+            ],
+        ]];
+
+        // When the compaction was holding a pending LLM turn (pre-LLM guard),
+        // the run stays Running and AdvanceRun lets that turn proceed on the
+        // original (uncompacted) messages. The pre-LLM guard's turn-level dedup
+        // prevents immediate re-fire. Maintenance compaction (after-turn hook,
+        // manual) returns to terminal.
+        //
+        // If cancel was accepted during compaction, the incoming state is
+        // Cancelling: no work remains, so it becomes Cancelled and never
+        // advances.
+        $effects = [];
+        if (RunStatus::Cancelling === $state->status) {
+            $finalStatus = RunStatus::Cancelled;
+            $specs[] = [
+                'type' => RunEventTypeEnum::AgentEnd->value,
+                'payload' => ['reason' => 'cancelled'],
+            ];
+        } elseif ($message->continueAfterCompaction) {
+            $finalStatus = RunStatus::Running;
+            $continueStepId = \sprintf('advance-%d', hrtime(true));
+            $effects[] = new AdvanceRun(
+                runId: $runId,
+                turnNo: $state->turnNo,
+                stepId: $continueStepId,
+                attempt: 1,
+                idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
+            );
+        } else {
+            $finalStatus = RunStatus::Completed;
+        }
+
+        $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $specs);
+
+        return new HandlerResult(
+            nextState: $state->with([
+                'status' => $finalStatus,
+                'lastSeq' => $state->lastSeq + \count($events),
+                'activeStepId' => null,
+                'currentOperation' => null,
+                'lastAppliedCompactionKey' => $message->idempotencyKey(),
+            ]),
+            events: $events,
+            effects: $effects,
+        );
     }
 }

@@ -15,6 +15,9 @@ use DoctrineMigrations\Version20261019185942;
 use DoctrineMigrations\Version20261021034317;
 use DoctrineMigrations\Version20261022235428;
 use DoctrineMigrations\Version20261030155748;
+use DoctrineMigrations\Version20261208230438;
+use DoctrineMigrations\Version20261214014641;
+use DoctrineMigrations\Version20261222002817;
 use Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor;
 use Ineersa\CodingAgent\Tests\Support\PreCodeModeCleanupSchema;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
@@ -162,6 +165,9 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         $executor = new ApplicationMigrationExecutor($connection, new NullLogger());
         $executor();
         // Recreate the exact pre-migration column shape on the executor-built schema.
+        foreach ([Version20261222002817::class, Version20261214014641::class, Version20261208230438::class] as $later) {
+            PreCodeModeCleanupSchema::revert($connection, $later);
+        }
         $connection->executeStatement('ALTER TABLE hatfield_session ADD COLUMN goal CLOB DEFAULT NULL');
         $connection->executeStatement('ALTER TABLE hatfield_session ADD COLUMN goal_paused BOOLEAN DEFAULT 0 NOT NULL');
         $connection->delete('doctrine_migration_versions', ['version' => 'Version20261208041945']);
@@ -327,10 +333,9 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
             'deferred_subagent_batch and deferred_subagent_child must exist after startup executor (Piece 4A)',
         );
 
-        $this->assertTrue(
-            $schemaManager->tablesExist(['run_operational_state', 'run_operational_tool_call', 'run_operational_human_input']),
-            'All payload-free run operational projection tables must exist after startup executor.',
-        );
+        $this->assertTrue($schemaManager->tablesExist(['run_operational_state']));
+        $this->assertFalse($schemaManager->tablesExist(['run_operational_tool_call']));
+        $this->assertFalse($schemaManager->tablesExist(['run_operational_human_input']));
         $recordedOperationalProjection = $connection->fetchOne(
             'SELECT 1 FROM doctrine_migration_versions WHERE version = ?',
             ['Version20260828223857'],
@@ -348,12 +353,7 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         );
         $this->assertNotFalse($recordedRetryColumnDrop);
         $operationalStateColumns = array_keys($schemaManager->listTableColumns('run_operational_state'));
-        $this->assertNotContains('operation_turn_no', $operationalStateColumns);
-        $this->assertNotContains('operation_step_id', $operationalStateColumns);
-        $this->assertNotContains('operation_attempt', $operationalStateColumns);
-        $this->assertNotContains('operation_key', $operationalStateColumns);
-        $this->assertNotContains('retryable_failure', $operationalStateColumns);
-        $this->assertNotContains('retry_attempts', $operationalStateColumns);
+        $this->assertSame(['run_id', 'parent_run_id', 'owner_session_id', 'status', 'last_event_sequence', 'created_at', 'updated_at'], $operationalStateColumns);
 
         $recordedDeferredSingleDrop = $connection->fetchOne(
             'SELECT 1 FROM doctrine_migration_versions WHERE version = ?',
@@ -423,11 +423,14 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
                 execution_time INTEGER DEFAULT NULL
             )'
         );
-        $connection->insert('doctrine_migration_versions', [
-            'version' => 'Version20260901163503',
-            'executed_at' => '2026-09-01 00:00:00',
-            'execution_time' => 0,
-        ]);
+        // The later projection shrink stays recorded: it drops the child tables this drop must preserve.
+        foreach (['Version20260901163503', 'Version20261222002817'] as $version) {
+            $connection->insert('doctrine_migration_versions', [
+                'version' => $version,
+                'executed_at' => '2026-09-01 00:00:00',
+                'execution_time' => 0,
+            ]);
+        }
         (new ApplicationMigrationExecutor($connection, new NullLogger()))();
         $connection->delete('doctrine_migration_versions', ['version' => 'Version20260901163503']);
 
@@ -813,6 +816,7 @@ SQL);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261102143815', 'executed_at' => $now, 'execution_time' => 0]);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261128023418', 'executed_at' => $now, 'execution_time' => 0]);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261217200155', 'executed_at' => $now, 'execution_time' => 0]);
+        $connection->insert('doctrine_migration_versions', ['version' => 'Version20261222002817', 'executed_at' => $now, 'execution_time' => 0]);
         (new ApplicationMigrationExecutor($connection, new NullLogger()))();
 
         $columns = $connection->createSchemaManager()->listTableColumns('hatfield_session');

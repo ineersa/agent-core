@@ -74,7 +74,6 @@ final class HistoryTailDiscardServiceTest extends IsolatedKernelTestCase
         $state = new RunState(
             runId: $runId,
             status: RunStatus::Completed,
-            version: 1,
             turnNo: 1,
             lastSeq: 5,
         );
@@ -108,7 +107,6 @@ final class HistoryTailDiscardServiceTest extends IsolatedKernelTestCase
         $state = new RunState(
             runId: $runId,
             status: RunStatus::Completed,
-            version: 1,
             turnNo: 1,
             lastSeq: 2,
         );
@@ -127,7 +125,7 @@ final class HistoryTailDiscardServiceTest extends IsolatedKernelTestCase
             $this->event($runId, 3, 100, RunEventTypeEnum::HistoryPositionSet->value, ['position_turn_no' => 100]),
         ]);
         $service = new HistoryTailDiscardService($store, new NullLogger(), self::getContainer()->get(ActiveRunContextInterface::class), self::getContainer()->get(BackgroundCompletionReceiptRepository::class), self::getContainer()->get(CommandStoreInterface::class));
-        $state = new RunState(runId: $runId, status: RunStatus::Completed, version: 1, turnNo: 100, lastSeq: 3);
+        $state = new RunState(runId: $runId, status: RunStatus::Completed, turnNo: 100, lastSeq: 3);
         $this->assertSame(100, $service->prepareForwardTailDiscard($runId, $state)?->payload['after_turn_no']);
         $this->assertNull($service->prepareForwardTailDiscard($runId, $state->with(['turnNo' => 99])));
         $this->assertNull($service->prepareForwardTailDiscard($runId, $state->with(['turnNo' => 4])));

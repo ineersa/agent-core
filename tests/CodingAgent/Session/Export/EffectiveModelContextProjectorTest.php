@@ -13,8 +13,6 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Session\Export\EffectiveModelContextProjector;
-use Ineersa\CodingAgent\Session\History\HistoryProjector;
-use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -356,7 +354,6 @@ final class EffectiveModelContextProjectorTest extends TestCase
         return new EffectiveModelContextProjector(
             eventPayloadNormalizer: new EventPayloadNormalizer(),
             replayEventPreparer: new ReplayEventPreparer(),
-            historyReplayFilter: new HistoryReplayFilter(new HistoryProjector()),
             runStateReducer: new RunStateReducer(
                 AttributeSerializerValidatorTestFactory::denormalizer(),
                 new ToolExecutionEndPayloadCodec($serializer),

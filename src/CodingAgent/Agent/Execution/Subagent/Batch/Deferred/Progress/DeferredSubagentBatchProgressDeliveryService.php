@@ -37,12 +37,6 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
         DeferredSubagentBatchProjectionDTO $batch,
         DeferredSubagentInterruptionKindEnum $kind,
     ): void {
-        if ([] === $batch->children) {
-            // Launch rejects empty tasks; reserveBatch inserts the batch and every
-            // planned child in one transaction. Valid reservations cannot be empty.
-            throw new \LogicException('Forced progress requires reserved child rows.');
-        }
-
         $payload = $this->snapshotFactory->buildSingleForcedPayload($batch, $kind);
 
         $this->appendProgress($batch, $payload, 'deferred_subagent_batch.forced_interruption_progress_failed', $kind);

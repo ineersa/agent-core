@@ -26,6 +26,8 @@ final readonly class ExecuteToolCall extends AbstractAgentBusMessage
         public string $toolName,
         public array $args,
         public int $orderIndex,
+        // Always null and unused. It is part of the stored call body whose sha256
+        // tool_batch_call keeps, so dropping it strands calls already stored.
         public ?string $toolIdempotencyKey = null,
         public ?string $mode = null,
         public ?int $timeoutSeconds = null,

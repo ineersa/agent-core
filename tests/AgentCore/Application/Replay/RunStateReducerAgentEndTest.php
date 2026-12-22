@@ -24,7 +24,6 @@ final class RunStateReducerAgentEndTest extends TestCase
         $state = new RunState(
             runId: $runId,
             status: RunStatus::Running,
-            version: 4,
             turnNo: 1,
             lastSeq: 7,
             activeStepId: 'step-failed',
@@ -86,7 +85,6 @@ final class RunStateReducerAgentEndTest extends TestCase
         $state = $reducer->replay(new RunState(
             runId: 'run-source-model-1',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 0,
         ), [
@@ -130,7 +128,6 @@ final class RunStateReducerAgentEndTest extends TestCase
         $state = $reducer->replay(new RunState(
             runId: 'run-source-model-2',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 0,
         ), [

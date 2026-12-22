@@ -257,7 +257,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-1',
             status: RunStatus::Compacting,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             messages: $originalMessages,
@@ -785,7 +784,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-1',
             status: RunStatus::Cancelling,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             pendingToolCalls: [],
@@ -900,7 +898,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-1',
             status: RunStatus::Cancelling,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             activeStepId: 'step-1',
@@ -976,7 +973,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-1',
             status: RunStatus::Cancelling,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             pendingToolCalls: [],
@@ -1262,7 +1258,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         return new RunState(
             runId: 'run-1',
             status: RunStatus::Compacting,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             pendingToolCalls: [],
@@ -1283,7 +1278,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         return new RunState(
             runId: 'run-1',
             status: RunStatus::Compacting,
-            version: 10,
             turnNo: $turnNo,
             lastSeq: 20,
             messages: $messages,

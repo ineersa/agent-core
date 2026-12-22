@@ -83,7 +83,7 @@ final readonly class SubmissionDeliveryRunHandler implements RunMessageHandler
         $event = $this->events->event($state->runId, $state->lastSeq + 1, $state->turnNo,
             null === $reason ? RunEventTypeEnum::AgentCommandQueued->value : RunEventTypeEnum::AgentCommandRejected->value, $payload);
 
-        return new HandlerResult($state->with(['lastSeq' => $state->lastSeq + 1, 'version' => $state->version + 1]), [$event], postCommitActions: $actions);
+        return new HandlerResult($state->with(['lastSeq' => $state->lastSeq + 1]), [$event], postCommitActions: $actions);
     }
 
     private function noticeAgentId(SubmissionReceiptDTO $receipt, string $parentRunId): ?string

@@ -187,7 +187,6 @@ final readonly class ApplyShellCommandHandler implements RunMessageHandler
             : $state->status;
         $nextState = $state->with([
             'status' => $nextStatus,
-            'version' => $state->version + 1,
             'turnNo' => $owningTurnNo,
             'lastSeq' => $state->lastSeq + \count($events),
             'errorMessage' => $startsChildTurn ? null : $state->errorMessage,

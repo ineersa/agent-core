@@ -12,7 +12,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 /**
  * Builder for RunState value objects in tests.
  *
- * Defaults: runId="run-test", status=Queued, version=0, turnNo=0, lastSeq=0,
+ * Defaults: runId="run-test", status=Queued, turnNo=0, lastSeq=0,
  * pendingToolCalls=[],
  * errorMessage=null, messages=[], activeStepId=null,
  * pendingHumanInputRequests=[].
@@ -25,7 +25,6 @@ final class RunStateBuilder
 {
     private string $runId = 'run-test';
     private RunStatus $status = RunStatus::Queued;
-    private int $version = 0;
     private int $turnNo = 0;
     private int $lastSeq = 0;
 
@@ -79,13 +78,6 @@ final class RunStateBuilder
     public function withStatus(RunStatus $status): self
     {
         $this->status = $status;
-
-        return $this;
-    }
-
-    public function withVersion(int $version): self
-    {
-        $this->version = $version;
 
         return $this;
     }
@@ -160,7 +152,6 @@ final class RunStateBuilder
         return new RunState(
             runId: $this->runId,
             status: $this->status,
-            version: $this->version,
             turnNo: $this->turnNo,
             lastSeq: $this->lastSeq,
             pendingToolCalls: $this->pendingToolCalls,

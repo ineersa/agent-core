@@ -91,7 +91,6 @@ final class StartRunProjectionFailureRedeliveryTest extends TestCase
         // Messenger retry observes the already-committed RunStarted model via replay.
         $activeRunContext->seed(RunState::queued('run-start-projection-fail')->with([
             'status' => RunStatus::Running,
-            'version' => 1,
             'turnNo' => 0,
             'lastSeq' => 1,
             'activeStepId' => 'start-step',

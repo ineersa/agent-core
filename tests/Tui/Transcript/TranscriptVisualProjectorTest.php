@@ -96,13 +96,12 @@ final class TranscriptVisualProjectorTest extends TestCase
             $call('cancelled', 5), $result('cancelled', 6, ['cancelled' => true, 'is_error' => true]),
             $call('timeout', 7), $result('timeout', 8, ['timed_out' => true]),
             $call('detached', 9), $result('detached', 10, ['backgrounded' => true]),
-            new TranscriptBlock('approval', TranscriptBlockKindEnum::Approval, self::SESSION_ID, 11, 'Approve?'),
             new TranscriptBlock('question', TranscriptBlockKindEnum::Question, self::SESSION_ID, 12, 'Choose'),
             $call('tail', 13),
         ])->nodes;
-        $this->assertSame(['activity:exchange:ok', 'exchange:failed', 'exchange:cancelled', 'exchange:timeout', 'exchange:detached', 'approval', 'question', 'activity:exchange:tail'], array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes));
+        $this->assertSame(['activity:exchange:ok', 'exchange:failed', 'exchange:cancelled', 'exchange:timeout', 'exchange:detached', 'question', 'activity:exchange:tail'], array_map(static fn (TranscriptVisualNode $node): string => $node->key, $nodes));
         $this->assertTrue($projector->isStable($nodes[0], followed: true));
-        $this->assertFalse($projector->isStable($nodes[7], followed: false));
+        $this->assertFalse($projector->isStable($nodes[6], followed: false));
     }
 
     public function testCompactGroupsFoldCappedNoticeOnlyInsideTheRunOfItsCall(): void

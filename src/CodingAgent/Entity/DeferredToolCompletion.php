@@ -52,9 +52,6 @@ class DeferredToolCompletion
     #[ORM\Column(name: 'order_index', type: 'integer')]
     public int $orderIndex = 0;
 
-    #[ORM\Column(name: 'tool_idempotency_key', type: 'string', length: 255, nullable: true)]
-    public ?string $toolIdempotencyKey = null;
-
     #[ORM\Column(type: 'string', length: 32, nullable: true)]
     public ?string $mode = null;
 

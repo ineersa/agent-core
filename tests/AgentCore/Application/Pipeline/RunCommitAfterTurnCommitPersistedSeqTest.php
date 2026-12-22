@@ -81,7 +81,6 @@ final class RunCommitAfterTurnCommitPersistedSeqTest extends TestCase
         $next = new RunState(
             runId: 'child-run-1',
             status: RunStatus::Running,
-            version: $previous->version + 1,
             turnNo: 1,
             lastSeq: 0,
             model: 'test-model');

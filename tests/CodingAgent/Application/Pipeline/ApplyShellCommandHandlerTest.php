@@ -150,7 +150,6 @@ final class ApplyShellCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-shell-1',
             status: $status,
-            version: 3,
             turnNo: $turnNo,
             lastSeq: $lastSeq,
             messages: [],

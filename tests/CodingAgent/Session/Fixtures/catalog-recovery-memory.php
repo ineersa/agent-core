@@ -73,7 +73,7 @@ try {
     echo json_encode(['count' => $count, 'archive_bytes' => $bytes, 'recovered_bytes' => filesize($path),
         'source_hash' => $hash, 'recovered_hash' => hash_file('sha256', $path),
         'fresh_orphan' => $fresh, 'prompt' => $session->prompt, 'name' => $session->name,
-        'model' => $session->model, 'reasoning' => $session->reasoning, 'parent_id' => $session->parentId,
+        'model' => $session->model, 'reasoning' => $session->reasoning,
         'created_at' => $session->createdAt->format('Y-m-d H:i:s'), 'updated_at' => $session->updatedAt->format('Y-m-d H:i:s'),
         'provider_uuid_v7' => Uuid::fromString((string) $key) instanceof UuidV7,
         'provider_cache_key' => $key, 'repeated_provider_cache_key' => $again?->providerCacheKey,

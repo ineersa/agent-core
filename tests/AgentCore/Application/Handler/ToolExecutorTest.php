@@ -242,39 +242,6 @@ final class ToolExecutorTest extends TestCase
         $this->assertSame('run_tool_call_dedupe', $second->details['idempotency_reuse_reason']);
     }
 
-    public function testToolIdempotencyKeyReusePreventsDuplicateExternalExecution(): void
-    {
-        $toolbox = new CountingToolbox();
-        $executor = new ToolExecutor(
-            resultStore: new ToolExecutionResultStore(),
-            toolbox: $toolbox,
-            contextAccessor: new StackToolExecutionContextAccessor(),
-            toolSetResolver: PlatformCollaborators::toolSetResolver(),
-            clock: new MonotonicClock(),
-            tracer: new RunTracer(new NullLogger()),
-        );
-
-        $executor->execute(ToolCallBuilder::create('call-1')
-            ->withToolName('web_search')
-            ->withArguments(['query' => 'symfony'])
-            ->withOrderIndex(0)
-            ->withRunId('run-stage-06')
-            ->withToolIdempotencyKey('idem-1')
-            ->build());
-
-        $second = $executor->execute(ToolCallBuilder::create('call-2')
-            ->withToolName('web_search')
-            ->withArguments(['query' => 'symfony'])
-            ->withOrderIndex(1)
-            ->withRunId('run-stage-06')
-            ->withToolIdempotencyKey('idem-1')
-            ->build());
-
-        $this->assertSame(1, $toolbox->executions);
-        $this->assertSame('call-2', $second->toolCallId);
-        $this->assertSame('tool_idempotency_reuse', $second->details['idempotency_reuse_reason']);
-    }
-
     public function testSymfonyToolboxRequestedEventCanDenyExecution(): void
     {
         $dispatcher = new EventDispatcher();

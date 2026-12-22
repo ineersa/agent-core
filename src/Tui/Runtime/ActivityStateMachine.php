@@ -67,9 +67,8 @@ final class ActivityStateMachine
         // not Cancelling, and transitions normally.
         if (RunActivityStateEnum::Cancelling === $current) {
             return match ($event->type) {
-                // Cancel-request events: remain in Cancelling (confirming state)
-                RuntimeEventTypeEnum::CancellationRequested->value,
-                RuntimeEventTypeEnum::OperationCancelled->value => RunActivityStateEnum::Cancelling,
+                // Cancel request: remain in Cancelling (confirming state)
+                RuntimeEventTypeEnum::CancellationRequested->value => RunActivityStateEnum::Cancelling,
                 // Terminal tool end (including user-cancelled tool result mapped by RuntimeEventMapper)
                 RuntimeEventTypeEnum::ToolExecutionCancelled->value,
                 RuntimeEventTypeEnum::ToolExecutionFailed->value,
@@ -79,7 +78,6 @@ final class ActivityStateMachine
                 RuntimeEventTypeEnum::TurnCancelled->value => RunActivityStateEnum::Cancelled,
                 RuntimeEventTypeEnum::RunCompleted->value => RunActivityStateEnum::Completed,
                 RuntimeEventTypeEnum::RunFailed->value,
-                RuntimeEventTypeEnum::TurnFailed->value,
                 RuntimeEventTypeEnum::AssistantMessageFailed->value => RunActivityStateEnum::Failed,
                 // Compaction events during cancellation: the
                 // sticky-gate treats them like mid-turn deltas
@@ -98,7 +96,6 @@ final class ActivityStateMachine
         return match ($event->type) {
             RuntimeEventTypeEnum::RunStarted->value,
             RuntimeEventTypeEnum::TurnStarted->value,
-            RuntimeEventTypeEnum::TurnCompleted->value,
             RuntimeEventTypeEnum::AssistantMessageStarted->value,
             RuntimeEventTypeEnum::AssistantTextStarted->value,
             RuntimeEventTypeEnum::AssistantTextDelta->value,
@@ -116,22 +113,16 @@ final class ActivityStateMachine
             RuntimeEventTypeEnum::ToolExecutionCompleted->value,
             RuntimeEventTypeEnum::ToolExecutionFailed->value,
             RuntimeEventTypeEnum::UserMessageSubmitted->value,
-            RuntimeEventTypeEnum::HumanInputAnswered->value,
-            RuntimeEventTypeEnum::ApprovalApproved->value,
-            RuntimeEventTypeEnum::ApprovalRejected->value,
-            RuntimeEventTypeEnum::HumanInputRejected->value => RunActivityStateEnum::Running,
+            RuntimeEventTypeEnum::HumanInputAnswered->value => RunActivityStateEnum::Running,
 
-            RuntimeEventTypeEnum::HumanInputRequested->value,
-            RuntimeEventTypeEnum::ApprovalRequested->value => RunActivityStateEnum::WaitingHuman,
+            RuntimeEventTypeEnum::HumanInputRequested->value => RunActivityStateEnum::WaitingHuman,
 
             RuntimeEventTypeEnum::CancellationRequested->value,
-            RuntimeEventTypeEnum::OperationCancelled->value,
             RuntimeEventTypeEnum::ToolExecutionCancelled->value => RunActivityStateEnum::Cancelling,
 
             RuntimeEventTypeEnum::RunCompleted->value => RunActivityStateEnum::Completed,
 
             RuntimeEventTypeEnum::RunFailed->value,
-            RuntimeEventTypeEnum::TurnFailed->value,
             RuntimeEventTypeEnum::AssistantMessageFailed->value => RunActivityStateEnum::Failed,
 
             RuntimeEventTypeEnum::RunCancelled->value,
@@ -166,7 +157,6 @@ final class ActivityStateMachine
             RuntimeEventTypeEnum::TurnStarted->value,
             RuntimeEventTypeEnum::UserMessageSubmitted->value,
             RuntimeEventTypeEnum::HumanInputRequested->value,
-            RuntimeEventTypeEnum::ApprovalRequested->value,
             RuntimeEventTypeEnum::ToolCallStarted->value,
             RuntimeEventTypeEnum::ToolCallArgumentsDelta->value,
             RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value,

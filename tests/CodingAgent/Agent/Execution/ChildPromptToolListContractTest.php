@@ -24,7 +24,7 @@ use Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -132,7 +132,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'hatfieldToolsContext' => $container->get(HatfieldToolsContextBuilder::class),
             'scratch' => $container->get(SessionScratchDirectory::class),
             'batchRepository' => $container->get(DeferredSubagentBatchRepository::class),
-            'lifecycleListener' => $container->get(SubagentChildRunBatchLifecycleListener::class),
+            'artifactFinalizer' => $container->get(SubagentChildRunArtifactFinalizer::class),
             'childExtensionSelection' => $container->get(ChildExtensionSelectionService::class),
             'toolRegistry' => $registry,
         ], new ExecuteToolCall(self::PARENT, 1, 'list-step', 1, hash('sha256', 'list'), 'list-call', 'subagent', ['agent' => 'lister', 'task' => 'List tools'], 0, parentModel: 'test-model'));
@@ -190,7 +190,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
     {
         $rebuilder = $this->createStub(RunStateRebuilderInterface::class);
         $rebuilder->method('rebuildIfStale')->willReturn(RunStateReplayResult::rebuilt(new RunState(
-            runId: self::PARENT, status: RunStatus::Running, version: 1, turnNo: 0, lastSeq: 0,
+            runId: self::PARENT, status: RunStatus::Running, turnNo: 0, lastSeq: 0,
             pendingToolCalls: [], errorMessage: null, messages: [], activeStepId: 'parent-step', model: 'test-model',
         )));
 

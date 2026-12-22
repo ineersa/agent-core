@@ -193,7 +193,7 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             );
 
             return CommandMailboxCoordinationFactory::finalize(new HandlerResult(
-                $state->with(['version' => $state->version + 1, 'lastSeq' => $state->lastSeq + 1]), [$event],
+                $state->with(['lastSeq' => $state->lastSeq + 1]), [$event],
             ));
         }
         throw new \RuntimeException('Pending background receipt has no pending mailbox entry.');

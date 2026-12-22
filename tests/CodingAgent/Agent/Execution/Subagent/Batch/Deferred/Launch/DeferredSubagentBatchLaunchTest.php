@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -38,7 +37,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentLaunchDefinitionPolicyService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
@@ -59,7 +58,10 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\SerializerInterface;
 
@@ -170,7 +172,10 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
         $this->assertCount(1, $batch?->children ?? []);
         $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Failed, $batch?->children[0]->launchStatus);
-        $this->assertSame(AgentArtifactStatusEnum::Failed, $registry->get($parentRunId, $child['artifactId'])?->status);
+        $entry = $registry->get($parentRunId, $child['artifactId']);
+        $this->assertSame(AgentArtifactStatusEnum::Failed, $entry?->status);
+        $this->assertSame('start failed after running transition', $entry->failureReason);
+        $this->assertSame('Child run failed to start.', $entry->summary);
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('previously failed');
         $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch($parentRunId, 'batch-one', 'One'));
@@ -245,6 +250,113 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $this->assertSame('high', $batch?->children[0]->launchReasoning);
         $this->assertSame('llama_cpp_test/test', $started?->metadata?->model);
         $this->assertSame('high', $started?->metadata?->reasoning);
+    }
+
+    public function testRuntimeStartFailureKeepsAnOutcomeTheChildAlreadyRecorded(): void
+    {
+        $parentRunId = 'parent-batch-terminal-guard';
+        $toolCallId = 'call-batch-terminal-guard';
+        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId, 1);
+        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $agentRunner = $this->createMock(AgentRunnerInterface::class);
+        $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
+            $registry->update($parentRunId, $child['artifactId'], AgentArtifactStatusEnum::Completed, summary: 'Finished');
+            throw new \RuntimeException('start reported a failure late');
+        });
+        $agentRunner->expects($this->never())->method('cancel');
+        $service = $this->buildBatchLaunchService($agentRunner, [$this->definition('batch-one')]);
+        $this->prepareLaunch($service, $parentRunId, $toolCallId, 'batch-one', 'One');
+        try {
+            $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch($parentRunId, 'batch-one', 'One'));
+            $this->fail('Expected ToolCallException');
+        } catch (ToolCallException $e) {
+            $this->assertStringContainsString('start reported a failure late', $e->getMessage());
+        }
+
+        $entry = $registry->get($parentRunId, $child['artifactId']);
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $entry?->status);
+        $this->assertSame('Finished', $entry->summary);
+        $this->assertNull($entry->failureReason);
+    }
+
+    public function testAFailingAbortIsLoggedAndTheLaunchFailureIsStillReported(): void
+    {
+        $parentRunId = 'parent-batch-abort-failure';
+        $toolCallId = 'call-batch-abort-failure';
+        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId, 1);
+        $registry = self::getContainer()->get(AgentArtifactRegistry::class);
+        $agentRunner = $this->createStub(AgentRunnerInterface::class);
+        $agentRunner->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
+            $registry->update($parentRunId, $child['artifactId'], AgentArtifactStatusEnum::Running);
+            throw new \RuntimeException('original start failure');
+        });
+        $agentRunner->method('cancel')->willThrowException(new \RuntimeException('cancel failed'));
+        $logger = new TestLogger();
+        $service = $this->buildBatchLaunchService($agentRunner, [$this->definition('batch-one')], $logger);
+        $this->prepareLaunch($service, $parentRunId, $toolCallId, 'batch-one', 'One');
+        try {
+            $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch($parentRunId, 'batch-one', 'One'));
+            $this->fail('Expected ToolCallException');
+        } catch (ToolCallException $e) {
+            $this->assertStringContainsString('original start failure', $e->getMessage());
+        }
+
+        $events = array_column(array_column($logger->records, 'context'), 'abort_phase', 'event_type');
+        $this->assertSame('runtime_start', $events['child_run.launch_aborted'] ?? null);
+        $this->assertSame('runtime_start', $events['deferred_subagent_batch.launch_abort_failed'] ?? null);
+        $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
+    }
+
+    #[DataProvider('launchFailuresWithABrokenLogger')]
+    public function testAFailingAbortLoggerDoesNotHideTheLaunchFailure(string $phase, string $extension, string $expectedMessage): void
+    {
+        $parentRunId = 'parent-abort-logger-'.$phase;
+        $toolCallId = 'call-abort-logger-'.$phase;
+        $agentRunner = $this->createStub(AgentRunnerInterface::class);
+        $agentRunner->method('start')->willThrowException(new \RuntimeException('original start failure'));
+        $logger = new class extends AbstractLogger {
+            /** @var list<array<string, mixed>> */
+            public array $contexts = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->contexts[] = $context;
+                if (1 === \count($this->contexts)) {
+                    throw new \RuntimeException('logger failed');
+                }
+            }
+        };
+        $definition = new AgentDefinitionDTO(
+            name: 'batch-one',
+            description: 'batch-one',
+            tools: ['read'],
+            extensions: '' === $extension ? [] : [$extension],
+            inheritProjectContext: false,
+            instructions: 'x',
+        );
+        $service = $this->buildBatchLaunchService($agentRunner, [$definition], $logger);
+        $this->prepareLaunch($service, $parentRunId, $toolCallId, 'batch-one', 'One');
+
+        try {
+            $this->withToolContext($parentRunId, $toolCallId, static fn () => $service->launch($parentRunId, 'batch-one', 'One'));
+            $this->fail('Expected ToolCallException');
+        } catch (ToolCallException $e) {
+            $this->assertStringContainsString($expectedMessage, $e->getMessage());
+            $this->assertStringContainsString($expectedMessage, (string) $e->getPrevious()?->getMessage());
+        }
+
+        $this->assertSame(['child_run.launch_aborted', 'deferred_subagent_batch.launch_abort_failed'], array_column($logger->contexts, 'event_type'));
+        $this->assertSame([$phase, $phase], array_column($logger->contexts, 'abort_phase'));
+        $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function launchFailuresWithABrokenLogger(): iterable
+    {
+        yield 'runtime start' => ['runtime_start', '', 'original start failure'];
+        yield 'preparation' => ['preparation', 'MissingExtension', 'MissingExtension'];
     }
 
     public function testPreparationFailureLeavesFailedInvocationAndNoStarts(): void
@@ -449,7 +561,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
     private function buildBatchLaunchService(
         AgentRunnerInterface $agentRunner,
         array $definitions,
-        ?TestLogger $logger = null,
+        ?LoggerInterface $logger = null,
         ?AgentsConfig $agentsConfig = null,
     ): DeferredSubagentBatchLaunchService {
         $logger ??= new TestLogger();
@@ -481,17 +593,12 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             $launchInputFactory,
         );
         $lifecyclePolicyFactory = self::getContainer()->get(ChildRunBatchLifecyclePolicyDTO::class);
-        $batchLaunchService = new ChildRunBatchLaunchService(
-            $agentRunner,
-            $artifactLifecycle,
-            self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
-            $logger,
-        );
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
         $runtimeStart = new DeferredSubagentBatchRuntimeStartService(
             self::getContainer()->get(RunOperationalStatusReaderInterface::class),
             $agentRunner,
-            $batchLaunchService,
+            $artifactLifecycle,
+            self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
             $lifecyclePolicyFactory,
             $logger,
         );

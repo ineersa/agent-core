@@ -99,7 +99,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $eventSpecs);
             $nextState = $state->with([
                 'status' => RunStatus::Cancelled,
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => [],
                 'pendingShellToolCalls' => [],
@@ -149,7 +148,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
 
                 $events = $this->eventFactory->eventsFromSpecs($runId, $preparedState->turnNo, $state->lastSeq + 1, $boundaryEventSpecs);
                 $nextState = $preparedState->with([
-                    'version' => $state->version + 1,
                     'lastSeq' => $state->lastSeq + \count($events),
                     'lastAppliedAdvanceKey' => $message->idempotencyKey(),
                 ]);
@@ -170,7 +168,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
         if ([] !== $mailboxEffects) {
             $events = $this->eventFactory->eventsFromSpecs($runId, $preparedState->turnNo, $state->lastSeq + 1, $boundaryEventSpecs);
             $nextState = $preparedState->with([
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'lastAppliedAdvanceKey' => $message->idempotencyKey(),
             ]);
@@ -197,7 +194,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
 
             return new HandlerResult(
                 nextState: $preparedState->with([
-                    'version' => $state->version + 1,
                     'lastSeq' => $state->lastSeq + \count($events),
                     'lastAppliedAdvanceKey' => $message->idempotencyKey(),
                 ]),
@@ -278,7 +274,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
             );
 
             $compactedState = $preparedState->with([
-                'version' => $state->version + 1,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'lastAppliedAdvanceKey' => $message->idempotencyKey(),
             ]);
@@ -335,7 +330,6 @@ final readonly class AdvanceRunHandler implements RunMessageHandler
 
         $nextState = $preparedState->with([
             'status' => RunStatus::Running,
-            'version' => $state->version + 1,
             'turnNo' => $nextTurnNo,
             'lastSeq' => $state->lastSeq + \count($events),
             'activeStepId' => $nextStepId,

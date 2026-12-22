@@ -393,7 +393,6 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         TestToolBatchRegistration::register($collector, $batchStore, 'run-seq', 1, 'step-seq', [$execute]);
 
         $running = RunStateBuilder::running('run-seq')
-            ->withVersion(1)
             ->withTurnNo(1)
             ->withLastSeq(1)
             ->withActiveStepId('step-seq')
@@ -444,11 +443,10 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
 
         // Duplicate suspension must dedup without state change.
         $processor->process('result.tool', $suspension);
-        $this->assertSame($afterSuspension->version, $activeRunContext->requireLoaded('run-seq')?->version);
+        $this->assertSame($afterSuspension, $activeRunContext->requireLoaded('run-seq'));
 
         // Answer path clears WaitingHuman before the resumed terminal ToolCallResult arrives.
         $resumed = RunStateBuilder::running('run-seq')
-            ->withVersion($afterSuspension->version)
             ->withTurnNo(1)
             ->withLastSeq($afterSuspension->lastSeq)
             ->withActiveStepId('step-seq')
@@ -470,9 +468,8 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         $this->assertGreaterThan($resumed->lastSeq, $afterTerminal->lastSeq);
 
         // Duplicate terminal must dedup (no further commit).
-        $versionAfterTerminal = $afterTerminal->version;
         $processor->process('result.tool', $terminal);
-        $this->assertSame($versionAfterTerminal, $activeRunContext->requireLoaded('run-seq')?->version);
+        $this->assertSame($afterTerminal, $activeRunContext->requireLoaded('run-seq'));
     }
 
     // Deleted obsolete sync throw journeys:

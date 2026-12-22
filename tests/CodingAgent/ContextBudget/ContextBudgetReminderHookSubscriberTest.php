@@ -445,7 +445,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             status: RunStatus::Running->value,
             events: [$this->summary(2, RunEventTypeEnum::LlmStepCompleted->value, ['usage' => ['input_tokens' => 260000]])],
             effectsCount: 0,
-            runState: new RunState(runId: '7', status: RunStatus::Running, version: 1, turnNo: 1, lastSeq: 1, model: 'test/model'),
+            runState: new RunState(runId: '7', status: RunStatus::Running, turnNo: 1, lastSeq: 1, model: 'test/model'),
         ), 1));
     }
 
@@ -560,7 +560,6 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         return new RunState(
             runId: 'run-1',
             status: RunStatus::Running,
-            version: 1,
             turnNo: 1,
             lastSeq: 1,
             model: $model,

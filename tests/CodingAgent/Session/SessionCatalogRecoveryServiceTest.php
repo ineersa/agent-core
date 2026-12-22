@@ -283,7 +283,7 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
         $this->assertNull($this->sessionStore->findSession((string) $collisionId));
     }
 
-    public function testRecoversParentRunIdFromChildRunStartedMetadata(): void
+    public function testRunStartedNamingAParentStillRecoversEveryOtherField(): void
     {
         $sessionId = '55';
         $dir = $this->isolatedCwd().'/.hatfield/sessions/'.$sessionId;
@@ -326,10 +326,17 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
 
         $session = $this->sessionStore->findSession($sessionId);
         $this->assertNotNull($session);
-        $this->assertSame('12', $session->parentId);
+        $this->assertSame($this->isolatedCwd(), $session->cwd);
         $this->assertSame('child task', $session->prompt);
+        $this->assertSame('child task', $session->name);
         $this->assertSame('openai/gpt-test', $session->model);
+        $this->assertSame('openai', $session->modelProvider);
+        $this->assertSame('gpt-test', $session->modelName);
         $this->assertSame('low', $session->reasoning);
+        $this->assertFalse($session->temporary);
+        $this->assertTrue(Uuid::isValid((string) $session->providerCacheKey));
+        $this->assertSame($now, $session->createdAt->format(\DATE_ATOM));
+        $this->assertSame($now, $session->updatedAt->format(\DATE_ATOM));
     }
 
     public function testColdCatalogMemoryPlateausInIndependent128MProcesses(): void
@@ -353,7 +360,6 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
                 $this->assertSame('Fixed catalog prompt', $measurement['name']);
                 $this->assertSame('openai/gpt-test', $measurement['model']);
                 $this->assertSame('medium', $measurement['reasoning']);
-                $this->assertSame('12', $measurement['parent_id']);
                 $this->assertSame('2026-01-01 00:00:00', $measurement['created_at']);
                 $this->assertSame('2026-01-03 00:00:00', $measurement['updated_at']);
                 $this->assertTrue($measurement['fresh_orphan']);

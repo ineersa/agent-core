@@ -98,7 +98,7 @@ final readonly class ExecuteToolCallWorker
 
                 return $result;
             }
-            $this->resultStore->releaseCompleted($message->runId(), $message->toolCallId, $message->toolName, $message->toolIdempotencyKey);
+            $this->resultStore->releaseCompleted($message->runId(), $message->toolCallId);
 
             return $result;
         } finally {
@@ -142,7 +142,6 @@ final readonly class ExecuteToolCallWorker
                 runId: $message->runId(),
                 mode: ToolExecutionMode::tryFrom((string) $message->mode),
                 timeoutSeconds: $message->timeoutSeconds,
-                toolIdempotencyKey: $message->toolIdempotencyKey,
                 context: [
                     'run_id' => $message->runId(),
                     'turn_no' => $message->turnNo(),
@@ -171,12 +170,7 @@ final readonly class ExecuteToolCallWorker
                     throw new \RuntimeException('Deferred tool outcome missing typed raw_result marker.');
                 }
                 $this->registerDeferredExecution($message, $raw);
-                $this->resultStore->releaseCompleted(
-                    $message->runId(),
-                    $message->toolCallId,
-                    $message->toolName,
-                    $message->toolIdempotencyKey,
-                );
+                $this->resultStore->releaseCompleted($message->runId(), $message->toolCallId);
 
                 return null;
             }

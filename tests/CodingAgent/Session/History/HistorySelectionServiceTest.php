@@ -60,7 +60,7 @@ final class HistorySelectionServiceTest extends TestCase
             RunEvent::forAppend('selection', 3, 'turn_advanced', ['turn_no' => 3]),
         ]);
         $this->context = new TestActiveRunContext();
-        $this->context->loadRecovered(new RunState(runId: 'selection', status: RunStatus::Running, version: 1, turnNo: 3, lastSeq: 7, model: 'test-model'));
+        $this->context->loadRecovered(new RunState(runId: 'selection', status: RunStatus::Running, turnNo: 3, lastSeq: 7, model: 'test-model'));
         $this->commands = new TestMessageBus();
     }
 

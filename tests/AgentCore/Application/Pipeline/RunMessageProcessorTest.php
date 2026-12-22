@@ -175,7 +175,6 @@ final class RunMessageProcessorTest extends TestCase
         $discard->expects($this->once())->method('prepareForwardTailDiscard')->willReturn(RunEvent::forAppend('run', 0, 'history_tail_discarded', ['after_turn_no' => 0]));
         $discard->expects($failAppend ? $this->never() : $this->once())->method('afterDiscardCommitted')->willReturnCallback(function () use ($active): void {
             $this->assertSame(7, $active->requireLoaded('run')->lastSeq);
-            $this->assertSame(1, $active->requireLoaded('run')->version);
         });
         $handler = $this->createMock(RunMessageHandler::class);
         $handler->method('supports')->willReturn(true);

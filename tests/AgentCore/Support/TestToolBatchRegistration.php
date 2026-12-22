@@ -49,7 +49,6 @@ final class TestToolBatchRegistration
             $correlation->runId, $correlation->turnNo, $correlation->stepId,
             $correlation->attempt, $correlation->idempotencyKey, $correlation->toolCallId,
             $correlation->toolName, $correlation->arguments, $correlation->orderIndex,
-            toolIdempotencyKey: $correlation->toolIdempotencyKey,
             mode: $correlation->mode,
             timeoutSeconds: $correlation->timeoutSeconds,
             argSchema: $correlation->argSchema,

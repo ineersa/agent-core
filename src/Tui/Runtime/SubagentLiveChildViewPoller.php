@@ -86,9 +86,7 @@ final class SubagentLiveChildViewPoller
             $questionId = $event->payload['question_id'] ?? '';
             if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
                 $pendingQuestions[$questionId] = $event;
-            } elseif (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type
-                || RuntimeEventTypeEnum::HumanInputRejected->value === $event->type
-            ) {
+            } elseif (RuntimeEventTypeEnum::HumanInputAnswered->value === $event->type) {
                 unset($pendingQuestions[$questionId]);
             }
         }

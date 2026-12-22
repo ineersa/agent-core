@@ -12,11 +12,6 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationOptions;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
-use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
-use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
-use Ineersa\AgentCore\Domain\Run\HumanInputContinuationKindEnum;
-use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
-use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\RunCancellationToken;
@@ -50,55 +45,28 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
         $this->repository = $container->get('test.run_operational_projection_repository');
     }
 
-    public function testReplaceMapsOnlyBoundedOperationalGraphAndReplacesCurrentChildren(): void
+    public function testReplaceKeepsOneRowWithIdentityStatusAndSequence(): void
     {
-        $this->repository->replace($this->state(
-            RunStatus::WaitingHuman,
-            [
-                new CurrentToolCallDTO('batch-1', 'tool-1', 0, RunOperationalToolCallStatusEnum::Running, 2),
-                new CurrentToolCallDTO('batch-1', 'tool-2', 1, RunOperationalToolCallStatusEnum::WaitingHuman, 2),
-            ],
-            [
-                new PendingHumanInputRequestDTO('question-1', HumanInputContinuationKindEnum::ToolCall, ['question_id' => 'question-1'], ['tool_call_id' => 'tool-2']),
-            ],
-        ));
+        $row = fn (): array => $this->connection->fetchAllNumeric('SELECT run_id, parent_run_id, owner_session_id, status, last_event_sequence FROM run_operational_state');
 
-        $this->assertSame(['run-1', null, 'run-1', 'waiting_human', 3, 'step-3'], $this->connection->fetchNumeric('SELECT run_id, parent_run_id, owner_session_id, status, turn_no, active_step_id FROM run_operational_state WHERE run_id = ?', ['run-1']));
-        $this->assertSame([['tool-1', 'running', 2], ['tool-2', 'waiting_human', 2]], $this->connection->fetchAllNumeric('SELECT tool_call_id, status, attempt FROM run_operational_tool_call ORDER BY order_index'));
-        $this->assertSame([['question-1', 'tool_call', 'tool-2', 'waiting']], $this->connection->fetchAllNumeric('SELECT question_id, continuation_kind, tool_call_id, status FROM run_operational_human_input'));
+        $this->repository->replace($this->state(RunStatus::WaitingHuman));
+        $this->assertSame([['run-1', null, 'run-1', 'waiting_human', 11]], $row());
 
-        // Reuse managed children with the same composite identifiers instead of
-        // replacing them with duplicate objects in Doctrine's identity map.
-        $this->repository->replace($this->state(
-            RunStatus::Running,
-            [
-                new CurrentToolCallDTO('batch-1', 'tool-1', 1, RunOperationalToolCallStatusEnum::Completed, 3),
-                new CurrentToolCallDTO('batch-2', 'tool-3', 0, RunOperationalToolCallStatusEnum::Pending, 1),
-            ],
-            [
-                new PendingHumanInputRequestDTO('question-1', HumanInputContinuationKindEnum::ToolCall, ['question_id' => 'question-1'], ['tool_call_id' => 'tool-1']),
-            ],
-        ));
-        $this->assertSame(
-            [['batch-1', 'tool-1', 'completed', 3], ['batch-2', 'tool-3', 'pending', 1]],
-            $this->connection->fetchAllNumeric('SELECT batch_id, tool_call_id, status, attempt FROM run_operational_tool_call ORDER BY batch_id, tool_call_id'),
-        );
-        $this->assertSame([['question-1', 'tool-1']], $this->connection->fetchAllNumeric('SELECT question_id, tool_call_id FROM run_operational_human_input'));
-
-        $this->repository->replace($this->state(RunStatus::Completed));
-        $this->assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM run_operational_tool_call'));
-        $this->assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM run_operational_human_input'));
+        $this->repository->replace($this->state(RunStatus::Completed)->with(['lastSeq' => 12, 'parentRunId' => 'parent']));
+        $this->assertSame([['run-1', 'parent', 'parent', 'completed', 12]], $row());
     }
 
-    public function testStatusAndOwnerCleanupRemovesGraph(): void
+    public function testStatusAndOwnerCleanupRemovesOnlyTheOwnedRuns(): void
     {
         $this->repository->replace($this->state(RunStatus::Cancelling));
+        $this->repository->replace(new RunState('child', RunStatus::Running, parentRunId: 'run-1'));
+        $this->repository->replace(new RunState('other', RunStatus::Running));
         $status = $this->repository->findOperationalStatus('run-1');
         $this->assertSame(RunStatus::Cancelling, $status?->status);
 
-        $this->assertSame(1, $this->repository->deleteForOwnerSession('run-1'));
+        $this->assertSame(2, $this->repository->deleteForOwnerSession('run-1'));
         $this->assertNull($this->repository->findOperationalStatus('run-1'));
-        $this->assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM run_operational_tool_call'));
+        $this->assertSame(['other'], $this->connection->fetchFirstColumn('SELECT run_id FROM run_operational_state'));
     }
 
     public function testFindOperationalStatusBypassesStaleIdentityMapRow(): void
@@ -312,7 +280,7 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
     public function testValidationFailureDoesNotDirtyManagedProjection(): void
     {
         $this->repository->replace($this->state(RunStatus::Running));
-        $invalid = new RunState('run-1', RunStatus::Running, activeStepId: str_repeat('x', 256));
+        $invalid = new RunState('run-1', RunStatus::Running, lastSeq: -1);
 
         $this->expectException(ValidationFailedException::class);
         try {
@@ -350,21 +318,8 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
         return $body.$event([], 'stop')."data: [DONE]\n\n";
     }
 
-    /** @param list<CurrentToolCallDTO> $toolCalls @param list<PendingHumanInputRequestDTO> $humanInputs */
-    private function state(RunStatus $status, array $toolCalls = [], array $humanInputs = []): RunState
+    private function state(RunStatus $status): RunState
     {
-        return new RunState(
-            'run-1',
-            $status,
-            version: 7,
-            turnNo: 3,
-            lastSeq: 11,
-            activeStepId: 'step-3',
-            currentOperation: new CurrentOperationDTO(3, 'step-3', 2, 'operation-3'),
-            lastAppliedAdvanceKey: 'advance-3',
-            lastAppliedCompactionKey: 'compact-3',
-            currentToolCalls: $toolCalls,
-            pendingHumanInputRequests: $humanInputs,
-        );
+        return new RunState('run-1', $status, lastSeq: 11);
     }
 }

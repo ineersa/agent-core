@@ -41,7 +41,7 @@ final class ActiveRunContext implements ActiveRunContextInterface
         ) {
             throw new \RuntimeException('Reserved run has prior execution evidence but no canonical history: '.$runId);
         }
-        $state = RunState::queued($runId)->with(['parentRunId' => null !== $child ? $child->parentRunId : $session?->parentId]);
+        $state = RunState::queued($runId)->with(['parentRunId' => $child?->parentRunId]);
         $this->publish($state);
 
         return $state;

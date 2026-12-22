@@ -11,7 +11,7 @@ use Symfony\AI\Platform\Result\ToolCall;
 final readonly class ToolCallExtractor
 {
     /**
-     * @return list<array{id: string, name: string, args: array<string, mixed>, order_index: int, tool_idempotency_key: string|null}>
+     * @return list<array{id: string, name: string, args: array<string, mixed>, order_index: int}>
      */
     public function extractToolCalls(AssistantMessage $assistantMessage): array
     {
@@ -27,7 +27,6 @@ final readonly class ToolCallExtractor
                 'name' => $toolCall->getName(),
                 'args' => $toolCall->getArguments(),
                 'order_index' => $index,
-                'tool_idempotency_key' => null,
             ];
         }
 

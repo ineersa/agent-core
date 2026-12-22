@@ -124,7 +124,7 @@ final readonly class ExtensionToolInvoker implements RegisteredToolInvokerInterf
         if (\is_array($cap) && \is_string($cap['saved_path'] ?? null) && !array_any($outputs, static fn (OutputReferenceDTO $reference): bool => $reference->path === $cap['saved_path'])) {
             $outputs[] = new OutputReferenceDTO($cap['saved_path'], $cap['byte_count'] ?? filesize($cap['saved_path']));
         }
-        $this->results->releaseCompleted($request->runId, $request->invocationId, $request->toolName, null);
+        $this->results->releaseCompleted($request->runId, $request->invocationId);
 
         return new ToolInvocationResultDTO($request->invocationId, $request->toolName, $result->isError,
             $token->isCancellationRequested() || true === ($details['cancelled'] ?? false) || true === ($details['stale_due_to_cancel'] ?? false), $result->content, $text, $outputs, $message->structuredContent);

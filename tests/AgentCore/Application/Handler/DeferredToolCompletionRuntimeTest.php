@@ -479,7 +479,6 @@ final class DeferredToolCompletionRuntimeTest extends IsolatedKernelTestCase
             toolName: 'web_search',
             args: ['query' => 'x'],
             orderIndex: 1,
-            toolIdempotencyKey: 'tool-invocation-1',
             mode: 'parallel',
             timeoutSeconds: 120,
         );

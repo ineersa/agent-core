@@ -95,12 +95,7 @@ final class DeferredSubagentBatchPreparationService
         DeferredSubagentBatchLaunchPlanDTO $plan,
     ): ?PreparedAgentChildRunDTO {
         $intent = $plan->childIntent;
-        $childProjection = $this->childProjectionForIndex($projection->children, $intent->batchIndex);
-        if (null !== $childProjection && DeferredSubagentChildLaunchStatusEnum::Launched === $childProjection->launchStatus) {
-            return null;
-        }
-
-        if (null !== $childProjection && DeferredSubagentChildLaunchStatusEnum::Failed === $childProjection->launchStatus) {
+        if (DeferredSubagentChildLaunchStatusEnum::Reserved !== $projection->child()->launchStatus) {
             return null;
         }
 
@@ -129,7 +124,7 @@ final class DeferredSubagentBatchPreparationService
 
             return $prepared;
         } catch (\Throwable $e) {
-            throw new DeferredSubagentBatchPreparationFailure($intent->batchIndex, $e);
+            throw new DeferredSubagentBatchPreparationFailure($e);
         }
     }
 
@@ -140,19 +135,5 @@ final class DeferredSubagentBatchPreparationService
         ?PreparedAgentChildRunDTO $prepared,
     ): bool {
         return null !== $prepared || null !== $this->statuses->findOperationalStatus($plan->childIntent->childRunId);
-    }
-
-    /**
-     * @param list<DeferredSubagentChildProjectionDTO> $children
-     */
-    private function childProjectionForIndex(array $children, int $batchIndex): ?DeferredSubagentChildProjectionDTO
-    {
-        foreach ($children as $child) {
-            if ($child->batchIndex === $batchIndex) {
-                return $child;
-            }
-        }
-
-        return null;
     }
 }

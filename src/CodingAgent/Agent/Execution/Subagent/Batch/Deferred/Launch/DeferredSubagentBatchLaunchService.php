@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Psr\Log\LoggerInterface;
@@ -47,7 +46,7 @@ final class DeferredSubagentBatchLaunchService
         }
 
         $toolCallId = $toolContext->toolCallId();
-        $reserved = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId)->children ?? [];
+        $reserved = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $plan = $this->batchPreparation->buildLaunchPlan(
             $parentRunId,
             $toolCallId,
@@ -57,10 +56,9 @@ final class DeferredSubagentBatchLaunchService
             launchContext: $toolContext->launchContext(),
             modelOverride: $model,
             reasoningOverride: $reasoning,
-            reservedChild: 1 === \count($reserved) ? $reserved[0] : null,
+            reservedChild: $reserved?->child(),
         );
         $projection = $this->reserveInvocation($parentRunId, $toolCallId, $plan);
-        $this->assertPlanMatchesPreparedChild($plan, $this->requirePreparedChild($projection));
 
         return $this->launchWithPlan(
             parentRunId: $parentRunId,
@@ -124,13 +122,7 @@ final class DeferredSubagentBatchLaunchService
         try {
             $prepared = $prepare($projection);
         } catch (DeferredSubagentBatchPreparationFailure $e) {
-            $this->runtimeStart->abortAfterPreparationFailure(
-                $parentRunId,
-                $toolCallId,
-                $plan->identity,
-                $e->getPrevious() ?? $e,
-                $e->failureBatchIndex,
-            );
+            $this->runtimeStart->abort($parentRunId, $toolCallId, $plan->identity, $e->getPrevious() ?? $e, 'preparation');
             $this->batchRepository->applyLaunchFailurePreparation($parentRunId, $toolCallId, $lifecycleId);
 
             throw $this->launchFailedException($e->getPrevious() ?? $e);
@@ -168,34 +160,6 @@ final class DeferredSubagentBatchLaunchService
         }
 
         return new DeferredToolCompletionOutcome($lifecycleId);
-    }
-
-    private function requirePreparedChild(DeferredSubagentBatchProjectionDTO $projection): DeferredSubagentChildProjectionDTO
-    {
-        if (1 !== \count($projection->children)) {
-            throw new ToolCallException('Prepared child reservation must contain exactly one child.', retryable: false);
-        }
-
-        return $projection->children[0];
-    }
-
-    private function assertPlanMatchesPreparedChild(
-        DeferredSubagentBatchLaunchPlanDTO $plan,
-        DeferredSubagentChildProjectionDTO $child,
-    ): void {
-        $intent = $plan->childIntent;
-        if (1 !== $intent->batchIndex
-            || $intent->childRunId !== $child->childRunId
-            || $intent->artifactId !== $child->artifactId
-            || $intent->agentName !== $child->agentName
-            || $intent->task !== $child->task
-            || $intent->launchModel !== $child->launchModel
-            || $intent->launchReasoning !== $child->launchReasoning) {
-            throw new ToolCallException('Deferred invocation reservation does not match its launch intent.', retryable: false);
-        }
-        if ($plan->identity->childRunId !== $child->childRunId || $plan->identity->artifactId !== $child->artifactId) {
-            throw new ToolCallException('Deferred invocation reservation does not match its launch intent.', retryable: false);
-        }
     }
 
     /**

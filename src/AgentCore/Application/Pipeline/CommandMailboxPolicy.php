@@ -28,29 +28,40 @@ final readonly class CommandMailboxPolicy
 
     public function applyPendingTurnStartCommands(RunState $state): CommandApplicationResult
     {
-        $result = $this->applyPendingCommands($state, CommandApplicationBoundary::TurnStart);
-
-        return $result;
+        return $this->applyPendingCommands($state, stopBoundary: false);
     }
 
     public function applyPendingStopBoundaryCommands(RunState $state): CommandApplicationResult
     {
-        $result = $this->applyPendingCommands($state, CommandApplicationBoundary::StopBoundary);
+        return $this->applyPendingCommands($state, stopBoundary: true);
+    }
 
-        return $result;
+    public static function manualCompactRun(string $runId, int $turnNo, ?string $customInstructions): CompactRun
+    {
+        $stepId = \sprintf('compact-%d', hrtime(true));
+
+        return new CompactRun(
+            runId: $runId,
+            turnNo: $turnNo,
+            stepId: $stepId,
+            attempt: 1,
+            idempotencyKey: hash('sha256', \sprintf('%s|%s', $runId, $stepId)),
+            trigger: CompactionTriggerEnum::Manual->value,
+            customInstructions: $customInstructions,
+        );
     }
 
     /**
      * Unified command application loop parameterized by boundary semantics.
      *
      * Both applyPendingTurnStartCommands() and applyPendingStopBoundaryCommands()
-     * delegate here. The CommandApplicationBoundary controls the shouldContinue
-     * tracking that distinguishes stop-boundary from turn-start behavior.
+     * delegate here. Only the stop boundary tracks shouldContinue; a turn start
+     * continues anyway.
      *
      * @return CommandApplicationResult containing mutated state, event specs,
      *                                  shouldContinue flag, and outbound effects (e.g. CompactRun).
      */
-    private function applyPendingCommands(RunState $state, CommandApplicationBoundary $boundary): CommandApplicationResult
+    private function applyPendingCommands(RunState $state, bool $stopBoundary): CommandApplicationResult
     {
         // Safe-boundary cutoff under the outer per-run lock: only commands
         // already durably enqueued (agent_command_queued) before this pending()
@@ -125,7 +136,7 @@ final readonly class CommandMailboxPolicy
                     ],
                 ];
 
-                if (CommandApplicationBoundary::StopBoundary === $boundary) {
+                if ($stopBoundary) {
                     $shouldContinue = true;
                 }
 
@@ -150,16 +161,7 @@ final readonly class CommandMailboxPolicy
                     ? $pendingCommand->payload['custom_instructions']
                     : null;
 
-                $stepId = \sprintf('compact-%d', hrtime(true));
-                $effects[] = new CompactRun(
-                    runId: $state->runId,
-                    turnNo: $state->turnNo,
-                    stepId: $stepId,
-                    attempt: 1,
-                    idempotencyKey: hash('sha256', \sprintf('%s|%s', $state->runId, $stepId)),
-                    trigger: CompactionTriggerEnum::Manual->value,
-                    customInstructions: $customInstructions,
-                );
+                $effects[] = self::manualCompactRun($state->runId, $state->turnNo, $customInstructions);
 
                 continue;
             }

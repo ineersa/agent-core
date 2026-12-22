@@ -68,7 +68,6 @@ final class ToolCallResultFactory
             toolName: $call->toolName,
             arguments: $call->args,
             orderIndex: $call->orderIndex,
-            toolIdempotencyKey: $call->toolIdempotencyKey,
             mode: $call->mode,
             timeoutSeconds: $call->timeoutSeconds,
             argSchema: $call->argSchema,
@@ -82,11 +81,6 @@ final class ToolCallResultFactory
         if ($raw instanceof ToolExecutionHumanInputSuspension) {
             return self::fromExecuteToolCallAndHumanInputSuspension($message, $raw);
         }
-
-        $toolIdempotencyKey = \is_array($toolResult->details)
-            && \is_string($toolResult->details['tool_idempotency_key'] ?? null)
-                ? $toolResult->details['tool_idempotency_key']
-                : $message->toolIdempotencyKey;
 
         $error = null;
         if ($toolResult->isError && \is_array($toolResult->details) && true === ($toolResult->details['cancelled'] ?? false)) {
@@ -116,7 +110,6 @@ final class ToolCallResultFactory
                 'content' => $toolResult->content,
                 'details' => $toolResult->details,
                 ...null !== $toolResult->structuredContent ? ['structuredContent' => $toolResult->structuredContent] : [],
-                'tool_idempotency_key' => $toolIdempotencyKey,
                 'mode' => $message->mode,
                 'arguments' => $message->args,
             ],
@@ -190,7 +183,6 @@ final class ToolCallResultFactory
                     'text' => $exception->getMessage(),
                 ]],
                 'details' => $details,
-                'tool_idempotency_key' => $message->toolIdempotencyKey,
                 'mode' => $message->mode,
                 'arguments' => $message->args,
             ],
@@ -212,11 +204,6 @@ final class ToolCallResultFactory
         ?array $error = null,
         mixed $structuredContent = null,
     ): ToolCallResult {
-        $toolIdempotencyKey = \is_array($details)
-            && \is_string($details['tool_idempotency_key'] ?? null)
-                ? $details['tool_idempotency_key']
-                : $correlation->toolIdempotencyKey;
-
         return (new ToolCallResult(
             runId: $correlation->runId,
             turnNo: $correlation->turnNo,
@@ -231,7 +218,6 @@ final class ToolCallResultFactory
                 'content' => $content,
                 'details' => $details,
                 ...null !== $structuredContent ? ['structuredContent' => $structuredContent] : [],
-                'tool_idempotency_key' => $toolIdempotencyKey,
                 'mode' => $correlation->mode,
                 'arguments' => $correlation->arguments,
             ],

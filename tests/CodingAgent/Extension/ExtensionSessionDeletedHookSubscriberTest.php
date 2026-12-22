@@ -20,11 +20,11 @@ final class ExtensionSessionDeletedHookSubscriberTest extends TestCase
         $first = $this->createMock(AfterSessionDeletedHookInterface::class);
         $first->expects($this->once())->method('onAfterSessionDeleted')->willThrowException(new \RuntimeException('private content'));
         $second = $this->createMock(AfterSessionDeletedHookInterface::class);
-        $second->expects($this->once())->method('onAfterSessionDeleted')->with($this->callback(static fn (AfterSessionDeletedHookContextDTO $context): bool => '42' === $context->runId && '/target' === $context->cwd && 'parent' === $context->parentRunId));
+        $second->expects($this->once())->method('onAfterSessionDeleted')->with($this->callback(static fn (AfterSessionDeletedHookContextDTO $context): bool => '42' === $context->runId && '/target' === $context->cwd && null === $context->parentRunId));
         $registry->addSessionDeletedHook($first);
         $registry->addSessionDeletedHook($second);
         $logger = new TestLogger();
-        (new ExtensionSessionDeletedHookSubscriber($registry, $logger))->onSessionDeleted(new SessionDeletedEvent('42', '/target', 'parent'));
+        (new ExtensionSessionDeletedHookSubscriber($registry, $logger))->onSessionDeleted(new SessionDeletedEvent('42', '/target'));
         $this->assertCount(1, $logger->records);
         $this->assertSame('42', $logger->records[0]['context']['session_id']);
         $this->assertStringNotContainsString('private content', json_encode($logger->records, \JSON_THROW_ON_ERROR));

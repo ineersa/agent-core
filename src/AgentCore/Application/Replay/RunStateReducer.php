@@ -42,7 +42,6 @@ final readonly class RunStateReducer
         $state = new RunState(
             runId: $existingState->runId,
             status: RunStatus::Queued,
-            version: $existingState->version,
             turnNo: 0,
             lastSeq: 0,
             pendingHumanInputRequests: $existingState->pendingHumanInputRequests,
@@ -195,7 +194,6 @@ final readonly class RunStateReducer
         return new RunState(
             runId: $state->runId,
             status: RunStatus::Running,
-            version: $state->version,
             turnNo: 0,
             lastSeq: $event->seq,
             pendingToolCalls: [],

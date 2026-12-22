@@ -10,7 +10,6 @@ use Ineersa\AgentCore\Application\Handler\Exception\HumanInputRedriveException;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
-use Ineersa\AgentCore\Contract\Compaction\CompactionTriggerEnum;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
@@ -20,7 +19,6 @@ use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
-use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
 use Ineersa\AgentCore\Domain\Run\HumanInputContinuationKindEnum;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
@@ -108,7 +106,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         if (RunStatus::Cancelling === $state->status
             && CoreCommandKind::Cancel !== $message->kind) {
             if (CoreCommandKind::AppendMessage === $message->kind) {
-                return $this->enqueueModelVisibleMessageCommand($state, $message);
+                return $this->enqueueCommand($state, $message);
             }
 
             return $this->rejectCommand(
@@ -144,50 +142,54 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->applyCompactCommand($state, $message);
         }
 
-        $pendingCommand = new PendingCommand(
-            runId: $runId,
-            kind: $message->kind,
-            idempotencyKey: $message->idempotencyKey(),
-            payload: $message->payload,
-        );
+        return $this->enqueueCommand($state, $message);
+    }
 
+    /** Queue the command and advance only a run that is not active. */
+    private function enqueueCommand(RunState $state, ApplyCommand $message): HandlerResult
+    {
+        $runId = $message->runId();
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
         ]);
+
+        $payload = [
+            'kind' => $message->kind,
+            'idempotency_key' => $message->idempotencyKey(),
+        ];
+        if (CoreCommandKind::Compact !== $message->kind) {
+            // Serialized steer/follow_up text so RuntimeEventMapper can emit
+            // user.message_queued for immediate TUI pending feedback (mirrors
+            // CommandMailboxPolicy including message on agent_command_applied).
+            $payload['message'] = $message->payload['message'] ?? null;
+        }
 
         $queuedEvent = $this->eventFactory->event(
             runId: $runId,
             seq: $nextState->lastSeq,
             turnNo: $nextState->turnNo,
             type: RunEventTypeEnum::AgentCommandQueued->value,
-            payload: [
-                'kind' => $message->kind,
-                'idempotency_key' => $message->idempotencyKey(),
-                // Serialized steer/follow_up text so RuntimeEventMapper can emit
-                // user.message_queued for immediate TUI pending feedback (mirrors
-                // CommandMailboxPolicy including message on agent_command_applied).
-                'message' => $message->payload['message'] ?? null,
-            ],
+            payload: $payload,
         );
 
         // Queue-drain boundary: only dispatch an immediate AdvanceRun when
         // the run is at a safe/terminal boundary (Completed, Failed,
-        // Cancelled, WaitingHuman).  If the run is active (Running or
-        // Cancelling), the queued command will be drained at the next
+        // Cancelled, WaitingHuman).  If the run is active (Running, Cancelling
+        // or Compacting), the queued command will be drained at the next
         // stop boundary (no-tool-call result) or turn-start boundary
         // (after tool batch completes).  Without this guard, a steer/
         // follow-up during active model/tool work would immediately
         // dispatch AdvanceRun while the prompt tail contains unresolved
         // assistant tool_calls, causing the provider to reject the run
         // with "insufficient tool messages following tool_calls message".
-        $postCommitActions = [new EnqueueCommandDTO($pendingCommand)];
-        // Active runs (Running, Cancelling, or Compacting) queue the command
-        // for the next safe boundary.  Non-active runs apply immediately.
-        $isActive = \in_array($state->status, [RunStatus::Running, RunStatus::Cancelling, RunStatus::Compacting], true);
-        if (!$isActive && \in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp, CoreCommandKind::AppendMessage], true)) {
-            $followUpAdvance = $this->followUpAdvanceAction($runId, $state->turnNo, $message->kind);
-            $postCommitActions[] = $followUpAdvance;
+        $postCommitActions = [new EnqueueCommandDTO(new PendingCommand(
+            runId: $runId,
+            kind: $message->kind,
+            idempotencyKey: $message->idempotencyKey(),
+            payload: $message->payload,
+        ))];
+        if (!self::isActive($state) && \in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp, CoreCommandKind::AppendMessage], true)) {
+            $postCommitActions[] = $this->followUpAdvanceAction($runId, $state->turnNo, $message->kind);
         }
 
         return new HandlerResult(
@@ -197,12 +199,17 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         );
     }
 
+    /** An active run drains queued commands itself at its next safe boundary. */
+    private static function isActive(RunState $state): bool
+    {
+        return \in_array($state->status, [RunStatus::Running, RunStatus::Cancelling, RunStatus::Compacting], true);
+    }
+
     private function rejectCommand(RunState $state, ApplyCommand $message, string $reason): HandlerResult
     {
         $runId = $message->runId();
 
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => $reason,
         ]);
@@ -282,7 +289,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
             return new HandlerResult(
                 nextState: $state->with([
-                    'version' => $state->version + 1,
                     'lastSeq' => $state->lastSeq + \count($events),
                 ]),
                 events: $events,
@@ -309,7 +315,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => RunStatus::Cancelling,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + \count($events),
             'errorMessage' => $reason,
             'currentToolCalls' => array_map(
@@ -344,41 +349,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         }
 
         return false;
-    }
-
-    private function enqueueModelVisibleMessageCommand(RunState $state, ApplyCommand $message): HandlerResult
-    {
-        $runId = $message->runId();
-
-        $pendingCommand = new PendingCommand(
-            runId: $runId,
-            kind: $message->kind,
-            idempotencyKey: $message->idempotencyKey(),
-            payload: $message->payload,
-        );
-
-        $nextState = $state->with([
-            'version' => $state->version + 1,
-            'lastSeq' => $state->lastSeq + 1,
-        ]);
-
-        $queuedEvent = $this->eventFactory->event(
-            runId: $runId,
-            seq: $nextState->lastSeq,
-            turnNo: $nextState->turnNo,
-            type: RunEventTypeEnum::AgentCommandQueued->value,
-            payload: [
-                'kind' => $message->kind,
-                'idempotency_key' => $message->idempotencyKey(),
-                'message' => $message->payload['message'] ?? null,
-            ],
-        );
-
-        return new HandlerResult(
-            nextState: $nextState,
-            events: [$queuedEvent],
-            postCommitActions: [new EnqueueCommandDTO($pendingCommand)],
-        );
     }
 
     private function applyHumanResponseCommand(RunState $state, ApplyCommand $message): HandlerResult
@@ -481,7 +451,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => [] !== $remainingRequests ? RunStatus::WaitingHuman : RunStatus::Running,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => null,
             'messages' => $messages,
@@ -575,7 +544,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'status' => [] !== $remainingRequests ? RunStatus::WaitingHuman : RunStatus::Running,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
             'errorMessage' => null,
             'currentToolCalls' => array_map(
@@ -728,57 +696,21 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
      */
     private function applyCompactCommand(RunState $state, ApplyCommand $message): HandlerResult
     {
-        $runId = $message->runId();
-        $isActive = \in_array($state->status, [RunStatus::Running, RunStatus::Cancelling, RunStatus::Compacting], true);
-
-        if (!$isActive) {
-            // Terminal/safe boundary: apply immediately.
-
-            $nextState = $state->with([
-                'version' => $state->version + 1,
-                'lastSeq' => $state->lastSeq + 1,
-            ]);
-
-            $appliedEvent = $this->eventFactory->event(
-                runId: $runId,
-                seq: $nextState->lastSeq,
-                turnNo: $nextState->turnNo,
-                type: RunEventTypeEnum::AgentCommandApplied->value,
-                payload: [
-                    'kind' => $message->kind,
-                    'idempotency_key' => $message->idempotencyKey(),
-                ],
-            );
-
-            $postCommitActions = [];
-            $compactAction = $this->compactAction($runId, $state->turnNo, $message->payload['custom_instructions'] ?? null);
-            $postCommitActions[] = $compactAction;
-
-            return new HandlerResult(
-                nextState: $nextState,
-                events: [$appliedEvent],
-                postCommitActions: $postCommitActions,
-            );
+        if (self::isActive($state)) {
+            return $this->enqueueCommand($state, $message);
         }
 
-        // Active run: enqueue for next safe-boundary drain.
-        $pendingCommand = new PendingCommand(
-            runId: $runId,
-            kind: $message->kind,
-            idempotencyKey: $message->idempotencyKey(),
-            payload: $message->payload,
-        );
-
+        // Terminal/safe boundary: apply immediately.
+        $runId = $message->runId();
         $nextState = $state->with([
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + 1,
         ]);
 
-        $queuedEvent = $this->eventFactory->event(
+        $appliedEvent = $this->eventFactory->event(
             runId: $runId,
             seq: $nextState->lastSeq,
             turnNo: $nextState->turnNo,
-            type: RunEventTypeEnum::AgentCommandQueued->value,
+            type: RunEventTypeEnum::AgentCommandApplied->value,
             payload: [
                 'kind' => $message->kind,
                 'idempotency_key' => $message->idempotencyKey(),
@@ -787,8 +719,10 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         return new HandlerResult(
             nextState: $nextState,
-            events: [$queuedEvent],
-            postCommitActions: [new EnqueueCommandDTO($pendingCommand)],
+            events: [$appliedEvent],
+            postCommitActions: [new DispatchCoordinationMessageDTO(
+                CommandMailboxPolicy::manualCompactRun($runId, $state->turnNo, $message->payload['custom_instructions'] ?? null),
+            )],
         );
     }
 
@@ -947,7 +881,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
     {
         return $state->with([
             'status' => RunStatus::Cancelled,
-            'version' => $state->version + 1,
             'lastSeq' => $state->lastSeq + $eventCount,
             'pendingToolCalls' => [],
             'currentToolCalls' => [],
@@ -974,20 +907,5 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
     private function followUpAdvanceAction(string $runId, int $turnNo, string $prefix): DispatchCoordinationMessageDTO
     {
         return AdvanceRunCoordinationFactory::create($runId, $turnNo, $prefix);
-    }
-
-    private function compactAction(string $runId, int $turnNo, ?string $customInstructions = null): DispatchCoordinationMessageDTO
-    {
-        $stepId = \sprintf('compact-%d', hrtime(true));
-
-        return new DispatchCoordinationMessageDTO(new CompactRun(
-            runId: $runId,
-            turnNo: $turnNo,
-            stepId: $stepId,
-            attempt: 1,
-            idempotencyKey: hash('sha256', \sprintf('%s|%s', $runId, $stepId)),
-            trigger: CompactionTriggerEnum::Manual->value,
-            customInstructions: $customInstructions,
-        ));
     }
 }

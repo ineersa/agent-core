@@ -121,7 +121,6 @@ final class CompactRunHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-pre-llm-compact',
             status: RunStatus::Running,
-            version: 10,
             turnNo: 0,
             lastSeq: 0,
             messages: $messages,
@@ -1144,7 +1143,6 @@ final class CompactRunHandlerTest extends TestCase
         return new RunState(
             runId: 'run-1',
             status: RunStatus::Running,
-            version: 10,
             turnNo: 5,
             lastSeq: 20,
             messages: $messages,

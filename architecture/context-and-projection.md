@@ -71,7 +71,7 @@ flowchart TD
     Convert --> Bag["AgentMessageConverter::toMessageBagForTarget()<br/>Symfony AI MessageBag"]
     Tools["Allowed per-turn tool schemas"] --> Describe["DynamicToolDescriptionProcessor"]
     Bag --> Describe
-    Describe --> Prepare["PreparedInvocationPlatform<br/>ProviderRequestPreparer and compatibility shapers"]
+    Describe --> Prepare["PreparedInvocationPlatform<br/>ProviderRequestPreparer applies compatibility features"]
     Prepare --> Providers["Provider built by SymfonyAiProviderFactory"]
     Providers --> Generic["generic: DurableResultConverter"]
     Providers --> ChatGPT["chatgpt: vendor OpenAIChatGPT factory"]

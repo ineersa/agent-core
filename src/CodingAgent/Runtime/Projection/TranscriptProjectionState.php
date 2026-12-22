@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
  * Structured progress is retained as a runtime DTO; no Symfony, Protocol,
  * TUI, or AgentCore orchestration is needed here.
  *
- * The {@see TranscriptProjector} facade in ProjectionPipeline injects
+ * The {@see TranscriptProjector} facade in ProjectionPipeline owns
  * this and feeds blocks from Symfony subscriber handlers.
  */
 final class TranscriptProjectionState
@@ -411,7 +411,7 @@ final class TranscriptProjectionState
     {
         foreach ($this->blocks as $id => $block) {
             if ($block->runId === $runId
-                && \in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
+                && TranscriptBlockKindEnum::Question === $block->kind
                 && 'pending' === ($block->meta['status'] ?? null)) {
                 $meta = $block->meta;
                 $meta['status'] = 'cancelled';

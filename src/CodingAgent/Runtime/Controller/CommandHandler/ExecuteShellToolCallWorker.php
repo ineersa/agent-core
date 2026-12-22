@@ -58,7 +58,7 @@ final readonly class ExecuteShellToolCallWorker
 
                 return $result;
             }
-            $this->resultStore->releaseCompleted($message->runId(), $message->toolCallId, 'bash', null);
+            $this->resultStore->releaseCompleted($message->runId(), $message->toolCallId);
 
             return $result;
         } finally {

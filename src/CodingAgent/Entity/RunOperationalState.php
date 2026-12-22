@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Entity;
 
-use Doctrine\Common\Collections\ArrayCollection;
-use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Symfony\Component\Clock\Clock;
@@ -42,29 +40,9 @@ final class RunOperationalState
     #[ORM\Column(type: 'string', length: self::STATUS_MAX_LENGTH, enumType: RunStatus::class)]
     public RunStatus $status;
 
-    #[ORM\Column(name: 'turn_no', type: 'integer')]
-    #[Assert\GreaterThanOrEqual(0)]
-    public int $turnNo;
-
-    #[ORM\Column(name: 'active_step_id', type: 'string', length: self::ID_MAX_LENGTH, nullable: true)]
-    #[Assert\Length(min: 1, max: self::ID_MAX_LENGTH)]
-    public ?string $activeStepId;
-
-    #[ORM\Column(name: 'last_applied_advance_key', type: 'string', length: self::ID_MAX_LENGTH, nullable: true)]
-    #[Assert\Length(min: 1, max: self::ID_MAX_LENGTH)]
-    public ?string $lastAppliedAdvanceKey;
-
-    #[ORM\Column(name: 'last_applied_compaction_key', type: 'string', length: self::ID_MAX_LENGTH, nullable: true)]
-    #[Assert\Length(min: 1, max: self::ID_MAX_LENGTH)]
-    public ?string $lastAppliedCompactionKey;
-
     #[ORM\Column(name: 'last_event_sequence', type: 'integer')]
     #[Assert\GreaterThanOrEqual(0)]
     public int $lastEventSequence;
-
-    #[ORM\Column(name: 'transition_version', type: 'integer')]
-    #[Assert\GreaterThanOrEqual(0)]
-    public int $transitionVersion;
 
     #[ORM\Column(name: 'created_at', type: 'datetime_immutable')]
     public \DateTimeImmutable $createdAt;
@@ -72,20 +50,8 @@ final class RunOperationalState
     #[ORM\Column(name: 'updated_at', type: 'datetime_immutable')]
     public \DateTimeImmutable $updatedAt;
 
-    /** @var Collection<int, RunOperationalToolCall> */
-    #[ORM\OneToMany(targetEntity: RunOperationalToolCall::class, mappedBy: 'run', cascade: ['persist', 'remove'], orphanRemoval: true)]
-    #[Assert\Valid]
-    public Collection $toolCalls;
-
-    /** @var Collection<int, RunOperationalHumanInput> */
-    #[ORM\OneToMany(targetEntity: RunOperationalHumanInput::class, mappedBy: 'run', cascade: ['persist', 'remove'], orphanRemoval: true)]
-    #[Assert\Valid]
-    public Collection $humanInputs;
-
     public function __construct()
     {
-        $this->toolCalls = new ArrayCollection();
-        $this->humanInputs = new ArrayCollection();
         $now = Clock::get()->now();
         $this->createdAt = $now;
         $this->updatedAt = $now;

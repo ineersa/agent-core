@@ -23,7 +23,6 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\LlmStreamCancelledExcep
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmInvocationCancelScope;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmPlatformAdapter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmProviderErrorClassifier;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderCompatibilityRequestShaper;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryPolicy;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -469,7 +468,7 @@ final class LlmPlatformAdapterTest extends TestCase
             logger: $logger,
             denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
             modelResolver: PlatformCollaborators::modelResolver(),
-            providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()),
+            providerRequestPreparer: new ProviderRequestPreparer(new EventDispatcher()),
             errorClassifier: new LlmProviderErrorClassifier(),
             toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(),
             retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class),
@@ -591,7 +590,7 @@ final class LlmPlatformAdapterTest extends TestCase
             logger: $logger ?? new NullLogger(),
             denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
             modelResolver: PlatformCollaborators::modelResolver(),
-            providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()),
+            providerRequestPreparer: new ProviderRequestPreparer(new EventDispatcher()),
             errorClassifier: new LlmProviderErrorClassifier(),
             toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(),
             retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class),

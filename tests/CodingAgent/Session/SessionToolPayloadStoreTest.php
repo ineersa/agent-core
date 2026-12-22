@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Session;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
+use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolPayloadReferenceDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
@@ -20,7 +21,9 @@ use Ineersa\CodingAgent\Tests\Support\CountingToolBatchRunStoragePaths;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -194,6 +197,42 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
         $this->assertSame('call', $store->read($reference)->toolCallId);
     }
 
+    /**
+     * The retained batch keeps the digest of the stored call body. A redelivered
+     * call must hash to the same value, or its admission refuses it for good.
+     */
+    #[TestWith(['call'])]
+    #[TestWith(['child-call'])]
+    public function testCallStoredByAnEarlierReleaseIsReadFromItsQueuedMessageAndKeepsItsDigest(string $fixture): void
+    {
+        [$store, $path] = $this->storeHolding($fixture);
+        $retained = $this->storedReference($fixture);
+        $queued = (new PhpSerializer())->decode(['body' => $this->stored($fixture.'-queued.txt')])->getMessage();
+        $this->assertInstanceOf(ToolPayloadMessage::class, $queued);
+        $this->assertEquals($retained, $queued->reference);
+
+        $call = $store->read($queued->reference);
+
+        $this->assertInstanceOf(ExecuteToolCall::class, $call);
+        $this->assertSame('bash', $call->toolName);
+        unlink($path);
+        $this->assertEquals($retained, $store->publish($call));
+        $this->assertStringEqualsFile($path, $this->stored($fixture.'.json'));
+    }
+
+    public function testDeferredCorrelationStoredByAnEarlierReleaseIsStillRead(): void
+    {
+        [$store] = $this->storeHolding('correlation');
+
+        $correlation = $store->readCorrelation($this->storedReference('correlation'));
+
+        $this->assertStringContainsString('"tool_idempotency_key":null', $this->stored('correlation.json'));
+        $this->assertSame('d4821189-aa5e-59b8-81a6-89696d2762b8', $correlation->deferredId);
+        $this->assertSame('scout', $correlation->arguments['agent']);
+        $this->assertSame('parallel', $correlation->mode);
+        $this->assertSame('toolset:run:4:turn:14', $correlation->toolsRef);
+    }
+
     #[DataProvider('normalizationProvider')]
     public function testPublicationReusesTheCheckedNormalizerRepresentation(string $mode, ?string $failure): void
     {
@@ -295,5 +334,32 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
     private function parentCounts(TestLogger $sql): int
     {
         return \count(array_filter($sql->records, static fn (array $record): bool => str_contains(strtolower($record['context']['sql'] ?? ''), 'from hatfield_session')));
+    }
+
+    /** @return array{SessionToolPayloadStore, string} a store holding the body as the earlier release wrote it, and its path */
+    private function storeHolding(string $fixture): array
+    {
+        $container = self::getContainer();
+        $root = $container->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/stored-by-0.4.1';
+        $paths = $this->createStub(ToolBatchRunStoragePathsInterface::class);
+        $paths->method('withStorage')->willReturnCallback(static fn (string $runId, callable $write): mixed => $write());
+        $paths->method('resolveToolBatchesDirectory')->willReturn($root.'/tool-batches');
+        $store = new SessionToolPayloadStore($paths, $container->get('serializer'), $container->get(ValidatorInterface::class), new Filesystem());
+        $reference = $this->storedReference($fixture);
+        $path = $root.'/tool-payloads/'.hash('sha256', $reference->toolCallId).'/'.$reference->sha256.'.json';
+        (new Filesystem())->dumpFile($path, $this->stored($fixture.'.json'));
+
+        return [$store, $path];
+    }
+
+    private function storedReference(string $fixture): ToolPayloadReferenceDTO
+    {
+        return self::getContainer()->get('serializer')->deserialize($this->stored($fixture.'-reference.json'), ToolPayloadReferenceDTO::class, 'json');
+    }
+
+    /** Records taken unchanged from a session that Hatfield 0.4.1 wrote. */
+    private function stored(string $file): string
+    {
+        return (string) file_get_contents(__DIR__.'/Fixtures/stored-by-0.4.1/'.$file);
     }
 }

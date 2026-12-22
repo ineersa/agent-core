@@ -222,7 +222,6 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
                 'tool_name' => $correlation->toolName,
                 'body_reference_json' => $this->serializer->serialize($reference, 'json'),
                 'order_index' => $correlation->orderIndex,
-                'tool_idempotency_key' => $correlation->toolIdempotencyKey,
                 'mode' => $correlation->mode,
                 'timeout_seconds' => $correlation->timeoutSeconds,
                 'tools_ref' => $correlation->toolsRef,

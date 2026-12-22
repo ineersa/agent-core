@@ -71,7 +71,6 @@ final class ToolCallResultHandlerTest extends TestCase
             serializer: AttributeSerializerValidatorTestFactory::denormalizer(),
         );
         $state = RunStateBuilder::running('run-shell')
-            ->withVersion(3)
             ->withTurnNo(2)
             ->withLastSeq(4)
             ->withActiveStepId('shell-step')
@@ -212,7 +211,6 @@ final class ToolCallResultHandlerTest extends TestCase
         );
 
         $state = RunStateBuilder::running('run-tool-handler-1')
-            ->withVersion(5)
             ->withTurnNo(1)
             ->withLastSeq(6)
             ->withPendingToolCalls([
@@ -242,7 +240,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Running, $result->nextState->status);
-        $this->assertSame(6, $result->nextState->version);
         $this->assertSame(7, $result->nextState->lastSeq);
         $this->assertSame([
             'tool-a' => true,
@@ -325,7 +322,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-test')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-cat' => false])
@@ -347,7 +343,6 @@ final class ToolCallResultHandlerTest extends TestCase
         // Next state assertions
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
-        $this->assertSame(4, $result->nextState->version);
         $this->assertSame(7, $result->nextState->lastSeq);
         $this->assertSame([], $result->nextState->pendingToolCalls);
         $this->assertNull($result->nextState->activeStepId);
@@ -388,7 +383,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-empty')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls([])
@@ -442,7 +436,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-multi')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-read-2' => false, 'tc-done' => true, 'tc-read-1' => false])
@@ -532,7 +525,6 @@ final class ToolCallResultHandlerTest extends TestCase
         // Exact race window: A accepted while Running (received+end, no projection),
         // then cancel transition, then a Cancelling-path result for A (stale) or B.
         $runningState = RunStateBuilder::running('run-cancel-partial')
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-done' => false, 'tc-pending' => false])
@@ -558,7 +550,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $cancellingState = $partial->nextState->with([
             'status' => RunStatus::Cancelling,
-            'version' => $partial->nextState->version + 1,
         ]);
 
         // Cancelling branch entry: stale redelivery of A's result (already true).
@@ -696,7 +687,6 @@ final class ToolCallResultHandlerTest extends TestCase
         );
 
         $runningState = RunStateBuilder::running('run-cancel-preserve')
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-done' => false, 'tc-pending' => false])
@@ -721,7 +711,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $cancellingState = $partial->nextState->with([
             'status' => RunStatus::Cancelling,
-            'version' => $partial->nextState->version + 1,
         ]);
 
         // Exact observed entry: B's fresh cancelled result while Cancelling (preserveIncoming).
@@ -794,7 +783,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-valid')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-cat' => false])
@@ -858,7 +846,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-subagent')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['tc-sub' => false])
@@ -931,7 +918,6 @@ final class ToolCallResultHandlerTest extends TestCase
             ->build();
 
         $pendingState = RunStateBuilder::running('run-redeliver-post')
-            ->withVersion(3)
             ->withTurnNo(1)
             ->withLastSeq(6)
             ->withPendingToolCalls(['call-1' => false])
@@ -994,7 +980,6 @@ final class ToolCallResultHandlerTest extends TestCase
             ->build();
 
         $pendingState = RunStateBuilder::running('run-redeliver-pre')
-            ->withVersion(2)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['call-pre' => false])
@@ -1006,7 +991,6 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame([], $first->nextState->pendingToolCalls);
 
         $recoveryState = RunStateBuilder::running('run-redeliver-pre')
-            ->withVersion(2)
             ->withTurnNo(1)
             ->withLastSeq(4)
             ->withPendingToolCalls(['call-pre' => false])
@@ -1082,7 +1066,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->registerReusedBatch($collector, $store, 'run-reused-batch', 1, 'step-1', ['call-1', 'call-2']);
         $first = $handler->handle(
             $this->reusedCallResult('run-reused-batch', 1, 'step-1', 'call-1', 0, $result),
-            RunStateBuilder::running('run-reused-batch')->withVersion(3)->withTurnNo(1)->withLastSeq(6)
+            RunStateBuilder::running('run-reused-batch')->withTurnNo(1)->withLastSeq(6)
                 ->withPendingToolCalls(['call-1' => false, 'call-2' => false])->withActiveStepId('step-1')->build(),
         );
         $this->assertSame(['call-1' => true, 'call-2' => false], $first->nextState->pendingToolCalls);
@@ -1092,7 +1076,7 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->assertSame(['call-1', 'call-2'], array_map(static fn ($message): string => $message->toolCallId, $completed->nextState->messages));
 
         $this->registerReusedBatch($collector, $store, 'run-reused-batch', 2, 'step-2', ['call-1', 'call-2']);
-        $awaiting = RunStateBuilder::running('run-reused-batch')->withVersion(9)->withTurnNo(2)->withLastSeq(18)
+        $awaiting = RunStateBuilder::running('run-reused-batch')->withTurnNo(2)->withLastSeq(18)
             ->withPendingToolCalls(['call-1' => false, 'call-2' => false])->withActiveStepId('step-2')->withMessages($completed->nextState->messages)->build();
         // The result of the call that an earlier turn answered first arrives last.
         $second = $handler->handle($this->reusedCallResult('run-reused-batch', 2, 'step-2', 'call-2', 1, $result), $awaiting);
@@ -1126,7 +1110,7 @@ final class ToolCallResultHandlerTest extends TestCase
             ]]),
         ];
         $this->registerReusedBatch($collector, $store, $runId, 2, 'step-2', ['call-1', 'call-2']);
-        $running = RunStateBuilder::running($runId)->withVersion(5)->withTurnNo(2)->withLastSeq(12)
+        $running = RunStateBuilder::running($runId)->withTurnNo(2)->withLastSeq(12)
             ->withPendingToolCalls(['call-1' => false, 'call-2' => false])->withActiveStepId('step-2')->withMessages($earlier)->build();
         $first = $handler->handle($this->reusedCallResult($runId, 2, 'step-2', 'call-1', 0, ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'turn 2 first']]]), $running);
         $this->acceptIntoTheStore($store, $first);
@@ -1151,7 +1135,7 @@ final class ToolCallResultHandlerTest extends TestCase
         [$handler] = $this->handlerOverASessionBatchStore();
         $runId = 'run-cancel-stale';
         $call = ['id' => 'call-1', 'name' => 'read', 'arguments' => [], 'order_index' => 0];
-        $cancelling = RunStateBuilder::running($runId)->withStatus(RunStatus::Cancelling)->withVersion(5)->withTurnNo(2)->withLastSeq(12)
+        $cancelling = RunStateBuilder::running($runId)->withStatus(RunStatus::Cancelling)->withTurnNo(2)->withLastSeq(12)
             ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-2')->withMessages([
                 new AgentMessage('assistant', [], metadata: ['tool_calls' => [$call]]),
                 new AgentMessage('tool', [['type' => 'text', 'text' => 'turn 1 answer']], toolCallId: 'call-1', metadata: ['order_index' => 0]),
@@ -1197,7 +1181,6 @@ final class ToolCallResultHandlerTest extends TestCase
 
         $state = RunStateBuilder::running('run-cancel-synth-meta')
             ->withStatus(RunStatus::Cancelling)
-            ->withVersion(1)
             ->withTurnNo(1)
             ->withLastSeq(2)
             ->withPendingToolCalls(['tc-only' => false])
@@ -1305,12 +1288,12 @@ final class ToolCallResultHandlerTest extends TestCase
         $this->registerReusedBatch($collector, $store, 'run-reused-id', 1, 'step-1', ['call-1']);
         $first = $handler->handle(
             $this->reusedCallResult('run-reused-id', 1, 'step-1', 'call-1', 0, $result),
-            RunStateBuilder::running('run-reused-id')->withVersion(3)->withTurnNo(1)->withLastSeq(6)
+            RunStateBuilder::running('run-reused-id')->withTurnNo(1)->withLastSeq(6)
                 ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-1')->build(),
         );
         $this->assertCount(1, $first->nextState->messages);
         $this->registerReusedBatch($collector, $store, 'run-reused-id', $secondTurnNo, 'step-2', ['call-1']);
-        $awaiting = RunStateBuilder::running('run-reused-id')->withVersion(5)->withTurnNo($secondTurnNo)->withLastSeq(12)
+        $awaiting = RunStateBuilder::running('run-reused-id')->withTurnNo($secondTurnNo)->withLastSeq(12)
             ->withPendingToolCalls(['call-1' => false])->withActiveStepId('step-2')->withMessages($first->nextState->messages)->build();
 
         return [$handler, $awaiting, $this->reusedCallResult('run-reused-id', 1, 'step-1', 'call-1', 0, $result), $this->reusedCallResult('run-reused-id', $secondTurnNo, 'step-2', 'call-1', 0, $result)];

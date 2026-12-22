@@ -26,8 +26,8 @@ use Symfony\Component\Lock\LockFactory;
  * canonical normalize+encode+append, JSON line decoding, denormalization,
  * the schema-major compatibility check, and seq sorting.
  *
- * Callers keep their own read/cache/logging/validation policies (whole-file
- * vs streaming reads, optional physical-read observations, per-store exception/log messages).
+ * Callers keep their own read/cache/logging/validation policies; decoded reads
+ * of both stores go through {@see JsonlRunEventReader}.
  * The only policy hook is the optional successful-write callback used by
  * SessionRunEventStore for cache invalidation.
  * Canonical publication finalizes only through verified transition identity.

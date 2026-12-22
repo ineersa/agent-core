@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /** One indexed body traversal feeds execution and optional display reducers. */
 final readonly class SessionReplayCoordinator
@@ -27,7 +28,7 @@ final readonly class SessionReplayCoordinator
         private RunHistorySourceProviderInterface $eventStore,
         private RunStateReducer $reducer,
         private RuntimeEventMapper $mapper,
-        private TranscriptProjector $projector,
+        private EventDispatcherInterface $eventDispatcher,
         private LoggerInterface $logger,
         private CommandStoreInterface $commands,
     ) {
@@ -40,42 +41,36 @@ final readonly class SessionReplayCoordinator
         if (null === $cut) {
             return null;
         }
-        $this->projector->reset();
-        try {
-            $resume = $withTranscript ? new SessionResumeMetadataProjection() : null;
-            $events = $source->log->selectedEvents($source->path, $existing->runId, $cut['sequence'], $cut['anchor']);
-            if ($withTranscript) {
-                $events = $this->projectAlongside($events, $resume, $cut['sequence']);
-            }
-            $state = $this->reducer->replay($existing, $events)->with(['lastSeq' => $cut['sequence']]);
-            if (null !== $positionTurnNo) {
-                // Historical conversation is not a grant to resume archived work.
-                // The committed history_select marker preserves this fence on cold recovery.
-                $state = $state->with([
-                    'turnNo' => $positionTurnNo,
-                    'status' => RunStatus::Queued === $state->status ? RunStatus::Queued : RunStatus::Completed,
-                    'currentOperation' => null,
-                    'currentToolCalls' => [],
-                    'pendingToolCalls' => [],
-                    'pendingShellToolCalls' => [],
-                    'pendingHumanInputRequests' => [],
-                ]);
-            }
-
-            $result = new SessionReplayResultDTO($state, $withTranscript ? $this->projector->blocks() : [], $cut['end_offset'], $cut['anchor'], $resume?->toArray() ?? []);
-            $this->logger->debug('session_replay.reconstructed', [
-                'run_id' => $state->runId, 'session_id' => $state->runId,
-                'component' => 'session_replay', 'event_type' => 'session_replay.reconstructed',
-                'canonical_sequence' => $state->lastSeq, 'end_offset' => $result->endOffset,
-                'selected_anchor' => $result->anchor, 'with_transcript' => $withTranscript,
-            ]);
-
-            return $result;
-        } finally {
-            // A failed read admits nothing. Successful products leave the temporary
-            // projector too; the caller owns only the returned immutable blocks.
-            $this->projector->reset();
+        $projector = new TranscriptProjector($this->eventDispatcher);
+        $resume = $withTranscript ? new SessionResumeMetadataProjection() : null;
+        $events = $source->log->selectedEvents($source->path, $existing->runId, $cut['sequence'], $cut['anchor']);
+        if ($withTranscript) {
+            $events = $this->projectAlongside($projector, $events, $resume, $cut['sequence']);
         }
+        $state = $this->reducer->replay($existing, $events)->with(['lastSeq' => $cut['sequence']]);
+        if (null !== $positionTurnNo) {
+            // Historical conversation is not a grant to resume archived work.
+            // The committed history_select marker preserves this fence on cold recovery.
+            $state = $state->with([
+                'turnNo' => $positionTurnNo,
+                'status' => RunStatus::Queued === $state->status ? RunStatus::Queued : RunStatus::Completed,
+                'currentOperation' => null,
+                'currentToolCalls' => [],
+                'pendingToolCalls' => [],
+                'pendingShellToolCalls' => [],
+                'pendingHumanInputRequests' => [],
+            ]);
+        }
+
+        $result = new SessionReplayResultDTO($state, $withTranscript ? $projector->blocks() : [], $cut['end_offset'], $cut['anchor'], $resume?->toArray() ?? []);
+        $this->logger->debug('session_replay.reconstructed', [
+            'run_id' => $state->runId, 'session_id' => $state->runId,
+            'component' => 'session_replay', 'event_type' => 'session_replay.reconstructed',
+            'canonical_sequence' => $state->lastSeq, 'end_offset' => $result->endOffset,
+            'selected_anchor' => $result->anchor, 'with_transcript' => $withTranscript,
+        ]);
+
+        return $result;
     }
 
     /** Warm attach projects history without reconstructing or replacing the owner's state. */
@@ -86,17 +81,13 @@ final readonly class SessionReplayCoordinator
         if (null === $cut || $current->lastSeq !== $cut['sequence']) {
             throw new \RuntimeException('Warm bootstrap requires the current canonical owner state.');
         }
-        $this->projector->reset();
-        try {
-            $resume = new SessionResumeMetadataProjection();
-            foreach ($this->projectAlongside($source->log->selectedEvents($source->path, $current->runId, $cut['sequence'], $cut['anchor']), $resume, $cut['sequence']) as $event) {
-                unset($event);
-            }
-
-            return new SessionReplayResultDTO($current, $this->projector->blocks(), $cut['end_offset'], $cut['anchor'], $resume->toArray());
-        } finally {
-            $this->projector->reset();
+        $projector = new TranscriptProjector($this->eventDispatcher);
+        $resume = new SessionResumeMetadataProjection();
+        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $current->runId, $cut['sequence'], $cut['anchor']), $resume, $cut['sequence']) as $event) {
+            unset($event);
         }
+
+        return new SessionReplayResultDTO($current, $projector->blocks(), $cut['end_offset'], $cut['anchor'], $resume->toArray());
     }
 
     /**
@@ -113,38 +104,31 @@ final readonly class SessionReplayCoordinator
         if (null === $cut) {
             return [];
         }
-        $this->projector->reset();
-        try {
-            foreach ($this->projectAlongside($source->log->selectedEvents($source->path, $runId, $cut['sequence'], $cut['anchor']), null, $cut['sequence']) as $event) {
-                unset($event);
-            }
-
-            return $this->projector->blocks();
-        } finally {
-            $this->projector->reset();
+        $projector = new TranscriptProjector($this->eventDispatcher);
+        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $runId, $cut['sequence'], $cut['anchor']), null, $cut['sequence']) as $event) {
+            unset($event);
         }
+
+        return $projector->blocks();
     }
 
     /** @param list<TranscriptBlock> $blocks
      * @return list<TranscriptBlock> */
     public function extendDisplay(array $blocks, RunEvent $committed, SessionResumeMetadataProjection $resume): array
     {
-        $this->projector->replaceProjectedBlocks($blocks, $resume->activeSince);
-        try {
-            foreach ($this->projectAlongside([$committed], $resume, $committed->seq) as $event) {
-                unset($event);
-            }
-
-            return $this->projector->blocks();
-        } finally {
-            $this->projector->reset();
+        $projector = new TranscriptProjector($this->eventDispatcher);
+        $projector->replaceProjectedBlocks($blocks, $resume->activeSince);
+        foreach ($this->projectAlongside($projector, [$committed], $resume, $committed->seq) as $event) {
+            unset($event);
         }
+
+        return $projector->blocks();
     }
 
     /** @param iterable<RunEvent> $events
      * @return \Generator<int, RunEvent>
      */
-    private function projectAlongside(iterable $events, ?SessionResumeMetadataProjection $resume, int $sequence): \Generator
+    private function projectAlongside(TranscriptProjector $projector, iterable $events, ?SessionResumeMetadataProjection $resume, int $sequence): \Generator
     {
         $sizes = [];
         $positions = null;
@@ -152,7 +136,7 @@ final readonly class SessionReplayCoordinator
             // A selection can retain run_started but exclude the discarded turn's agent_end.
             // History controls are intentionally absent from the runtime stream.
             if (RunEventTypeEnum::HistoryPositionSet->value === $event->type && 'history_select' === ($event->payload['reason'] ?? null)) {
-                $this->projector->replaceProjectedBlocks($this->projector->blocks());
+                $projector->replaceProjectedBlocks($projector->blocks());
                 if (null !== $resume) {
                     $resume->activeSince = null;
                 }
@@ -176,12 +160,12 @@ final readonly class SessionReplayCoordinator
                 && $event->seq === ($positions[(string) ($runtime->payload['idempotency_key'] ?? '')] ?? null);
             $resume?->observe($event, $runtime, $pending);
             if (null !== $runtime) {
-                $this->projector->accept($runtime);
+                $projector->accept($runtime);
                 if (null !== $resume) {
-                    $resume->activeSince = $this->projector->activeSince();
+                    $resume->activeSince = $projector->activeSince();
                 }
-                $this->projector->drainChanges();
-                $this->boundView($sizes);
+                $projector->drainChanges();
+                $this->boundView($projector, $sizes);
             }
             unset($runtime);
             yield $event;
@@ -190,9 +174,9 @@ final readonly class SessionReplayCoordinator
     }
 
     /** @param array<string, array{reference: \WeakReference<TranscriptBlock>, bytes: int}> $sizes Bounded display-only accounting without owning old blocks. */
-    private function boundView(array &$sizes): void
+    private function boundView(TranscriptProjector $projector, array &$sizes): void
     {
-        $blocks = $this->projector->blocks();
+        $blocks = $projector->blocks();
         $bytes = 2 + max(0, \count($blocks) - 1);
         $current = [];
         foreach ($blocks as $block) {
@@ -205,7 +189,7 @@ final readonly class SessionReplayCoordinator
             $boundary = null;
             foreach ($blocks as $index => $block) {
                 $previous = $blocks[$index - 1] ?? null;
-                $endsExchange = null !== $previous && \in_array($previous->kind, [TranscriptBlockKindEnum::ToolResult, TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true);
+                $endsExchange = null !== $previous && \in_array($previous->kind, [TranscriptBlockKindEnum::ToolResult, TranscriptBlockKindEnum::Question], true);
                 if ($index > 0 && (TranscriptBlockKindEnum::UserMessage === $block->kind || $endsExchange) && $this->isClosedPrefix($blocks, $index)) {
                     $boundary = $index;
                     break;
@@ -219,7 +203,7 @@ final readonly class SessionReplayCoordinator
                 unset($sizes[$block->id]);
             }
             $blocks = \array_slice($blocks, $boundary);
-            $this->projector->replaceProjectedBlocks($blocks, $this->projector->activeSince());
+            $projector->replaceProjectedBlocks($blocks, $projector->activeSince());
         }
     }
 
@@ -236,8 +220,8 @@ final readonly class SessionReplayCoordinator
                     return false;
                 }
                 unset($calls[$id]);
-            } elseif ($block->streaming || (\in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
-                && !\in_array($block->meta['status'] ?? null, ['answered', 'approved', 'rejected', 'cancelled'], true))) {
+            } elseif ($block->streaming || (TranscriptBlockKindEnum::Question === $block->kind
+                && !\in_array($block->meta['status'] ?? null, ['answered', 'cancelled'], true))) {
                 return false;
             }
         }

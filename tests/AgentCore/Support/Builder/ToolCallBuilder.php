@@ -12,7 +12,7 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
  *
  * Defaults: toolCallId="tool-call-1", toolName="web_search",
  * arguments=['query' => 'test'], orderIndex=0, runId=null, mode=null,
- * timeoutSeconds=null, toolIdempotencyKey=null, context=[].
+ * timeoutSeconds=null, context=[].
  *
  * @phpstan-type ToolArguments array<string, mixed>
  * @phpstan-type ToolContext array<string, mixed>
@@ -29,7 +29,6 @@ final class ToolCallBuilder
     private ?string $runId = null;
     private ?ToolExecutionMode $mode = null;
     private ?int $timeoutSeconds = null;
-    private ?string $toolIdempotencyKey = null;
 
     /** @var ToolContext */
     private array $context = [];
@@ -84,13 +83,6 @@ final class ToolCallBuilder
         return $this;
     }
 
-    public function withToolIdempotencyKey(?string $toolIdempotencyKey): self
-    {
-        $this->toolIdempotencyKey = $toolIdempotencyKey;
-
-        return $this;
-    }
-
     /**
      * @param ToolContext $context
      */
@@ -111,7 +103,6 @@ final class ToolCallBuilder
             runId: $this->runId,
             mode: $this->mode,
             timeoutSeconds: $this->timeoutSeconds,
-            toolIdempotencyKey: $this->toolIdempotencyKey,
             context: $this->context,
         );
     }

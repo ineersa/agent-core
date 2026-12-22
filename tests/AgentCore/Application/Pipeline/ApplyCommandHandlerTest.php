@@ -73,7 +73,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-followup',
             status: RunStatus::Cancelled,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])],
@@ -126,7 +125,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-append',
             status: RunStatus::Cancelled,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [],
@@ -171,7 +169,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-steer',
             status: RunStatus::Cancelled,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [],
@@ -216,7 +213,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancelling-followup',
             status: RunStatus::Cancelling,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])],
@@ -274,7 +270,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-human',
             status: RunStatus::Cancelled,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [],
@@ -322,7 +317,7 @@ final class ApplyCommandHandlerTest extends TestCase
             serializer: AttributeSerializerValidatorTestFactory::serializer(),
             maxPendingCommands: 10,
         );
-        $state = new RunState(runId: 'run-redrive', status: RunStatus::Running, version: 3, turnNo: 1, lastSeq: 10, activeStepId: 'step-redrive');
+        $state = new RunState(runId: 'run-redrive', status: RunStatus::Running, turnNo: 1, lastSeq: 10, activeStepId: 'step-redrive');
         $result = $handler->handle(new ApplyCommand('run-redrive', 1, 'response', 1, 'response-key', CoreCommandKind::HumanResponse, [
             'question_id' => 'q-redrive', 'answer' => 2 === $matches ? 'yes' : 'no',
         ]), $state);
@@ -407,7 +402,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-steer-while-running',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 5,
             messages: [new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])],
@@ -461,7 +455,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-followup-while-running',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 1,
             lastSeq: 5,
             messages: [new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])],
@@ -510,7 +503,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-followup-advance',
             status: RunStatus::Cancelled,
-            version: 3,
             turnNo: 1,
             lastSeq: 10,
             messages: [new AgentMessage(role: 'assistant', content: [['type' => 'text', 'text' => 'Hello']])],
@@ -578,7 +570,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-stale',
             status: RunStatus::Running,
-            version: 5,
             turnNo: 2,
             lastSeq: 8,
             messages: [
@@ -666,7 +657,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-append-cancel',
             status: RunStatus::Running,
-            version: 2,
             turnNo: 1,
             lastSeq: 5,
             activeStepId: 'step-active',
@@ -740,7 +730,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-second-cancel-append',
             status: RunStatus::Cancelling,
-            version: 8,
             turnNo: 2,
             lastSeq: 40,
             pendingToolCalls: [],
@@ -794,7 +783,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-append-cancelling',
             status: RunStatus::Cancelling,
-            version: 4,
             turnNo: 1,
             lastSeq: 58,
             activeStepId: 'step-active',
@@ -837,7 +825,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-user-cancelling',
             status: RunStatus::Cancelling,
-            version: 2,
             turnNo: 1,
             lastSeq: 5,
             messages: [],
@@ -886,7 +873,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-terminal-compact',
             status: $status,
-            version: 3,
             turnNo: 5,
             lastSeq: 10,
             messages: [
@@ -973,7 +959,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-completed',
             status: RunStatus::Completed,
-            version: 5,
             turnNo: 3,
             lastSeq: 15,
             messages: [
@@ -1035,7 +1020,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-failed',
             status: RunStatus::Failed,
-            version: 3,
             turnNo: 1,
             lastSeq: 8,
             errorMessage: 'Something went wrong.',
@@ -1087,7 +1071,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-compact-idempotent',
             status: RunStatus::Completed,
-            version: 3,
             turnNo: 5,
             lastSeq: 10,
             messages: [],
@@ -1135,7 +1118,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-idle-cancel',
             status: RunStatus::Running,
-            version: 5,
             turnNo: 2,
             lastSeq: 8,
             pendingToolCalls: [],
@@ -1202,7 +1184,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-repeat',
             status: RunStatus::Cancelling,
-            version: 10,
             turnNo: 3,
             lastSeq: 12,
             pendingToolCalls: [],
@@ -1259,7 +1240,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-stale-step',
             status: RunStatus::Running,
-            version: 20,
             turnNo: 15,
             lastSeq: 200,
             pendingToolCalls: [
@@ -1312,7 +1292,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-active-op',
             status: RunStatus::Running,
-            version: 7,
             turnNo: 4,
             lastSeq: 40,
             pendingToolCalls: [],
@@ -1373,7 +1352,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-cancel-shell-op',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 2,
             lastSeq: 8,
             pendingToolCalls: [],
@@ -1421,7 +1399,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-pending-tool',
             status: RunStatus::Running,
-            version: 3,
             turnNo: 2,
             lastSeq: 10,
             pendingToolCalls: ['call_00' => false],
@@ -1524,7 +1501,7 @@ final class ApplyCommandHandlerTest extends TestCase
             }
         }
 
-        $state = $reducer->replay(RunState::queued($runId)->with(['version' => 7]), $history);
+        $state = $reducer->replay(RunState::queued($runId), $history);
         $this->assertSame($status, $state->status);
         $this->assertSame($deferred ? ['completed' => true, 'waiting' => false] : ['completed' => true], $state->pendingToolCalls);
         $this->assertCount($deferred ? 2 : 1, $state->currentToolCalls);
@@ -1613,7 +1590,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-deferred-cancel',
             status: RunStatus::WaitingHuman,
-            version: 4,
             turnNo: 1,
             lastSeq: 9,
             pendingToolCalls: ['call-d' => false],
@@ -1713,7 +1689,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-multi-d',
             status: RunStatus::WaitingHuman,
-            version: 6,
             turnNo: 1,
             lastSeq: 12,
             pendingToolCalls: ['call-b' => false, 'call-done' => true, 'call-a' => false],
@@ -1783,7 +1758,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-reused-d',
             status: RunStatus::WaitingHuman,
-            version: 5,
             turnNo: 2,
             lastSeq: 11,
             pendingToolCalls: ['call-a' => true, 'call-b' => false],
@@ -1880,7 +1854,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-partial-d',
             status: RunStatus::WaitingHuman,
-            version: 5,
             turnNo: 1,
             lastSeq: 11,
             pendingToolCalls: ['call-a' => true, 'call-b' => false],
@@ -2050,7 +2023,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $state = new RunState(
             runId: 'run-missing-store',
             status: RunStatus::WaitingHuman,
-            version: 5,
             turnNo: 1,
             lastSeq: 11,
             pendingToolCalls: ['call-a' => true, 'call-b' => false],
@@ -2090,7 +2062,7 @@ final class ApplyCommandHandlerTest extends TestCase
             serializer: AttributeSerializerValidatorTestFactory::serializer(),
             maxPendingCommands: 10,
         );
-        $state = new RunState(runId: 'run-redrive', status: RunStatus::Running, version: 3, turnNo: 1, lastSeq: 10, activeStepId: 'step-redrive');
+        $state = new RunState(runId: 'run-redrive', status: RunStatus::Running, turnNo: 1, lastSeq: 10, activeStepId: 'step-redrive');
 
         return $handler->handle(new ApplyCommand('run-redrive', 1, 'response', 1, 'response-key', CoreCommandKind::HumanResponse, [
             'question_id' => 'q-redrive', 'answer' => 'yes',

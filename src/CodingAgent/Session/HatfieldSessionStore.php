@@ -249,19 +249,6 @@ final class HatfieldSessionStore
             $entity->clientSystemPromptOverride = $meta['client_system_prompt_override'];
             $dirty = true;
         }
-        if (\array_key_exists('parent_id', $meta)) {
-            $entity->parentId = \is_string($meta['parent_id']) ? $meta['parent_id'] : null;
-            // A child shares its parent's lifetime: it is kept only if the parent is kept.
-            $parent = null === $entity->parentId ? null : $this->fetchEntityOrNull($entity->parentId);
-            if (null !== $parent) {
-                $entity->temporary = $parent->temporary;
-            }
-            $dirty = true;
-        }
-        if (\array_key_exists('root_id', $meta)) {
-            $entity->rootId = \is_string($meta['root_id']) ? $meta['root_id'] : null;
-            $dirty = true;
-        }
         if (\array_key_exists('cwd', $meta) && \is_string($meta['cwd'])) {
             $entity->cwd = $meta['cwd'];
             $dirty = true;
@@ -640,7 +627,7 @@ final class HatfieldSessionStore
             }
             // No extension is told of an isolated session, its deletion included: the flag is read here, while
             // the row still exists. The shutdown below is core cleanup and is dispatched for every session.
-            $deleted = $entity->clientSystemPromptOverride ? false : new SessionDeletedEvent($sessionId, $entity->cwd, $entity->parentId);
+            $deleted = $entity->clientSystemPromptOverride ? false : new SessionDeletedEvent($sessionId, $entity->cwd);
 
             // Permanent-deletion listeners remove pending SQL work before other
             // shutdown listeners dispose child ownership evidence. Ordinary shutdown retains it.

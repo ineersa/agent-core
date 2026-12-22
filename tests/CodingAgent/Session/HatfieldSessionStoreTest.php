@@ -76,23 +76,21 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $entity = $this->store->findSession($id);
         $this->assertNotNull($entity);
         $entity->cwd = '/stale/target';
-        $entity->parentId = null;
         $entityManager = self::getContainer()->get(EntityManagerInterface::class);
         $entityManager->flush();
         // Simulate another process committing identity changes while the TUI
         // retains its managed copy; deletion must capture the committed row.
         $entityManager->getConnection()->executeStatement(
-            'UPDATE hatfield_session SET cwd = ?, parent_id = ? WHERE id = ?',
-            ['/captured/target', 'parent', (int) $id],
+            'UPDATE hatfield_session SET cwd = ? WHERE id = ?',
+            ['/captured/target', (int) $id],
         );
         $this->assertSame('/stale/target', $entity->cwd);
-        $this->assertNull($entity->parentId);
         $directory = $this->store->resolveSessionsBasePath().'/'.$id;
         $seen = new \ArrayObject();
         $listener = function (SessionDeletedEvent $event) use ($directory, $seen): void {
             self::assertFalse($this->store->exists($event->runId));
             self::assertDirectoryDoesNotExist($directory);
-            $seen[] = [$event->runId, $event->cwd, $event->parentRunId];
+            $seen[] = [$event->runId, $event->cwd];
         };
         $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
         $dispatcher->addListener(SessionDeletedEvent::class, $listener);
@@ -100,7 +98,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
             $dispatcher->dispatch(new ControllerSessionShutdownEvent($id));
             $this->assertCount(0, $seen);
             $this->store->deleteSession('00'.$id);
-            $this->assertSame([[$id, '/captured/target', 'parent']], $seen->getArrayCopy());
+            $this->assertSame([[$id, '/captured/target']], $seen->getArrayCopy());
             try {
                 $this->store->deleteSession($id);
                 $this->fail('Missing deletion must fail');
@@ -264,21 +262,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertNotContains($temporary, array_column($this->store->listSessions(), 'sessionId'));
     }
 
-    public function testChildInheritsTheTemporaryStatusOfItsParent(): void
-    {
-        $parent = $this->store->createSession('temporary parent', temporary: true);
-        $child = $this->store->createSession('child');
-        $keptParent = $this->store->createSession('kept parent');
-        $keptChild = $this->store->createSession('kept child');
-
-        $this->store->updateMetadata($child, ['parent_id' => $parent]);
-        $this->store->updateMetadata($keptChild, ['parent_id' => $keptParent]);
-        $this->store->updateMetadata($keptChild, ['name' => 'renamed']);
-
-        $this->assertTrue($this->store->findSession($child)->temporary);
-        $this->assertFalse($this->store->findSession($keptChild)->temporary);
-    }
-
     public function testDeletingATemporarySessionTakesTheOrdinaryDeletionPath(): void
     {
         $temporary = $this->store->createSession('secret', temporary: true);
@@ -414,8 +397,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $session = $this->store->findSession($sessionId);
         $this->assertNotNull($session);
         $this->assertSame($sessionId, (string) $session->id, 'public session_id and run_id both derive from DB auto-increment id');
-        $this->assertNull($session->parentId, 'parent_id must be null for new sessions');
-        $this->assertNull($session->rootId, 'root_id must be null for new sessions');
         $this->assertSame('Hello', $session->prompt);
         $this->assertInstanceOf(\DateTimeImmutable::class, $session->createdAt);
         // Name is always present as a non-empty string.

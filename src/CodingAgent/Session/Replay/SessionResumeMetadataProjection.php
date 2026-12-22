@@ -119,7 +119,7 @@ final class SessionResumeMetadataProjection
             $this->queuedBytes += $bytes - $previous;
         } elseif (RuntimeEventTypeEnum::UserMessageSubmitted->value === $runtime->type && \is_string($key)) {
             $this->removeMessage($key);
-        } elseif (\in_array($runtime->type, [RuntimeEventTypeEnum::RunCancelled->value, RuntimeEventTypeEnum::TurnCancelled->value, RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::TurnFailed->value, RuntimeEventTypeEnum::RunHistoryPositionChanged->value], true)) {
+        } elseif (\in_array($runtime->type, [RuntimeEventTypeEnum::RunCancelled->value, RuntimeEventTypeEnum::TurnCancelled->value, RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::RunHistoryPositionChanged->value], true)) {
             $this->clearMessages();
         }
     }

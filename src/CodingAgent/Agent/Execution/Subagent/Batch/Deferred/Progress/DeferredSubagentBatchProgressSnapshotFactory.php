@@ -30,7 +30,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
      */
     public function buildNormalPayload(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
     {
-        $child = $this->requireExactlyOneChild($batch);
+        $child = $batch->child();
         $cp = $child->childLifecycleProjection;
 
         return $this->snapshot($batch, $child, null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running');
@@ -46,18 +46,9 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
     {
         return $this->snapshot(
             $batch,
-            $this->requireExactlyOneChild($batch),
+            $batch->child(),
             DeferredSubagentInterruptionKindEnum::Timeout === $kind ? 'failed' : 'cancelled',
         );
-    }
-
-    private function requireExactlyOneChild(DeferredSubagentBatchProjectionDTO $batch): DeferredSubagentChildProjectionDTO
-    {
-        if (1 !== \count($batch->children)) {
-            throw new \RuntimeException('Single batch progress requires exactly one child row.');
-        }
-
-        return $batch->children[0];
     }
 
     /**

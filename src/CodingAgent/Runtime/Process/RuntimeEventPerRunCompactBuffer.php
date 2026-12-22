@@ -178,10 +178,6 @@ final class RuntimeEventPerRunCompactBuffer
             RuntimeEventTypeEnum::BackgroundJobEnded->value,
             RuntimeEventTypeEnum::HumanInputRequested->value,
             RuntimeEventTypeEnum::HumanInputAnswered->value,
-            RuntimeEventTypeEnum::HumanInputRejected->value,
-            RuntimeEventTypeEnum::ApprovalRequested->value,
-            RuntimeEventTypeEnum::ApprovalApproved->value,
-            RuntimeEventTypeEnum::ApprovalRejected->value,
         ], true);
     }
 
@@ -196,7 +192,6 @@ final class RuntimeEventPerRunCompactBuffer
             RuntimeEventTypeEnum::ToolExecutionCompleted->value,
             RuntimeEventTypeEnum::ToolExecutionFailed->value,
             RuntimeEventTypeEnum::ToolExecutionCancelled->value,
-            RuntimeEventTypeEnum::TurnCompleted->value,
         ], true);
     }
 

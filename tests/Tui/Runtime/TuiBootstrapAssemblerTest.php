@@ -149,7 +149,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     {
         [$state, $harness, $poller] = $this->scope();
         [$client, $directory] = $this->protocolClient('42');
-        $childProjector = static::getContainer()->get('tui.session.child_transcript_projector');
+        $childProjector = new TranscriptProjector(static::getContainer()->get('event_dispatcher'));
         $context = $this->tickContext($state, $harness, $poller, $client, $childProjector);
         $tick = static function () use ($state, $context): void {
             $state->lastPoll = 0;
@@ -309,7 +309,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         yield 'compaction failure suffix' => ['compacting', 'compaction.failed', false, false];
         yield 'compact request rejected' => ['completed', 'command.rejected', false, false];
         yield 'failure suffix supersedes cancelled snapshot' => ['cancelled', 'run.failed', true, false];
-        yield 'turn failure suffix restores input' => ['running', 'turn.failed', true, false];
+        yield 'failure suffix restores input' => ['running', 'run.failed', true, false];
         yield 'cancel suffix supersedes running snapshot' => ['running', 'run.cancelled', false, false];
         yield 'turn cancellation suffix settles input' => ['running', 'turn.cancelled', false, false];
         yield 'ongoing cancellation' => ['cancelling', null, false, true];
@@ -992,7 +992,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     private function tickContext(TuiSessionState $state, VirtualTuiHarness $harness, RuntimeEventPoller $poller, AgentSessionClient $client, ?TranscriptProjector $childProjector = null): TuiRuntimeContext
     {
         $services = $this->createSessionServices(tui: $harness->tui(), screen: $harness->screen(), state: $state,
-            client: $client, parentPoller: $poller, childProjector: $childProjector ?? static::getContainer()->get('tui.session.child_transcript_projector'));
+            client: $client, parentPoller: $poller, childProjector: $childProjector ?? new TranscriptProjector(static::getContainer()->get('event_dispatcher')));
         $context = $this->buildTuiContext()->withTui($harness->tui())->withScreen($harness->screen())
             ->withState($state)->withClient($client)->withSessionServices($services)->build();
         static::getContainer()->get(TickPollListener::class)->register($context);
@@ -1010,7 +1010,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $state->replaceTranscript([new TranscriptBlock('previous', TranscriptBlockKindEnum::System, $runId, 0, 'Previous mounted view')]);
         $harness->screen()->setTranscriptBlocks($state->transcript);
         /** @var TranscriptProjector $projector */
-        $projector = static::getContainer()->get('tui.session.parent_transcript_projector');
+        $projector = new TranscriptProjector(static::getContainer()->get('event_dispatcher'));
         $logger = new TestLogger();
         $this->logger = $logger;
         $poller = new RuntimeEventPoller(new TuiRuntimeEventApplier($projector, static::getContainer()->get('serializer'), null), $logger,
