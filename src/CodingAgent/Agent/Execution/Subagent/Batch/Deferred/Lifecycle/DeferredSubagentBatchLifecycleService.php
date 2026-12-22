@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -38,6 +39,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
         private DeferredSubagentBatchProgressDeliveryService $progressDelivery,
         private DeferredSubagentBatchCompletionService $completion,
+        private CanonicalToolInvocationReader $invocations,
         private MessageBusInterface $commandBus,
         private ClockInterface $clock,
     ) {
@@ -79,8 +81,11 @@ final readonly class DeferredSubagentBatchLifecycleService
             $this->cancelInterrupted($batch);
         }
 
-        // Nothing can be delivered to an unregistered call. Its registration sends the next wake-up.
-        if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)) {
+        // Nothing can be delivered to an unregistered call. Its registration sends the next wake-up. A call whose worker
+        // died can also get a result of its own, such as the one of a cancelled parent. It never registers then, and
+        // only the outcome is left to record.
+        if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)
+            && $this->invocations->find($batch->parentRunId, $batch->parentToolCallId)?->turnNo === $batch->parentTurnNo) {
             return;
         }
 

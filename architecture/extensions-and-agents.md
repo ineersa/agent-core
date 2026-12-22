@@ -212,6 +212,11 @@ neither alone nor together with the next resume.
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.
 
+A call whose worker died can get a result without ever registering, for example the
+ordinary cancelled result of its parent. Once the call is no longer part of the
+parent's current step, the invocation only records its outcome, so the child can be
+resumed again.
+
 Every trigger sends the same `DeliverDeferredSubagentBatchLifecycleMessage`: a child
 commit, the registration of the waiting call, the deadline and run_control start-up.
 It carries only the invocation id. `DeferredSubagentBatchLifecycleService::advance()`

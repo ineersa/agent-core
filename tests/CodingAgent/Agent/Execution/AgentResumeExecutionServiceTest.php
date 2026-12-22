@@ -670,6 +670,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $parent = $this->parentSession('late timeout');
+        ChildRunFixture::parentCall($c, $parent, 'tc-resume-1');
         $child = 'child-late-timeout';
         $artifact = 'agent_late_timeout';
         $batches = $c->get(DeferredSubagentBatchRepository::class);

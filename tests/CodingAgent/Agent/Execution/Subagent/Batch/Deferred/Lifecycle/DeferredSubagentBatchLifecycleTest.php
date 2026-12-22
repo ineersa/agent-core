@@ -84,6 +84,7 @@ use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
@@ -118,6 +119,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $repo = $c->get(DeferredSubagentBatchRepository::class);
         $factory = new DeferredSubagentBatchIdentityFactory();
         $parent = $c->get(HatfieldSessionStore::class)->createSession('queued child wake-up');
+        ChildRunFixture::parentCall($c, $parent, 'launch');
         $lifecycle = $factory->batchLifecycleId($parent, 'launch');
         $identity = $factory->childIdentity($parent, 'launch');
         $run = $identity['childRunId'];
@@ -156,7 +158,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         // Cancellation was ahead of the wake-up in the owner FIFO.
         $hook = new DeferredSubagentBatchParentCancelHookSubscriber($repo, $service, new TestLogger());
         $actions = $hook->prepareAfterTurnCommit(new AfterTurnCommitHookContext($parent, 2, 'cancelling', [], 0, new RunState($parent, RunStatus::Cancelling, turnNo: 2)));
-        PreparedEventStoreSeeder::commitBeforePublication($c, $parent, 0, [RunEvent::forAppend($parent, 2, 'agent_end', ['reason' => 'cancelled'])], $actions);
+        PreparedEventStoreSeeder::commitBeforePublication($c, $parent, 2, [RunEvent::forAppend($parent, 2, 'agent_end', ['reason' => 'cancelled'])], $actions);
         $c->get(PendingTransitionRecovery::class)->recover($parent);
         if ($resume) {
             $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $repo->findByLifecycleId($lifecycle)->interruptionKind);
@@ -276,6 +278,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $factory = new DeferredSubagentBatchIdentityFactory();
         $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('batch natural '.$scenario);
         $tool = 'tool-batch-single-nat-'.$scenario;
+        ChildRunFixture::parentCall(self::getContainer(), $parent, $tool, 2);
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $inputStore = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $inputStore->publish($parent, 2, 'turn-2-tools-1', $tool, 'deepseek/deepseek-v4-flash', 'frozen launch');
@@ -470,6 +473,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $factory = new DeferredSubagentBatchIdentityFactory();
         $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('batch interruption '.$tag);
         $tool = 'tool-batch-single-int-'.$tag;
+        ChildRunFixture::parentCall(self::getContainer(), $parent, $tool, 2);
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $c1 = $factory->childIdentity($parent, $tool);
         $deadline = new \DateTimeImmutable('+5 seconds');
@@ -739,6 +743,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $factory = new DeferredSubagentBatchIdentityFactory();
         $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('batch reserved cancellation');
         $tool = 'tool-batch-reserved-pc';
+        ChildRunFixture::parentCall(self::getContainer(), $parent, $tool, 2);
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $c1 = $factory->childIdentity($parent, $tool);
 
@@ -1219,7 +1224,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $repo, $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $agentRunner ?? $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class),
-            $progress, $completion, $commandBus, $clock ?? $c->get(ClockInterface::class),
+            $progress, $completion, $c->get(CanonicalToolInvocationReader::class), $commandBus, $clock ?? $c->get(ClockInterface::class),
         );
     }
 

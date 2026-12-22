@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Support;
 
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
@@ -11,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Psr\Container\ContainerInterface;
 
 /** Seeds the rows of a child run, and the outcome of its invocation. */
@@ -29,6 +32,15 @@ final class ChildRunFixture
         );
 
         return $container->get(DeferredSubagentChildRepository::class)->findEntry($childRunId) ?? throw new \LogicException('Reserved child is missing.');
+    }
+
+    /** The parent's model made the call, and its step still waits for the result. */
+    public static function parentCall(ContainerInterface $container, string $parentRunId, string $toolCallId, int $turnNo = 1): void
+    {
+        PreparedEventStoreSeeder::appendMany($container->get(SessionRunEventStore::class), [
+            RunEvent::forAppend($parentRunId, $turnNo, 'turn_advanced', ['turn_no' => $turnNo, 'step_id' => 'step']),
+            RunEvent::forAppend($parentRunId, $turnNo, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'tool_calls' => [['id' => $toolCallId]]]]),
+        ]);
     }
 
     /** The result of the child's latest invocation was sent, after its handoff was written. */

@@ -429,6 +429,46 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report B');
     }
 
+    /**
+     * The worker died after it sent its message to the child. Its redelivered call sees the cancelled parent, returns
+     * an ordinary cancelled result and never waits for the child.
+     */
+    #[TestWith(['agent_resume'])]
+    #[TestWith(['subagent'])]
+    public function testCallSentToTheChildBeforeACrashEndsWithItsCancelledParent(string $tool): void
+    {
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        if ('subagent' === $tool) {
+            $this->path->modelCalls($this->parent, ['call-2' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
+            $this->path->killToolWorkerAt(StartRun::class, true);
+            $child = $this->childRunId();
+        } else {
+            $this->path->modelSays($child = $this->launch(), 'Report A');
+            $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']]]);
+            $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        }
+        $this->path->pump();
+        $this->assertTrue($this->path->awaitsModel($child), 'The child works for the dead call.');
+
+        $runner->cancel($this->parent);
+        $this->path->pump();
+        $this->assertStopRequested($child);
+        $this->path->redeliverTool();
+        $this->assertDelivered('call-2', 'cancel', true);
+        $this->path->modelSays($child, 'Report B');
+
+        $this->assertSame('cancelled', $this->storedChildStatus());
+        $this->assertSame(['cancelled'], $db->fetchFirstColumn("SELECT outcome FROM deferred_subagent_batch WHERE parent_tool_call_id = 'call-2'"));
+        $this->assertCount(1, $this->path->results($this->parent, 'call-2'));
+
+        $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $this->resume('call-3', $db->fetchOne('SELECT agent_id FROM deferred_subagent_child'));
+        $this->path->modelSays($child, 'Report C');
+        $this->assertDelivered('call-3', 'Report C');
+    }
+
     /** The redelivered call cannot tell whether the child has the continuation. The child does, so it must stay supervised. */
     #[DataProvider('abandonments')]
     public function testResumeSentBeforeACrashStaysSupervisedWhenItsEvidenceIsUnreadable(bool $parentCancel): void

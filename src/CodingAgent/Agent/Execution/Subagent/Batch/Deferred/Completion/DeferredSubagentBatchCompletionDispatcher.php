@@ -116,7 +116,8 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             return;
         }
 
-        if (DeferredToolCompletionStatusEnum::Completed === $deferredStatus) {
+        // The call already has its result, or it got another one and never registered.
+        if (DeferredToolCompletionStatusEnum::Pending !== $deferredStatus) {
             $this->markTerminalEnqueued($batch, $outcome);
 
             return;

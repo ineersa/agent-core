@@ -45,6 +45,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   resumed again.
 - The task of an `agent_resume` that timed out or was cancelled before the child
   started it no longer runs together with the next resume.
+- When a tool worker crashes during a `subagent` or `agent_resume` call and the
+  parent is then cancelled, the child can be resumed again.
 - A child stopped by a timeout is recorded as finished without `/repair`.
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.

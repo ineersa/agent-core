@@ -32,8 +32,10 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Messenger\PendingTransitionRecoverySubscriber;
+use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -68,6 +70,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $c = self::getContainer();
         $parent = $c->get(HatfieldSessionStore::class)->createSession('gap recovery');
         $tool = 'tool-batch-gap';
+        ChildRunFixture::parentCall($c, $parent, $tool);
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
         $c1 = $factory->childIdentity($parent, $tool);
         $batchRepo->reserveBatch(
@@ -148,7 +151,9 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
     public function testInterruptionClaimedWhileTheChildLogIsReadKeepsTheChildCursor(): void
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
-        $stale = $repo->reserveBatch('header-race', 'header-parent', 1, 'header-tool', 0, new \DateTimeImmutable('+1 hour'),
+        $parent = self::getContainer()->get(HatfieldSessionStore::class)->createSession('header race');
+        ChildRunFixture::parentCall(self::getContainer(), $parent, 'header-tool');
+        $stale = $repo->reserveBatch('header-race', $parent, 1, 'header-tool', 0, new \DateTimeImmutable('+1 hour'),
             new DeferredSubagentBatchChildIntentDTO('header-child', 'header-artifact', 'worker', 'task', 'model', 'medium'));
         $em = self::getContainer()->get(EntityManagerInterface::class);
         $repo->claimInterruption('header-race', DeferredSubagentInterruptionKindEnum::ParentCancelled);
@@ -286,7 +291,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
-            $c->get(DeferredSubagentBatchCompletionService::class), $bus, $clock,
+            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $bus, $clock,
         );
     }
 
