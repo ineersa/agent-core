@@ -9,11 +9,12 @@
 | Isolated HOME | `home/` in the run directory |
 | Symfony cache | `cache/` in the run directory |
 | SQLite database of the run, with sidecars | `db/` in the run directory |
+| PHAR staging while the run builds the PHAR | `source-<hex>/` in the run directory |
 | Test fixtures, and one HOME per test process with its own database and cache | `<prefix>-<hex>/` in the run directory |
 
 The report's `.os-temp` file records the run directory. It is short on purpose: Unix socket paths are limited to 107 bytes, so prefer a short `TMPDIR`.
 
-QA tasks outside a run (`cs-fix`, `phpstan`, `deptrac` and similar) use one `qa-pid-<pid>-<random>` directory in the system temporary directory and remove it when they exit.
+QA tasks and PHAR builds outside a run (`cs-fix`, `phpstan`, `deptrac`, `phar:build` and similar) use one `qa-pid-<pid>-<random>` directory in the system temporary directory and remove it when they exit. A killed one can leave it behind; see [PHAR packaging](phar-packaging.md#staging-directory).
 
 ## Temporary directory and overrides
 
@@ -41,7 +42,7 @@ A killed process cannot clean up. Ctrl+C on ParaTest kills its workers, a crashe
 
 - `var/reports/`: results, as above.
 - Reusable tool caches: `var/phpstan/`, `var/phpstan-dead-code/`, `var/symfony-cli/`, `var/symfony-lsp/`, `var/cache/`, `.deptrac.cache` and `.php-cs-fixer.cache`.
-- Build outputs under `var/tmp/`, including the PHAR, its staging directory and session copies.
+- Build outputs under `var/tmp/`, including the PHAR and its session copies.
 - Private captures of `llm:cassette:record` in `var/llm-capture-*/`, which are kept for manual promotion.
 
 Background-process artifacts and controller locks under `.hatfield/tmp/controller-locks/` have their own lifecycles and are not cleaned by these tasks.
