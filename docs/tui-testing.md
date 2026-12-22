@@ -35,7 +35,7 @@ castor check             # full gate; TUI lane includes PHAR ensure
 
 ## Isolation
 
-- Use `TestDirectoryIsolation::createProjectTempDir()`, which allocates owned directories under `var/tmp/<HATFIELD_QA_RUN_ID>/` — never real user `.hatfield/sessions/`.
+- Use `TestDirectoryIsolation::createProjectTempDir()`, which allocates owned directories in the QA run's private system temporary directory — never real user `.hatfield/sessions/`.
 - Wait on bounded harness predicates such as `waitForTuiReady()` and `waitForCaptureContains()`; never synchronize with fixed sleeps.
 - Leaked workers are lifecycle bugs; diagnose with `castor clean:cleanup:workers:list`.
 

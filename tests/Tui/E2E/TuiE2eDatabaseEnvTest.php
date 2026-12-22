@@ -49,25 +49,6 @@ final class TuiE2eDatabaseEnvTest extends TestCase
         }
     }
 
-    public function testDoctrineEnvPathResolvesToIsolatedAbsolutePath(): void
-    {
-        $kernelRoot = '/worktree';
-        $isolated = '/worktree/var/tmp/tui-e2e-repair-deadbeef';
-        $basename = 'app_test-tui-repair-cafe.sqlite';
-
-        $absolute = TuiE2eDatabaseEnv::isolatedSqliteAbsolutePath($isolated, $basename);
-        $envPath = TuiE2eDatabaseEnv::doctrineEnvPathForIsolatedSqlite($kernelRoot, $isolated, $basename);
-
-        $this->assertSame($isolated.'/.hatfield/tmp/test-db/'.$basename, $absolute);
-        $this->assertSame(
-            '../tmp/tui-e2e-repair-deadbeef/.hatfield/tmp/test-db/'.$basename,
-            $envPath,
-        );
-        $doctrineResolved = $kernelRoot.'/var/test/'.$envPath;
-        $this->assertStringEndsWith('/.hatfield/tmp/test-db/'.$basename, $doctrineResolved);
-        $this->assertStringContainsString('/var/test/../tmp/', $doctrineResolved);
-    }
-
     public function testReplayBaseSettingsReturnsCanonicalDefaultModelAndProvider(): void
     {
         $settings = TuiE2eDatabaseEnv::replayBaseSettings();

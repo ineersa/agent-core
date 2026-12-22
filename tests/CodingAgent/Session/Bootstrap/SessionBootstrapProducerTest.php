@@ -114,14 +114,14 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
         try {
             $measurements = [];
             foreach ([256, 4096] as $count) {
-                $paths = TuiE2eDatabaseEnv::allocateIsolatedPaths(\dirname(__DIR__, 4), $directory.'/'.$count, 'owner-bootstrap');
+                $paths = TuiE2eDatabaseEnv::allocateIsolatedPaths($directory.'/'.$count, 'owner-bootstrap');
                 // Castor already migrated this schema. Each probe gets its own copy,
                 // never the parent test's open DAMA transaction or shared queue.
                 $schema = static::getContainer()->get('doctrine.dbal.default_connection')->getParams()['path'];
                 (new Filesystem())->copy($schema, $paths['appAbsolute']);
                 $process = new Process([\PHP_BINARY, '-d', 'memory_limit=128M', __DIR__.'/Support/OwnerBootstrapMemory.php', $directory, (string) $count], \dirname(__DIR__, 4), [
                     'HATFIELD_SESSION_ID' => false,
-                    'HATFIELD_TEST_DATABASE_PATH' => $paths['appEnv'],
+                    'HATFIELD_TEST_DATABASE_PATH' => $paths['appAbsolute'],
                 ], timeout: 8);
                 $process->mustRun();
                 $measurements[] = json_decode($process->getOutput(), true, 512, \JSON_THROW_ON_ERROR);

@@ -266,8 +266,8 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
     castor_check_fail_if_wall_exceeded($checkWallDeadline, 'before test database migration');
     $migrateTimeout = min(30, castor_check_remaining_wall_seconds($checkWallDeadline));
     $migrate = run_quiet_command(timeout_check_command(
-        qa_check_run_env_command().' APP_ENV=test APP_DEBUG=0 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
-        .' && '.qa_check_run_env_command().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console cache:warmup --no-interaction',
+        qa_check_run_env_command().' APP_ENV=test APP_DEBUG=0 '.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration')
+        .' && '.qa_check_run_env_command().' APP_ENV=test APP_DEBUG=1 '.\CastorTasks\qa_console_command('cache:warmup --no-interaction'),
         $migrateTimeout,
     ));
     if (0 !== $migrate->getExitCode()) {

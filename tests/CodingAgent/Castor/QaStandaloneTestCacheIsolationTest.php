@@ -11,7 +11,7 @@ use Symfony\Component\Process\Process;
 
 /**
  * Thesis: standalone castor test migrate/filter must use an invocation-scoped
- * HATFIELD_CACHE_DIR (not shared .hatfield/cache/test), while castor check keeps
+ * HATFIELD_CACHE_DIR in the system temporary directory, while castor check keeps
  * its run-scoped cache via qa_check_run_env_command().
  */
 final class QaStandaloneTestCacheIsolationTest extends TestCase
@@ -54,8 +54,7 @@ final class QaStandaloneTestCacheIsolationTest extends TestCase
 
         $this->assertIsString($cache);
         $this->assertNotSame('', $cache);
-        $this->assertStringStartsWith('.hatfield/cache-test-pid-', $cache);
-        $this->assertStringNotContainsString("HATFIELD_CACHE_DIR='.hatfield/cache'", $prefix);
+        $this->assertStringStartsWith(sys_get_temp_dir().'/qa-pid-'.getmypid().'-', $cache);
         $this->assertStringContainsString('HATFIELD_CACHE_DIR='.escapeshellarg($cache), $prefix);
 
         $observability = qa_observability_env_command();
@@ -85,16 +84,15 @@ final class QaStandaloneTestCacheIsolationTest extends TestCase
         self::requireCastorFiles();
 
         $qaRunId = 'qa-20260820-test-cache-isolation';
-        $runCache = '.hatfield/cache-'.$qaRunId;
+        $runCache = '/tmp/'.$qaRunId.'/cache';
         $this->setEnv('HATFIELD_QA_RUN_ID', $qaRunId);
         $this->setEnv('HATFIELD_CACHE_DIR', $runCache);
         $this->setEnv('HATFIELD_QA_REPORTS_DIR', 'var/reports/'.$qaRunId);
-        $this->setEnv('HATFIELD_QA_TMP_DIR', 'var/tmp/'.$qaRunId);
 
         $cmd = qa_check_run_env_command();
 
         $this->assertStringContainsString('HATFIELD_CACHE_DIR='.escapeshellarg($runCache), $cmd);
-        $this->assertStringNotContainsString('cache-test-pid-', $cmd);
+        $this->assertStringNotContainsString('HATFIELD_CACHE_DIR='.escapeshellarg(sys_get_temp_dir().'/qa-pid-'), $cmd);
         $this->assertSame($runCache, getenv('HATFIELD_CACHE_DIR'));
     }
 
@@ -111,19 +109,6 @@ final class QaStandaloneTestCacheIsolationTest extends TestCase
         $this->assertFalse(str_starts_with($absolute, ProjectDir::get().'/home/'));
         $this->assertSame($absolute.'/phpstan.json', \CastorTasks\report_path('phpstan.json'));
         $this->assertSame($absolute.'/phpstan.json', \CastorTasks\relative_report_path('phpstan.json'));
-    }
-
-    public function testRelativeCustomReportsDirRemainsUnderProjectRoot(): void
-    {
-        self::requireCastorFiles();
-
-        $work = $this->createTemporaryDirectory('castor-relative-reports');
-        $relative = substr($work, \strlen(ProjectDir::get()) + 1).'/reports';
-        $this->setEnv('HATFIELD_QA_REPORTS_DIR', $relative);
-
-        $this->assertSame(ProjectDir::get().'/'.$relative, \CastorTasks\reports_dir());
-        $this->assertDirectoryExists(ProjectDir::get().'/'.$relative);
-        $this->assertSame($relative.'/phpstan.json', \CastorTasks\relative_report_path('phpstan.json'));
     }
 
     public function testStandaloneCacheReusesExistingHatfieldCacheDir(): void
@@ -160,8 +145,8 @@ PHP;
             [$path, $state] = explode("\n", $process->getOutput());
             $this->assertSame('exists', $state);
             if (false === $cache) {
-                $this->assertStringStartsWith('.hatfield/cache-test-pid-', $path);
-                $this->assertDirectoryDoesNotExist($root.'/'.$path);
+                $this->assertStringStartsWith(sys_get_temp_dir().'/qa-pid-', $path);
+                $this->assertDirectoryDoesNotExist(\dirname($path));
             } else {
                 $this->assertSame($callerCache, $path);
                 $this->assertDirectoryExists($callerCache);
