@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Entity\BackgroundCompletionReceipt;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
 use Ineersa\CodingAgent\Entity\DeferredToolCompletion;
+use Ineersa\CodingAgent\Entity\RunOperationalState;
 use Ineersa\CodingAgent\Entity\RunTransition;
 use Ineersa\CodingAgent\Entity\ToolBatchCall;
 use Ineersa\CodingAgent\Entity\ToolBatchResult;
@@ -64,5 +65,7 @@ final readonly class PendingRuntimeSessionDeletionSubscriber
             ->where('s.childRunId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
         $this->entityManager->createQueryBuilder()->delete(DeferredSubagentBatch::class, 'i')
             ->where('i.parentRunId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
+        $this->entityManager->createQueryBuilder()->delete(RunOperationalState::class, 'o')
+            ->where('o.runId IN (:runs)')->setParameter('runs', $runs)->getQuery()->execute();
     }
 }

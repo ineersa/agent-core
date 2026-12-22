@@ -1154,6 +1154,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $db = self::getContainer()->get('doctrine')->getConnection();
         $this->assertSame(0, (int) $db->fetchOne('SELECT COUNT(*) FROM deferred_subagent_child'));
         $this->assertSame(0, (int) $db->fetchOne('SELECT COUNT(*) FROM deferred_subagent_batch'));
+        $this->assertSame([], $db->fetchFirstColumn('SELECT run_id FROM run_operational_state WHERE run_id IN (?, ?)', [$this->parent, $child]));
     }
 
     protected function afterKernelBoot(): void
