@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -29,6 +30,11 @@ use Symfony\Component\Lock\Store\FlockStore;
 /** Real projection and history providers over the store a test supplies. */
 final class SessionProviderTestFactory
 {
+    public static function projector(EventSubscriberInterface ...$subscribers): TranscriptProjector
+    {
+        return new TranscriptProjector(self::dispatcher(...$subscribers));
+    }
+
     public static function transcripts(RunHistorySourceProviderInterface $sources, EventSubscriberInterface ...$subscribers): SessionTranscriptProvider
     {
         $serializer = AttributeSerializerValidatorTestFactory::serializer();
