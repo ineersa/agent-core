@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection;
 
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -38,5 +39,17 @@ final readonly class DeferredSubagentBatchProjectionDTO
         public ?\DateTimeImmutable $backgroundedAt = null,
         public ?DeferredSubagentCompletionSourceDTO $completionSource = null,
     ) {
+    }
+
+    /**
+     * The one child an invocation launches. Checked on use, not on load: stored
+     * batches can have no row left after a resume took their child over, and
+     * batches written by older releases can have several.
+     */
+    public function child(): DeferredSubagentChildProjectionDTO
+    {
+        return 1 === \count($this->children)
+            ? $this->children[0]
+            : throw new ToolCallException('Deferred invocation requires exactly one reserved child.', retryable: false);
     }
 }

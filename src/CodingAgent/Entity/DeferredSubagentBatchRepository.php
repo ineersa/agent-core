@@ -655,12 +655,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             throw new ToolCallException('Deferred subagent batch for this tool call uses a different lifecycle id than the deterministic launch.', retryable: false);
         }
 
-        $children = $row->children;
-        if (1 !== \count($children)) {
-            throw new ToolCallException('Deferred invocation requires exactly one reserved child.', retryable: false);
-        }
-
-        $child = $children[0];
+        $child = $row->child();
         if ($child->batchIndex !== $childIntent->batchIndex
             || $child->childRunId !== $childIntent->childRunId
             || $child->artifactId !== $childIntent->artifactId
