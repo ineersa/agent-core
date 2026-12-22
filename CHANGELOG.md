@@ -65,7 +65,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.
 - The card of a finished foreground subagent shows its status, usage and model
-  again after the session is reopened.
+  again after the session is reopened, also when several calls were cancelled
+  together.
+- A tool call of a child that was running when Hatfield was closed no longer fails
+  with "Operational relationship for run ... is missing" after the session is
+  reopened.
+- `/repair` says that it cancelled running subagents. Before, it reported "No
+  repairable corruption detected".
 - Deleting a session also deletes its subagent records from the project database.
 
 ## 0.4.4 (2026-12-22)
