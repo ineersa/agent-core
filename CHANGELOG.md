@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.4.3 (2026-12-21)
 
 ### Upgrade notes
 
@@ -13,6 +13,20 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   cannot use the project afterwards: they exit with a `no such column` or
   `has no column named` error, and a session left open in an older version loses
   its next prompt.
+
+### Changed
+
+- **Smaller project database writes.** Saving a run no longer rewrites one row
+  per tool call and per open question; Hatfield keeps only each run's owner,
+  parent, status and last event sequence there. The tables
+  `run_operational_tool_call` and `run_operational_human_input` are dropped.
+- **Extension API:** `DTO\AfterSessionDeletedHookContextDTO::$parentRunId` is
+  now always `null`. It was set only for session forks, which Hatfield no longer
+  creates. The type is unchanged.
+- About 1,560 lines of unused or duplicated production code are removed from the
+  run pipeline, stored run data, session replay and subagent launch, with no
+  intended change to behaviour. Sessions, queued messages and event logs written
+  by 0.4.2 and older are still read.
 
 ## 0.4.2 (2026-12-21)
 
