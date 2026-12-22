@@ -59,14 +59,6 @@ class HatfieldSession
     #[ORM\Column(name: 'is_temporary', type: 'boolean', options: ['default' => false])]
     public bool $temporary = false;
 
-    /** Future fork tree parent ID; null for root sessions. */
-    #[ORM\Column(name: 'parent_id', type: 'string', nullable: true)]
-    public ?string $parentId = null;
-
-    /** Future fork tree root ID; null if this session is the root. */
-    #[ORM\Column(name: 'root_id', type: 'string', nullable: true)]
-    public ?string $rootId = null;
-
     /** Selected model reference (e.g. "deepseek/deepseek-v4-pro"). */
     #[ORM\Column(type: 'string', nullable: true)]
     public ?string $model = null;

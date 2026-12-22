@@ -32,7 +32,6 @@ use function Symfony\Component\String\u;
  * @phpstan-type RecoveredMetadata array{
  *     cwd: string,
  *     prompt: ?string,
- *     parent_id: ?string,
  *     model: ?string,
  *     model_provider: ?string,
  *     model_name: ?string,
@@ -202,18 +201,16 @@ final class SessionCatalogRecoveryService
         // Explicit ID insert; ON CONFLICT(id) ignores only concurrent PK races.
         $affected = $this->connection->executeStatement(
             'INSERT INTO hatfield_session (
-                id, cwd, prompt, parent_id, root_id, model, model_provider, model_name,
+                id, cwd, prompt, model, model_provider, model_name,
                 reasoning, name, provider_cache_key, created_at, updated_at
             ) VALUES (
-                :id, :cwd, :prompt, :parent_id, :root_id, :model, :model_provider, :model_name,
+                :id, :cwd, :prompt, :model, :model_provider, :model_name,
                 :reasoning, :name, :provider_cache_key, :created_at, :updated_at
             ) ON CONFLICT(id) DO NOTHING',
             [
                 'id' => $id,
                 'cwd' => $meta['cwd'],
                 'prompt' => $meta['prompt'],
-                'parent_id' => $meta['parent_id'],
-                'root_id' => null,
                 'model' => $meta['model'],
                 'model_provider' => $meta['model_provider'],
                 'model_name' => $meta['model_name'],
@@ -238,7 +235,6 @@ final class SessionCatalogRecoveryService
         $prompt = null;
         $model = null;
         $reasoning = null;
-        $parentId = null;
         $createdAt = null;
         $updatedAt = null;
 
@@ -261,9 +257,6 @@ final class SessionCatalogRecoveryService
                 if (null === $reasoning && null !== $fromStart['reasoning']) {
                     $reasoning = $fromStart['reasoning'];
                 }
-                if (null === $parentId && null !== $fromStart['parent_id']) {
-                    $parentId = $fromStart['parent_id'];
-                }
             }
         }
 
@@ -282,7 +275,6 @@ final class SessionCatalogRecoveryService
         return [
             'cwd' => $this->appConfig->cwd,
             'prompt' => $prompt,
-            'parent_id' => $parentId,
             'model' => $model,
             'model_provider' => $modelProvider,
             'model_name' => $modelName,
@@ -296,7 +288,7 @@ final class SessionCatalogRecoveryService
     }
 
     /**
-     * @return array{prompt: ?string, model: ?string, reasoning: ?string, parent_id: ?string}
+     * @return array{prompt: ?string, model: ?string, reasoning: ?string}
      */
     private function extractFromRunStarted(RunEvent $event): array
     {
@@ -321,19 +313,10 @@ final class SessionCatalogRecoveryService
             $reasoning = '' !== $rawReasoning ? $rawReasoning : null;
         }
 
-        $parentId = null;
-        $sessionMeta = \is_array($metadata['session'] ?? null) ? $metadata['session'] : [];
-        $rawParent = $sessionMeta['parent_run_id'] ?? null;
-        if (\is_string($rawParent)) {
-            $rawParent = trim($rawParent);
-            $parentId = '' !== $rawParent ? $rawParent : null;
-        }
-
         return [
             'prompt' => $prompt,
             'model' => $model,
             'reasoning' => $reasoning,
-            'parent_id' => $parentId,
         ];
     }
 

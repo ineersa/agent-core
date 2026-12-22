@@ -275,7 +275,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $events = self::getContainer()->get(EventStoreInterface::class);
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'test-model']], 'step_id' => 'start']));
         try {
-            $this->registry()->replaceCurrent(new RunState($run, RunStatus::Running, lastSeq: 1, activeStepId: str_repeat('x', 256)));
+            $this->registry()->replaceCurrent(new RunState($run, RunStatus::Running, lastSeq: -1));
             $this->fail('Projection validation must fail after the canonical append.');
         } catch (ValidationFailedException $exception) {
             $this->assertNotEmpty($exception->getMessage());

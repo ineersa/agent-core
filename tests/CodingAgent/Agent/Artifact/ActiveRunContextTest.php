@@ -52,7 +52,7 @@ final class ActiveRunContextTest extends IsolatedKernelTestCase
         $context = self::getContainer()->get(ActiveRunContextInterface::class);
         $context->createNew($run);
         try {
-            $context->replaceCurrent(new RunState($run, RunStatus::Completed, activeStepId: str_repeat('x', 256)));
+            $context->replaceCurrent(new RunState($run, RunStatus::Completed, lastSeq: -1));
             $this->fail('Invalid projection must fail publication.');
         } catch (ValidationFailedException $exception) {
             $this->assertNotEmpty($exception->getMessage());

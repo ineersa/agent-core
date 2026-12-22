@@ -31,10 +31,11 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
     }
 
     /**
-     * Authoritative persisted-session parentage, independent of disposable run
-     * projections and of potentially stale ORM-managed entities.
+     * Authoritative persisted-session identity, independent of disposable run
+     * projections and of potentially stale ORM-managed entities. A session with
+     * a row is top-level: native children have none.
      *
-     * @return array{parent_run_id: ?string, temporary: bool}|null
+     * @return array{temporary: bool}|null
      */
     public function findRelationship(string $runId): ?array
     {
@@ -46,7 +47,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
         // Bind the original string, not an int cast: oversized unknown IDs
         // must not saturate to an unrelated primary key.
         $row = $this->getEntityManager()->getConnection()->fetchAssociative(
-            'SELECT parent_id, is_temporary AS temporary FROM hatfield_session WHERE id = ?',
+            'SELECT is_temporary AS temporary FROM hatfield_session WHERE id = ?',
             [$runId],
         );
 
@@ -54,10 +55,7 @@ final class HatfieldSessionRepository extends ServiceEntityRepository
             return null;
         }
 
-        return [
-            'parent_run_id' => null === $row['parent_id'] ? null : (string) $row['parent_id'],
-            'temporary' => (bool) $row['temporary'],
-        ];
+        return ['temporary' => (bool) $row['temporary']];
     }
 
     /**

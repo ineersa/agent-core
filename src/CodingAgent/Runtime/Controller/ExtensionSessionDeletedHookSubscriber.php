@@ -19,7 +19,7 @@ final readonly class ExtensionSessionDeletedHookSubscriber
     #[AsEventListener]
     public function onSessionDeleted(SessionDeletedEvent $event): void
     {
-        $context = new AfterSessionDeletedHookContextDTO($event->runId, $event->cwd, $event->parentRunId);
+        $context = new AfterSessionDeletedHookContextDTO($event->runId, $event->cwd, null);
         foreach ($this->hookRegistry->sessionDeletedHooks() as $hook) {
             try {
                 $hook->onAfterSessionDeleted($context);

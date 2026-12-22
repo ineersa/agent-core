@@ -10,9 +10,7 @@ use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Entity\RunOperationalHumanInput;
 use Ineersa\CodingAgent\Entity\RunOperationalState;
-use Ineersa\CodingAgent\Entity\RunOperationalToolCall;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
@@ -45,7 +43,9 @@ final class RunOperationalProjectionRepository extends ServiceEntityRepository i
                 $entityManager->persist($replacement);
             } else {
                 // Canonical RunState carries parent/owner identity; keep the managed row aligned.
-                $this->replaceManagedGraph($state, $replacement);
+                foreach (['parentRunId', 'ownerSessionId', 'status', 'lastEventSequence'] as $property) {
+                    $state->{$property} = $replacement->{$property};
+                }
             }
 
             $entityManager->flush();
@@ -65,7 +65,7 @@ final class RunOperationalProjectionRepository extends ServiceEntityRepository i
     public function findOperationalStatus(string $runId): ?RunOperationalStatusDTO
     {
         // Bypass the identity map so long-lived cancellation polls observe
-        // cross-process writes without refreshing the operational graph.
+        // cross-process writes without refreshing the managed row.
         $row = $this->getEntityManager()->getConnection()->fetchAssociative(
             'SELECT status, last_event_sequence FROM run_operational_state WHERE run_id = ?',
             [$runId],
@@ -102,33 +102,7 @@ final class RunOperationalProjectionRepository extends ServiceEntityRepository i
         $projection->parentRunId = $state->parentRunId;
         $projection->ownerSessionId = $this->ownerSessionIdFor($state);
         $projection->status = $state->status;
-        $projection->turnNo = $state->turnNo;
-        $projection->activeStepId = $state->activeStepId;
-        $projection->lastAppliedAdvanceKey = $state->lastAppliedAdvanceKey;
-        $projection->lastAppliedCompactionKey = $state->lastAppliedCompactionKey;
         $projection->lastEventSequence = $state->lastSeq;
-        $projection->transitionVersion = $state->version;
-
-        foreach ($state->currentToolCalls as $descriptor) {
-            $toolCall = new RunOperationalToolCall();
-            $toolCall->run = $projection;
-            $toolCall->batchId = $descriptor->batchId;
-            $toolCall->toolCallId = $descriptor->toolCallId;
-            $toolCall->orderIndex = $descriptor->orderIndex;
-            $toolCall->status = $descriptor->status;
-            $toolCall->attempt = $descriptor->attempt;
-            $projection->toolCalls->add($toolCall);
-        }
-
-        foreach ($state->pendingHumanInputRequests as $orderIndex => $request) {
-            $humanInput = new RunOperationalHumanInput();
-            $humanInput->run = $projection;
-            $humanInput->questionId = $request->questionId;
-            $humanInput->orderIndex = $orderIndex;
-            $humanInput->continuationKind = $request->continuationKind;
-            $humanInput->toolCallId = $request->toolCallId();
-            $projection->humanInputs->add($humanInput);
-        }
 
         return $projection;
     }
@@ -142,62 +116,5 @@ final class RunOperationalProjectionRepository extends ServiceEntityRepository i
         // Product policy: nested agent children are unsupported. Ownership is
         // the immediate parent session id carried on the child RunState.
         return $state->parentRunId;
-    }
-
-    private function replaceManagedGraph(RunOperationalState $state, RunOperationalState $replacement): void
-    {
-        foreach ([
-            'parentRunId', 'ownerSessionId',
-            'status', 'turnNo', 'activeStepId', 'lastAppliedAdvanceKey', 'lastAppliedCompactionKey',
-            'lastEventSequence', 'transitionVersion',
-        ] as $property) {
-            $state->{$property} = $replacement->{$property};
-        }
-
-        $managedToolCalls = [];
-        foreach ($state->toolCalls as $toolCall) {
-            $managedToolCalls[$toolCall->batchId."\0".$toolCall->toolCallId] = $toolCall;
-        }
-        foreach ($replacement->toolCalls as $replacementToolCall) {
-            $key = $replacementToolCall->batchId."\0".$replacementToolCall->toolCallId;
-            $toolCall = $managedToolCalls[$key] ?? null;
-            if (!$toolCall instanceof RunOperationalToolCall) {
-                $replacementToolCall->run = $state;
-                $state->toolCalls->add($replacementToolCall);
-
-                continue;
-            }
-
-            $toolCall->orderIndex = $replacementToolCall->orderIndex;
-            $toolCall->status = $replacementToolCall->status;
-            $toolCall->attempt = $replacementToolCall->attempt;
-            unset($managedToolCalls[$key]);
-        }
-        foreach ($managedToolCalls as $toolCall) {
-            $state->toolCalls->removeElement($toolCall);
-        }
-
-        $managedHumanInputs = [];
-        foreach ($state->humanInputs as $humanInput) {
-            $managedHumanInputs[$humanInput->questionId] = $humanInput;
-        }
-        foreach ($replacement->humanInputs as $replacementHumanInput) {
-            $humanInput = $managedHumanInputs[$replacementHumanInput->questionId] ?? null;
-            if (!$humanInput instanceof RunOperationalHumanInput) {
-                $replacementHumanInput->run = $state;
-                $state->humanInputs->add($replacementHumanInput);
-
-                continue;
-            }
-
-            $humanInput->orderIndex = $replacementHumanInput->orderIndex;
-            $humanInput->continuationKind = $replacementHumanInput->continuationKind;
-            $humanInput->toolCallId = $replacementHumanInput->toolCallId;
-            $humanInput->status = $replacementHumanInput->status;
-            unset($managedHumanInputs[$replacementHumanInput->questionId]);
-        }
-        foreach ($managedHumanInputs as $humanInput) {
-            $state->humanInputs->removeElement($humanInput);
-        }
     }
 }

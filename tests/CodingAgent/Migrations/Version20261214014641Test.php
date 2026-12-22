@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Tests\Migrations;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\Schema;
 use DoctrineMigrations\Version20261214014641;
+use DoctrineMigrations\Version20261222002817;
+use Ineersa\CodingAgent\Tests\Support\PreCodeModeCleanupSchema;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Psr\Log\NullLogger;
 
@@ -20,6 +22,7 @@ final class Version20261214014641Test extends IsolatedKernelTestCase
     public function testExistingSessionsAreNotIsolatedAndADowngradeKeepsTheRowsAndARetiredSessionIdStaysRetired(): void
     {
         $db = self::getContainer()->get(Connection::class);
+        PreCodeModeCleanupSchema::revert($db, Version20261222002817::class);
         $row = ['cwd' => '/example', 'created_at' => '2026-12-14', 'updated_at' => '2026-12-14'];
         $this->executeMigration($db, 'down');
         $db->insert('hatfield_session', ['id' => 525252, 'name' => 'kept', 'client_system_prompt' => 'Keep me.', ...$row]);

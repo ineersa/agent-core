@@ -9,8 +9,8 @@ Run control reconstructs a cold run from canonical events and retains one curren
 projection and memory replacement. Failed publication invalidates owner-local
 state so the next operation reconstructs rather than trusting a partial cache.
 
-`run_operational_state`, `run_operational_tool_call` and
-`run_operational_human_input` contain payload-free indexed coordination data.
+`run_operational_state` holds one payload-free row per run: owner session, parent
+run, status and last event sequence.
 Controller startup acquires the owner lock and clears disposable parent/child
 projection rows before starting consumers. A parent that reattaches therefore
 finds no operational row for a child of an earlier lifetime; `agent_resume`

@@ -230,29 +230,20 @@ final readonly class ExtensionToolRegistryBridge implements ExtensionApiInterfac
         // Persisted session identity is authoritative even during controller
         // startup, which clears disposable projections before invoking hooks.
         // Native children live outside this registry and use operational identity.
-        $session = $this->sessions->findRelationship($runId);
-        if (null !== $session) {
-            return null !== $session['parent_run_id'];
-        }
-
-        return $this->runRelationships->isAgentChild($runId);
+        return null === $this->sessions->findRelationship($runId) && $this->runRelationships->isAgentChild($runId);
     }
 
     public function isTemporarySession(string $runId): bool
     {
         // A run is kept only if its root session is kept. Native children carry no
-        // session row, so both parent links are followed until the root row. A cycle
+        // session row, so parent links are followed until the root row. A cycle
         // or a top-level run without a row is unknown identity and must not look kept.
         $seen = [];
         while (!isset($seen[$runId])) {
             $seen[$runId] = true;
             $session = $this->sessions->findRelationship($runId);
             if (null !== $session) {
-                if (null === $session['parent_run_id']) {
-                    return $session['temporary'];
-                }
-                $runId = $session['parent_run_id'];
-                continue;
+                return $session['temporary'];
             }
 
             $parentRunId = $this->runRelationships->readParentRunId($runId);
