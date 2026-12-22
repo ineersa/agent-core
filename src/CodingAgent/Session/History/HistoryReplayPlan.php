@@ -30,6 +30,20 @@ final readonly class HistoryReplayPlan
     ) {
     }
 
+    /**
+     * Array filtering for explicit repair and context export, not startup recovery.
+     *
+     * @param list<RunEvent> $events
+     *
+     * @return list<RunEvent>
+     */
+    public static function filter(array $events): array
+    {
+        usort($events, static fn (RunEvent $left, RunEvent $right): int => $left->seq <=> $right->seq);
+
+        return array_values(array_filter($events, self::build($events)->includes(...)));
+    }
+
     /** @param iterable<RunEvent> $events Chronological, unique canonical events. */
     public static function build(iterable $events, ?int $positionTurnNo = null): self
     {
@@ -68,11 +82,10 @@ final readonly class HistoryReplayPlan
             }
         }
         $position = $positionTurnNo ?? $history->positionTurnNo;
-        $retained = [];
-        $anchors = new HistoryDTO($history->retainedTurnNos);
-        foreach ($anchors->retainedTurnNosThrough($position) as $turn) {
-            $retained[$turn] = true;
-        }
+        // Retained turns from start through the position inclusive. A target that
+        // is not retained gives an empty prefix (do not invent ancestry).
+        $index = $position > 0 ? array_search($position, $history->retainedTurnNos, true) : false;
+        $retained = false === $index ? [] : array_fill_keys(\array_slice($history->retainedTurnNos, 0, $index + 1), true);
         $unmatched = [];
         $selection = $selections[$position] ?? 0;
         $completion = $completionBeforeSelection[$position] ?? 0;

@@ -1488,7 +1488,7 @@ You are a helpful assistant.
             $maxSeq = max($maxSeq, (int) ($event['seq'] ?? 0));
         }
 
-        // Insert a retained-history anchor after run_started so HistoryReplayFilter keeps later turn events.
+        // Insert a retained-history anchor after run_started so HistoryReplayPlan keeps later turn events.
         $anchor = $this->makeEvent($maxSeq + 1, 1, 'turn_advanced', ['turn_no' => 1]);
         $out = [];
         $inserted = false;

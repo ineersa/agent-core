@@ -1131,7 +1131,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
         // follow_up command stamped with an earlier turnNo (the established queuing pattern)
         // must survive rebuildAtPosition when that retained tip is selected. The obsolete
         // post-select sibling-launch stripper removed it because seq > select-cutoff, dropping
-        // the user message while keeping the assistant response. HistoryReplayFilter already
+        // the user message while keeping the assistant response. HistoryReplayPlan already
         // includes the command (createdTurn is on the retained prefix); unmatched-pending
         // suppression must not re-strip mapped seeding commands.
         $this->appendEventWithTurn('run_started', 1, 0, [

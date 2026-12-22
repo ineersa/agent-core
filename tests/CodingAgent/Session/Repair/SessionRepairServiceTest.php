@@ -52,8 +52,6 @@ use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\History\HistoryProjector;
-use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairService;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
@@ -994,7 +992,6 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             logger: $logger ?? new NullLogger(),
             toolBatchStore: $toolBatchStore,
             serializer: AttributeSerializerValidatorTestFactory::create()[0],
-            historyReplayFilter: new HistoryReplayFilter(new HistoryProjector()),
             mailbox: self::getContainer()->get(CommandMailboxPolicy::class),
             runCommit: new RunCommit(
                 activeRunContext: $activeRunContext,

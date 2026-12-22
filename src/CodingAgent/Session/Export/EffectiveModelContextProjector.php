@@ -12,12 +12,12 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
-use Ineersa\CodingAgent\Session\History\HistoryReplayFilter;
+use Ineersa\CodingAgent\Session\History\HistoryReplayPlan;
 
 /**
  * Projects canonical events.jsonl into the effective model message context.
  *
- * Reuses HistoryReplayFilter + RunStateReducer so HTML export matches resume
+ * Reuses HistoryReplayPlan + RunStateReducer so HTML export matches resume
  * semantics (latest compaction checkpoint + later retained messages).
  */
 final readonly class EffectiveModelContextProjector
@@ -25,7 +25,6 @@ final readonly class EffectiveModelContextProjector
     public function __construct(
         private EventPayloadNormalizer $eventPayloadNormalizer,
         private ReplayEventPreparer $replayEventPreparer,
-        private HistoryReplayFilter $historyReplayFilter,
         private RunStateReducer $runStateReducer,
     ) {
     }
@@ -40,7 +39,7 @@ final readonly class EffectiveModelContextProjector
         $this->assertMessagePayloadsReplayWithoutLoss($events, $runId);
 
         try {
-            $filtered = $this->historyReplayFilter->filter($events);
+            $filtered = HistoryReplayPlan::filter($events);
             $replayed = $this->runStateReducer->replay(RunState::queued($runId), $filtered);
         } catch (\Throwable $exception) {
             throw new \RuntimeException(\sprintf('Cannot project model context for session %s: retained event replay failed (%s).', $runId, $exception->getMessage()), previous: $exception);
