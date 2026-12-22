@@ -46,6 +46,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A child stopped by a timeout is recorded as finished without `/repair`.
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.
+- The card of a finished foreground subagent shows its status, usage and model
+  again after the session is reopened.
 - Deleting a session also deletes its subagent records from the project database.
 - `--model` and `--reasoning` with `--resume` now change only the resumed
   session. They no longer overwrite `ai.default_model` and

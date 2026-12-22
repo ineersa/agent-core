@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveAttention;
 use Ineersa\Tui\Runtime\SubagentLiveMainReturn;
+use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiRuntimeContext;
 use Ineersa\Tui\Runtime\TuiSessionState;
 
@@ -84,6 +85,21 @@ final class TickPollListener implements TuiListenerRegistrar
                 // causes visible partial-frame artifacts on long child reasoning.
                 if (null !== $childChanges) {
                     $screen->applyTranscriptChangeSet($childChanges);
+                }
+
+                // Reconcile selected child's terminal runtime activity into the catalog
+                // before parent subagent_progress can overwrite with a stale nonterminal row.
+                $selectedForReconcile = $state->subagentLiveView->selected;
+                if (null !== $selectedForReconcile && $state->subagentLiveView->childActivity->isTerminal()) {
+                    $terminalStatus = match ($state->subagentLiveView->childActivity) {
+                        RunActivityStateEnum::Completed => SubagentLiveStatusEnum::Completed,
+                        RunActivityStateEnum::Failed => SubagentLiveStatusEnum::Failed,
+                        RunActivityStateEnum::Cancelled => SubagentLiveStatusEnum::Cancelled,
+                        default => null,
+                    };
+                    if (null !== $terminalStatus) {
+                        $state->subagentLiveCatalog->applyChildStatus($selectedForReconcile->artifactId, $terminalStatus);
+                    }
                 }
             }
 

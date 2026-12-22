@@ -14,10 +14,6 @@ use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
  * boundary ({@see TuiRuntimeEventApplier}) before reaching this catalog.
  *
  * Canonical snapshots always carry non-empty model/reasoning launch identity.
- *
- * Progress snapshots and operational rows are two readings of the same child row, so the newest
- * one is taken as it is. A snapshot that arrives late makes the child active again only until the
- * next poll, which asks for the row of every active child.
  */
 final class SubagentLiveCatalog
 {
@@ -119,6 +115,11 @@ final class SubagentLiveCatalog
             return;
         }
 
+        // Terminal catalog rows are monotonic: never re-open as running/waiting_human.
+        if ($existing->status->isTerminal() && !$status->isTerminal()) {
+            return;
+        }
+
         $this->store(new SubagentLiveChildDTO(
             agentRunId: $existing->agentRunId,
             artifactId: $existing->artifactId,
@@ -160,6 +161,16 @@ final class SubagentLiveCatalog
 
         $status = SubagentLiveStatusEnum::fromProgressString($row->status);
         $existing = $this->byArtifactId[$artifactId] ?? null;
+        if (null !== $existing && $existing->status->isTerminal() && !$status->isTerminal()) {
+            // Stale same-task in-flight progress must not reopen terminal rows.
+            // Resume rebind updates task_summary; allow Running/WaitingHuman only when the task changed.
+            $isResumeReopen = (SubagentLiveStatusEnum::Running === $status || SubagentLiveStatusEnum::WaitingHuman === $status)
+                && $row->taskSummary !== $existing->taskSummary;
+            if (!$isResumeReopen) {
+                return;
+            }
+        }
+
         $latestInputTokens = $row->latestInputTokens > 0
             ? $row->latestInputTokens
             : (null !== $existing ? $existing->latestInputTokens : 0);

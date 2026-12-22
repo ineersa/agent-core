@@ -30,7 +30,7 @@ final class SubagentLiveHitlScenarioTest extends TestCase
     private const ARTIFACT = 'agent_scenario';
 
     #[Test]
-    public function childHitlAnswerClearsAttention(): void
+    public function childHitlAnswerClearsAttentionAndStaleProgressCannotDowngradeTerminal(): void
     {
         $h = $this->newHarness();
         $h->seedChildInCatalog(self::ARTIFACT, self::CHILD_RUN, 'waiting_human');
@@ -56,6 +56,11 @@ final class SubagentLiveHitlScenarioTest extends TestCase
         $h->refreshAttentionFooter();
         $this->assertNull($h->statusText('subagent_live'));
         $this->assertStringNotContainsString('needs input', $h->pickerLabels()[0] ?? '');
+
+        $h->ingestChildProgress(self::ARTIFACT, self::CHILD_RUN, 'waiting_human');
+        $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
+        $this->assertNotNull($child);
+        $this->assertSame(SubagentLiveStatusEnum::Completed, $child->status);
     }
 
     #[Test]
@@ -113,6 +118,10 @@ final class SubagentLiveHitlScenarioTest extends TestCase
         $h->ingestChildProgress(self::ARTIFACT, self::CHILD_RUN, 'cancelled');
         $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
         $this->assertSame(SubagentLiveStatusEnum::Cancelled, $child?->status);
+
+        $h->ingestChildProgress(self::ARTIFACT, self::CHILD_RUN, 'waiting_human');
+        $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
+        $this->assertSame(SubagentLiveStatusEnum::Cancelled, $child?->status);
     }
 
     #[Test]
@@ -164,6 +173,10 @@ final class SubagentLiveHitlScenarioTest extends TestCase
         $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
         $this->assertNotNull($child);
         $this->assertSame(SubagentLiveStatusEnum::Cancelled, $child->status);
+
+        $h->ingestChildProgress(self::ARTIFACT, self::CHILD_RUN, 'waiting_human');
+        $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
+        $this->assertSame(SubagentLiveStatusEnum::Cancelled, $child?->status);
     }
 
     #[Test]

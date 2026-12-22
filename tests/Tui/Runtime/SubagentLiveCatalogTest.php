@@ -173,21 +173,23 @@ final class SubagentLiveCatalogTest extends TestCase
         $this->assertSame('Task B', $child->taskSummary);
     }
 
-    public function testLateRunningProgressLastsOnlyUntilTheNextPoll(): void
+    public function testStaleRunningProgressWithSameTaskDoesNotReopenCompletedCatalogEntry(): void
     {
         $catalog = new SubagentLiveCatalog();
-        $completed = new BackgroundChildStatusDTO('child-run-1', 'agent_a', 'scout', 'Task A', 'deepseek/deepseek-v4-flash', 'medium', 'completed', false, 0, 0);
-        $catalog->synchronizeOperationalStatus([$completed]);
+        SubagentProgressSerializerTestSupport::ingestCatalogEvent($catalog, $this->progressEvent('parent-1', [
+            'mode' => 'single', 'status' => 'completed', 'agent_name' => 'scout',
+            'artifact_id' => 'agent_a', 'agent_run_id' => 'child-run-1', 'task_summary' => 'Task A',
+            'model' => 'deepseek/deepseek-v4-flash', 'reasoning' => 'medium',
+        ]));
         SubagentProgressSerializerTestSupport::ingestCatalogEvent($catalog, $this->progressEvent('parent-1', [
             'mode' => 'single', 'status' => 'running', 'agent_name' => 'scout',
             'artifact_id' => 'agent_a', 'agent_run_id' => 'child-run-1', 'task_summary' => 'Task A',
             'model' => 'deepseek/deepseek-v4-flash', 'reasoning' => 'medium',
         ]));
 
-        $this->assertSame(['child-run-1'], $catalog->activeRunIds(), 'The next poll asks for this child again.');
-        $catalog->synchronizeOperationalStatus([$completed]);
-        $this->assertSame(SubagentLiveStatusEnum::Completed, $catalog->findByArtifactId('agent_a')?->status);
-        $this->assertSame([], $catalog->activeRunIds());
+        $child = $catalog->findByArtifactId('agent_a');
+        $this->assertNotNull($child);
+        $this->assertSame(SubagentLiveStatusEnum::Completed, $child->status);
     }
 
     public function testWaitingHumanChildrenSortBeforeRunning(): void
