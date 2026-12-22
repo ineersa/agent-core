@@ -22,6 +22,8 @@ use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -268,6 +270,9 @@ final class SubagentPathHarness
         $this->container = $container;
         // The application binds ClockInterface to the native clock, so Clock::set() alone does not reach its services.
         $container->set(NativeClock::class, Clock::get());
+        // The default lock files are shared by all test processes, and each of them has a run "1". Waiting for such a
+        // lock suspends the fiber of a tool worker, which would look like one of the moments the tests stop it at.
+        $container->set('lock.default.factory', new LockFactory(new FlockStore($container->getParameter('app.cwd').'/.hatfield')));
         $this->sql = new SqlBreakpoint();
         if ($container->has('test.sql_logger')) {
             $container->set('test.sql_logger', $this->sql);
