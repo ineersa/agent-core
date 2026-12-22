@@ -44,7 +44,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
     {
         $container = static::getContainer();
         $logger = new TestLogger();
-        $coordinator = new SessionReplayCoordinator($container->get(RunHistorySourceProviderInterface::class), $container->get(RunStateReducer::class), $container->get(RuntimeEventMapper::class), $container->get('event_dispatcher'), $logger, $container->get(CommandStoreInterface::class));
+        $coordinator = new SessionReplayCoordinator($container->get(RunHistorySourceProviderInterface::class), $container->get(RunStateReducer::class), $container->get(RuntimeEventMapper::class), $container->get('event_dispatcher'), $logger, $container->get(CommandStoreInterface::class), static fn (): null => null);
         $container->set(SessionReplayCoordinator::class, $coordinator);
         $sink = new RecordingRuntimeEventSink();
         $container->set(SessionMaintenanceHandler::class, new SessionMaintenanceHandler(

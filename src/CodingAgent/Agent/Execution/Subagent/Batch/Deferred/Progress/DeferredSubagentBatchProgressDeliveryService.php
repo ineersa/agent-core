@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -23,14 +24,14 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
         private NormalizerInterface $normalizer,
         private RuntimeEventSinkInterface $transientSink,
         private bool $streamCommittedEventsToStdout,
+        private DeferredSubagentBatchRepository $batches,
     ) {
     }
 
     /** @return array<string, mixed> the snapshot that was shown */
     public function deliver(DeferredSubagentBatchProjectionDTO $batch): array
     {
-        /** @var array<string, mixed> $progress */
-        $progress = $this->normalizer->normalize($this->snapshotFactory->build($batch), null, [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
+        $progress = $this->snapshot($batch);
 
         if ($this->streamCommittedEventsToStdout) {
             $this->transientSink->emit(new RuntimeEvent(
@@ -45,6 +46,30 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
                 ],
             ));
         }
+
+        return $progress;
+    }
+
+    /**
+     * For a call that the cancelled run answered itself, so without a snapshot.
+     *
+     * @return array<string, mixed>|null null when the child's row describes a later call, or the call has no child
+     */
+    public function snapshotOfCall(string $parentRunId, string $toolCallId): ?array
+    {
+        $batch = $this->batches->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        if (null === $batch?->child || $batch->lifecycleId !== $this->batches->findLatestOfChild($batch->child->childRunId)?->lifecycleId) {
+            return null;
+        }
+
+        return $this->snapshot($batch);
+    }
+
+    /** @return array<string, mixed> */
+    private function snapshot(DeferredSubagentBatchProjectionDTO $batch): array
+    {
+        /** @var array<string, mixed> $progress */
+        $progress = $this->normalizer->normalize($this->snapshotFactory->build($batch), null, [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]);
 
         return $progress;
     }

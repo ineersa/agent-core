@@ -46,6 +46,7 @@ final class SessionProviderTestFactory
             self::dispatcher(...$subscribers),
             new NullLogger(),
             new InMemoryCommandStore(),
+            static fn (): null => null,
         ));
     }
 

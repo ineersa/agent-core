@@ -27,6 +27,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
@@ -979,6 +980,37 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(['call-1' => ['subagent', 'completed', $child, true], 'call-2' => ['agent_resume', 'failed', $child, true]], $cards);
     }
 
+    /** The run ends with the first result it gets, and answers the call beside it itself: that result has no snapshot. */
+    public function testEveryCancelledParallelCallHasItsCardAfterTheSessionIsReopened(): void
+    {
+        $children = $this->launchTwo();
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->path->pump();
+        foreach ($children as $child) {
+            $this->path->modelSays($child, 'Late report');
+        }
+        $this->restart();
+
+        $cards = static function (string $parent): array {
+            $cards = [];
+            foreach (self::getContainer()->get(SessionReplayCoordinator::class)->transcriptAtPosition($parent, null) as $block) {
+                if (TranscriptBlockKindEnum::ToolResult === $block->kind) {
+                    $progress = $block->meta['subagent_progress'] ?? null;
+                    $cards[$block->meta['tool_call_id']] = [$progress?->status, $progress?->agentRunId, $block->meta['subagent_final'] ?? false];
+                }
+            }
+
+            return $cards;
+        };
+        $this->assertSame(['call-1' => ['cancelled', $children['call-1'], true], 'call-2' => ['cancelled', $children['call-2'], true]], $cards($this->parent));
+
+        // The child's row describes a later call now. No card is better than the numbers of other work.
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $this->resume('call-3', self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($children['call-2'])->agentId);
+        $this->assertSame([null, null, false], $cards($this->parent)['call-2']);
+    }
+
     public function testStillCancellingChildIsNotPresentedAsCancelled(): void
     {
         $child = $this->launch();
@@ -1011,7 +1043,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         SubagentPathHarness::writeAgentDefinition($this->isolatedCwd(), 'shell', 'bash');
         $this->path = new SubagentPathHarness($c = self::getContainer());
         $c->set(DeferredSubagentBatchProgressDeliveryService::class, new DeferredSubagentBatchProgressDeliveryService(
-            $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true,
+            $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true, $c->get(DeferredSubagentBatchRepository::class),
         ));
         $this->parent = $this->path->startParent();
     }

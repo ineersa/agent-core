@@ -26,7 +26,7 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
         $repo->reserveBatch('lifecycle', 'parent', 1, 'call', 3, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO('child', 'artifact', 'worker', 'task', 'model', 'medium'));
         $sink = new RecordingRuntimeEventSink();
 
-        $progress = (new DeferredSubagentBatchProgressDeliveryService($c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $sink, $consumer))
+        $progress = (new DeferredSubagentBatchProgressDeliveryService($c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $sink, $consumer, $repo))
             ->deliver($repo->findByLifecycleId('lifecycle'));
 
         $this->assertSame(['running', 'child'], [$progress['status'], $progress['agent_run_id']]);
