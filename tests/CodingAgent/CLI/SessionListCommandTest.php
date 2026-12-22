@@ -12,11 +12,13 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\SessionsConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\AgentTestExecutable;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\NullLogger;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
@@ -282,7 +284,7 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $em->expects($this->never())->method('getRepository');
         $store = new HatfieldSessionStore(new AppConfig(new TuiConfig(theme: 'test'), new LoggingConfig()), $em, new EventDispatcher(), new LockFactory(new InMemoryStore()));
         [$serializer, $validator] = AttributeSerializerValidatorTestFactory::create();
-        $command = new SessionListCommand($store, $validator, $serializer);
+        $command = new SessionListCommand($store, $validator, $serializer, new ApplicationMigrationExecutor($this->createStub(Connection::class), new NullLogger()), new NullLogger());
         $errors = new BufferedOutput();
         $output = $this->createMock(ConsoleOutputInterface::class);
         $output->method('getErrorOutput')->willReturn($errors);
@@ -292,10 +294,104 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
         $this->assertNotSame('', $errors->fetch());
     }
 
+    #[TestWith([['--json']])]
+    #[TestWith([[]])]
+    #[TestWith([['--storage']])]
+    public function testUnreadableOlderStoreNeedsMigrationAndStaysUnchanged(array $options): void
+    {
+        // The last version before hatfield_session.draft, as in the reported stores.
+        $db = $this->olderStore('Version20261128023418');
+        $before = hash_file('sha256', $db);
+
+        $process = $this->runConsole(['session:list', ...$options]);
+
+        $this->assertNeedsMigration($process, 'no such column: draft');
+        $this->assertSame($before, hash_file('sha256', $db));
+    }
+
+    public function testStoreWithoutTablesNeedsMigrationAndGetsNoTable(): void
+    {
+        $db = $this->olderStore(null);
+
+        $this->assertNeedsMigration($this->runConsole(['session:list', '--json']), 'no such table: hatfield_session');
+
+        clearstatcache();
+        $this->assertSame(0, filesize($db));
+    }
+
+    public function testReadableOlderStoreIsListed(): void
+    {
+        // Version20261222002817 is pending but does not affect the catalog columns.
+        $db = $this->olderStore('Version20261220204427');
+        $this->mustRunConsole(['dbal:run-sql', "INSERT INTO hatfield_session (id, cwd, created_at, updated_at, name) VALUES (7, '/past', '2026-11-25 04:00:00', '2026-11-25 04:00:00', 'Older store')"]);
+        $before = hash_file('sha256', $db);
+
+        $report = $this->report($this->runConsole(['session:list', '--json']));
+
+        $this->assertSame(['Older store'], array_column($report['sessions'], 'displayTitle'));
+        $this->assertSame($before, hash_file('sha256', $db));
+    }
+
+    public function testDatabaseErrorOnMigratedStoreIsNotReportedAsMigration(): void
+    {
+        $this->olderStore('latest');
+        $this->mustRunConsole(['dbal:run-sql', 'ALTER TABLE hatfield_session RENAME TO elsewhere']);
+
+        $this->assertPlainFailure(1, 'no such table: hatfield_session');
+    }
+
+    public function testUnreadableFileKeepsItsOwnError(): void
+    {
+        file_put_contents($this->olderStore(null), str_repeat('not a database ', 100));
+
+        // The console exits with the driver's error code.
+        $this->assertPlainFailure(26, 'file is not a database');
+    }
+
+    private function assertNeedsMigration(Process $process, string $databaseError): void
+    {
+        $this->assertSame(3, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+        $this->assertSame('', $process->getOutput());
+        $this->assertStringContainsString('The project database needs migration. Start hatfield once in '.$this->project.' to migrate it.', $process->getErrorOutput());
+        $this->assertStringContainsString($databaseError, $process->getErrorOutput());
+    }
+
+    private function assertPlainFailure(int $exitCode, string $databaseError): void
+    {
+        $process = $this->runConsole(['session:list', '--json']);
+        $this->assertSame($exitCode, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+        $this->assertSame('', $process->getOutput());
+        $this->assertStringContainsString($databaseError, $process->getErrorOutput());
+        $this->assertStringNotContainsString('needs migration', $process->getErrorOutput());
+    }
+
+    /** Creates the project store migrated up to $version, or an empty one, and returns its path. */
+    private function olderStore(?string $version): string
+    {
+        $this->root = TestDirectoryIsolation::createProjectTempDir('session-list');
+        $this->project = $this->root.'/project';
+        $db = $this->project.'/.hatfield/state.sqlite';
+        $this->assertTrue(mkdir(\dirname($db), 0700, true));
+        if (null === $version) {
+            $this->assertTrue(touch($db));
+        } else {
+            $this->mustRunConsole(['doctrine:migrations:migrate', '--no-interaction', 'latest' === $version ? $version : 'DoctrineMigrations\\'.$version]);
+        }
+
+        return $db;
+    }
+
+    /** @param list<string> $options */
+    private function mustRunConsole(array $options): void
+    {
+        $process = $this->runConsole($options);
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
     private function storage(array $options): string
     {
         $container = self::getContainer();
-        $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class));
+        $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class), $container->get(ApplicationMigrationExecutor::class), new NullLogger());
         $output = new BufferedOutput();
         $this->assertSame(Command::SUCCESS, $command($output, ...(['storage' => true] + $options)));
         $report = $output->fetch();
@@ -313,7 +409,7 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
     private function catalog(array $options): array
     {
         $container = self::getContainer();
-        $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class));
+        $command = new SessionListCommand($container->get(HatfieldSessionStore::class), $container->get(ValidatorInterface::class), $container->get(SerializerInterface::class), $container->get(ApplicationMigrationExecutor::class), new NullLogger());
         $output = new BufferedOutput();
         $this->assertSame(Command::SUCCESS, $command($output, ...(['json' => true] + $options)));
 

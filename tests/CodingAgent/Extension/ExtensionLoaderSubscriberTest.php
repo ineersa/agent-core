@@ -128,6 +128,17 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame('bash', $this->filter->processEnv()['HATFIELD_TOOLS']);
     }
 
+    public function testOnlySessionListLoadsNoExtensions(): void
+    {
+        $extensions = self::getContainer()->get(ExtensionManager::class);
+
+        $this->dispatch('session:list');
+        $this->assertSame([], $extensions->getLoadOutcomes());
+
+        $this->dispatch('session:cache:inspect');
+        $this->assertNotSame([], $extensions->getLoadOutcomes());
+    }
+
     /** Subprocess against source bin/console: the issue's reproduction. */
     public function testAnUnrelatedConsoleProcessRunsWithInheritedFiltersNamingUnknownTools(): void
     {

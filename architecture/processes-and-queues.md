@@ -5,7 +5,8 @@
 ## Startup
 
 1. `ExtensionLoaderSubscriber` loads enabled registrations on
-   `ConsoleEvents::COMMAND` in every console process, including consumers.
+   `ConsoleEvents::COMMAND` in every console process, including consumers, except
+   `session:list`.
 2. `AgentCommand` prepares configuration and startup databases. The TUI creates
    its `AgentSessionClient`; process mode starts `agent --controller` over JSONL
    and waits up to 15 seconds for `runtime.ready`.

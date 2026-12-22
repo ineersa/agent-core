@@ -95,9 +95,17 @@ On success, `--json` writes one object with `version: 1`, `scope: {cwd}`,
 `updatedAt`), and `nextOffset` (an integer or `null` when exhausted). Times are
 in UTC; `updatedAt` describes persisted activity, not live or closed state.
 The command lists the existing catalog; it does not start or resume a session.
-Normal Hatfield CLI initialization still applies, including loading configuration
-and extensions. The selected project needs an initialized session database;
-CLI errors use the normal Hatfield diagnostics and nonzero exit status.
+Normal Hatfield CLI initialization still applies, including loading configuration,
+but extensions are not loaded. The selected project needs an initialized session
+database.
+
+`session:list` never migrates the project database. An older database that can
+still be read is listed normally. If the read fails with a database error and
+migrations are pending, the command exits with status `3`, writes nothing to
+standard output, and reports on standard error that the project database needs
+migration, followed by the original database error. Start `hatfield` once in that
+project to migrate it. Other errors use the normal Hatfield diagnostics and
+nonzero exit status.
 
 ### Find large sessions
 

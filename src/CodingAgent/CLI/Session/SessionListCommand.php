@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\CLI\Session;
 
+use Doctrine\DBAL\Exception as DbalException;
+use Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Command\Command;
@@ -30,10 +33,15 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 )]
 final class SessionListCommand
 {
+    /** Published contract: the catalog read failed and the project database has pending migrations. */
+    private const MIGRATION_REQUIRED = 3;
+
     public function __construct(
         private readonly HatfieldSessionStore $store,
         private readonly ValidatorInterface $validator,
         private readonly SerializerInterface $serializer,
+        private readonly ApplicationMigrationExecutor $migrations,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -72,9 +80,23 @@ final class SessionListCommand
 
         $from = $this->catalogBound($lower);
         $to = $this->catalogBound($upper);
-        $page = $storage
-            ? $this->store->listSessionStorage($from, $to, $pageSize + 1, $pageOffset)
-            : $this->store->listSessions($from, $to, $query, $pageSize + 1, $pageOffset);
+        try {
+            $page = $storage
+                ? $this->store->listSessionStorage($from, $to, $pageSize + 1, $pageOffset)
+                : $this->store->listSessions($from, $to, $query, $pageSize + 1, $pageOffset);
+        } catch (DbalException $e) {
+            // Listing never migrates: a migration can be one way and break older
+            // Hatfield sessions still open in the project.
+            if (!$this->hasPendingMigrations()) {
+                throw $e;
+            }
+            $errorOutput->writeln(
+                \sprintf("The project database needs migration. Start hatfield once in %s to migrate it.\n%s", $scope, $e->getMessage()),
+                OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET,
+            );
+
+            return self::MIGRATION_REQUIRED;
+        }
         $nextOffset = null;
         if (\count($page) > $pageSize) {
             array_pop($page);
@@ -112,6 +134,22 @@ final class SessionListCommand
         }
 
         return Command::SUCCESS;
+    }
+
+    private function hasPendingMigrations(): bool
+    {
+        try {
+            return $this->migrations->hasPendingMigrations();
+        } catch (DbalException $e) {
+            // The caller then reports the catalog error, which this one must not replace.
+            $this->logger->warning('session_list.migration_check_failed', [
+                'component' => 'session_list',
+                'event_type' => 'session_list.migration_check_failed',
+                'exception' => $e,
+            ]);
+
+            return false;
+        }
     }
 
     private function parseInteger(string $value, string $option, int $min, int $max): int
