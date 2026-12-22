@@ -871,7 +871,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $repository->replace(new RunState('foreign', RunStatus::Completed));
         (new RunOperationalProjectionControllerSessionLifecycleListener($repository))->onSessionStarting(new ControllerSessionStartingEvent('test-poller-run'));
         $this->assertNull($repository->findOperationalStatus('test-poller-run'));
-        $this->assertNull($repository->findOperationalStatus('retained-child'));
+        $this->assertNotNull($repository->findOperationalStatus('retained-child'));
         $this->assertNotNull($repository->findOperationalStatus('foreign'));
 
         $poller = $this->createPoller(self::getContainer()->get(ProcessStore::class), self::getContainer()->get(BackgroundProcessManager::class));

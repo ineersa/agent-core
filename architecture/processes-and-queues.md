@@ -26,7 +26,7 @@ sequenceDiagram
     Controller->>Controller: Reap orphaned consumers of this session
     Controller->>Broker: Start session broker
     Controller->>Listeners: ControllerSessionStartingEvent
-    Note over Listeners: Clear disposable parent/child projections, owned output-cap scopes, other session cleanup
+    Note over Listeners: Clear the session's disposable projection, owned output-cap scopes, other session cleanup
     Controller->>Consumers: Launch run_control, llm, tool, scheduler_default, mcp
     opt Extension-agent handlers registered
         Controller->>Consumers: Launch extension_agent

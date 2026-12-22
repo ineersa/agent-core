@@ -7,11 +7,13 @@ namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
@@ -307,6 +309,53 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
         $this->assertDelivered('call-1', 'Report A');
         $this->assertSame('completed', $this->storedChildStatus());
+    }
+
+    /** The stored status of the child survives the start of the controller, before anything has loaded the child again. */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testChildInTheMiddleOfATurnGoesOnAfterAControllerRestart(bool $launchRecorded): void
+    {
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
+        if ($launchRecorded) {
+            $this->path->runTools();
+        } else {
+            $this->path->killToolWorkerAt(StartRun::class, true);
+            while (!$this->path->awaitsModel($this->childRunId())) {
+                $this->assertTrue($this->path->handleNext());
+            }
+        }
+        $child = $this->childRunId();
+        $statuses = static fn (): ?RunStatus => self::getContainer()->get(RunOperationalStatusReaderInterface::class)->findOperationalStatus($child)?->status;
+        $parent = $this->parent;
+        $listed = static fn (): array => array_column(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($parent, includeHistory: true), 'status');
+        $this->restart($launchRecorded ? null : fn () => $this->path->redeliverTool(pump: false));
+        $this->assertSame(RunStatus::Running, $statuses());
+        $this->path->redeliverTool();
+
+        $this->assertCount(1, $this->path->payloads($child, 'run_started'));
+        $this->assertSame(['running'], $listed());
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'Report A');
+        $this->assertSame(RunStatus::Completed, $statuses());
+        $this->assertSame(['completed'], $listed());
+        $this->assertSame([], self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent), 'Nothing is active any more.');
+    }
+
+    /** A command needs the parent of its run, and the new controller has not loaded the child yet. */
+    public function testToolCallOfARunningChildStillRunsAfterAControllerRestart(): void
+    {
+        $child = $this->launch(['agent' => 'shell']);
+        $this->path->modelCalls($child, ['child-call' => ['bash', ['command' => 'echo from-the-child']]]);
+        $this->path->toolWorker();
+        $this->restart();
+        $this->path->redeliverTool();
+
+        $result = $this->path->results($child, 'child-call')[0];
+        $this->assertFalse($result['is_error'], json_encode($result['result'], \JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('from-the-child', json_encode($result['result']['content'], \JSON_THROW_ON_ERROR));
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'Report A');
     }
 
     public function testBackgroundCompletionIsDeliveredOnce(): void
@@ -959,6 +1008,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->systemClock = Clock::get();
         Clock::set($this->time = new MockClock());
         SubagentPathHarness::writeAgentDefinition($this->isolatedCwd());
+        SubagentPathHarness::writeAgentDefinition($this->isolatedCwd(), 'shell', 'bash');
         $this->path = new SubagentPathHarness($c = self::getContainer());
         $c->set(DeferredSubagentBatchProgressDeliveryService::class, new DeferredSubagentBatchProgressDeliveryService(
             $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true,
@@ -978,7 +1028,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
      */
     private function launch(array $arguments = []): string
     {
-        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect'] + $arguments]]);
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', $arguments + ['agent' => 'scout', 'task' => 'inspect']]]);
         $this->path->runTools();
 
         return $this->childRunId();
@@ -1007,13 +1057,17 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         return $this->textOf($callId);
     }
 
-    /** The controller dies with everything it had queued or loaded, and a new one opens the session. */
-    private function restart(): void
+    /**
+     * The controller dies with everything it had queued or loaded, and a new one opens the session.
+     *
+     * @param \Closure(): void|null $first what another consumer does before the owner handles what is queued
+     */
+    private function restart(?\Closure $first = null): void
     {
         $_ENV['HATFIELD_SESSION_ID'] = $this->parent;
         self::$kernel->shutdown();
         self::bootKernel(['environment' => 'test', 'debug' => false]);
-        $this->path->restart(self::getContainer());
+        $this->path->restart(self::getContainer(), $this->parent, $first);
     }
 
     /** The worker cannot look for the continuation in the child's log, because the index of that log does not open. */

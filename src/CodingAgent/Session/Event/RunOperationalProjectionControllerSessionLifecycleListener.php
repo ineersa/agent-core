@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Session\Event;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
-/** Clears disposable run-control projection rows once the controller owns the session. */
+/** Clears the session's disposable run-control projection row once the controller owns the session. */
 final readonly class RunOperationalProjectionControllerSessionLifecycleListener
 {
     public function __construct(

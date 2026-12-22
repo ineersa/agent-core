@@ -11,6 +11,8 @@ use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
+use Ineersa\CodingAgent\Application\Message\AttachRun;
+use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use PHPUnit\Framework\Assert;
 use Psr\Log\AbstractLogger;
@@ -50,13 +52,13 @@ final class SubagentPathHarness
         $this->bind($container);
     }
 
-    public static function writeAgentDefinition(string $projectDirectory, string $name = 'scout'): void
+    public static function writeAgentDefinition(string $projectDirectory, string $name = 'scout', string $tool = 'read'): void
     {
         $directory = $projectDirectory.'/.hatfield/agents';
         if (!is_dir($directory)) {
             mkdir($directory, 0o750, true);
         }
-        file_put_contents($directory.'/'.$name.'.md', "---\nname: {$name}\ndescription: Test child\ntools:\n    - read\n---\n\nInspect and report.\n");
+        file_put_contents($directory.'/'.$name.'.md', "---\nname: {$name}\ndescription: Test child\ntools:\n    - {$tool}\n---\n\nInspect and report.\n");
     }
 
     /** Starts a parent session and pumps until its first model request. */
@@ -75,13 +77,18 @@ final class SubagentPathHarness
     }
 
     /**
-     * Continues with the container of a rebooted kernel. The queued owner messages and loaded runs of the old process
+     * A new controller opens the session with the container of a rebooted kernel. The queued owner messages and loaded runs of the old process
      * are lost; an open model request stays answerable, as it does when its queue redelivers it.
+     *
+     * @param \Closure(): void|null $first what another consumer does before the owner handles what is queued
      */
-    public function restart(ContainerInterface $container): void
+    public function restart(ContainerInterface $container, string $session, ?\Closure $first = null): void
     {
         $this->bind($container);
+        $container->get('event_dispatcher')->dispatch(new ControllerSessionStartingEvent($session));
         $container->get('event_dispatcher')->dispatch(new WorkerStartedEvent(new Worker(['run_control' => $this->owner], $container->get('agent.command.bus'))));
+        $container->get('agent.command.bus')->dispatch(new Envelope(new AttachRun($session, [], 'attach'), [new ReceivedStamp('run_control')]));
+        null === $first || $first();
         $this->pump();
     }
 
