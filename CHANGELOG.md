@@ -31,6 +31,11 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   `agent_retrieve` in `debug` mode no longer returns `metadata_path`.
 - `agent_retrieve` in `metadata` mode describes the child's latest call only.
   After a resume it no longer shows the failure reason of an earlier call.
+- `agent_resume` checks the child's own event log. It no longer refuses a finished
+  child because status data of an earlier session start is missing.
+- Log entries about the event files of children are now named
+  `session.event_store.*`, like those of sessions, instead of
+  `child_event_store.*`.
 
 ### Fixed
 

@@ -111,9 +111,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             $selection .= ')';
         }
 
-        // The child's event log decides its status. Both stored readings of it name the
-        // last event they cover, so the later one wins. A resume counts from its own start:
-        // whatever ended before it is history.
+        // The child's row says its status, as read from the child's event log. A resume counts
+        // from its own start: whatever ended before it is history.
         $latest = DeferredSubagentChildRepository::LATEST_INVOCATION;
 
         return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<SQL
@@ -124,12 +123,10 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.latest_input_tokens'), 0) AS latest_input_tokens,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.context_window'), 0) AS context_window,
                 CASE WHEN batch.launch_status = :failed_launch THEN :failed_status
-                    WHEN state.last_event_sequence > MAX(child.child_event_cursor, COALESCE(batch.resume_after_sequence, 0)) THEN state.status
                     WHEN child.child_event_cursor <= batch.resume_after_sequence THEN :running_status
-                    ELSE COALESCE(child.terminal_status, json_extract(child.child_lifecycle_projection, '$.child_status'), state.status, 'queued') END AS status
+                    ELSE COALESCE(json_extract(child.child_lifecycle_projection, '$.child_status'), 'queued') END AS status
             FROM $from
             JOIN deferred_subagent_batch batch ON batch.lifecycle_id = $latest
-            LEFT JOIN run_operational_state state ON state.run_id = child.child_run_id
             WHERE launch.parent_run_id = :root
                 $selection
             ORDER BY batch.id

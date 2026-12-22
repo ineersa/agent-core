@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Tests\Runtime;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
-use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -15,7 +14,6 @@ use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
-use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
@@ -30,13 +28,12 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $child = $this->reserveChild($root, 'tool');
         $container->get(DeferredSubagentBatchRepository::class)->markBackgrounded((new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($root, 'tool'), new \DateTimeImmutable());
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
-        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Running, parentRunId: $root));
         $this->assertSame([], $provider->snapshot('foreign')->children);
         $snapshot = $provider->snapshot($root);
         $this->assertSame([], $snapshot->work, 'Agent work is represented only by the children collection.');
         $this->assertSame([$child], array_column($snapshot->children, 'runId'));
         $this->assertTrue($snapshot->children[0]->backgrounded);
-        $this->assertSame('running', $snapshot->children[0]->status);
+        $this->assertSame('queued', $snapshot->children[0]->status);
         $this->assertSame($container->get(DeferredSubagentChildRepository::class)->findEntry($child)?->agentId, $snapshot->children[0]->agentId);
     }
 
@@ -99,7 +96,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
         $this->assertSame([$child], array_column($provider->snapshot($root)->children, 'runId'));
         $db = $container->get(Connection::class);
-        $db->update('deferred_subagent_child', ['terminal_status' => 'completed', 'terminal_completed_at' => '2026-11-02 00:00:00'], ['child_run_id' => $child]);
+        $db->update('deferred_subagent_child', ['terminal_status' => 'completed', 'terminal_completed_at' => '2026-11-02 00:00:00', 'child_lifecycle_projection' => '{"child_status":"completed","child_turn_no":1,"last_committed_seq":5,"model":"provider/model","reasoning":"low"}'], ['child_run_id' => $child]);
         $final = $provider->snapshot($root, observedChildRunIds: [$child, $foreign]);
         $this->assertSame([$child], array_column($final->children, 'runId'));
         $this->assertSame('completed', $final->children[0]->status);

@@ -8,25 +8,21 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Psr\Log\LoggerInterface;
 
 /**
- * Decoded reads of one run's events.jsonl for the session and child-run stores.
+ * Decoded reads of one run's events.jsonl for {@see SessionRunEventStore}.
  *
  * Skips incompatible schema versions with a diagnostic and rejects corrupt or
- * foreign records. The owning store binds the path, the run identity and the
- * names under which its diagnostics are logged.
+ * foreign records.
  *
  * @internal
  */
 final readonly class JsonlRunEventReader
 {
-    /** @param array<string, mixed> $logContext run identity and component of the owning store */
+    /** @param array<string, mixed> $logContext run identity and component */
     public function __construct(
         private JsonlRunEventLog $eventLog,
         private LoggerInterface $logger,
         private string $path,
         private string $runId,
-        private string $runLabel,
-        private string $eventPrefix,
-        private string $incompatibleSchemaEvent,
         private array $logContext,
     ) {
     }
@@ -107,7 +103,7 @@ final readonly class JsonlRunEventReader
             unset($lines);
             $this->logger->debug('Event store physical JSONL read', [
                 ...$this->logContext,
-                'event_type' => $this->eventPrefix.'.physical_read',
+                'event_type' => 'session.event_store.physical_read',
                 'method' => $method,
                 'archive_bytes_read' => $observation->archiveBytesRead(),
                 'lines_yielded' => $observation->linesYielded(),
@@ -129,13 +125,13 @@ final readonly class JsonlRunEventReader
         try {
             $payload = $this->eventLog->decodeLine($trimmedLine);
         } catch (\JsonException $e) {
-            throw new \RuntimeException(\sprintf('Corrupt event JSONL line for %s "%s" — not parseable as JSON: %s', $this->runLabel, $this->runId, $e->getMessage()), previous: $e);
+            throw new \RuntimeException(\sprintf('Corrupt event JSONL line for run "%s" — not parseable as JSON: %s', $this->runId, $e->getMessage()), previous: $e);
         }
 
         if (!\is_array($payload)) {
             $this->logger->warning('Skipped non-associative line in event JSONL', [
                 ...$this->logContext,
-                'event_type' => $this->eventPrefix.'.non_associative_line',
+                'event_type' => 'session.event_store.non_associative_line',
             ]);
 
             return null;
@@ -144,20 +140,20 @@ final readonly class JsonlRunEventReader
         $event = $this->eventLog->denormalizeRunEvent($payload);
         if (null === $event) {
             if (!$this->eventLog->isIncompatibleSchemaVersion($payload)) {
-                throw new \RuntimeException(\sprintf('Corrupt event JSONL for %s "%s": denormalization returned null for compatible or missing schema', $this->runLabel, $this->runId));
+                throw new \RuntimeException(\sprintf('Corrupt event JSONL for run "%s": denormalization returned null for compatible or missing schema', $this->runId));
             }
 
             $this->logger->warning('Skipping incompatible schema version in event JSONL', [
                 ...$this->logContext,
                 'schema_version' => $payload['schema_version'] ?? null,
-                'event_type' => $this->incompatibleSchemaEvent,
+                'event_type' => 'session.incompatible_schema_skipped',
             ]);
 
             return null;
         }
 
         if ($event->runId !== $this->runId) {
-            throw new \RuntimeException(\sprintf('RunEvent integrity error at seq %d: embedded runId "%s" does not match %s "%s".', $event->seq, $event->runId, $this->runLabel, $this->runId));
+            throw new \RuntimeException(\sprintf('RunEvent integrity error at seq %d: embedded runId "%s" does not match run "%s".', $event->seq, $event->runId, $this->runId));
         }
 
         return $event;

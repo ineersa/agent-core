@@ -50,7 +50,6 @@ use Ineersa\CodingAgent\Entity\DeferredToolCompletionRepository;
 use Ineersa\CodingAgent\Runtime\Contract\SessionRepairRefusalReasonEnum;
 use Ineersa\CodingAgent\Runtime\Messenger\EffectDispatchFailureSubscriber;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
-use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairService;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
@@ -963,7 +962,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
 
         $hatfieldSessionStore = new HatfieldSessionStore(
             appConfig: $appConfig,
-            entityManager: $this->createStub(EntityManagerInterface::class),
+            entityManager: self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
 
         $lockDir = $this->projectDir.'/.hatfield/locks';
@@ -973,13 +972,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $notifications = new EffectDispatchFailureSubscriber($this->notifications, consumerStdoutEvents: true);
         $dispatcherEvents->addListener(EffectDispatchFailedEvent::class, $notifications->onFailure(...));
 
-        $eventStore = new SessionRunEventStore(
-            hatfieldSessionStore: $hatfieldSessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore($lockDir)),
-            logger: new NullLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
+        $eventStore = HistoryEventStoreFactory::create($hatfieldSessionStore, locks: new LockFactory(new FlockStore($lockDir)));
 
         return new SessionRepairService(
             eventStore: $eventStore,
@@ -1075,17 +1068,11 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         );
         $hatfieldSessionStore = new HatfieldSessionStore(
             appConfig: $appConfig,
-            entityManager: $this->createStub(EntityManagerInterface::class),
+            entityManager: self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $lockDir = $this->projectDir.'/.hatfield/locks';
         TestDirectoryIsolation::ensureDirectory($lockDir);
-        $eventStore = new SessionRunEventStore(
-            hatfieldSessionStore: $hatfieldSessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore($lockDir)),
-            logger: new NullLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
+        $eventStore = HistoryEventStoreFactory::create($hatfieldSessionStore, locks: new LockFactory(new FlockStore($lockDir)));
 
         $events = $eventStore->allFor($runId);
         $replayed = (new RunStateReducer(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory()))->replay(RunState::queued($runId), $events);
@@ -1102,17 +1089,11 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         );
         $hatfieldSessionStore = new HatfieldSessionStore(
             appConfig: $appConfig,
-            entityManager: $this->createStub(EntityManagerInterface::class),
+            entityManager: self::getContainer()->get(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
         $lockDir = $this->projectDir.'/.hatfield/locks';
         TestDirectoryIsolation::ensureDirectory($lockDir);
-        $eventStore = new SessionRunEventStore(
-            hatfieldSessionStore: $hatfieldSessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore($lockDir)),
-            logger: new NullLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
+        $eventStore = HistoryEventStoreFactory::create($hatfieldSessionStore, locks: new LockFactory(new FlockStore($lockDir)));
 
         $events = $eventStore->allFor($runId);
         $replayed = (new RunStateReducer(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory()))->replay(RunState::queued($runId), $events);

@@ -13,14 +13,12 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
@@ -150,6 +148,100 @@ final class SessionRunEventStoreTest extends TestCase
         $this->assertSame([], iterator_to_array($this->store->rangeFor('missing', 1, 1)));
         $this->assertSame([], iterator_to_array($this->store->rangeFor('missing', 0, 1)));
         $this->assertSame([], iterator_to_array($this->store->rangeFor('missing', 2, 1)));
+    }
+
+    public function testReadAfterSeqReadsOnlyNewestTailAndPreservesChronologicalSequenceHoles(): void
+    {
+        $runId = 'run-'.bin2hex(random_bytes(4));
+
+        $normalizer = new EventPayloadNormalizer();
+        $path = "{$this->projectDir}/.hatfield/sessions/{$runId}/events.jsonl";
+        mkdir(\dirname($path), 0775, true);
+        file_put_contents($path, "{malformed older prefix}\n", \FILE_APPEND);
+        foreach ([
+            $normalizer->normalize($runId, 1, 0, 'run_started', []),
+            $normalizer->normalize($runId, 4, 1, 'turn_advanced', ['turn_no' => 1]),
+            $normalizer->normalize($runId, 9, 2, 'agent_end', []),
+        ] as $line) {
+            file_put_contents($path, json_encode($line, \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+        }
+
+        $tail = $this->store->readAfterSeq($runId, 1);
+
+        $this->assertSame([4, 9], array_map(static fn (RunEvent $event): int => $event->seq, $tail));
+    }
+
+    public function testReadAfterSeqReadsLargeFileFromSingleTailChunkWithoutDecodingOldMalformedPrefix(): void
+    {
+        $runId = 'run-large-tail';
+        $normalizer = new EventPayloadNormalizer();
+        $path = "{$this->projectDir}/.hatfield/sessions/{$runId}/events.jsonl";
+        mkdir(\dirname($path), 0775, true);
+
+        $content = '';
+        $malformedOffset = 0;
+        $boundaryOffset = 0;
+        for ($seq = 1; $seq <= 2000; ++$seq) {
+            if (1001 === $seq) {
+                $malformedOffset = \strlen($content);
+                $content .= "{malformed older prefix}\n";
+            }
+            if (1997 === $seq) {
+                $boundaryOffset = \strlen($content);
+            }
+            $content .= json_encode(
+                $normalizer->normalize($runId, $seq, 1, 'turn_advanced', ['padding' => str_repeat('x', 300)]),
+                \JSON_THROW_ON_ERROR,
+            )."\n";
+        }
+        file_put_contents($path, $content);
+
+        $this->assertGreaterThan(256 * 1024, $malformedOffset);
+        $this->assertLessThanOrEqual(8192, \strlen($content) - $boundaryOffset);
+
+        $tail = $this->store->readAfterSeq($runId, 1997);
+
+        $this->assertSame([1998, 1999, 2000], array_map(static fn (RunEvent $event): int => $event->seq, $tail));
+    }
+
+    public function testReadAfterSeqSkipsTrailingIncompatibleSchemaButRejectsMalformedUnseenTail(): void
+    {
+        $runId = 'run-'.bin2hex(random_bytes(4));
+        $normalizer = new EventPayloadNormalizer();
+        $path = "{$this->projectDir}/.hatfield/sessions/{$runId}/events.jsonl";
+        mkdir(\dirname($path), 0775, true);
+        file_put_contents($path, json_encode($normalizer->normalize($runId, 1, 0, 'run_started', []), \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+        file_put_contents($path, json_encode([
+            'schema_version' => '999.0',
+            'run_id' => $runId,
+            'seq' => 2,
+            'turn_no' => 1,
+            'type' => 'future_event',
+            'payload' => [],
+        ], \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+        file_put_contents($path, json_encode($normalizer->normalize($runId, 3, 1, 'turn_advanced', ['turn_no' => 1]), \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+
+        $this->assertSame([3], array_map(static fn (RunEvent $event): int => $event->seq, $this->store->readAfterSeq($runId, 1)));
+
+        file_put_contents($path, "{malformed unseen tail}\n", \FILE_APPEND);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Corrupt event JSONL line');
+        $this->store->readAfterSeq($runId, 1);
+    }
+
+    public function testReadAfterSeqRejectsRunIdMismatch(): void
+    {
+        $runId = 'run-'.bin2hex(random_bytes(4));
+
+        $normalizer = new EventPayloadNormalizer();
+        $path = "{$this->projectDir}/.hatfield/sessions/{$runId}/events.jsonl";
+        mkdir(\dirname($path), 0775, true);
+        $bad = $normalizer->normalize('other-run', 2, 0, 'run_started', []);
+        file_put_contents($path, json_encode($bad, \JSON_THROW_ON_ERROR)."\n", \FILE_APPEND);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('integrity error');
+        $this->store->readAfterSeq($runId, 0);
     }
 
     public function testFirstAndLatestReadCanonicalHeadAndTail(): void
@@ -592,13 +684,7 @@ final class SessionRunEventStoreTest extends TestCase
             entityManager: $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
 
-        return new SessionRunEventStore(
-            hatfieldSessionStore: $hatfieldSessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore()),
-            logger: $logger ?? new NullLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
+        return HistoryEventStoreFactory::create($hatfieldSessionStore, logger: $logger);
     }
 
     private function rmDir(string $dir): void

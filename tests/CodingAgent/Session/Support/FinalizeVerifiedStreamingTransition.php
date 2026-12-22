@@ -1,10 +1,10 @@
 <?php
 
 declare(strict_types=1);
-use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 
 require dirname(__DIR__, 4).'/vendor/autoload.php';
@@ -21,7 +21,7 @@ try {
     $container = $kernel->getContainer()->get('test.service_container');
     // Use the durable store under the streaming decorator. The configured
     // PreparedTransitionEventStoreInterface already streams to stdout.
-    $store = $container->get(ChildAwareEventStore::class);
+    $store = $container->get(SessionRunEventStore::class);
     $pending = $store->verifiedPendingTransition($argv[2]);
     if (null === $pending || $pending->identity !== $argv[3]) {
         throw new RuntimeException('Verified transition missing before cold finalization.');

@@ -7,9 +7,8 @@ namespace Ineersa\Tui\Tests\Support;
 /**
  * Parent session fixture with waiting_human subagent progress for child HITL E2E.
  *
- * Child artifact registry and events.jsonl use production-compatible shapes so
- * AgentArtifactRegistry::loadRegistry() and AgentChildRunEventStore can resolve
- * the child run for controller drain + live-view polling.
+ * The child row and events.jsonl use production-compatible shapes so
+ * SessionRunEventStore can find the child run for controller drain + live-view polling.
  */
 final class SubagentChildHitlEventsFixture
 {

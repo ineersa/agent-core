@@ -9,12 +9,12 @@ use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -86,7 +86,7 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         $repository->insertReservedChild('old-batch', 'parent', new DeferredSubagentBatchChildIntentDTO(
             $childId, 'agent_resume', 'fork', 'old task', 'test/model', 'medium',
         ));
-        $store = $container->get(AgentChildRunEventStoreFactory::class)->create('migration-parent', $childId, 'agent_resume');
+        $store = $container->get(SessionRunEventStore::class);
         PreparedEventStoreSeeder::append($store, RunEvent::forAppend($childId, 1, 'llm_step_completed', [
             'usage' => ['input_tokens' => 100, 'output_tokens' => 10, 'total_tokens' => 110, 'cost' => 0.1],
             'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'old result']]],

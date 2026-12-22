@@ -45,7 +45,7 @@ sequenceDiagram
 
 ## Identity and authorization
 
-`SubmissionFactory::defer()` uses the native tool context and deferred child metadata to resolve the edge. Steering resolves a child handle within its parent registry. Notices derive the parent from the child's current deferred batch. Neither direction accepts a destination supplied in the message text.
+`SubmissionFactory::defer()` uses the native tool context and deferred child metadata to resolve the edge. Steering resolves an `agent_id` among the parent's child rows. Notices derive the parent from the child's current deferred batch. Neither direction accepts a destination supplied in the message text.
 
 The submission identity hashes the source run, turn, step and tool-call ID, the tool name, resolved parent and child, native batch lifecycle, and exact text. Calls naming the same child by its `agent_id` produce the same identity. An `agent_resume` changes the child's current lifecycle and therefore changes the identity. Backgrounding does not change the identity.
 

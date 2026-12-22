@@ -6,9 +6,7 @@ namespace Ineersa\CodingAgent\Agent\Execution;
 
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
-use Ineersa\AgentCore\Contract\DTO\RunOperationalStatusDTO;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
-use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
@@ -23,6 +21,8 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -54,7 +54,7 @@ final class AgentResumeExecutionService
         private readonly DeferredSubagentChildRepository $childRepository,
         private readonly DeferredSubagentBatchIdentityFactory $identityFactory,
         private readonly MessageBusInterface $commandBus,
-        private readonly RunOperationalStatusReaderInterface $operationalStatusReader,
+        private readonly DeferredSubagentBatchLifecycleService $lifecycle,
         private readonly EventStoreInterface $eventStore,
         private readonly RunLockManager $runLockManager,
         private readonly RunRelationshipReaderInterface $relationshipReader,
@@ -279,22 +279,6 @@ final class AgentResumeExecutionService
         }
     }
 
-    private function childIntentFor(AgentArtifactEntryDTO $entry, AgentResumeArgumentsDTO $task, int $terminalSequence): DeferredSubagentBatchChildIntentDTO
-    {
-        $childRow = $this->childRepository->findByChildRunId($entry->agentRunId)
-            ?? throw new ToolCallException(\sprintf('Child "%s" is unusable for resume.', $task->agent_id), retryable: false);
-
-        return new DeferredSubagentBatchChildIntentDTO(
-            childRunId: $entry->agentRunId,
-            artifactId: $entry->artifactId,
-            agentName: $entry->agentName,
-            task: trim($task->task),
-            launchModel: $childRow->launchModel,
-            launchReasoning: $childRow->launchReasoning,
-            resumeAfterSequence: $terminalSequence,
-        );
-    }
-
     private function resolveTargetIdentity(string $parentRunId, AgentResumeArgumentsDTO $task): AgentArtifactEntryDTO
     {
         return $this->childRepository->findEntryByAgentId($parentRunId, $task->agent_id)
@@ -326,79 +310,41 @@ final class AgentResumeExecutionService
         }
 
         try {
-            $state = $this->runLockManager->synchronized($entry->agentRunId, function () use ($entry, $parentRunId): RunOperationalStatusDTO {
-                $status = $this->operationalStatusReader->findOperationalStatus($entry->agentRunId)
-                    ?? $this->reattachTerminalStatus($parentRunId, $entry);
-                if (null === $status) {
-                    throw new \RuntimeException('Operational child status is unavailable; recovery required.');
-                }
-                // Resume is an explicit lifecycle boundary, not a status poll.
-                // A failed post-append projection write can leave a terminal row
-                // behind newer canonical work. Read only the actual archive tail,
-                // under owner serialization, never the sequence allocation cursor.
-                if ($status->status->isTerminal()) {
-                    $latest = $this->eventStore->latestSequenceFor($entry->agentRunId);
-                    if (null === $latest || $latest !== $status->lastEventSequence) {
-                        throw new \RuntimeException('Operational child status is not current; recovery required.');
-                    }
-                }
-
-                return $status;
-            });
+            $child = $this->childRepository->findByChildRunId($entry->agentRunId)
+                ?? throw new \RuntimeException('The row of the child disappeared.');
+            // An invocation settled by an interruption does not wait for its child to stop, and the child's log can be
+            // ahead of its row. Read under the owner's lock, so that no commit is half written.
+            $state = $this->runLockManager->synchronized($entry->agentRunId, fn (): DeferredChildRunLifecycleProjectionDTO => $this->lifecycle->childState($child));
+            if ($this->eventStore->latestSequenceFor($entry->agentRunId) !== $state->lastCommittedSeq) {
+                throw new \RuntimeException('The event log of the child does not reach its recorded state; recovery required.');
+            }
         } catch (\Throwable $e) {
             throw new ToolCallException(\sprintf('Child "%s" is unusable for resume.', $task->agent_id), retryable: false, previous: $e);
         }
 
-        if (RunStatus::Cancelling === $state->status) {
+        if (RunStatus::Cancelling === $state->childStatus) {
             throw new ToolCallException(\sprintf('Child "%s" is mid-cancel and cannot be resumed yet.', $task->agent_id), retryable: false);
         }
 
-        if (!$state->status->isTerminal()) {
-            throw new ToolCallException(\sprintf('Child "%s" is not terminal (status=%s). Wait for completion before resuming.', $task->agent_id, $state->status->value), retryable: false);
+        if (!$state->childStatus->isTerminal()) {
+            throw new ToolCallException(\sprintf('Child "%s" is not terminal (status=%s). Wait for completion before resuming.', $task->agent_id, $state->childStatus->value), retryable: false);
         }
 
-        $this->assertContextBudgetAllowsResume($entry, $task->agent_id);
-
-        return $this->childIntentFor($entry, $task, $state->lastEventSequence);
-    }
-
-    /**
-     * Controller startup intentionally clears the owner session's disposable operational rows, so after the
-     * same parent reattaches, a child launched in an earlier lifetime has none left. Only then, and only for
-     * this parent's own terminal child, the durable deferred child projection is the terminal evidence; the
-     * caller still checks its committed cursor against the actual canonical tail. A present row, a current-lifetime
-     * gap, unknown lifetime evidence, or any doubt keeps failing closed.
-     */
-    private function reattachTerminalStatus(string $parentRunId, AgentArtifactEntryDTO $entry): ?RunOperationalStatusDTO
-    {
-        // Positive evidence of an earlier lifetime only; unknown evidence (missing or corrupt lifetime
-        // metadata, no current lifetime, no binding) fails closed exactly like a current-lifetime gap.
-        if (null === $this->artifactRegistry->knownPriorLifetimeOf($parentRunId, $entry->artifactId)) {
-            return null;
-        }
-
-        $child = $this->childRepository->findByChildRunId($entry->agentRunId);
-        $projection = $child?->childLifecycleProjection;
-        if (null === $child || null === $projection
-            || !$projection->childStatus->isTerminal() || $projection->childStatus->value !== $child->terminalStatus) {
-            return null;
-        }
-
-        return new RunOperationalStatusDTO($projection->childStatus, $projection->lastCommittedSeq);
-    }
-
-    private function assertContextBudgetAllowsResume(AgentArtifactEntryDTO $entry, string $agentId): void
-    {
-        $child = $this->childRepository->findByChildRunId($entry->agentRunId);
-        $projection = $child?->childLifecycleProjection;
-        $latestInputTokens = null === $projection ? 0 : $projection->latestInputTokens;
-        $contextWindow = null === $projection ? null : $projection->contextWindow;
-        $threshold = null !== $contextWindow && $contextWindow > 0
-            ? min((int) floor(0.75 * $contextWindow), self::ABSOLUTE_CONTEXT_TOKEN_CEILING)
+        $threshold = null !== $state->contextWindow && $state->contextWindow > 0
+            ? min((int) floor(0.75 * $state->contextWindow), self::ABSOLUTE_CONTEXT_TOKEN_CEILING)
             : self::ABSOLUTE_CONTEXT_TOKEN_CEILING;
-
-        if ($latestInputTokens >= $threshold) {
-            throw new ToolCallException(\sprintf('Refusing to resume child "%s": child context is near the limit (%d latest input tokens; threshold %d). Launch a fresh subagent instead.', $agentId, $latestInputTokens, $threshold), retryable: false);
+        if ($state->latestInputTokens >= $threshold) {
+            throw new ToolCallException(\sprintf('Refusing to resume child "%s": child context is near the limit (%d latest input tokens; threshold %d). Launch a fresh subagent instead.', $task->agent_id, $state->latestInputTokens, $threshold), retryable: false);
         }
+
+        return new DeferredSubagentBatchChildIntentDTO(
+            childRunId: $entry->agentRunId,
+            artifactId: $entry->artifactId,
+            agentName: $entry->agentName,
+            task: trim($task->task),
+            launchModel: $child->launchModel,
+            launchReasoning: $child->launchReasoning,
+            resumeAfterSequence: $state->lastCommittedSeq,
+        );
     }
 }

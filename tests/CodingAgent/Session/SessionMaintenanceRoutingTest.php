@@ -59,12 +59,11 @@ use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
-use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -98,12 +97,10 @@ use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
-use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -1428,9 +1425,9 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $lock->method('release')->willReturnCallback($probe->release(...));
         $observed = $this->createMock(LockFactory::class);
         $observed->expects($this->atLeastOnce())->method('createLock')->with('hatfield-run-'.$child)->willReturn($lock);
-        $childStores = new AgentChildRunEventStoreFactory($c->get(SessionAgentArtifactPathResolver::class), $c->get(EventPayloadNormalizer::class), $observed, new TestLogger(), $c->get(RunSequenceAllocatorInterface::class), $c->get(RunPresentationProjectorFactory::class), new RunLockManager($observed, lockKeyPrefix: 'hatfield-run-'));
+        $eventStore = HistoryEventStoreFactory::create($c->get(HatfieldSessionStore::class), locks: $observed, children: $c->get(AgentChildRunDirectory::class));
         $c->set(DeferredSubagentBatchLifecycleService::class, new DeferredSubagentBatchLifecycleService(
-            $c->get(DeferredSubagentBatchRepository::class), $childStores, $c->get(DeferredChildRunEventProjector::class),
+            $c->get(DeferredSubagentBatchRepository::class), $eventStore, $c->get(DeferredChildRunEventProjector::class),
             $c->get(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
             $c->get(DeferredSubagentBatchCompletionService::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class),
         ));

@@ -19,8 +19,6 @@ use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
@@ -28,6 +26,7 @@ use Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -104,7 +103,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
             });
         } else {
             // Appending through the durable inner store simulates loss of the hot stream batch.
-            $writer = 'cold-recovery' === $mode ? $container->get(ChildAwareEventStore::class) : $store;
+            $writer = 'cold-recovery' === $mode ? $container->get(SessionRunEventStore::class) : $store;
             $writer->appendTransition([$event], 0);
             $db = $container->get(ApplicationDbTransactionInterface::class);
             $db->transactional(static fn () => $db->recordTransition($run, $writer->verifiedPendingTransition($run)->identity));
@@ -371,7 +370,8 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $sessions = $container->get(HatfieldSessionStore::class);
         $parent = $sessions->createSession('prepared child');
         $child = 'child-prepared';
-        $store = $container->get(AgentChildRunEventStoreFactory::class)->create($parent, $child, 'artifact-prepared');
+        ChildRunFixture::create($container, $parent, 'artifact-prepared', $child);
+        $store = $container->get(SessionRunEventStore::class);
         $sink = new RecordingRuntimeEventSink();
         $stream = new StreamingCommittedRuntimeEventStore($store, $container->get(RuntimeEventMapper::class), $sink, true, $container->get('event_dispatcher'));
         PreparedEventStoreSeeder::append($store, new RunEvent($child, 0, 0, 'run_started', []));

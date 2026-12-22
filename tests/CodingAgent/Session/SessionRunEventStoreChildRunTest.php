@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
+namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
@@ -15,14 +15,13 @@ use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
@@ -30,7 +29,7 @@ use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 
-final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
+final class SessionRunEventStoreChildRunTest extends IsolatedKernelTestCase
 {
     public function testThreeReadyToolResultsUseOwnerPipeline(): void
     {
@@ -45,13 +44,13 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         }
     }
 
-    public function testKnownParentOperationsNeverScanChildRegistriesWithoutAProjection(): void
+    public function testKnownParentOperationsNeverLookForAChildWithoutAProjection(): void
     {
         $container = self::getContainer();
         $sessions = $container->get(HatfieldSessionStore::class);
         $run = $sessions->createSession('reserved parent');
         $this->assertNull($container->get(RunOperationalProjectionRepository::class)->find($run));
-        $store = $this->router();
+        $store = $this->store();
         $sql = $container->get('test.sql_logger');
         $sql->records = [];
         $store->assertTransitionReady($run);
@@ -75,9 +74,9 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $this->assertCount(1, $store->allFor($run));
         $this->assertSame($sessions->resolveSessionsBasePath().'/'.$run.'/events.jsonl', $store->historySource($run)->path);
 
-        // A fresh router has no positive child cache or operational projection.
+        // A fresh store has no positive child cache or operational projection.
         // Its cold archive reads must still select the parent without discovery.
-        $cold = $this->router();
+        $cold = $this->store();
         $this->assertSame($run, $cold->firstFor($run)?->runId);
         $this->assertCount(1, $cold->allFor($run));
         $this->assertNull($container->get(RunOperationalProjectionRepository::class)->find($run));
@@ -92,7 +91,7 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         if ($aliasParent) {
             $child = '0'.$parent;
         }
-        $store = $this->router();
+        $store = $this->store();
         $this->assertSame([], $store->allFor($child));
 
         // The producer reserves the child in its batch, then writes the artifact,
@@ -102,7 +101,8 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $this->assertSame($child, $store->firstFor($child)?->runId, 'The earlier miss must not suppress a later reservation.');
         $this->assertSame([], $store->allFor($parent));
         $this->assertFileExists($sessions->resolveSessionsBasePath().'/'.$parent.'/artifacts/agents/agent_late/events.jsonl');
-        $this->assertSame($child, $this->router()->firstFor($child)?->runId);
+        $this->assertDirectoryDoesNotExist($sessions->resolveSessionsBasePath().'/'.$child);
+        $this->assertSame($child, $this->store()->firstFor($child)?->runId);
     }
 
     public static function lateChildIdentities(): iterable
@@ -170,15 +170,14 @@ final class ChildAwareEventStoreTest extends IsolatedKernelTestCase
         $this->assertCount(3, array_filter($state->messages, static fn ($message): bool => 'tool' === $message->role));
     }
 
-    private function router(): ChildAwareEventStore
+    /** A store that has looked up no run yet, like the one of another process. */
+    private function store(): SessionRunEventStore
     {
         $container = self::getContainer();
 
-        return new ChildAwareEventStore(
-            $container->get(SessionRunEventStore::class),
-            $container->get(AgentChildRunEventStoreFactory::class),
-            new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class)),
+        return HistoryEventStoreFactory::create(
             $container->get(HatfieldSessionStore::class),
+            children: new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class)),
         );
     }
 }

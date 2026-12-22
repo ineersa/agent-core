@@ -112,38 +112,23 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $this->assertSame('running', $rows[0]['status']);
     }
 
+    /** The operational row of the run can be ahead of it or gone; the child's row is the one that counts. */
     #[Test]
-    public function operationalInventoryPrefersNewerTerminalStateOverCancellingProjection(): void
+    public function operationalInventoryTakesTheStatusOfTheChildRowOnly(): void
     {
-        $parent = 'parent-cancelling-inventory';
+        $parent = 'parent-one-authority';
         $batch = $this->reserveOneChild($parent, 'cancel');
         $child = $this->factory->childIdentity($parent, 'cancel');
         $this->repository->applyLaunchSuccessState($batch, new \DateTimeImmutable());
+        $this->assertSame(['queued'], array_column($this->repository->findOwnedChildStatuses($parent), 'status'));
+        self::getContainer()->get(RunOperationalProjectionRepository::class)
+            ->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 11, parentRunId: $parent));
         $this->connection->update('deferred_subagent_child', [
             'child_lifecycle_projection' => '{"child_status":"cancelling"}',
             'child_event_cursor' => 10,
         ], ['batch_lifecycle_id' => $batch]);
-        $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Cancelled, lastSeq: 11, parentRunId: $parent));
 
-        $this->assertSame(['cancelled'], array_column($this->repository->findOwnedChildStatuses($parent), 'status'));
-    }
-
-    #[Test]
-    public function operationalInventorySettlesOriginalLaunchWhenBothCancelObservationsLag(): void
-    {
-        $parent = 'parent-unobserved-cancellation';
-        $batch = $this->reserveOneChild($parent, 'original');
-        $child = $this->factory->childIdentity($parent, 'original');
-        $this->repository->applyLaunchSuccessState($batch, new \DateTimeImmutable());
-        $this->connection->update('deferred_subagent_child', [
-            'child_lifecycle_projection' => '{"child_status":"running"}',
-            'child_event_cursor' => 10,
-        ], ['batch_lifecycle_id' => $batch]);
-        $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Cancelled, lastSeq: 12, parentRunId: $parent));
-
-        $this->assertSame(['cancelled'], array_column($this->repository->findOwnedChildStatuses($parent), 'status'));
+        $this->assertSame(['cancelling'], array_column($this->repository->findOwnedChildStatuses($parent), 'status'));
     }
 
     #[Test]
@@ -152,13 +137,12 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $parent = 'parent-resume-inventory';
         $first = $this->reserveOneChild($parent, 'original');
         $child = $this->factory->childIdentity($parent, 'original');
-        $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $snapshot = self::getContainer()->get(BackgroundWorkSnapshotProvider::class);
         $markCompleted = fn (): int => $this->connection->update('deferred_subagent_child', [
             'terminal_status' => RunStatus::Completed->value,
             'terminal_completed_at' => '2026-09-16 13:00:00',
+            'child_lifecycle_projection' => '{"child_status":"completed","child_turn_no":1,"last_committed_seq":10,"model":"test/model","reasoning":"medium"}',
         ], ['batch_lifecycle_id' => $first]);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 10, parentRunId: $parent));
         $this->assertSame(1, $markCompleted());
         $this->assertSame([], $snapshot->snapshot($parent)->children);
 
@@ -178,12 +162,8 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
             'child_event_cursor' => 11,
         ], ['batch_lifecycle_id' => $first]);
         $this->assertSame('cancelling', $snapshot->snapshot($parent)->children[0]->status);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Running, lastSeq: 12, parentRunId: $parent));
-        $this->assertSame('running', $snapshot->snapshot($parent)->children[0]->status);
-        // The later reading of the child's log decides.
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 13, parentRunId: $parent));
-        $this->assertSame('completed', $snapshot->snapshot($parent)->children[0]->status);
         $this->assertSame(1, $markCompleted());
+        $this->assertSame('completed', $snapshot->snapshot($parent, observedChildRunIds: [$child['childRunId']])->children[0]->status);
         $this->assertSame([], $snapshot->snapshot($parent)->children);
     }
 

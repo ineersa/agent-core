@@ -511,7 +511,7 @@ services:
   # Explicit wiring overrides Ineersa\CodingAgent\ resource autowire (bool $streamCommittedEventsToStdout).
   Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore:
     arguments:
-      $inner: '@Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore'
+      $inner: '@Ineersa\CodingAgent\Session\SessionRunEventStore'
       $stdoutSink: '@Ineersa\CodingAgent\Runtime\Stream\CommittedRuntimeEventStdoutSink'
       $streamCommittedEventsToStdout: '%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%'
 
@@ -618,7 +618,7 @@ services:
     alias: Ineersa\CodingAgent\Session\Replay\SessionRunStateReplayService
 
   Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface:
-    alias: Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore
+    alias: Ineersa\CodingAgent\Session\SessionRunEventStore
 
   Ineersa\AgentCore\Contract\ActiveRunContextInterface:
     alias: Ineersa\CodingAgent\Session\ActiveRunContext
@@ -1111,27 +1111,20 @@ services:
 
   # ─── AGENT-05 Subagent tool storage routing ─────────────────────────
 
-  # ChildAwareEventStore — delegates prepared transitions between parent-scoped
-  # SessionRunEventStore (parent runs) and AgentChildRunEventStore (child runs).
-
   Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface:
     alias: Ineersa\CodingAgent\Session\FileRunSequenceAllocator
 
   Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface:
     alias: Ineersa\CodingAgent\Session\Repair\SessionRepairService
 
-  Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore:
-    arguments:
-      $parentStore: '@Ineersa\CodingAgent\Session\SessionRunEventStore'
-
-  coding_agent.child_event_read_locks:
+  coding_agent.event_read_locks:
     class: Ineersa\AgentCore\Application\Handler\RunLockManager
     arguments:
       $lockKeyPrefix: 'hatfield-run-'
 
-  Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory:
+  Ineersa\CodingAgent\Session\SessionRunEventStore:
     arguments:
-      $readLocks: '@coding_agent.child_event_read_locks'
+      $readLocks: '@coding_agent.event_read_locks'
 
   Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver:
     arguments:

@@ -23,7 +23,6 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
-use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
@@ -113,22 +112,16 @@ $entityManagerFactory = new class('physical-read-fixture') extends TestCase {
 };
 
 // Measure archive-read allocation rather than cold Serializer dependency autoload.
-$presentations = HistoryEventStoreFactory::presentationFactory();
-$createStore = static function (?TestLogger $logger = null) use ($projectDir, $entityManagerFactory, $presentations): SessionRunEventStore {
-    return new SessionRunEventStore(
-        hatfieldSessionStore: new HatfieldSessionStore(
-            appConfig: new AppConfig(
-                tui: new TuiConfig(theme: 'default'),
-                logging: new LoggingConfig(),
-                cwd: $projectDir,
-            ),
-            entityManager: $entityManagerFactory->entityManager(),
-            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore())),
-        eventPayloadNormalizer: new EventPayloadNormalizer(),
-        lockFactory: new LockFactory(new FlockStore()),
-        logger: $logger ?? new TestLogger(),
-        sequenceAllocator: new FileRunSequenceAllocator(),
-        presentations: $presentations);
+HistoryEventStoreFactory::presentationFactory();
+$createStore = static function (?TestLogger $logger = null) use ($projectDir, $entityManagerFactory): SessionRunEventStore {
+    return HistoryEventStoreFactory::create(new HatfieldSessionStore(
+        appConfig: new AppConfig(
+            tui: new TuiConfig(theme: 'default'),
+            logging: new LoggingConfig(),
+            cwd: $projectDir,
+        ),
+        entityManager: $entityManagerFactory->entityManager(),
+        dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore())), logger: $logger ?? new TestLogger());
 };
 
 gc_collect_cycles();

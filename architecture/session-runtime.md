@@ -12,12 +12,12 @@ state so the next operation reconstructs rather than trusting a partial cache.
 `run_operational_state` holds one payload-free row per run: owner session, parent
 run, status and last event sequence.
 Controller startup acquires the owner lock and clears disposable parent/child
-projection rows before starting consumers. A parent that reattaches therefore
-finds no operational row for a child of an earlier lifetime; `agent_resume`
-then takes that child's durable deferred child projection as its terminal
-evidence, under the same canonical-tail check, and fails closed when the two
-disagree or when the lifetime evidence itself is unknown. Execution workers read narrow scalar
-status snapshots for cancellation; they do not mutate `RunState`.
+projection rows before starting consumers. The status of a child run is
+therefore read from its row in `deferred_subagent_child`, which is the child's
+event log folded up to a cursor and survives a restart. `agent_resume` folds the
+events after that cursor too, and refuses a child whose log ends before it.
+Execution workers read narrow scalar status snapshots for cancellation; they do
+not mutate `RunState`.
 
 The disposable `history-index.sqlite` stores committed record locations, immutable
 turn anchors and bounded previews, not prompt bodies. Missing/invalid indexes

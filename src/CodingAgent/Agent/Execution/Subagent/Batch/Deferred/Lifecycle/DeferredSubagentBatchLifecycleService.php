@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
@@ -17,6 +16,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -32,7 +32,7 @@ final readonly class DeferredSubagentBatchLifecycleService
 {
     public function __construct(
         private DeferredSubagentBatchRepository $batchRepository,
-        private AgentChildRunEventStoreFactory $childEventStoreFactory,
+        private SessionRunEventStore $eventStore,
         private DeferredChildRunEventProjector $projector,
         private AgentRunnerInterface $agentRunner,
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
@@ -95,9 +95,25 @@ final readonly class DeferredSubagentBatchLifecycleService
     /** Whether the child's event log says that it ended. Only reads. */
     public function childEnded(string $batchLifecycleId): bool
     {
-        $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
+        $child = $this->batchRepository->findByLifecycleId($batchLifecycleId)?->child;
 
-        return null !== $batch?->child && true === ($this->projectChildLog($batch, $batch->child) ?? $batch->child->childLifecycleProjection)?->childStatus->isTerminal();
+        return null !== $child && (null !== $child->terminalStatus || $this->childState($child)->childStatus->isTerminal());
+    }
+
+    /** The state of the child at the end of its event log: the stored one plus the events after it. Only reads. */
+    public function childState(DeferredSubagentChildProjectionDTO $child): DeferredChildRunLifecycleProjectionDTO
+    {
+        $stored = $child->childLifecycleProjection ?? new DeferredChildRunLifecycleProjectionDTO(
+            childStatus: RunStatus::Running,
+            childTurnNo: 0,
+            lastCommittedSeq: $child->childEventCursor,
+            model: $child->launchModel,
+            reasoning: $child->launchReasoning,
+            cacheInputTokens: 0 === $child->childEventCursor ? 0 : null,
+        );
+        $events = $this->eventStore->readAfterSeq($child->childRunId, $child->childEventCursor);
+
+        return [] === $events ? $stored : $this->projector->apply($stored, $events);
     }
 
     /**
@@ -109,8 +125,11 @@ final readonly class DeferredSubagentBatchLifecycleService
     {
         $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
         $child = $batch?->child;
-        $projection = null === $child ? null : $this->projectChildLog($batch, $child);
-        if (null === $projection) {
+        if (null === $child || null !== $child->terminalStatus) {
+            return $batch;
+        }
+        $projection = $this->childState($child);
+        if ($projection->lastCommittedSeq === $child->childEventCursor) {
             return $batch;
         }
 
@@ -122,23 +141,5 @@ final readonly class DeferredSubagentBatchLifecycleService
         );
 
         return $this->batchRepository->findByLifecycleId($batchLifecycleId);
-    }
-
-    /** Null when the stored projection is already up to date. */
-    private function projectChildLog(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child): ?DeferredChildRunLifecycleProjectionDTO
-    {
-        if (null !== $child->terminalStatus) {
-            return null;
-        }
-        $events = $this->childEventStoreFactory->create($batch->parentRunId, $child->childRunId, $child->artifactId)->readAfterSeq($child->childEventCursor);
-
-        return [] === $events ? null : $this->projector->apply($child->childLifecycleProjection ?? new DeferredChildRunLifecycleProjectionDTO(
-            childStatus: RunStatus::Running,
-            childTurnNo: 0,
-            lastCommittedSeq: $child->childEventCursor,
-            model: $child->launchModel,
-            reasoning: $child->launchReasoning,
-            cacheInputTokens: 0 === $child->childEventCursor ? 0 : null,
-        ), $events);
     }
 }

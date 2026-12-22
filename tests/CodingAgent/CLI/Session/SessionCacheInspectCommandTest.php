@@ -4,16 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\CLI\Session;
 
-use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ResolvedModel;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparedEvent;
-use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\CLI\Session\SessionCacheInspectCommand;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\AiModelDefinition;
@@ -27,7 +24,6 @@ use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber;
 use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsStore;
 use Ineersa\CodingAgent\Session\Diagnostics\SessionPromptCacheInspectionService;
-use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
@@ -170,9 +166,8 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $this->assertCount(1, $childRecords);
         $this->assertStringNotContainsString('child-secret-SHOULD-NOT-PRINT', json_encode($childRecords, \JSON_THROW_ON_ERROR));
 
-        $childStore = $this->childEventStoreFactory($hatfieldSessionStore)->create($sessionId, $childRunId, $artifactId);
-        PreparedEventStoreSeeder::append($childStore, RunEvent::forAppend($childRunId, 0, 'run_started', ['metadata' => ['model' => 'deepseek/deepseek-v4-flash']]));
-        PreparedEventStoreSeeder::append($childStore, RunEvent::forAppend($childRunId, 1, 'llm_step_completed', [
+        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRunId, 0, 'run_started', ['metadata' => ['model' => 'deepseek/deepseek-v4-flash']]));
+        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRunId, 1, 'llm_step_completed', [
             'step_id' => 'child-step-1',
             'usage' => ['input_tokens' => 80, 'output_tokens' => 8, 'cache_read_tokens' => 60, 'cost' => 0.02],
         ]));
@@ -181,7 +176,6 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             $hatfieldSessionStore,
             $eventStore,
             static::getContainer()->get(DeferredSubagentChildRepository::class),
-            $this->childEventStoreFactory($hatfieldSessionStore),
             $diagStore,
             new TestLogger(),
         );
@@ -225,7 +219,6 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             $hatfieldSessionStore,
             $eventStore,
             static::getContainer()->get(DeferredSubagentChildRepository::class),
-            $this->childEventStoreFactory($hatfieldSessionStore),
             $this->diagStore($hatfieldSessionStore),
             new TestLogger(),
         );
@@ -250,7 +243,6 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             $hatfieldSessionStore,
             $this->eventStore($hatfieldSessionStore),
             static::getContainer()->get(DeferredSubagentChildRepository::class),
-            $this->childEventStoreFactory($hatfieldSessionStore),
             $this->diagStore($hatfieldSessionStore),
             new TestLogger(),
         );
@@ -293,7 +285,6 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             $hatfieldSessionStore,
             $eventStore,
             static::getContainer()->get(DeferredSubagentChildRepository::class),
-            $this->childEventStoreFactory($hatfieldSessionStore),
             $diagStore,
             $logger,
         );
@@ -377,25 +368,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
     private function eventStore(HatfieldSessionStore $sessionStore): SessionRunEventStore
     {
-        return new SessionRunEventStore(
-            hatfieldSessionStore: $sessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore()),
-            logger: new TestLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
-    }
-
-    private function childEventStoreFactory(HatfieldSessionStore $sessionStore): AgentChildRunEventStoreFactory
-    {
-        return new AgentChildRunEventStoreFactory(
-            pathResolver: new SessionAgentArtifactPathResolver($sessionStore),
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore()),
-            logger: new TestLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory(),
-            readLocks: new RunLockManager(new LockFactory(new FlockStore()), lockKeyPrefix: 'hatfield-run-'));
+        return HistoryEventStoreFactory::create($sessionStore, logger: new TestLogger(), children: new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class)));
     }
 
     private function diagStore(

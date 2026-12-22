@@ -81,7 +81,6 @@ final class AgentArtifactRegistryTest extends TestCase
 
     public function testChildrenKeepTheLifetimeTheyWereBoundIn(): void
     {
-        $this->assertNull($this->registry->knownPriorLifetimeOf('parent', 'agent_1'), 'Unknown is not prior.');
         $this->registry->bindToCurrentParentLifetime('parent', 'agent_1');
         $this->registry->bindToCurrentParentLifetime('parent', 'agent_2');
         $this->assertTrue($this->registry->belongsToCurrentParentLifetime('parent', 'agent_1'));
@@ -90,9 +89,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->registry->beginParentLifetime('parent');
         $this->registry->bindToCurrentParentLifetime('parent', 'agent_2');
         $this->assertFalse($this->registry->belongsToCurrentParentLifetime('parent', 'agent_1'));
-        $this->assertNotNull($this->registry->knownPriorLifetimeOf('parent', 'agent_1'));
         $this->assertTrue($this->registry->belongsToCurrentParentLifetime('parent', 'agent_2'));
-        $this->assertNull($this->registry->knownPriorLifetimeOf('parent', 'agent_2'));
         $this->assertFalse($this->registry->belongsToCurrentParentLifetime('other', 'agent_2'));
     }
 
@@ -102,7 +99,6 @@ final class AgentArtifactRegistryTest extends TestCase
         file_put_contents($this->pathResolver->resolveArtifactsBasePath('parent').'/lifetimes.json', '{not json');
 
         $this->assertFalse($this->registry->belongsToCurrentParentLifetime('parent', 'agent_1'));
-        $this->assertNull($this->registry->knownPriorLifetimeOf('parent', 'agent_1'));
         $this->assertSame(['agent_artifacts.lifetimes_unreadable'], array_values(array_unique(array_column($this->logger->records, 'message'))));
 
         // The next session start replaces the file.

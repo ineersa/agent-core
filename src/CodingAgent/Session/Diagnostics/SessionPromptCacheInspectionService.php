@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Session\Diagnostics;
 
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
@@ -28,9 +27,8 @@ final class SessionPromptCacheInspectionService
 
     public function __construct(
         private readonly HatfieldSessionStore $hatfieldSessionStore,
-        private readonly SessionRunEventStore $parentEventStore,
+        private readonly SessionRunEventStore $eventStore,
         private readonly DeferredSubagentChildRepository $children,
-        private readonly AgentChildRunEventStoreFactory $childEventStoreFactory,
         private readonly PromptCacheDiagnosticsStore $diagnosticsStore,
         private readonly LoggerInterface $logger,
     ) {
@@ -52,7 +50,7 @@ final class SessionPromptCacheInspectionService
             $families,
             $sessionId,
             'parent',
-            $this->parentEventStore->allFor($sessionId),
+            $this->eventStore->allFor($sessionId),
             $this->diagnosticsStore->readForRun($sessionId),
         );
         foreach ($this->children->findChildRunIds($sessionId) as $childRunId) {
@@ -69,9 +67,7 @@ final class SessionPromptCacheInspectionService
     private function collectChild(array &$families, string $parentRunId, AgentArtifactEntryDTO $entry): void
     {
         try {
-            $events = $this->childEventStoreFactory
-                ->create($parentRunId, $entry->agentRunId, $entry->artifactId)
-                ->allFor($entry->agentRunId);
+            $events = $this->eventStore->allFor($entry->agentRunId);
         } catch (\Throwable $e) {
             $this->logger->warning('session.cache_inspect.child_events_unavailable', [
                 'component' => 'session_prompt_cache_inspection',

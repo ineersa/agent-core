@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session;
 
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Psr\Log\LoggerInterface;
@@ -17,15 +21,17 @@ use Symfony\Component\Lock\LockFactory;
 /**
  * File-backed EventStoreInterface implementation.
  *
- * Stores RunEvent entries as append-only JSONL at
- * .hatfield/sessions/<runId>/events.jsonl.
+ * Stores RunEvent entries as append-only JSONL. The events of a session are at
+ * .hatfield/sessions/<runId>/events.jsonl, those of a child run at
+ * .hatfield/sessions/<parentRunId>/artifacts/agents/<artifactId>/events.jsonl.
+ * A child run never gets a session directory of its own.
  *
  * Sequence allocation uses a per-run {@see FileRunSequenceAllocator::COUNTER_BASENAME} file.
  * events.jsonl is never scanned during normal prepared transition append (only bootstrap when cursor is missing).
  *
  * Append/sequence/bootstrap mechanics and the decode/denormalize/schema/sort
  * primitives are delegated to {@see JsonlRunEventLog} and
- * {@see JsonlRunEventReader}; this class owns the session path resolution.
+ * {@see JsonlRunEventReader}; this class finds the log of a run.
  *
  * Canonical reads stream physical JSONL lines. allFor() still returns the complete
  * decoded event list required by the current API, but it no longer duplicates the
@@ -34,17 +40,23 @@ use Symfony\Component\Lock\LockFactory;
  * this process, and retaining every decoded body after resume kept obsolete
  * pre-compaction payloads hot for the TUI lifetime.
  */
-final class SessionRunEventStore implements PreparedTransitionEventStoreInterface
+final class SessionRunEventStore implements PreparedTransitionEventStoreInterface, RunHistorySourceProviderInterface
 {
     private readonly JsonlRunEventLog $eventLog;
 
+    /** @var array<string, true> canonical session IDs confirmed in the session table */
+    private array $sessionRuns = [];
+
     public function __construct(
         private readonly HatfieldSessionStore $hatfieldSessionStore,
+        private readonly AgentChildRunDirectory $children,
+        private readonly SessionAgentArtifactPathResolver $artifactPaths,
         EventPayloadNormalizer $eventPayloadNormalizer,
         LockFactory $lockFactory,
         private readonly LoggerInterface $logger,
         RunSequenceAllocatorInterface $sequenceAllocator,
         RunPresentationProjectorFactory $presentations,
+        private readonly RunLockManager $readLocks,
         EventLogMaxSeqBootstrapReader $bootstrapReader = new EventLogMaxSeqBootstrapReader(),
     ) {
         $this->eventLog = new JsonlRunEventLog($eventPayloadNormalizer, $lockFactory, $sequenceAllocator, $bootstrapReader, $logger, $presentations);
@@ -61,7 +73,10 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
             }
         }
 
-        return $this->eventLog->appendMany($this->eventsPath($events[0]->runId), $events, expectedPredecessor: $predecessorSeq);
+        $runId = $events[0]->runId;
+
+        // The first event of a child run creates its directory. A session directory exists before its first event.
+        return $this->eventLog->appendMany($this->eventsPath($runId), $events, expectedPredecessor: $predecessorSeq, dirMode: null === $this->child($runId) ? null : SessionAgentArtifactPathResolver::DIR_PERMISSIONS);
     }
 
     public function verifiedPendingTransition(string $runId): ?VerifiedTransitionDTO
@@ -133,22 +148,68 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
         return $this->reader($runId)->all();
     }
 
+    /**
+     * Reads the durable events after a cursor, without decoding the ones before it.
+     *
+     * It waits for a writer without blocking the cooperative worker.
+     *
+     * @return list<RunEvent> Events with seq > $cursor, sorted ascending. Sequence holes are preserved.
+     */
+    public function readAfterSeq(string $runId, int $cursor): array
+    {
+        return $this->readLocks->synchronized($runId, function () use ($runId, $cursor): array {
+            // A failed startup reconciliation must not consume the only cursor
+            // wakeup against an old cut. Let Messenger retry the existing message.
+            (new JsonlAppendJournal())->assertReady($this->eventsPath($runId));
+            $events = [];
+            foreach ($this->reader($runId)->reverse('readAfterSeq') as $event) {
+                if ($event->seq <= $cursor) {
+                    break;
+                }
+
+                $events[] = $event;
+            }
+
+            return array_reverse($events);
+        });
+    }
+
     private function reader(string $runId): JsonlRunEventReader
     {
-        return new JsonlRunEventReader(
-            $this->eventLog,
-            $this->logger,
-            $this->eventsPath($runId),
-            $runId,
-            runLabel: 'run',
-            eventPrefix: 'session.event_store',
-            incompatibleSchemaEvent: 'session.incompatible_schema_skipped',
-            logContext: ['run_id' => $runId, 'component' => 'session.event_store'],
-        );
+        $child = $this->child($runId);
+
+        return new JsonlRunEventReader($this->eventLog, $this->logger, $this->eventsPath($runId), $runId, [
+            'run_id' => $runId,
+            'component' => 'session.event_store',
+            ...null === $child ? [] : ['parent_run_id' => $child->parentRunId, 'artifact_id' => $child->artifactId],
+        ]);
     }
 
     private function eventsPath(string $runId): string
     {
-        return $this->hatfieldSessionStore->resolveSessionEventsPath($runId);
+        $child = $this->child($runId);
+
+        return null === $child
+            ? $this->hatfieldSessionStore->resolveSessionEventsPath($runId)
+            : $this->artifactPaths->eventsPath($child->parentRunId, $child->artifactId);
+    }
+
+    private function child(string $runId): ?AgentArtifactEntryDTO
+    {
+        if (isset($this->sessionRuns[$runId])) {
+            return null;
+        }
+
+        // Child run IDs are UUIDs, so an existing session row is never a child.
+        // Only the canonical numeric spelling names that row ("01" may be a
+        // child ID). Unknown runs are not remembered: another process may
+        // reserve them as children later.
+        if ((string) (int) $runId === $runId && $this->hatfieldSessionStore->exists($runId)) {
+            $this->sessionRuns[$runId] = true;
+
+            return null;
+        }
+
+        return $this->children->locate($runId);
     }
 }
