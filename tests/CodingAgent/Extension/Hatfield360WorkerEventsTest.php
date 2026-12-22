@@ -84,4 +84,77 @@ final class Hatfield360WorkerEventsTest extends TestCase
         $process = new Process(['node', '--input-type=module', '-e', $script], ProjectDir::get(), ['HATFIELD_SESSION_ID' => false], timeout: 10);
         $this->assertSame(0, $process->run(), $process->getErrorOutput());
     }
+
+    public function testClaudeMessagesSentDuringATurnAreReportedOnceAndKeepTheTurn(): void
+    {
+        // Hook order and fields recorded from Claude Code 2.1.355: a message sent during a turn
+        // carries that turn's prompt ID, and one queued until the turn ends then starts a turn
+        // with a new prompt ID and no UserPromptSubmit of its own.
+        $script = <<<'JS'
+            import assert from 'node:assert/strict';
+            import { workerEvents, boundedText } from './.claude-plugin/hatfield-360/src/worker-events.mjs';
+            import { observe, snapshot } from './.claude-plugin/hatfield-360/src/lifecycle.mjs';
+            const id = n => `55555555-5555-4555-8555-55555555555${n}`;
+            let state = null;
+            // Returns the reported events, or null when the plugin ignores the hook.
+            const send = (event, turn, fields = {}) => {
+                const hook = {session_id: 's', hook_event_name: event, prompt_id: turn, ...fields};
+                const before = state && structuredClone(state);
+                const result = observe(state && structuredClone(state), hook, 'secret');
+                if (!result) return null;
+                state = result.state;
+                state.capabilitiesReported = true;
+                return workerEvents(before, state, hook, snapshot(state));
+            };
+            const prompt = (turn, text) => send('UserPromptSubmit', turn, {prompt: text});
+            const submitted = text => [{kind: 'prompt.submitted', fields: {origin: 'unknown', text: boundedText(text)}}];
+            const stop = (turn, reply) => send('Stop', turn, {stop_hook_active: false, last_assistant_message: reply, background_tasks: []});
+            const tool = {tool_name: 'Bash', tool_input: {command: 'sleep 12'}, tool_use_id: 'toolu_1'};
+            send('SessionStart', undefined, {source: 'startup'});
+
+            // During a tool call that waits for permission: only the message is reported.
+            assert.deepEqual(prompt(id(1), 'Run the command'), submitted('Run the command'));
+            send('PreToolUse', id(1), tool);
+            send('PermissionRequest', id(1), tool);
+            state.scripts = 1;
+            const running = structuredClone(state);
+            for (const text of [
+                'TYPED-MID',
+                '<channel source="h360" from="lead" message_id="m">\nnote\n</channel>',
+                '<task-notification>\n<task-id>b1</task-id>\n</task-notification>',
+            ]) assert.deepEqual(prompt(id(1), text), submitted(text));
+            assert.deepEqual({...state, sequence: 0, midTurnPrompt: false}, {...running, sequence: 0, midTurnPrompt: false});
+            assert.deepEqual(send('PostToolUse', id(1), tool).map(event => event.kind), ['input.resolved']);
+            assert.deepEqual(stop(id(1), 'one').map(event => event.fields.turnId), [id(1)]);
+            assert.equal(prompt(id(1), 'late'), null, 'The turn has ended.');
+
+            // Absorbed into that turn, so the next prompt starts the next turn as usual.
+            assert.deepEqual(prompt(id(2), 'next'), submitted('next'));
+            stop(id(2), 'two');
+            assert.equal(stop(id(3), 'unknown'), null, 'No message was sent during the previous turn.');
+            assert.equal(send('PreToolUse', id(3), tool), null);
+
+            // Queued until the turn ended: its own turn ends without a second prompt report.
+            prompt(id(4), 'story');
+            prompt(id(4), 'queued');
+            assert.equal(stop(id(5), 'too early'), null, 'The turn still runs.');
+            stop(id(4), 'story text');
+            assert.equal(send('PostToolUse', id(5), tool), null, 'Not the first hook of a turn.');
+            const ended = stop(id(5), 'queued reply');
+            assert.deepEqual(ended.map(event => [event.kind, event.fields.turnId, event.fields.response.text]), [['turn.ended', id(5), 'queued reply']]);
+            assert.equal(stop(id(6), 'unknown'), null, 'Only one turn starts this way.');
+
+            // The same with a tool call first, and with a failure.
+            prompt(id(7), 'story');
+            prompt(id(7), 'queued');
+            stop(id(7), 'story text');
+            assert.deepEqual(send('PreToolUse', id(8), tool), []);
+            assert.deepEqual(state.turn, {id: id(8), status: 'working'});
+            prompt(id(8), 'queued again');
+            stop(id(8), 'done');
+            assert.equal(send('StopFailure', id(9), {error: 'rate_limit'})[0].fields.reason, 'failed');
+            JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script], ProjectDir::get(), ['HATFIELD_SESSION_ID' => false], timeout: 10);
+        $this->assertSame(0, $process->run(), $process->getErrorOutput());
+    }
 }

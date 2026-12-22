@@ -52,6 +52,16 @@ that do not emit it show effort as not reported (`null`).
   it for schedules, background returns and cross-session messages, without a
   reliable origin field. The app excludes its own deliveries, not this plugin.
   This is not a claim that every submitted prompt was typed by a person.
+  A message sent while a turn runs carries that turn's prompt ID (recorded with
+  Claude Code 2.1.355). It is reported once, when it is typed or delivered, and
+  leaves the turn, its waits and tools unchanged. One that arrives after the
+  turn has ended with that ID is not reported. A queued message pulled back and
+  edited is reported again when resubmitted, so the lead can see a first version
+  that Claude never received. When Claude keeps a message until the turn ends, it
+  starts the next turn without another `UserPromptSubmit`; the first tool call,
+  `Stop` or `StopFailure` with a new prompt ID then starts that turn, only if a
+  message was sent during the previous, ended turn. If that turn was interrupted
+  with Esc no hook reports its end, so the follow-up turn is not recognized.
 - SessionEnd reports the provider reason and last observed StopFailure error;
   abrupt process death cannot run a hook. Hook `transcript_path` is forwarded
   unchanged, never guessed or read by the reporter.
