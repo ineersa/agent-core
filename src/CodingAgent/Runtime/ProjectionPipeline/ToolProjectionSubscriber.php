@@ -370,11 +370,6 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             ...$this->terminalTimingMeta($p, $state->getBlock($blockId)),
         ];
 
-        if (isset($p['subagent_progress'])) {
-            $meta['subagent_progress'] = $this->denormalizeProgress($p['subagent_progress']);
-            $meta['subagent_final'] = true;
-        }
-
         $text = $timedOut ? 'Timed out' : 'Cancelled';
 
         $state->upsertToolResultBlock($blockId, $event->runId(), $text, $meta, false);

@@ -10,16 +10,12 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
-use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\DependencyInjection\Attribute\AutowireCallable;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 /** One indexed body traversal feeds execution and optional display reducers. */
@@ -35,7 +31,6 @@ final readonly class SessionReplayCoordinator
         private EventDispatcherInterface $eventDispatcher,
         private LoggerInterface $logger,
         private CommandStoreInterface $commands,
-        #[AutowireCallable(service: DeferredSubagentBatchProgressDeliveryService::class, method: 'snapshotOfCall')] private \Closure $subagentSnapshot,
     ) {
     }
 
@@ -147,13 +142,6 @@ final readonly class SessionReplayCoordinator
                 }
             }
             $runtime = $this->mapper->toRuntimeEvent($event);
-            if (RuntimeEventTypeEnum::ToolExecutionCancelled->value === $runtime?->type && !isset($runtime->payload['subagent_progress'])) {
-                // Live progress is not stored, so the card of a subagent needs the state of its child.
-                $progress = ($this->subagentSnapshot)($event->runId, $runtime->payload['tool_call_id']);
-                if (null !== $progress) {
-                    $runtime = new RuntimeEvent($runtime->type, $runtime->runId, $runtime->seq, ['subagent_progress' => $progress] + $runtime->payload);
-                }
-            }
             if (null === $positions && 'user.message_queued' === $runtime?->type) {
                 $positions = [];
                 if (null !== $resume) {

@@ -993,7 +993,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
     }
 
     /** The run ends with the first result it gets, and answers the call beside it itself: that result has no snapshot. */
-    public function testEveryCancelledParallelCallHasItsCardAfterTheSessionIsReopened(): void
+    public function testEveryCancelledParallelCallIsShownAfterTheSessionIsReopened(): void
     {
         $children = $this->launchTwo();
         self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
@@ -1003,24 +1003,29 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         }
         $this->restart();
 
-        $cards = static function (string $parent): array {
-            $cards = [];
+        $shown = static function (string $parent): array {
+            $shown = [];
             foreach (self::getContainer()->get(SessionReplayCoordinator::class)->transcriptAtPosition($parent, null) as $block) {
-                if (TranscriptBlockKindEnum::ToolResult === $block->kind) {
-                    $progress = $block->meta['subagent_progress'] ?? null;
-                    $cards[$block->meta['tool_call_id']] = [$progress?->status, $progress?->agentRunId, $block->meta['subagent_final'] ?? false];
+                if (\in_array($block->kind, [TranscriptBlockKindEnum::ToolCall, TranscriptBlockKindEnum::ToolResult], true)) {
+                    $shown[$block->meta['tool_call_id']][$block->kind->value] = $block;
                 }
             }
 
-            return $cards;
+            return $shown;
         };
-        $this->assertSame(['call-1' => ['cancelled', $children['call-1'], true], 'call-2' => ['cancelled', $children['call-2'], true]], $cards($this->parent));
+        $before = $shown($this->parent);
+        $this->assertSame(['call-1', 'call-2'], array_keys($before));
+        $this->assertSame('cancelled', $before['call-1']['tool_result']->meta['subagent_progress']->status);
+        $this->assertSame('inspect call-2', $before['call-2']['tool_call']->meta['arguments']['task']);
+        $this->assertSame(['Cancelled', true, 'subagent'], [$before['call-2']['tool_result']->text, $before['call-2']['tool_result']->meta['cancelled'], $before['call-2']['tool_result']->meta['tool_name']]);
 
-        // The child's row describes a later call now. No card is better than the numbers of other work.
+        // A past card does not depend on what happens to the child later.
         self::getContainer()->get(AgentRunnerInterface::class)->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
         $this->path->pump();
         $this->resume('call-3', self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($children['call-2'])->agentId);
-        $this->assertSame([null, null, false], $cards($this->parent)['call-2']);
+        $after = $shown($this->parent);
+        $this->assertArrayHasKey('call-3', $after);
+        $this->assertEquals($before['call-2'], $after['call-2']);
     }
 
     public function testStillCancellingChildIsNotPresentedAsCancelled(): void
@@ -1055,7 +1060,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         SubagentPathHarness::writeAgentDefinition($this->isolatedCwd(), 'shell', 'bash');
         $this->path = new SubagentPathHarness($c = self::getContainer());
         $c->set(DeferredSubagentBatchProgressDeliveryService::class, new DeferredSubagentBatchProgressDeliveryService(
-            $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true, $c->get(DeferredSubagentBatchRepository::class),
+            $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true,
         ));
         $this->parent = $this->path->startParent();
     }

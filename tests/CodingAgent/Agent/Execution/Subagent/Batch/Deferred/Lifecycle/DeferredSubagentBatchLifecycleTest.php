@@ -1079,7 +1079,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             SubagentProgressSerializerTestSupport::normalizer(),
             $sink ?? $this->createStub(RuntimeEventSinkInterface::class),
             true,
-            $repo,
         );
         $completionDispatcher = new DeferredSubagentBatchCompletionDispatcher(
             self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class),

@@ -65,8 +65,7 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.
 - The card of a finished foreground subagent shows its status, usage and model
-  again after the session is reopened, also when several calls were cancelled
-  together.
+  again after the session is reopened.
 - A tool call of a child that was running when Hatfield was closed no longer fails
   with "Operational relationship for run ... is missing" after the session is
   reopened.

@@ -63,7 +63,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             $dispatcher,
             new NullLogger(),
             new InMemoryCommandStore(),
-            static fn (): null => null,
         ));
         $this->path = $store->historySource($this->runId)->path;
         (new Filesystem())->mkdir(\dirname($this->path));

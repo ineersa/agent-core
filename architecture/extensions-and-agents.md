@@ -257,8 +257,8 @@ recovery for such double faults.
 Live progress is a transient `tool_execution.output_delta` event and is never stored.
 The final snapshot travels in the details of the tool result, so a replayed card takes
 its last state from there. A cancelled run ends with the first result and answers its
-other calls itself, without a snapshot. A replay builds the card of such a call from the
-child's row, as long as no later call resumed that child.
+other calls itself, without a snapshot. After a reopen such a call shows its arguments
+and "Cancelled", without the state of its child.
 
 Start-up also wakes a settled invocation whose child was not seen to end. An interrupted
 call gets its result before its child stops, and the cancel or the last wake-up can be
