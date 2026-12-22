@@ -25,7 +25,7 @@ use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\SubagentChildRunBatchLifecycleListener;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -173,7 +173,7 @@ final class SubagentExecutionServiceTest extends IsolatedKernelTestCase
             'scratch' => self::getContainer()->get(SessionScratchDirectory::class),
             'clock' => new NativeClock(),
             'batchRepository' => self::getContainer()->get(DeferredSubagentBatchRepository::class),
-            'lifecycleListener' => self::getContainer()->get(SubagentChildRunBatchLifecycleListener::class),
+            'artifactFinalizer' => self::getContainer()->get(SubagentChildRunArtifactFinalizer::class),
             'childExtensionSelection' => self::getContainer()->get(ChildExtensionSelectionService::class),
             'toolRegistry' => self::getContainer()->get(ToolRegistry::class),
         ];

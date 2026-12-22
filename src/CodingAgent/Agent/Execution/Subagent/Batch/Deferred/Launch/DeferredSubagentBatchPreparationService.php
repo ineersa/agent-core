@@ -129,7 +129,7 @@ final class DeferredSubagentBatchPreparationService
 
             return $prepared;
         } catch (\Throwable $e) {
-            throw new DeferredSubagentBatchPreparationFailure($intent->batchIndex, $e);
+            throw new DeferredSubagentBatchPreparationFailure($e);
         }
     }
 

@@ -124,13 +124,7 @@ final class DeferredSubagentBatchLaunchService
         try {
             $prepared = $prepare($projection);
         } catch (DeferredSubagentBatchPreparationFailure $e) {
-            $this->runtimeStart->abortAfterPreparationFailure(
-                $parentRunId,
-                $toolCallId,
-                $plan->identity,
-                $e->getPrevious() ?? $e,
-                $e->failureBatchIndex,
-            );
+            $this->runtimeStart->abort($parentRunId, $toolCallId, $plan->identity, $e->getPrevious() ?? $e, 'preparation');
             $this->batchRepository->applyLaunchFailurePreparation($parentRunId, $toolCallId, $lifecycleId);
 
             throw $this->launchFailedException($e->getPrevious() ?? $e);

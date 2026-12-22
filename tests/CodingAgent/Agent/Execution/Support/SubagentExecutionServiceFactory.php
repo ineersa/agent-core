@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionCatalog;
 use Ineersa\CodingAgent\Agent\Execution\AgentDepthGuard;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchPreparationService;
@@ -52,7 +51,7 @@ final class SubagentExecutionServiceFactory
             'appConfig' => null,
             'modelResolver' => null,
             'batchRepository' => null,
-            'lifecycleListener' => null,
+            'artifactFinalizer' => null,
             // Prefer container services for selection validation + owner-tagged tools.
             'childExtensionSelection' => null,
             'toolRegistry' => null,
@@ -61,7 +60,7 @@ final class SubagentExecutionServiceFactory
 
         $args = array_merge($defaults, $overrides);
 
-        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'childRunDirectory', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'lifecycleListener', 'childExtensionSelection', 'toolRegistry'] as $required) {
+        foreach (['policyResolver', 'promptBuilder', 'skillsContextBuilder', 'artifactRegistry', 'agentRunner', 'runStateRebuilder', 'metadataReader', 'relationshipReader', 'childRunDirectory', 'contextAccessor', 'logger', 'appConfig', 'modelResolver', 'batchRepository', 'artifactFinalizer', 'childExtensionSelection', 'toolRegistry'] as $required) {
             if (null === $args[$required]) {
                 throw new \InvalidArgumentException(\sprintf('SubagentExecutionServiceFactory requires override "%s".', $required));
             }
@@ -108,18 +107,12 @@ final class SubagentExecutionServiceFactory
             launchAbortCancelReason: 'Subagent launch aborted.',
         );
 
-        $batchLaunchService = new ChildRunBatchLaunchService(
-            $args['agentRunner'],
-            $artifactLifecycle,
-            $args['lifecycleListener'],
-            $args['logger'],
-        );
-
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
         $runtimeStart = new DeferredSubagentBatchRuntimeStartService(
             $args['operationalStatusReader'] ?? new NullRunOperationalStatusReader(),
             $args['agentRunner'],
-            $batchLaunchService,
+            $artifactLifecycle,
+            $args['artifactFinalizer'],
             $lifecyclePolicy,
             $args['logger'],
         );
