@@ -27,6 +27,7 @@ final class WriteFileToolTest extends TestCase
     private StackToolExecutionContextAccessor $contextAccessor;
     private ToolRuntime $toolRuntime;
     private string $tmpDir;
+    private string $previousCwd;
     private WriteFileTool $writeFileTool;
 
     protected function setUp(): void
@@ -37,10 +38,15 @@ final class WriteFileToolTest extends TestCase
         $this->tmpDir = TestDirectoryIsolation::createOsTempDir('hatfield_write_test');
 
         $this->writeFileTool = new WriteFileTool($this->toolRuntime);
+
+        // Relative paths resolve against the working directory, which must not be the checkout.
+        $this->previousCwd = (string) getcwd();
+        chdir($this->tmpDir);
     }
 
     protected function tearDown(): void
     {
+        chdir($this->previousCwd);
         $this->rmDir($this->tmpDir);
     }
 
