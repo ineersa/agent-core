@@ -389,7 +389,8 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-2', $parentCancel ? 'cancel' : 'timed out', true);
     }
 
-    public function testResumeNeverSentBeforeACrashLeavesTheChildResumableWhenItsEvidenceIsUnreadable(): void
+    #[DataProvider('abandonments')]
+    public function testResumeNeverSentBeforeACrashLeavesTheChildResumableWhenItsEvidenceIsUnreadable(bool $parentCancel): void
     {
         $child = $this->launch();
         $this->path->modelSays($child, 'Report A');
@@ -401,14 +402,17 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame([], $this->path->results($this->parent, 'call-2'));
 
         $runner = self::getContainer()->get(AgentRunnerInterface::class);
-        $runner->cancel($this->parent);
+        $parentCancel ? $runner->cancel($this->parent) : $this->time->sleep(self::PAST_DEADLINE);
         $this->path->pump();
-        $this->assertDelivered('call-2', 'cancel', true);
+        $this->assertDelivered('call-2', $parentCancel ? 'cancel' : 'timed out', true);
+        $this->assertSame($parentCancel ? 'cancelled' : 'failed', self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent, includeHistory: true)[0]['status']);
         $this->assertSame('completed', $this->storedChildStatus());
         $this->assertSame([], $this->path->payloads($child, 'agent_command_rejected'));
 
-        $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
-        $this->path->pump();
+        if ($parentCancel) {
+            $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+            $this->path->pump();
+        }
         $this->resume('call-3', $agentId);
         $this->path->modelSays($child, 'Report B');
         $this->assertDelivered('call-3', 'Report B');
