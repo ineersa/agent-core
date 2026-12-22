@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- `--model` and `--reasoning` with `--resume` now change only the resumed
+  session. They no longer overwrite `ai.default_model` and
+  `ai.default_reasoning` in your user settings.
+
 ## 0.4.3 (2026-12-21)
 
 ### Upgrade notes
