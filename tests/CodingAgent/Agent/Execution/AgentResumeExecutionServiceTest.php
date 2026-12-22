@@ -125,7 +125,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             ],
         );
         $originalMessages = $state->messages;
-        $this->registry()->storeHandoff($parent, $artifactId, $firstHandoffId = new DeferredSubagentBatchIdentityFactory()->handoffId('batch-'.$childRunId), 'implemented slice');
+        $this->registry()->storeHandoff($parent, $artifactId, $firstHandoffId = new DeferredSubagentBatchIdentityFactory()->handoffId('batch-'.$childRunId, AgentArtifactStatusEnum::Completed), 'implemented slice');
 
         $commandBus = new TestMessageBus();
 

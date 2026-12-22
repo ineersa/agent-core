@@ -54,7 +54,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         array $progress,
     ): void {
         // Repeating this after a crash is harmless: the outcome follows from the stored interruption or the ended child,
-        // the handoff written first is reused, and the child cannot be resumed before the mark below.
+        // the handoff written first for that outcome is reused, and the child cannot be resumed before the mark below.
         $lifecycleId = $batch->lifecycleId;
         $parentRunId = $batch->parentRunId;
         $parentToolCallId = $batch->parentToolCallId;
@@ -68,7 +68,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                 'artifact_id' => $identity->artifactId,
             ]);
         }
-        $handoffId = $this->identities->handoffId($lifecycleId);
+        $handoffId = $this->identities->handoffId($lifecycleId, $outcome->status);
         $handoff = $this->artifactRegistry->storeHandoff($parentRunId, $identity->artifactId, $handoffId, $this->handoffRenderer->buildHandoffMarkdown(
             status: $outcome->status,
             summary: $outcome->summary,

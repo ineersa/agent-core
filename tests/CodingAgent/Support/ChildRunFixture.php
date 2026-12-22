@@ -62,7 +62,7 @@ final class ChildRunFixture
     {
         $batches = $container->get(DeferredSubagentBatchRepository::class);
         $batch = $batches->findLatestOfChild($childRunId);
-        $container->get(AgentArtifactRegistry::class)->storeHandoff($batch->parentRunId, $batch->child()->artifactId, new DeferredSubagentBatchIdentityFactory()->handoffId($batch->lifecycleId), $handoff ?? $summary);
+        $container->get(AgentArtifactRegistry::class)->storeHandoff($batch->parentRunId, $batch->child()->artifactId, new DeferredSubagentBatchIdentityFactory()->handoffId($batch->lifecycleId, $outcome), $handoff ?? $summary);
         $batches->markTerminalCompletionEnqueued($batch->lifecycleId, new \DateTimeImmutable(), $batch->projectionVersion, $outcome, $summary, $failureReason);
     }
 }

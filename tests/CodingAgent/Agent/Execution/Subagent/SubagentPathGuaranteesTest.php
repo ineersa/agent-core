@@ -352,6 +352,41 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame($published[0], $this->path->results($this->parent, 'call-1')[0]['result']['structuredContent']['handoff']);
     }
 
+    /** The handoff of the ended child is written, its result is not sent, and then the parent is cancelled. */
+    public function testCancelledResultCarriesItsOwnHandoffAfterAnotherWasPublished(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->path->beforeOwnerSend(static function (object $message): void {
+            if ($message instanceof ToolPayloadMessage) {
+                throw new \RuntimeException('process died');
+            }
+        });
+        try {
+            $this->path->pump();
+            $this->fail('The result must not be sent.');
+        } catch (HandlerFailedException) {
+        }
+        $this->path->beforeOwnerSend(null);
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $runner->cancel($this->parent);
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'cancel', true);
+        $delivered = $this->path->results($this->parent, 'call-1')[0]['result']['structuredContent'];
+        $this->assertSame('cancelled', $delivered['status']);
+        $this->assertStringContainsString('Status: cancelled', $delivered['handoff']);
+        $this->assertStringNotContainsString('Status: completed', $delivered['handoff']);
+
+        $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $quoted = json_encode($delivered['handoff'], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString($quoted, $this->retrieve('call-2', $this->agentId('call-1')));
+        $history = $this->retrieve('call-3', $this->agentId('call-1'), ['mode' => 'handoff_history']);
+        $this->assertSame(1, preg_match_all('/^  ([0-9a-f-]{36}),cancelled/m', $history, $handoffs));
+        $this->assertStringContainsString($quoted, $this->retrieve('call-4', $this->agentId('call-1'), ['mode' => 'handoff_history', 'handoff_id' => $handoffs[1][0]]));
+    }
+
     /** @return iterable<string, array{bool, string}> */
     public static function launchCrashes(): iterable
     {

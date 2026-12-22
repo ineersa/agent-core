@@ -138,7 +138,7 @@ final class AgentArtifactRetrievalService
         }
 
         return ['handoffs' => array_map(fn (array $row): array => [
-            'id' => $this->identities->handoffId($row['lifecycle_id']),
+            'id' => $this->identities->handoffId($row['lifecycle_id'], AgentArtifactStatusEnum::from($row['outcome'])),
             'status' => $row['outcome'],
             'created_at' => new \DateTimeImmutable($row['terminal_completion_enqueued_at'])->format('Y-m-d\TH:i:s.uP'),
             'summary' => $this->truncateLine($row['outcome_summary'], 160),
@@ -148,9 +148,9 @@ final class AgentArtifactRetrievalService
     /** Empty before the first result. While a resume runs, the handoff of the invocation before it. */
     private function latestHandoff(AgentArtifactEntryDTO $entry): string
     {
-        $settled = $this->invocations->findSettledOfChild($entry->agentRunId);
+        $latest = array_last($this->invocations->findSettledOfChild($entry->agentRunId));
 
-        return [] === $settled ? '' : $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId, $this->identities->handoffId(array_last($settled)['lifecycle_id']));
+        return null === $latest ? '' : $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId, $this->identities->handoffId($latest['lifecycle_id'], AgentArtifactStatusEnum::from($latest['outcome'])));
     }
 
     private function loadChildPresentation(AgentArtifactEntryDTO $entry, int $limit): ?RunPresentationDTO

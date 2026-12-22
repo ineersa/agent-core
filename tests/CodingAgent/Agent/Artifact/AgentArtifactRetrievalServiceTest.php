@@ -282,7 +282,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $childRun = 'child-hist-retrieve';
         ChildRunFixture::create(self::getContainer(), $parent, $artifactId, $childRun, 'scout');
         ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Completed, 'first done', '# First archive body');
-        $firstId = new DeferredSubagentBatchIdentityFactory()->handoffId($artifactId.'-batch');
+        $firstId = new DeferredSubagentBatchIdentityFactory()->handoffId($artifactId.'-batch', AgentArtifactStatusEnum::Completed);
         self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('resume', $parent, 2, 'resume', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($childRun, $artifactId, 'scout', 'more', 'model', 'medium', resumeAfterSequence: 1));
         ChildRunFixture::settle(self::getContainer(), $childRun, AgentArtifactStatusEnum::Completed, 'second done', '# Latest handoff body');
 

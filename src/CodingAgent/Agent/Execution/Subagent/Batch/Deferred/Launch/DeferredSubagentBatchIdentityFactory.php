@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -21,10 +22,13 @@ final class DeferredSubagentBatchIdentityFactory
         return Uuid::v5(Uuid::fromString(self::BATCH_NAMESPACE), $name)->toRfc4122();
     }
 
-    /** An invocation has one handoff, so its id follows from the invocation. */
-    public function handoffId(string $lifecycleId): string
+    /**
+     * An invocation has one handoff, that of its recorded outcome. One written for an outcome that a parent cancel then
+     * replaced keeps its own id, and nothing refers to it.
+     */
+    public function handoffId(string $lifecycleId, AgentArtifactStatusEnum $outcome): string
     {
-        return Uuid::v5(Uuid::fromString(Uuid::NAMESPACE_URL), $lifecycleId)->toRfc4122();
+        return Uuid::v5(Uuid::fromString(Uuid::NAMESPACE_URL), $lifecycleId.'|'.$outcome->value)->toRfc4122();
     }
 
     /**
