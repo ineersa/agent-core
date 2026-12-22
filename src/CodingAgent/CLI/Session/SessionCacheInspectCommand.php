@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\CLI\Session;
 
-use Ineersa\CodingAgent\Agent\Diagnostics\SessionPromptCacheInspectionService;
+use Ineersa\CodingAgent\Session\Diagnostics\SessionPromptCacheInspectionService;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;

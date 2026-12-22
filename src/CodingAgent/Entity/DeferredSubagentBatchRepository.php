@@ -26,7 +26,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\ChildBackgroundCandidateDTO;
-use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\SerializerInterface;
 
@@ -40,6 +40,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         private readonly DeferredSubagentChildRepository $childRepository,
         private readonly SerializerInterface $serializer,
         private readonly DeferredSubagentBatchIdentityFactory $identityFactory,
+        private readonly ClockInterface $clock,
     ) {
         parent::__construct($registry, DeferredSubagentBatch::class);
     }
@@ -200,7 +201,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     ): void {
         $em = $this->getEntityManager();
         $conn = $em->getConnection();
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
         $terminalAt = $projection->childStatus->isTerminal() ? $now : null;
         $terminalStatus = $projection->childStatus->isTerminal() ? $projection->childStatus->value : null;
 
@@ -367,7 +368,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
 
             return $existing;
         }
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
         $conn = $this->getEntityManager()->getConnection();
 
         try {
@@ -388,7 +389,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            $this->childRepository->insertReservedChild($lifecycleId, $childIntent, $conn);
+            $this->childRepository->insertReservedChild($lifecycleId, $childIntent);
 
             $conn->commit();
         } catch (UniqueConstraintViolationException) {
@@ -419,7 +420,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
      */
     public function applyLaunchFailurePreparation(string $parentRunId, string $parentToolCallId, string $lifecycleId): void
     {
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
         $conn = $this->getEntityManager()->getConnection();
 
         $conn->beginTransaction();
@@ -465,7 +466,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     public function undoResumeReservation(string $lifecycleId, ?array $childRow): void
     {
         $em = $this->getEntityManager();
-        $em->getConnection()->transactional(static function (Connection $conn) use ($lifecycleId, $childRow): void {
+        $em->getConnection()->transactional(function (Connection $conn) use ($lifecycleId, $childRow): void {
             if (null === $childRow) {
                 $conn->delete('deferred_subagent_child', ['batch_lifecycle_id' => $lifecycleId]);
             } else {
@@ -473,7 +474,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             }
             $conn->executeStatement(
                 'UPDATE deferred_subagent_batch SET launch_status = ?, updated_at = ?, projection_version = projection_version + 1 WHERE lifecycle_id = ?',
-                [DeferredSubagentBatchLaunchStatusEnum::Failed->value, Clock::get()->now()->format('Y-m-d H:i:s'), $lifecycleId],
+                [DeferredSubagentBatchLaunchStatusEnum::Failed->value, $this->clock->now()->format('Y-m-d H:i:s'), $lifecycleId],
             );
         });
         $em->clear();
@@ -485,7 +486,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         string $lifecycleId,
         \DateTimeImmutable $startedAt,
     ): void {
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
         $started = $startedAt->format('Y-m-d H:i:s');
         $conn = $this->getEntityManager()->getConnection();
         $incompleteBatchTransition = false;

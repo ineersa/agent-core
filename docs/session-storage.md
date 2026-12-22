@@ -139,7 +139,7 @@ Default storage is project-local:
 .hatfield/sessions/<id>/events.jsonl   # canonical conversation history
 .hatfield/sessions/<id>/messenger-queue.sqlite  # session message queue (pending work)
 .hatfield/sessions/<id>/history-index.sqlite     # derived history index
-.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events, metadata and handoffs
+.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events and handoffs
 ```
 
 `sessions.path` can override the session root. Keep runtime files out of Git.

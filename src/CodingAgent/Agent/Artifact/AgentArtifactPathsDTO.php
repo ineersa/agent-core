@@ -22,15 +22,12 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class AgentArtifactPathsDTO
 {
     /**
-     * @param string $artifactDir  Relative: artifacts/agents/<artifact_id>/
-     * @param string $metadataPath Relative: artifacts/agents/<artifact_id>/metadata.json
-     * @param string $eventsPath   Relative: artifacts/agents/<artifact_id>/events.jsonl
+     * @param string $artifactDir Relative: artifacts/agents/<artifact_id>/
+     * @param string $eventsPath  Relative: artifacts/agents/<artifact_id>/events.jsonl
      */
     public function __construct(
         #[Assert\NotBlank(normalizer: 'trim', message: 'artifact_dir must not be blank')]
         public string $artifactDir,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'metadata_path must not be blank')]
-        public string $metadataPath,
         #[Assert\NotBlank(normalizer: 'trim', message: 'events_path must not be blank')]
         public string $eventsPath,
     ) {
@@ -48,7 +45,6 @@ final readonly class AgentArtifactPathsDTO
 
         return new self(
             artifactDir: $dir,
-            metadataPath: "{$dir}/metadata.json",
             eventsPath: "{$dir}/events.jsonl",
         );
     }

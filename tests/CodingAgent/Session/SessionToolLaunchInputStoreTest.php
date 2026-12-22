@@ -36,8 +36,8 @@ use Ineersa\AgentCore\Domain\Tool\ToolLaunchInputReferenceDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\ToolBatchRunStoragePathsInterface;
@@ -288,8 +288,9 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $parent = $hatfield->createSession('child-input-location');
         $child = 'launch-input-child';
         $artifact = 'agent_launch_input_child';
-        $lifecycle = self::getContainer()->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->reservePending(new ChildRunIdentityDTO($parent, $child, $artifact, 'worker', 'task'));
+        self::getContainer()->get(AgentChildRunDirectory::class)->register(
+            self::getContainer()->get(AgentArtifactRegistry::class)->create($parent, $artifact, $child, 'worker'),
+        );
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $reference = $store->publish($child, 1, 'step', 'call', 'model', 'agents-text');
         $resolver = self::getContainer()->get(SessionAgentArtifactPathResolver::class);

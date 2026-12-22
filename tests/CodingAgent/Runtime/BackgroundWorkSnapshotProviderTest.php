@@ -138,8 +138,8 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         // not depend on the catalog already knowing the resumed child is active.
         $this->reserveChild($root, 'resume');
         $factory = new DeferredSubagentBatchIdentityFactory();
-        $container->get(DeferredSubagentChildRepository::class)->rebindExistingChildToResumeBatch(
-            $factory->batchLifecycleId($root, 'resume'), 2, $child, 'resumed', 'fork', 'resume task', 'provider/model', 'low',
+        $container->get(DeferredSubagentChildRepository::class)->insertReservedChild(
+            $factory->batchLifecycleId($root, 'resume'), new DeferredSubagentBatchChildIntentDTO(2, $child, 'resumed', 'fork', 'resume task', 'provider/model', 'low'),
         );
         $this->assertContains($child, array_column($provider->snapshot($root)->children, 'runId'));
     }

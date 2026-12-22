@@ -55,23 +55,11 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
                 continue;
             }
 
-            if (RepairDeferredChildObligationDTO::KIND_INTERRUPT === $obligation->kind) {
-                if (null !== $batch->interruptionKind) {
-                    $this->deferredRecovery->recover($obligation->lifecycleId);
-                }
-                continue;
-            }
-
-            if (RepairDeferredChildObligationDTO::KIND_SETTLE === $obligation->kind) {
+            $childRunId = $obligation->childRunId;
+            if (null === $childRunId) {
                 $this->deferredRecovery->recover($obligation->lifecycleId);
                 continue;
             }
-
-            if (RepairDeferredChildObligationDTO::KIND_CANCEL !== $obligation->kind || null === $obligation->childRunId) {
-                throw new \RuntimeException('Invalid captured deferred child cancellation.');
-            }
-
-            $childRunId = $obligation->childRunId;
             $this->locks->synchronized($childRunId, function () use ($childRunId, $action, $obligation): void {
                 // A resume can rebind the run while the old batch header survives.
                 // Check current membership at the same locked admission as cancellation.
@@ -110,15 +98,8 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
             throw new \RuntimeException('Invalid prepared deferred child maintenance.');
         }
         foreach ($action->obligations as $obligation) {
-            if (!$obligation instanceof RepairDeferredChildObligationDTO || '' === $obligation->lifecycleId || $obligation->parentTurnNo < 0
-                || !\in_array($obligation->kind, [RepairDeferredChildObligationDTO::KIND_INTERRUPT, RepairDeferredChildObligationDTO::KIND_CANCEL, RepairDeferredChildObligationDTO::KIND_SETTLE], true)) {
+            if (!$obligation instanceof RepairDeferredChildObligationDTO || '' === $obligation->lifecycleId || $obligation->parentTurnNo < 0 || '' === $obligation->childRunId) {
                 throw new \RuntimeException('Invalid captured deferred child obligation.');
-            }
-            if (RepairDeferredChildObligationDTO::KIND_CANCEL === $obligation->kind && (null === $obligation->childRunId || '' === $obligation->childRunId)) {
-                throw new \RuntimeException('Captured child cancellation requires a child identity.');
-            }
-            if (RepairDeferredChildObligationDTO::KIND_CANCEL !== $obligation->kind && null !== $obligation->childRunId) {
-                throw new \RuntimeException('Non-cancel deferred child obligations cannot carry a child identity.');
             }
         }
     }

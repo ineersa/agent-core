@@ -2,15 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Agent\Artifact;
+namespace Ineersa\CodingAgent\Session;
 
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
-use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 
 final class ActiveRunContext implements ActiveRunContextInterface
 {

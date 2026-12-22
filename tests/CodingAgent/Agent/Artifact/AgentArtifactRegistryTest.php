@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
@@ -91,6 +92,7 @@ final class AgentArtifactRegistryTest extends TestCase
             serializer: $serializer,
             validator: $validator,
             lockFactory: new LockFactory(new FlockStore()),
+            clock: new NativeClock(),
         );
     }
 
@@ -248,7 +250,6 @@ final class AgentArtifactRegistryTest extends TestCase
         // Verify files exist on disk
         $base = $this->projectDir.'/.hatfield/sessions/'.$parentRunId.'/artifacts/agents';
         $this->assertFileExists($base.'/registry.json');
-        $this->assertFileExists($base.'/'.$artifactId.'/metadata.json');
         $this->assertFileDoesNotExist($base.'/'.$artifactId.'/handoff.md');
         $this->assertFileExists($base.'/'.$artifactId.'/handoffs/index.json');
         $this->assertDirectoryExists($base.'/'.$artifactId);
@@ -488,24 +489,6 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->assertSame('Tool execution error', $updated->failureReason);
     }
 
-    public function testUpdateTransitionsToNeedsClarification(): void
-    {
-        $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
-
-        $updated = $this->registry->update(
-            parentRunId: $parentRunId,
-            artifactId: 'agent_01HX',
-            status: AgentArtifactStatusEnum::NeedsClarification,
-            needsClarification: 'Which approach: monorepo or multi-repo?',
-            completedAt: new \DateTimeImmutable(),
-        );
-
-        $this->assertNotNull($updated);
-        $this->assertSame(AgentArtifactStatusEnum::NeedsClarification, $updated->status);
-        $this->assertSame('Which approach: monorepo or multi-repo?', $updated->needsClarification);
-    }
-
     public function testUpdatePreservesIdentityFields(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));
@@ -676,26 +659,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->assertSame(AgentArtifactStatusEnum::Pending, $entryB->status);
     }
 
-    // ── Metadata files ────────────────────────────────────────────────────
-
-    public function testMetadataJsonContainsRequiredFields(): void
-    {
-        $parentRunId = 'parent-'.bin2hex(random_bytes(4));
-        $this->registry->create($parentRunId, 'agent_01HX', 'child-a', 'scout');
-
-        $metadataPath = $this->projectDir.'/.hatfield/sessions/'.$parentRunId.'/artifacts/agents/agent_01HX/metadata.json';
-        $this->assertFileExists($metadataPath);
-
-        $meta = json_decode(file_get_contents($metadataPath), true, 512, \JSON_THROW_ON_ERROR);
-        // Serializer-native nested shape (no "kind" — metadata mirrors registry entry)
-        $this->assertSame('agent_01HX', $meta['artifact_id']);
-        $this->assertSame($parentRunId, $meta['parent_run_id']);
-        $this->assertSame('child-a', $meta['agent_run_id']);
-        $this->assertSame('scout', $meta['agent_name']);
-        $this->assertSame('pending', $meta['status']);
-        $this->assertIsArray($meta['paths']);
-        $this->assertSame('artifacts/agents/agent_01HX', $meta['paths']['artifact_dir']);
-    }
+    // ── Handoff index ─────────────────────────────────────────────────────
 
     public function testHandoffsIndexIsCreatedEmpty(): void
     {
@@ -791,7 +755,6 @@ final class AgentArtifactRegistryTest extends TestCase
                 'created_at' => '2026-06-22T12:00:00+00:00',
                 'paths' => [
                     'artifact_dir' => 'artifacts/agents/agent_01HX',
-                    'metadata_path' => 'artifacts/agents/agent_01HX/metadata.json',
                     'events_path' => 'artifacts/agents/agent_01HX/events.jsonl',
                 ],
             ]],
@@ -871,7 +834,6 @@ final class AgentArtifactRegistryTest extends TestCase
                 'created_at' => '2026-06-22T12:00:00+00:00',
                 'paths' => [
                     'artifact_dir' => 'artifacts/agents/',
-                    'metadata_path' => 'artifacts/agents//metadata.json',
                     'events_path' => 'artifacts/agents//events.jsonl',
                 ],
             ]],
@@ -903,7 +865,6 @@ final class AgentArtifactRegistryTest extends TestCase
                 'created_at' => '2026-06-22T12:00:00+00:00',
                 'paths' => [
                     'artifact_dir' => 'artifacts/agents/evil_dir',
-                    'metadata_path' => 'artifacts/agents/agent_01HX/metadata.json',
                     'events_path' => 'artifacts/agents/agent_01HX/events.jsonl',
                 ],
             ]],

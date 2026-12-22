@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Clock\MonotonicClock;
 
 /** Pure payload assembly for deferred invocation progress. Delivery owns revision, append, markers. */
 final readonly class DeferredSubagentBatchProgressSnapshotFactory
@@ -21,7 +20,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
     public function __construct(
         private AgentArtifactRegistry $artifacts,
         private LoggerInterface $logger,
-        private ClockInterface $clock = new MonotonicClock(),
+        private ClockInterface $clock,
     ) {
     }
 

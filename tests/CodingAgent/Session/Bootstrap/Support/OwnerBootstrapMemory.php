@@ -21,6 +21,7 @@ use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Monolog\Handler\TestHandler;
 use Monolog\LogRecord;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Filesystem\Filesystem;
 
 require dirname(__DIR__, 5).'/vendor/autoload.php';
@@ -87,6 +88,7 @@ try {
         $container->get(SessionBootstrapProducer::class),
         $container->get(RunLockManager::class),
         $container->get(ApplicationDbTransactionInterface::class),
+        $container->get(ClockInterface::class),
     ))->attach(new AttachRun($run, [], 'memory-attach'));
     $available = null;
     foreach ($sink->drain($run) as $event) {

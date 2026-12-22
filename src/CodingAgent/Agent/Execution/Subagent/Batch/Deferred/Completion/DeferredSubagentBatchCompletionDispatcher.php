@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion;
 
-use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
@@ -20,7 +19,7 @@ use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Messenger\Exception\ExceptionInterface;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
@@ -38,6 +37,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         private SubagentChildRunArtifactFinalizer $artifactFinalizer,
         private OutputCap $outputCap,
         private AgentArtifactRegistry $artifactRegistry,
+        private ClockInterface $clock,
     ) {
     }
 
@@ -155,13 +155,13 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                     ]],
                 ],
             ));
-            $this->markTerminalEnqueued($lifecycleId, $parentRunId, $parentToolCallId, $expectedProjectionVersion);
+            $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
 
             return;
         }
 
         if (DeferredToolCompletionStatusEnum::Completed === $deferredStatus) {
-            $this->markTerminalEnqueued($lifecycleId, $parentRunId, $parentToolCallId, $expectedProjectionVersion);
+            $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
 
             return;
         }
@@ -173,20 +173,16 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                 $details['handoff_summary'] = \sprintf("Subagent %s completed.\nagent_id: %s", $identity->displayName, $agentId);
             }
         }
-        try {
-            $this->commandBus->dispatch(new CompleteDeferredToolCall(
-                deferredId: $lifecycleId,
-                content: [['type' => 'text', 'text' => $presentation]],
-                details: [] === $details ? null : $details,
-                isError: $isError,
-                error: $errorEnvelope['error'] ?? null,
-                structuredContent: $map,
-            ));
-        } catch (ExceptionInterface $exception) {
-            throw new \RuntimeException('Failed to dispatch deferred subagent batch completion.', previous: $exception);
-        }
+        $this->commandBus->dispatch(new CompleteDeferredToolCall(
+            deferredId: $lifecycleId,
+            content: [['type' => 'text', 'text' => $presentation]],
+            details: [] === $details ? null : $details,
+            isError: $isError,
+            error: $errorEnvelope['error'] ?? null,
+            structuredContent: $map,
+        ));
 
-        $this->markTerminalEnqueued($lifecycleId, $parentRunId, $parentToolCallId, $expectedProjectionVersion);
+        $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
     }
 
     /** @return array<string, mixed> */
@@ -214,29 +210,12 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         return $map;
     }
 
-    private function markTerminalEnqueued(
-        string $lifecycleId,
-        string $parentRunId,
-        string $parentToolCallId,
-        int $expectedProjectionVersion,
-    ): void {
-        try {
-            $this->batchRepository->markTerminalCompletionEnqueued(
-                batchLifecycleId: $lifecycleId,
-                enqueuedAt: new \DateTimeImmutable(),
-                expectedProjectionVersion: $expectedProjectionVersion,
-            );
-        } catch (OptimisticLockException $exception) {
-            $this->logger->warning('deferred_subagent_batch.terminal_completion_marker_conflict', [
-                'batch_lifecycle_id' => $lifecycleId,
-                'parent_run_id' => $parentRunId,
-                'tool_call_id' => $parentToolCallId,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.terminal_completion_marker_conflict',
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
-        }
+    private function markTerminalEnqueued(string $lifecycleId, int $expectedProjectionVersion): void
+    {
+        $this->batchRepository->markTerminalCompletionEnqueued(
+            batchLifecycleId: $lifecycleId,
+            enqueuedAt: $this->clock->now(),
+            expectedProjectionVersion: $expectedProjectionVersion,
+        );
     }
 }

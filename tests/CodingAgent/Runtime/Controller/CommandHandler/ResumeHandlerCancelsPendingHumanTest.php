@@ -51,6 +51,7 @@ use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
+use Symfony\Component\Clock\ClockInterface;
 
 /**
  * Production process resume path:
@@ -195,6 +196,7 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
             $container->get(ApplicationDbTransactionInterface::class),
+            $container->get(ClockInterface::class),
         );
         $ownerAttach->attach($bus->messages[0]);
 

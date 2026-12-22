@@ -54,7 +54,6 @@ final class RuntimeProcessConfig
         'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',
         'HATFIELD_LLM_TRANSPORT_DSN',
         'HATFIELD_TOOL_TRANSPORT_DSN',
-        'HATFIELD_AGENT_TRANSPORT_DSN',
         'HATFIELD_MCP_TRANSPORT_DSN',
         'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
         // Set again by bash for its own session only, so a value

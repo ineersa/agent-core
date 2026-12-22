@@ -8,7 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
 use Doctrine\ORM\OptimisticLockException;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
@@ -45,8 +44,8 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
         });
         $sql = self::getContainer()->get('test.sql_logger');
         $sql->records = [];
-        $service = $this->service($appender, new TestLogger());
-        $this->assertTrue($service->deliverIfNeeded($batch));
+        $service = $this->service($appender);
+        $service->deliver($batch);
         $this->assertSame($alreadyDelivered ? 3 : 2, $managed->deliveredProgressRevision);
         $this->assertGreaterThan($batch->projectionVersion, $managed->projectionVersion);
         $this->assertSame([], array_values(array_filter($sql->records, static fn (array $row): bool => str_contains($row['context']['sql'] ?? '', 'deferred_subagent_child'))));
@@ -55,7 +54,7 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
         $this->assertSame($alreadyDelivered ? 3 : 2, $fresh->deliveredProgressRevision);
     }
 
-    public function testConflictBetweenMarkerReadAndWriteIsLoggedAndRetryable(): void
+    public function testConflictBetweenMarkerReadAndWriteIsReportedAndRetryable(): void
     {
         $batch = $this->reserve();
         $em = self::getContainer()->get(EntityManagerInterface::class);
@@ -81,11 +80,10 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
         $em->getEventManager()->addEventListener([Events::postLoad], $listener);
         $appender = $this->createStub(SubagentProgressEventAppender::class);
         $appender->method('append')->willReturn(true);
-        $logger = new TestLogger();
-        $service = $this->service($appender, $logger);
+        $service = $this->service($appender);
         try {
             try {
-                $service->deliverIfNeeded($batch);
+                $service->deliver($batch);
                 $this->fail('A concurrent projection version must reject the marker.');
             } catch (OptimisticLockException $exception) {
                 $this->assertStringContainsString('optimistic lock', strtolower($exception->getMessage()));
@@ -94,10 +92,9 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
             $em->getEventManager()->removeEventListener([Events::postLoad], $listener);
         }
         $this->assertTrue($listener->fired);
-        $this->assertSame('deferred_subagent_batch.delivered_progress_revision_conflict', $logger->records[0]['message']);
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $this->assertSame(0, $repo->findEntityByLifecycleId($batch->lifecycleId)?->deliveredProgressRevision);
-        $this->assertTrue($service->deliverIfNeeded($batch));
+        $service->deliver($batch);
         $this->assertSame(2, $repo->findEntityByLifecycleId($batch->lifecycleId)?->deliveredProgressRevision);
     }
 
@@ -117,14 +114,13 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
         return $batch;
     }
 
-    private function service(SubagentProgressEventAppender $appender, TestLogger $logger): DeferredSubagentBatchProgressDeliveryService
+    private function service(SubagentProgressEventAppender $appender): DeferredSubagentBatchProgressDeliveryService
     {
         return new DeferredSubagentBatchProgressDeliveryService(
             self::getContainer()->get(DeferredSubagentBatchRepository::class),
             self::getContainer()->get(DeferredSubagentBatchProgressSnapshotFactory::class),
             $appender,
             new DeferredSubagentBatchIdentityFactory(),
-            $logger,
         );
     }
 }

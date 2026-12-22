@@ -31,16 +31,15 @@ Sessions recorded by the removed code-mode runtime hold `tool_call_acknowledged`
 | Message | Transport | Worker |
 |---|---|---|
 | `ExecuteLlmStep` | `llm` (messenger.yaml) | `ExecuteLlmStepWorker` |
-| `ExecuteToolCall` | No YAML route. `tool` by default via `ToolPayloadMiddleware`; subagent/agent_resume → `agent`, MCP-backed → `mcp` via routing middleware | `ExecuteToolCallWorker` |
+| `ExecuteToolCall` | No YAML route. `tool` by default via `ToolPayloadMiddleware`; MCP-backed → `mcp` via routing middleware | `ExecuteToolCallWorker` |
 | `ExecuteShellToolCall` | `tool` (no YAML route; `ToolPayloadMiddleware` default) | `Ineersa\CodingAgent\Runtime\Controller\CommandHandler\ExecuteShellToolCallWorker` |
 | `ExecuteCompactionStep` | `llm` (messenger.yaml) | `ExecuteCompactionStepWorker` |
 
-Tool requests and outcomes cross the broker as bounded `ToolPayloadMessage` references. `ToolPayloadMiddleware` seals immutable JSON data before sending, then reconstructs local request/result values only after existing admission. Subagent and MCP routing inspect the small tool identity before sealing. Child launch bodies remain separate immutable files referenced by invocation data. Obsolete deferred completions may carry the original correlation reference plus deferred ID without reading its body. All deferred envelopes route to run_control regardless of prior execution stamps. The owner settles obsolete identity before hydration; an active correlation-only receipt is rejected rather than treated as a result. LLM and compaction transport formats are unchanged.
+Tool requests and outcomes cross the broker as bounded `ToolPayloadMessage` references. `ToolPayloadMiddleware` seals immutable JSON data before sending, then reconstructs local request/result values only after existing admission. MCP routing inspects the small tool identity before sealing. Child launch bodies remain separate immutable files referenced by invocation data. Obsolete deferred completions may carry the original correlation reference plus deferred ID without reading its body. All deferred envelopes route to run_control regardless of prior execution stamps. The owner settles obsolete identity before hydration; an active correlation-only receipt is rejected rather than treated as a result. LLM and compaction transport formats are unchanged.
 
 Workers post results (`LlmStepResult`, `ToolCallResult`, `CompactionStepResult`) back onto `agent.command.bus` → `run_control`. Provider/request/stream retries for one LLM invocation are owned by `LlmRequestRetryExecutor` inside `LlmPlatformAdapter` (default `max_retries: 5`; see `docs/settings-models.md`). After that budget is exhausted the result is terminal (`retryable: false`). A failed result send is logged as intentional degradation and requires explicit repair. Failed `run_control` deliveries reset the default Doctrine connection and manager after Messenger decides retry eligibility but before permanent-failure terminalization, so redelivery and `agent_end` persistence never reuse failed transaction state. `WorkerFailedEventSubscriber` handles permanent owner failures under `RunLockManager` and commits the terminal transition through `RunCommit`, including normal sequence/state publication and post-commit cleanup hooks. A failed load, lock, append, or publication is logged without an alternate canonical writer.
 
-The controller runs one Fiber execution consumer for `tool` and `agent` together.
-The agent transport remains a durable routing destination, not a separate process.
+The controller runs one Fiber execution consumer for `tool`.
 Shared worker admission and parallel tool groups have no numeric cap. Sequential and
 Interrupt calls run alone. Run-lock reentrancy and release callbacks belong to the
 calling Fiber, not every invocation in the process.

@@ -120,7 +120,7 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
     }
 
     #[Test]
-    public function rebindExistingChildToResumeBatchPreservesFreshCursorAndDetachesManagedChild(): void
+    public function resumeReservationTakesOverTheChildRowAtItsFreshCursor(): void
     {
         [$oldLifecycle, $childRunId] = $this->reserveOneChild('parent-child-fresh-rebind', 'tool-child-fresh-rebind');
         unset($oldLifecycle);
@@ -165,18 +165,7 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
         $resumeLifecycle = $this->factory->batchLifecycleId($resumeParent, $resumeTool);
         $resumeIdentity = $this->factory->childIdentity($resumeParent, $resumeTool, 1);
 
-        $this->childRepository->rebindExistingChildToResumeBatch(
-            batchLifecycleId: $resumeLifecycle,
-            batchIndex: 1,
-            childRunId: $childRunId,
-            artifactId: $resumeIdentity['artifactId'],
-            agentName: 'fresh-agent',
-            task: 'resume task',
-            launchModel: 'deepseek/deepseek-v4-flash',
-            launchReasoning: 'medium',
-        );
-
-        $this->assertFalse($this->entityManager->contains($managed));
+        $this->childRepository->insertReservedChild($resumeLifecycle, new DeferredSubagentBatchChildIntentDTO(1, $childRunId, $resumeIdentity['artifactId'], 'fresh-agent', 'resume task', 'deepseek/deepseek-v4-flash', 'medium'));
 
         $row = $this->connection->fetchAssociative(
             'SELECT batch_lifecycle_id, batch_index, child_event_cursor, launch_status, terminal_status, terminal_completed_at

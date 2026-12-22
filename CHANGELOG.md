@@ -12,6 +12,11 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - Cancelling the parent run no longer cancels backgrounded children. They keep
   running under their original deadline and still report back. A child whose call
   is still waiting is cancelled with its parent, as before.
+- Subagent launches use the ordinary `tool` queue; the separate `agent` queue and
+  `HATFIELD_AGENT_TRANSPORT_DSN` are gone. If a session was closed during the
+  upgrade with a launch still queued, `/repair` starts it again.
+- Hatfield no longer writes `metadata.json` for a child, and `agent_retrieve` in
+  `debug` mode no longer returns `metadata_path`. Existing files are left alone.
 
 ### Fixed
 

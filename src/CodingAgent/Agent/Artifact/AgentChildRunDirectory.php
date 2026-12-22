@@ -14,9 +14,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
  * registry read. Located entries are cached per process; misses are not, since
  * another process may reserve that child later.
  *
- * Pre-population: {@see SubagentExecutionService} calls {@see register()}
- * immediately after artifact creation, and owners register nested entries
- * they read, so the creating process needs no lookup at all.
+ * Owners that already hold an entry {@see register()} it.
  */
 final class AgentChildRunDirectory
 {

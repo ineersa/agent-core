@@ -158,7 +158,7 @@ final class OutputCap
     {
         if (!\is_array($map) || true !== ($map['handoff_omitted'] ?? false)
             || !\array_key_exists('handoff', $map) || null !== $map['handoff']
-            || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled', 'needs_clarification'], true)
+            || !\in_array($map['status'] ?? null, ['completed', 'failed', 'cancelled'], true)
             || [] !== array_diff(array_keys($map), ['agent_id', 'status', 'handoff', 'handoff_omitted', 'message', 'mode', 'handoff_id', 'retrieval_hint'])
             || !\is_string($map['agent_id'] ?? null) || 1 !== preg_match(AgentIdFactory::PATTERN, $map['agent_id'])) {
             return false;

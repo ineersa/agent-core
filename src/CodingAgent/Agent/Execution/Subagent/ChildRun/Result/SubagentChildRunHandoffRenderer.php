@@ -18,7 +18,6 @@ final class SubagentChildRunHandoffRenderer
         AgentArtifactStatusEnum $status,
         ?string $summary,
         ?string $failureReason,
-        ?string $needsClarification,
         ?string $agentId = null,
         ?string $agentName = null,
         ?RunPresentationDTO $childPresentation = null,
@@ -38,7 +37,6 @@ final class SubagentChildRunHandoffRenderer
                 agentName: $agentName,
                 summary: $summary,
                 failureReason: $failureReason,
-                needsClarification: $needsClarification,
                 childPresentation: $childPresentation,
             );
         }
@@ -61,13 +59,6 @@ final class SubagentChildRunHandoffRenderer
             $lines[] = '## Failure reason';
             $lines[] = '';
             $lines[] = $failureReason;
-        }
-
-        if (null !== $needsClarification) {
-            $lines[] = '';
-            $lines[] = '## Needs clarification';
-            $lines[] = '';
-            $lines[] = $needsClarification;
         }
 
         return implode("\n", $lines)."\n";
@@ -174,7 +165,6 @@ MD;
         ?string $agentName,
         ?string $summary,
         ?string $failureReason,
-        ?string $needsClarification,
         ?RunPresentationDTO $childPresentation,
     ): string {
         // Session 37: durable child state existed after Codex WebSocket send failure,
@@ -192,7 +182,7 @@ Status: failed
 ## Failure reason
 
 {failure_text}
-{needs_clarification_block}{partial_context_block}{retrieval_hint}
+{partial_context_block}{retrieval_hint}
 MD;
 
         $resultText = null !== $summary ? trim($summary) : '';
@@ -204,11 +194,6 @@ MD;
             $resultText = $failureText;
         }
 
-        $needsBlock = '';
-        if (null !== $needsClarification && '' !== trim($needsClarification)) {
-            $needsBlock = "\n## Needs clarification\n\n".trim($needsClarification)."\n";
-        }
-
         return $this->renderTerminalHandoffMarkdown(
             template: $template,
             agentId: $agentId,
@@ -218,7 +203,6 @@ MD;
             extraReplacements: [
                 '{result_text}' => $resultText,
                 '{failure_text}' => $failureText,
-                '{needs_clarification_block}' => $needsBlock,
             ],
         );
     }

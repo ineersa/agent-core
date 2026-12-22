@@ -31,7 +31,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Serializer\Exception\ExceptionInterface as SerializerExceptionInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -63,6 +63,7 @@ final class AgentResumeExecutionService
         private readonly StackToolExecutionContextAccessor $contextAccessor,
         private readonly AgentsConfig $agentsConfig,
         private readonly LoggerInterface $logger,
+        private readonly ClockInterface $clock,
         private readonly ToolBatchStoreInterface $toolBatches,
         private readonly NormalizerInterface $normalizer,
         private readonly DenormalizerInterface $denormalizer,
@@ -71,13 +72,10 @@ final class AgentResumeExecutionService
     ) {
     }
 
-    public function resume(string $parentRunId, AgentResumeArgumentsDTO $task): DeferredToolCompletionOutcome
+    public function resume(AgentResumeArgumentsDTO $task): DeferredToolCompletionOutcome
     {
         $toolContext = $this->contextAccessor->requireCurrent();
-        if ($parentRunId !== $toolContext->runId()) {
-            throw new ToolCallException('agent_resume parent run id does not match active tool context.', retryable: false);
-        }
-
+        $parentRunId = $toolContext->runId();
         $toolCallId = $toolContext->toolCallId();
         $lifecycleId = $this->identityFactory->batchLifecycleId($parentRunId, $toolCallId);
         $projection = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
@@ -95,7 +93,7 @@ final class AgentResumeExecutionService
             $undo = fn () => $this->batchRepository->undoResumeReservation($lifecycleId, $childRow);
             $projection = $this->batchRepository->reserveBatch(
                 $lifecycleId, $parentRunId, $toolContext->turnNo(), $toolCallId, $toolContext->orderIndex(),
-                Clock::get()->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
+                $this->clock->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
                 $intent, $toolContext->parentModel(),
             );
         }
@@ -158,7 +156,7 @@ final class AgentResumeExecutionService
                 parentRunId: $parentRunId,
                 artifactId: $child->artifactId,
                 status: AgentArtifactStatusEnum::Running,
-                startedAt: Clock::get()->now(),
+                startedAt: $this->clock->now(),
             );
             // The continuation belongs to the current parent lifetime before anything runs in it, so
             // cancellation, steering and child notices reach it. Without that binding nothing is
@@ -193,7 +191,7 @@ final class AgentResumeExecutionService
                 $parentRunId,
                 $toolCallId,
                 $lifecycleId,
-                Clock::get()->now(),
+                $this->clock->now(),
             );
         } catch (\Throwable $persistFailure) {
             // follow_up already dispatched; leave the Reserved batch recoverable for the
@@ -334,14 +332,6 @@ final class AgentResumeExecutionService
     private function childIntentFor(AgentArtifactEntryDTO $entry, AgentResumeArgumentsDTO $task, int $terminalSequence): DeferredSubagentBatchChildIntentDTO
     {
         $childRow = $this->childRepository->findByChildRunId($entry->agentRunId);
-        $launchModel = $childRow?->launchModel;
-        $launchReasoning = $childRow?->launchReasoning;
-        if (null === $launchModel || '' === trim($launchModel) || null === $launchReasoning || '' === trim($launchReasoning)) {
-            $projectionModel = $childRow?->childLifecycleProjection?->model;
-            $projectionReasoning = $childRow?->childLifecycleProjection?->reasoning;
-            $launchModel = (null !== $projectionModel && '' !== trim($projectionModel)) ? $projectionModel : 'unknown/model';
-            $launchReasoning = (null !== $projectionReasoning && '' !== trim($projectionReasoning)) ? $projectionReasoning : 'medium';
-        }
 
         return new DeferredSubagentBatchChildIntentDTO(
             batchIndex: 1,
@@ -349,8 +339,8 @@ final class AgentResumeExecutionService
             artifactId: $entry->artifactId,
             agentName: $entry->agentName,
             task: trim($task->task),
-            launchModel: $launchModel,
-            launchReasoning: $launchReasoning,
+            launchModel: $childRow->launchModel ?? 'unknown/model',
+            launchReasoning: $childRow->launchReasoning ?? 'medium',
             resumeAfterSequence: $terminalSequence,
         );
     }
@@ -376,7 +366,7 @@ final class AgentResumeExecutionService
         // A parent reattach starts a new parent lifetime, but the same parent keeps its own children: the launch
         // lifetime is not an eligibility rule for continuation. The continuation is bound to the current lifetime
         // when it starts, so cancellation and steering reach it while it runs.
-        if (\in_array($entry->status, [AgentArtifactStatusEnum::Running, AgentArtifactStatusEnum::NeedsClarification], true)) {
+        if (AgentArtifactStatusEnum::Running === $entry->status) {
             throw new ToolCallException(\sprintf('Child "%s" is already in flight (status=%s).', $task->agent_id, $entry->status->value), retryable: false);
         }
 
@@ -412,7 +402,7 @@ final class AgentResumeExecutionService
             throw new ToolCallException(\sprintf('Child "%s" is unusable for resume.', $task->agent_id), retryable: false, previous: $e);
         }
 
-        if (\in_array($state->status, [RunStatus::Cancelling], true)) {
+        if (RunStatus::Cancelling === $state->status) {
             throw new ToolCallException(\sprintf('Child "%s" is mid-cancel and cannot be resumed yet.', $task->agent_id), retryable: false);
         }
 

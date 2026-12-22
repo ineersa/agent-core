@@ -85,10 +85,7 @@ flowchart TD
 
 Neither parallel tool batches nor the shared tool worker have a numeric admission
 cap. Registered Sequential and Interrupt calls remain exclusive ordering barriers.
-`SubagentExecuteToolCallRoutingMiddleware`
-stamps `subagent` / `agent_resume` for the `agent` transport.
-There is no separate agent consumer: the one shared tool consumer reads `tool`
-and `agent`. `McpExecuteToolCallRoutingMiddleware` stamps
+`McpExecuteToolCallRoutingMiddleware` stamps
 calls whose name is in the session MCP catalog for `mcp`, consumed by a single
 `mcp` consumer. See [processes](processes-and-queues.md).
 
@@ -213,7 +210,6 @@ Sources: [ToolExecutor](../src/AgentCore/Application/Handler/ToolExecutor.php),
 [RegistryBackedToolbox](../src/CodingAgent/Tool/RegistryBackedToolbox.php),
 [tool hooks](../src/CodingAgent/Extension/ExtensionToolHookEventSubscriber.php),
 [ToolRegistry](../src/CodingAgent/Tool/ToolRegistry.php),
-[subagent routing](../src/CodingAgent/Agent/Messenger/SubagentExecuteToolCallRoutingMiddleware.php),
 [MCP routing](../src/CodingAgent/Mcp/Messenger/McpExecuteToolCallRoutingMiddleware.php),
 [MCP lifecycle handler](../src/CodingAgent/Mcp/Handler/McpInitializeSessionHandler.php),
 [MCP manager](../src/CodingAgent/Mcp/Client/McpConnectionManager.php),

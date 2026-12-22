@@ -249,7 +249,6 @@ final class SubagentProgressCardWidget extends AbstractWidget
     private function normalizeStatus(string $status): string
     {
         return match ($status) {
-            'needs_clarification' => 'waiting_human',
             'starting' => 'running',
             default => $status,
         };

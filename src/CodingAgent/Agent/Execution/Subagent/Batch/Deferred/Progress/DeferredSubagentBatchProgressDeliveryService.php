@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
-use Doctrine\ORM\OptimisticLockException;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
-use Psr\Log\LoggerInterface;
 
 /**
  * Submit canonical snapshots to the owner and deliver controller transient snapshots.
@@ -24,7 +22,6 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
         private DeferredSubagentBatchProgressSnapshotFactory $snapshotFactory,
         private SubagentProgressEventAppender $progressEventAppender,
         private DeferredSubagentBatchIdentityFactory $identities,
-        private LoggerInterface $logger,
     ) {
     }
 
@@ -38,81 +35,43 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
         DeferredSubagentBatchProjectionDTO $batch,
         DeferredSubagentInterruptionKindEnum $kind,
     ): void {
-        $payload = $this->snapshotFactory->buildSingleForcedPayload($batch, $kind);
-
-        $this->appendProgress($batch, $payload, 'deferred_subagent_batch.forced_interruption_progress_failed', $kind);
+        $this->appendProgress($batch, $this->snapshotFactory->buildSingleForcedPayload($batch, $kind), $kind);
     }
 
-    public function deliverIfNeeded(DeferredSubagentBatchProjectionDTO $batch): bool
+    public function deliver(DeferredSubagentBatchProjectionDTO $batch): void
     {
-        if ($batch->aggregateProgressRevision <= $batch->deliveredProgressRevision) {
-            return false;
+        if ($this->appendProgress($batch, $this->snapshotFactory->buildNormalPayload($batch))) {
+            $this->markDeliveredRevision($batch);
         }
-
-        if ([] === $batch->children) {
-            return false;
-        }
-
-        $payload = $this->snapshotFactory->buildNormalPayload($batch);
-
-        return $this->appendProgress($batch, $payload, 'deferred_subagent_batch.parent_progress_append_failed')
-            && $this->markDeliveredRevision($batch);
     }
 
-    private function appendProgress(DeferredSubagentBatchProjectionDTO $batch, SubagentProgressSnapshotDTO $payload, string $failureEventType, ?DeferredSubagentInterruptionKindEnum $kind = null): bool
+    private function appendProgress(DeferredSubagentBatchProjectionDTO $batch, SubagentProgressSnapshotDTO $payload, ?DeferredSubagentInterruptionKindEnum $kind = null): bool
     {
-        try {
-            return $this->progressEventAppender->append(
-                parentRunId: $batch->parentRunId,
-                parentTurnNo: $batch->parentTurnNo,
-                parentToolCallId: $batch->parentToolCallId,
-                parentOrderIndex: $batch->parentOrderIndex,
-                toolName: $this->identities->launchToolName($batch->parentRunId, $batch->parentToolCallId, $payload->agentRunId),
-                progress: $payload,
-                lifecycleId: $batch->lifecycleId,
-                revision: $batch->aggregateProgressRevision,
-                interruptionKind: $kind?->value,
-            );
-        } catch (\Throwable $exception) {
-            $this->logger->warning($failureEventType, [
-                'batch_lifecycle_id' => $batch->lifecycleId,
-                'parent_run_id' => $batch->parentRunId,
-                'tool_call_id' => $batch->parentToolCallId,
-                'component' => 'agent.execution',
-                'event_type' => $failureEventType,
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
-        }
+        return $this->progressEventAppender->append(
+            parentRunId: $batch->parentRunId,
+            parentTurnNo: $batch->parentTurnNo,
+            parentToolCallId: $batch->parentToolCallId,
+            parentOrderIndex: $batch->parentOrderIndex,
+            toolName: $this->identities->launchToolName($batch->parentRunId, $batch->parentToolCallId, $payload->agentRunId),
+            progress: $payload,
+            lifecycleId: $batch->lifecycleId,
+            revision: $batch->aggregateProgressRevision,
+            interruptionKind: $kind?->value,
+        );
     }
 
-    private function markDeliveredRevision(DeferredSubagentBatchProjectionDTO $batch): bool
+    private function markDeliveredRevision(DeferredSubagentBatchProjectionDTO $batch): void
     {
         $current = $this->batchRepository->findEntityByLifecycleId($batch->lifecycleId)
             ?? throw new \RuntimeException('Deferred subagent batch disappeared during progress delivery.');
         if ($current->deliveredProgressRevision >= $batch->aggregateProgressRevision) {
-            return true;
-        }
-        try {
-            $this->batchRepository->markDeliveredProgressRevision(
-                batchLifecycleId: $batch->lifecycleId,
-                deliveredProgressRevision: $batch->aggregateProgressRevision,
-                expectedProjectionVersion: $current->projectionVersion,
-            );
-        } catch (OptimisticLockException $exception) {
-            $this->logger->warning('deferred_subagent_batch.delivered_progress_revision_conflict', [
-                'batch_lifecycle_id' => $batch->lifecycleId,
-                'parent_run_id' => $batch->parentRunId,
-                'tool_call_id' => $batch->parentToolCallId,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.delivered_progress_revision_conflict',
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
+            return;
         }
 
-        return true;
+        $this->batchRepository->markDeliveredProgressRevision(
+            batchLifecycleId: $batch->lifecycleId,
+            deliveredProgressRevision: $batch->aggregateProgressRevision,
+            expectedProjectionVersion: $current->projectionVersion,
+        );
     }
 }

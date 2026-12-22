@@ -20,7 +20,6 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\ChildExtensionSelectionService;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionCatalog;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
@@ -28,8 +27,8 @@ use Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
-use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -140,7 +139,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
                 producingModel: 'test-model',
                 agentsContext: $agentsContext,
             ),
-        ), static fn () => $service->execute($parentRunId, 'gf05-scout', 'Inspect layout contract'));
+        ), static fn () => $service->launch('gf05-scout', 'Inspect layout contract'));
 
         $this->assertNotNull($pipelineRunner->lastStartInput);
         $canonical = $pipelineRunner->lastStartInput->messages;
@@ -213,7 +212,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             runId: $parentRunId, turnNo: 1, toolCallId: 'cli-child', toolName: 'subagent',
             cancellationToken: new NullCancellationToken(), timeoutSeconds: 120, orderIndex: 0, parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(producingRunId: $parentRunId, producingTurnNo: 1, producingModel: 'test-model', agentsContext: ''),
-        ), static fn () => $service->execute($parentRunId, 'cli-worker', 'Edit a file'));
+        ), static fn () => $service->launch('cli-worker', 'Edit a file'));
 
         // A child with every tool has bash, so its system prompt's CLI section lists what `hatfield tools` reaches.
         $childRunId = $pipelineRunner->lastStartInput?->runId ?? '';
@@ -323,7 +322,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
                 producingModel: 'test-model',
                 agentsContext: '',
             ),
-        ), static fn () => $service->execute('parent-mcp', 'gf05-mcp', 'Use MCP tool'));
+        ), static fn () => $service->launch('gf05-mcp', 'Use MCP tool'));
 
         $systemText = PromptContractTestSupport::messageText($pipelineRunner->lastStartInput->messages[0]);
         $this->assertStringContainsString('<tool name="read">', $systemText);
@@ -421,7 +420,7 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
                 producingModel: 'test-model',
                 agentsContext: '',
             ),
-        ), static fn () => $service->execute('parent-no-agents-def', 'gf05-worker', 'Task'));
+        ), static fn () => $service->launch('gf05-worker', 'Task'));
 
         foreach ($pipelineRunner->lastStartInput->messages as $message) {
             $this->assertNotSame(
@@ -439,11 +438,11 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
         AgentDefinitionCatalog $catalog,
         ?ToolRegistry $registry = null,
         ?ExecuteToolCall $prepare = null,
-    ): SubagentExecutionService {
+    ): DeferredSubagentBatchLaunchService {
         $registry ??= self::getContainer()->get(ToolRegistry::class);
         $policy = new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig());
 
-        return Support\SubagentExecutionServiceFactory::build([
+        return Support\DeferredSubagentBatchLaunchServiceFactory::build([
             'catalog' => $catalog,
             'policyResolver' => $policy,
             'promptBuilder' => new AgentPromptBuilder(self::getContainer()->get(SystemPromptBuilder::class)),
@@ -454,7 +453,6 @@ final class SubagentPromptUserContextContractTest extends IsolatedKernelTestCase
             'eventStore' => $eventStore,
             'metadataReader' => new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
             'relationshipReader' => StubRunRelationshipReader::topLevel($parentState->runId),
-            'childRunDirectory' => self::getContainer()->get(AgentChildRunDirectory::class),
             'contextAccessor' => self::getContainer()->get(StackToolExecutionContextAccessor::class),
             'logger' => self::getContainer()->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),

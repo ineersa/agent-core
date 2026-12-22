@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Messenger;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchHandler;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\DeferredSubagentBatchInterruptionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleHandler;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnHandler;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleHandler;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -81,20 +81,20 @@ final class DeferredSubagentRunControlHandlersWiringTest extends IsolatedKernelT
                 new DeliverDeferredSubagentBatchLifecycleMessage(
                     batchLifecycleId: 'batch-wiring-deliver',
                 ),
-                DeliverDeferredSubagentBatchLifecycleHandler::class,
+                DeferredSubagentBatchLifecycleDeliveryService::class,
             ],
             'InterruptDeferredSubagentBatchMessage' => [
                 new InterruptDeferredSubagentBatchMessage(
                     batchLifecycleId: 'batch-wiring-interrupt',
                     kind: DeferredSubagentInterruptionKindEnum::Timeout,
                 ),
-                InterruptDeferredSubagentBatchHandler::class,
+                DeferredSubagentBatchInterruptionService::class,
             ],
             'RecoverDeferredSubagentBatchLifecycleMessage' => [
                 new RecoverDeferredSubagentBatchLifecycleMessage(
                     batchLifecycleId: 'batch-wiring-recover',
                 ),
-                RecoverDeferredSubagentBatchLifecycleHandler::class,
+                DeferredSubagentBatchRecoveryService::class,
             ],
         ];
     }

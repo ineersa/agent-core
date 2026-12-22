@@ -65,7 +65,7 @@ final class AgentArtifactRetrievalService
             AgentRetrieveModeEnum::History => ['messages' => $childState->historyRecords ?? [], 'eligible_message_count' => $childState->eligibleMessageCount ?? 0],
             AgentRetrieveModeEnum::HandoffHistory => $this->handoffHistory($entry, $args->trimmedHandoffId()),
             // Internal identities stay available for diagnostics only.
-            AgentRetrieveModeEnum::Debug => ['artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId, 'parent_run_id' => $entry->parentRunId, 'artifact_dir' => $entry->paths->artifactDir, 'metadata_path' => $entry->paths->metadataPath, 'events_path' => $entry->paths->eventsPath],
+            AgentRetrieveModeEnum::Debug => ['artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId, 'parent_run_id' => $entry->parentRunId, 'artifact_dir' => $entry->paths->artifactDir, 'events_path' => $entry->paths->eventsPath],
         };
     }
 
@@ -78,7 +78,7 @@ final class AgentArtifactRetrievalService
                 $metadata[$key] = $date->format(\DateTimeInterface::ATOM);
             }
         }
-        foreach (['summary' => $entry->summary, 'failure_reason' => $entry->failureReason, 'needs_clarification' => $entry->needsClarification] as $key => $text) {
+        foreach (['summary' => $entry->summary, 'failure_reason' => $entry->failureReason] as $key => $text) {
             if (null !== $text && '' !== trim($text)) {
                 $metadata[$key] = $this->truncateLine($text, 500);
             }

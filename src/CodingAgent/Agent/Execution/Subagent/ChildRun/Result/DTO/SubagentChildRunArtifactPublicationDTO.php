@@ -14,7 +14,6 @@ final readonly class SubagentChildRunArtifactPublicationDTO
         public AgentArtifactStatusEnum $status,
         public ?string $summary,
         public ?string $failureReason,
-        public ?string $needsClarification,
         public string $handoffContent,
         public ?string $handoffId,
     ) {

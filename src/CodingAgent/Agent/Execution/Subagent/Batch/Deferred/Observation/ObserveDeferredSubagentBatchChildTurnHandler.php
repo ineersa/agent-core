@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation;
 
-use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
@@ -15,7 +14,6 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\Exception\ExceptionInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 #[AsMessageHandler(bus: 'agent.command.bus')]
@@ -90,7 +88,7 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
                 'component' => 'agent.execution',
                 'event_type' => 'deferred_subagent_batch.child_event_gap',
             ]);
-            $this->enqueueRecovery($message->batchLifecycleId);
+            $this->commandBus->dispatch(new RecoverDeferredSubagentBatchLifecycleMessage($message->batchLifecycleId));
 
             return;
         }
@@ -114,57 +112,18 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
 
         $bumpRevision = !$parentSettled && $updated->lastCommittedSeq > $cursor;
 
-        try {
-            $this->batchRepository->applyBatchChildLifecycleProjection(
-                batchLifecycleId: $message->batchLifecycleId,
-                batchIndex: $message->batchIndex,
-                projection: $updated,
-                childEventCursor: $updated->lastCommittedSeq,
-                expectedChildProjectionVersion: $child->projectionVersion,
-                expectedBatchProjectionVersion: $batch->projectionVersion,
-                bumpAggregateRevision: $bumpRevision,
-            );
-        } catch (OptimisticLockException $exception) {
-            $this->logger->warning('deferred_subagent_batch.child_projection_version_conflict', [
-                'batch_lifecycle_id' => $message->batchLifecycleId,
-                'child_run_id' => $message->childRunId,
-                'batch_index' => $message->batchIndex,
-                'cursor' => $cursor,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.child_projection_version_conflict',
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
-        } catch (\RuntimeException $exception) {
-            if (!str_contains($exception->getMessage(), 'projection version conflict')) {
-                throw $exception;
-            }
-
-            $this->logger->warning('deferred_subagent_batch.child_projection_persist_failed', [
-                'batch_lifecycle_id' => $message->batchLifecycleId,
-                'child_run_id' => $message->childRunId,
-                'batch_index' => $message->batchIndex,
-                'cursor' => $cursor,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.child_projection_persist_failed',
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
-        }
+        $this->batchRepository->applyBatchChildLifecycleProjection(
+            batchLifecycleId: $message->batchLifecycleId,
+            batchIndex: $message->batchIndex,
+            projection: $updated,
+            childEventCursor: $updated->lastCommittedSeq,
+            expectedChildProjectionVersion: $child->projectionVersion,
+            expectedBatchProjectionVersion: $batch->projectionVersion,
+            bumpAggregateRevision: $bumpRevision,
+        );
 
         if (!$parentSettled) {
             $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($message->batchLifecycleId));
-        }
-    }
-
-    private function enqueueRecovery(string $batchLifecycleId): void
-    {
-        try {
-            $this->commandBus->dispatch(new RecoverDeferredSubagentBatchLifecycleMessage($batchLifecycleId));
-        } catch (ExceptionInterface $exception) {
-            throw new \RuntimeException('Failed to enqueue deferred subagent batch lifecycle recovery after child event gap.', previous: $exception);
         }
     }
 

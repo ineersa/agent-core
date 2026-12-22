@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\DTO\SubagentChildRunArtifactPublicationDTO;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Uid\Uuid;
 
 final class SubagentChildRunArtifactFinalizer
@@ -17,6 +18,7 @@ final class SubagentChildRunArtifactFinalizer
         private readonly AgentArtifactRegistry $artifactRegistry,
         private readonly SubagentChildRunHandoffRenderer $handoffRenderer,
         private readonly LoggerInterface $logger,
+        private readonly ClockInterface $clock,
     ) {
     }
 
@@ -33,7 +35,6 @@ final class SubagentChildRunArtifactFinalizer
             status: $outcome->status,
             summary: $outcome->summary,
             failureReason: $outcome->failureReason,
-            needsClarification: $outcome->needsClarification,
             agentId: $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId),
             agentName: $identity->displayName,
             childPresentation: $outcome->childPresentation,
@@ -41,7 +42,7 @@ final class SubagentChildRunArtifactFinalizer
 
         $reference = [
             $identity->childRunId, $outcome->terminalEventCursor, $outcome->status->value,
-            $outcome->summary, $outcome->failureReason, $outcome->needsClarification, $handoff,
+            $outcome->summary, $outcome->failureReason, $handoff,
         ];
         if (null !== $sourceId) {
             $reference[] = $sourceId;
@@ -52,7 +53,6 @@ final class SubagentChildRunArtifactFinalizer
             status: $outcome->status,
             summary: $outcome->summary,
             failureReason: $outcome->failureReason,
-            needsClarification: $outcome->needsClarification,
             handoffContent: $handoff,
             handoffId: null === $sourceId && null === $outcome->terminalEventCursor ? null : Uuid::v5(
                 Uuid::fromString(Uuid::NAMESPACE_URL), json_encode($reference, \JSON_THROW_ON_ERROR),
@@ -68,10 +68,9 @@ final class SubagentChildRunArtifactFinalizer
             parentRunId: $identity->parentRunId,
             artifactId: $identity->artifactId,
             status: $publication->status,
-            completedAt: new \DateTimeImmutable(),
+            completedAt: $this->clock->now(),
             summary: $publication->summary,
             failureReason: $publication->failureReason,
-            needsClarification: $publication->needsClarification,
             handoffContent: $publication->handoffContent,
             handoffId: $publication->handoffId,
         );

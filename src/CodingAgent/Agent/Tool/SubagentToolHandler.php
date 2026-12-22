@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Tool;
 
-use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
-use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
-use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Tool\DTO\SubagentArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
@@ -16,7 +14,7 @@ use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 /**
  * Execution handler for the `subagent` tool.
  *
- * Resolves SubagentExecutionService only at invocation time through a lazy
+ * Resolves the launch service only at invocation time through a lazy
  * service closure so ToolRegistry can register the tool definition without
  * constructing the heavy subagent execution graph at container compile time.
  */
@@ -27,10 +25,9 @@ final class SubagentToolHandler
     public const string DESCRIPTION = 'Launch one child from an agent definition. Results identify its actual model and reasoning level.';
 
     public function __construct(
-        private readonly StackToolExecutionContextAccessor $contextAccessor,
         private readonly ToolRuntime $toolRuntime,
-        /** @var \Closure(): SubagentExecutionService resolved only on invoke */
-        private readonly \Closure $executionService,
+        /** @var \Closure(): DeferredSubagentBatchLaunchService resolved only on invoke */
+        private readonly \Closure $launchService,
     ) {
     }
 
@@ -38,24 +35,11 @@ final class SubagentToolHandler
         #[MapToolArguments]
         SubagentArgumentsDTO $arguments,
     ): DeferredToolCompletionOutcome {
-        return $this->toolRuntime->run(function () use ($arguments): DeferredToolCompletionOutcome {
-            $context = $this->contextAccessor->current();
-            if (null === $context) {
-                throw new ToolCallException('The subagent tool requires an active parent run context. Subagents cannot be launched outside a session.', retryable: false);
-            }
-
-            $parentRunId = $context->runId();
-            if ('' === $parentRunId) {
-                throw new ToolCallException('Subagent tool requires a valid parent run ID. No run context is active.', retryable: false);
-            }
-
-            return ($this->executionService)()->execute(
-                parentRunId: $parentRunId,
-                agentName: trim($arguments->agent),
-                task: trim($arguments->task),
-                model: $arguments->model,
-                reasoning: $arguments->reasoning,
-            );
-        });
+        return $this->toolRuntime->run(fn (): DeferredToolCompletionOutcome => ($this->launchService)()->launch(
+            agentName: trim($arguments->agent),
+            task: trim($arguments->task),
+            model: $arguments->model,
+            reasoning: $arguments->reasoning,
+        ));
     }
 }

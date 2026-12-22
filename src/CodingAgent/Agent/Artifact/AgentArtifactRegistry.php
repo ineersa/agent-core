@@ -7,7 +7,9 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\CodingAgent\Utility\AtomicFileWriterException;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Uid\UuidV7;
@@ -18,12 +20,11 @@ use function Amp\delay;
 /**
  * File-backed parent-scoped agent artifact registry.
  *
- * Stores a registry.json and per-child metadata.json under:
+ * Stores a registry.json and per-child files under:
  *
  *   .hatfield/sessions/<parentRunId>/artifacts/agents/
  *     registry.json           — canonical entry list
  *     <artifactId>/
- *       metadata.json         — per-child identity/status/timestamps
  *       events.jsonl          — canonical RunEvent stream (AgentChildRunEventStore)
  *       handoffs/
  *         index.json          — immutable handoff entries (id, created_at, status, summary, path)
@@ -60,13 +61,13 @@ final class AgentArtifactRegistry
         private readonly NormalizerInterface&DenormalizerInterface $serializer,
         private readonly ValidatorInterface $validator,
         private readonly LockFactory $lockFactory,
+        private readonly ClockInterface $clock,
         private readonly AgentIdFactory $agentIds = new AgentIdFactory(),
     ) {
     }
 
     /**
-     * Reserve an agent artifact entry, its directory, metadata file,
-     * and empty handoffs/ index.
+     * Reserve an agent artifact entry, its directory and empty handoffs/ index.
      *
      * Adds the entry to the registry.  The artifact starts in Pending
      * status; caller should transition to Running when the child run
@@ -96,10 +97,7 @@ final class AgentArtifactRegistry
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
         $this->pathResolver->validatePathComponent($agentRunId, 'agentRunId');
 
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             $entries = $this->loadRegistry($parentRunId);
@@ -123,7 +121,9 @@ final class AgentArtifactRegistry
             $this->assertAgentIdAvailable($parentRunId, $entries);
             $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
             $entries[] = $entry;
-            $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
+            $this->ensureArtifactDir($parentRunId, $artifactId);
+            $this->ensureEmptyHandoffsIndex($parentRunId, $artifactId);
+            $this->writeRegistry($parentRunId, $entries);
             $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
 
             return $entry;
@@ -135,8 +135,7 @@ final class AgentArtifactRegistry
     /**
      * Update an existing artifact entry.
      *
-     * Only the status, timestamps, summary, and error/clarification
-     * fields are mutable — identity fields (artifactId, parentRunId,
+     * Only the status, timestamps, summary, and error fields are mutable — identity fields (artifactId, parentRunId,
      * agentRunId, agentName, paths, createdAt) are preserved from the
      * existing entry.
      *
@@ -145,8 +144,8 @@ final class AgentArtifactRegistry
      * be cleared back to null after it has been set.  This matches the
      * write-once-forward lifecycle model.
      *
-     * The registry and metadata file are kept in sync. If the artifact ID is
-     * not found, the registry is unchanged and the method returns null.
+     * If the artifact ID is not found, the registry is unchanged and the
+     * method returns null.
      * An optional handoff is committed under the same lock. Repeated source IDs
      * retain their completion time without appending another handoff.
      * A new source ID starts a new outcome; replaying an older
@@ -163,17 +162,13 @@ final class AgentArtifactRegistry
         ?\DateTimeImmutable $completedAt = null,  // sentinel: null = no change
         ?string $summary = null,                   // sentinel: null = no change
         ?string $failureReason = null,             // sentinel: null = no change
-        ?string $needsClarification = null,        // sentinel: null = no change
         ?string $handoffContent = null,
         ?string $handoffId = null,
     ): ?AgentArtifactEntryDTO {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
 
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             $entries = $this->loadRegistry($parentRunId);
@@ -194,11 +189,6 @@ final class AgentArtifactRegistry
                         && $publicationSequence <= $entry->terminalPublicationSequence) {
                         // Resume preserves this watermark. Replaying an older publication
                         // must not restore its terminal status over a newer attempt.
-                        // Repair sidecars from the current entry, not the replayed outcome.
-                        if (!$this->metadataMatches($parentRunId, $entry)) {
-                            $this->writeMetadata($parentRunId, $entry);
-                        }
-
                         return $entry;
                     }
                 }
@@ -215,7 +205,6 @@ final class AgentArtifactRegistry
                     completedAt: $completedAt ?? $entry->completedAt,
                     summary: $summary ?? $entry->summary,
                     failureReason: $failureReason ?? $entry->failureReason,
-                    needsClarification: $needsClarification ?? $entry->needsClarification,
                     terminalPublicationSequence: $publicationSequence,
                 );
 
@@ -223,9 +212,6 @@ final class AgentArtifactRegistry
 
                 // Registry status is the resume admission boundary. Publish it last:
                 // a crash beforehand leaves a staged handoff that retry can finish.
-                if (!$this->metadataMatches($parentRunId, $updated)) {
-                    $this->writeMetadata($parentRunId, $updated);
-                }
                 if (null === $handoffId || $this->normalizeEntry($updated) !== $this->normalizeEntry($entry)) {
                     $this->writeRegistry($parentRunId, $entries);
                 }
@@ -248,7 +234,7 @@ final class AgentArtifactRegistry
     }
 
     /**
-     * Atomically promote Pending/NeedsClarification to Running under the parent artifact lock.
+     * Atomically promote Pending to Running under the parent artifact lock.
      *
      * Running and terminal statuses are left unchanged so a concurrent terminal write cannot be
      * regressed by a later forward-only promotion.
@@ -261,10 +247,7 @@ final class AgentArtifactRegistry
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
 
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             $entries = $this->loadRegistry($parentRunId);
@@ -275,22 +258,7 @@ final class AgentArtifactRegistry
                     continue;
                 }
 
-                if (\in_array($entry->status, [
-                    AgentArtifactStatusEnum::Completed,
-                    AgentArtifactStatusEnum::Failed,
-                    AgentArtifactStatusEnum::Cancelled,
-                ], true)) {
-                    return $entry;
-                }
-
-                if (AgentArtifactStatusEnum::Running === $entry->status) {
-                    return $entry;
-                }
-
-                if (!\in_array($entry->status, [
-                    AgentArtifactStatusEnum::Pending,
-                    AgentArtifactStatusEnum::NeedsClarification,
-                ], true)) {
+                if (AgentArtifactStatusEnum::Pending !== $entry->status) {
                     return $entry;
                 }
 
@@ -306,7 +274,6 @@ final class AgentArtifactRegistry
                     completedAt: $entry->completedAt,
                     summary: $entry->summary,
                     failureReason: $entry->failureReason,
-                    needsClarification: $entry->needsClarification,
                     terminalPublicationSequence: $entry->terminalPublicationSequence,
                 );
 
@@ -320,7 +287,6 @@ final class AgentArtifactRegistry
             }
 
             $this->writeRegistry($parentRunId, $entries);
-            $this->writeMetadata($parentRunId, $updated);
 
             return $updated;
         } finally {
@@ -431,10 +397,7 @@ final class AgentArtifactRegistry
     {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
 
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             return $this->loadRegistry($parentRunId);
@@ -450,11 +413,8 @@ final class AgentArtifactRegistry
         if ($this->childIdsParent !== $parentRunId) {
             $this->clearChildIdsSnapshot();
         }
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
+        $lock = $this->lock($parentRunId);
         try {
-            while (!$lock->acquire(false)) {
-                delay(0.02);
-            }
             $path = $this->pathResolver->registryPath($parentRunId);
             clearstatcache(true, $path);
             if (!is_file($path)) {
@@ -537,10 +497,7 @@ final class AgentArtifactRegistry
     public function beginParentLifetime(string $parentRunId): void
     {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             $lifetime = $this->readParentLifetimes($parentRunId);
@@ -564,10 +521,7 @@ final class AgentArtifactRegistry
     {
         $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
         $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
+        $lock = $this->lock($parentRunId);
 
         try {
             $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
@@ -658,6 +612,17 @@ final class AgentArtifactRegistry
         throw new \InvalidArgumentException(\sprintf('No handoff "%s" for artifact "%s".', $handoffId, $artifactId));
     }
 
+    /** The parent's registry lock, held on return. */
+    private function lock(string $parentRunId): LockInterface
+    {
+        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
+        while (!$lock->acquire()) {
+            delay(0.02);
+        }
+
+        return $lock;
+    }
+
     private function clearChildIdsSnapshot(): void
     {
         if (\is_resource($this->childIdsHandle)) {
@@ -697,7 +662,6 @@ final class AgentArtifactRegistry
         string $agentRunId,
         string $agentName,
     ): AgentArtifactEntryDTO {
-        $now = new \DateTimeImmutable();
         $paths = AgentArtifactPathsDTO::forArtifactId($artifactId);
 
         return new AgentArtifactEntryDTO(
@@ -707,27 +671,8 @@ final class AgentArtifactRegistry
             agentName: $agentName,
             status: AgentArtifactStatusEnum::Pending,
             paths: $paths,
-            createdAt: $now,
+            createdAt: $this->clock->now(),
         );
-    }
-
-    /**
-     * @param list<AgentArtifactEntryDTO> $entries
-     */
-    private function persistPendingEntry(
-        string $parentRunId,
-        string $artifactId,
-        AgentArtifactEntryDTO $entry,
-        array $entries,
-    ): void {
-        $this->ensureArtifactDir($parentRunId, $artifactId);
-        $this->ensureEmptyHandoffsIndex($parentRunId, $artifactId);
-
-        // Write the canonical registry first — if a later sidecar write
-        // fails, the canonical registry is still correct.  metadata.json
-        // is not authoritative; retries can repair this inspectable sidecar.
-        $this->writeRegistry($parentRunId, $entries);
-        $this->writeMetadata($parentRunId, $entry);
     }
 
     /**
@@ -817,34 +762,6 @@ final class AgentArtifactRegistry
     }
 
     /**
-     * Write per-child metadata.json.
-     *
-     * metadata.json is an inspectable sidecar for external tooling.
-     * registry.json remains the canonical load source —
-     * metadata.json is compared only to detect incomplete sidecar persistence.
-     */
-    private function metadataMatches(string $parentRunId, AgentArtifactEntryDTO $entry): bool
-    {
-        $path = $this->pathResolver->absolutePath($parentRunId, $entry->paths->metadataPath);
-
-        return is_file($path) && is_readable($path)
-            && file_get_contents($path) === json_encode($this->normalizeEntry($entry), \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR);
-    }
-
-    private function writeMetadata(string $parentRunId, AgentArtifactEntryDTO $entry): void
-    {
-        $path = $this->pathResolver->absolutePath($parentRunId, $entry->paths->metadataPath);
-
-        $json = json_encode($this->normalizeEntry($entry), \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR);
-
-        try {
-            AtomicFileWriter::write($path, $json, fileMode: SessionAgentArtifactPathResolver::FILE_PERMISSIONS);
-        } catch (AtomicFileWriterException $exception) {
-            throw new \RuntimeException(\sprintf('Failed to write metadata.json for artifact "%s" parent "%s".', $entry->artifactId, $parentRunId), previous: $exception);
-        }
-    }
-
-    /**
      * Append one immutable handoff file + index entry and return its publication sequence.
      * Caller must hold the parent lock. Sequence allocation does not depend on wall-clock order.
      */
@@ -891,7 +808,7 @@ final class AgentArtifactRegistry
             'id' => $handoffId,
             'publication_sequence' => $publicationSequence,
             // Deterministic terminal IDs are not time-ordered like UUIDv7.
-            'created_at' => (new \DateTimeImmutable())->format('Y-m-d\TH:i:s.uP'),
+            'created_at' => $this->clock->now()->format('Y-m-d\TH:i:s.uP'),
             'status' => $status?->value,
             'summary' => $summary,
             'path' => $relative,
@@ -907,7 +824,7 @@ final class AgentArtifactRegistry
 
     /**
      * Ensure handoffs/ exists with an empty index.json (create-time placeholder).
-     * Caller must already hold the parent lock when used from persistPendingEntry.
+     * Caller must already hold the parent lock.
      */
     private function ensureEmptyHandoffsIndex(string $parentRunId, string $artifactId): void
     {
@@ -1129,7 +1046,7 @@ final class AgentArtifactRegistry
     /**
      * Normalize an entry for JSON storage using Symfony Serializer.
      *
-     * Produces a snake_case array suitable for registry.json or metadata.json.
+     * Produces a snake_case array suitable for registry.json.
      *
      * @return array<string, mixed>
      */
@@ -1167,7 +1084,6 @@ final class AgentArtifactRegistry
         // Validate stored paths match the canonical paths for this artifact ID.
         $expectedPaths = AgentArtifactPathsDTO::forArtifactId($entry->artifactId);
         if ($entry->paths->artifactDir !== $expectedPaths->artifactDir
-            || $entry->paths->metadataPath !== $expectedPaths->metadataPath
             || $entry->paths->eventsPath !== $expectedPaths->eventsPath
         ) {
             throw new \RuntimeException(\sprintf('Registry entry for parent run "%s" artifact "%s" has unexpected paths.', $parentRunId, $entry->artifactId));

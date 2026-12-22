@@ -18,7 +18,6 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\ChildExtensionSelectionService;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionCatalog;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
@@ -26,8 +25,8 @@ use Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
-use Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -140,7 +139,7 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
                 producingModel: 'test-model',
                 agentsContext: $agentsContext,
             ),
-        ), static fn () => $service->execute($parentRunId, 'gf05-scout', 'Verify inherited AGENTS context'));
+        ), static fn () => $service->launch('gf05-scout', 'Verify inherited AGENTS context'));
 
         $this->assertNotNull($childRunner->lastStartInput);
         $childCanonical = $childRunner->lastStartInput->messages;
@@ -174,11 +173,11 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
         EventStoreInterface $childEventStore,
         PipelineCapturingAgentRunner $childRunner,
         ?ExecuteToolCall $prepare = null,
-    ): SubagentExecutionService {
+    ): DeferredSubagentBatchLaunchService {
         $registry = self::getContainer()->get(ToolRegistry::class);
         $policy = new AgentToolPolicyResolver($registry, $this->emptyMcpToolsResolver(), new AgentsConfig());
 
-        return Support\SubagentExecutionServiceFactory::build([
+        return Support\DeferredSubagentBatchLaunchServiceFactory::build([
             'catalog' => new AgentDefinitionCatalog([
                 new AgentDefinitionDTO(
                     name: 'gf05-scout',
@@ -196,7 +195,6 @@ final class Gf05BareAgentsEffectiveContextIntegrationTest extends PerMethodIsola
             'eventStore' => $childEventStore,
             'metadataReader' => new RunStartedMetadataReader($childEventStore, AttributeSerializerValidatorTestFactory::denormalizer()),
             'relationshipReader' => StubRunRelationshipReader::topLevel($parentState->runId),
-            'childRunDirectory' => self::getContainer()->get(AgentChildRunDirectory::class),
             'contextAccessor' => self::getContainer()->get(StackToolExecutionContextAccessor::class),
             'logger' => self::getContainer()->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),

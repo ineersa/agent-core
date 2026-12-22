@@ -59,7 +59,6 @@ $keys = [
     'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',
     'HATFIELD_LLM_TRANSPORT_DSN',
     'HATFIELD_TOOL_TRANSPORT_DSN',
-    'HATFIELD_AGENT_TRANSPORT_DSN',
     'HATFIELD_MCP_TRANSPORT_DSN',
     'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
     'HATFIELD_SQLITE_QUEUE_DATABASE',
@@ -147,7 +146,6 @@ PHP);
             'HATFIELD_RUN_CONTROL_TRANSPORT_DSN',
             'HATFIELD_LLM_TRANSPORT_DSN',
             'HATFIELD_TOOL_TRANSPORT_DSN',
-            'HATFIELD_AGENT_TRANSPORT_DSN',
             'HATFIELD_MCP_TRANSPORT_DSN',
             'HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN',
         ] as $dsnKey) {
@@ -158,7 +156,6 @@ PHP);
         $this->assertStringStartsWith('sqlite-queue://run_control?', $env['HATFIELD_RUN_CONTROL_TRANSPORT_DSN']);
         $this->assertStringStartsWith('sqlite-queue://llm?', $env['HATFIELD_LLM_TRANSPORT_DSN']);
         $this->assertStringStartsWith('sqlite-queue://tool?', $env['HATFIELD_TOOL_TRANSPORT_DSN']);
-        $this->assertStringStartsWith('sqlite-queue://agent?', $env['HATFIELD_AGENT_TRANSPORT_DSN']);
         $this->assertStringStartsWith('sqlite-queue://mcp?', $env['HATFIELD_MCP_TRANSPORT_DSN']);
         $this->assertStringStartsWith('sqlite-queue://extension_agent?', $env['HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN']);
         $this->assertNotSame('', $env['HATFIELD_SQLITE_QUEUE_DATABASE'] ?? '');

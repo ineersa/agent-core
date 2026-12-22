@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Agent\Diagnostics;
+namespace Ineersa\CodingAgent\Session\Diagnostics;
 
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparedEvent;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;

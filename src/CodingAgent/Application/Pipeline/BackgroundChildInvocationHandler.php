@@ -16,10 +16,11 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Symfony\Component\Clock\ClockInterface;
 
 final readonly class BackgroundChildInvocationHandler implements RunMessageHandler
 {
-    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results, private AgentArtifactRegistry $artifacts)
+    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results, private AgentArtifactRegistry $artifacts, private ClockInterface $clock)
     {
     }
 
@@ -80,7 +81,7 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
         // Commit wait detachment and batch settlement in the same transaction;
         // only the lifecycle wakeup and successors wait for lock release.
         return new HandlerResult($result->nextState, $result->events, $result->effects, $result->postCommitEffects, [
-            new DispatchLocalMetadataMessageDTO(new MarkChildBackgroundedDTO($batch->lifecycleId, new \DateTimeImmutable())),
+            new DispatchLocalMetadataMessageDTO(new MarkChildBackgroundedDTO($batch->lifecycleId, $this->clock->now())),
             ...$result->postCommitActions,
             new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId),
         ]);

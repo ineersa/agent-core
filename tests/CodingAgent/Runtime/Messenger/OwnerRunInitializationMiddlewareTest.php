@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
@@ -29,9 +30,6 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchRuntimeStartService;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -174,10 +172,9 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $parent = $this->reserve();
         $identity = new ChildRunIdentityDTO($parent, $this->childId(), 'agent_fresh', 'scout', 'task');
         ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
-        $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->reservePending($identity);
+        $container->get(AgentArtifactRegistry::class)->create($parent, $identity->artifactId, $identity->childRunId, $identity->displayName);
         $input = new StartRunInput([], $identity->childRunId, new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'));
-        $container->get(DeferredSubagentBatchRuntimeStartService::class)->startPrepared($parent, 'launch-call', $identity, new PreparedAgentChildRunDTO($identity, $input));
+        $container->get(AgentRunnerInterface::class)->start($input);
         $queued = $container->get('messenger.transport.run_control')->getSent()[0];
         $this->assertInstanceOf(StartRun::class, $queued->getMessage());
         $artifacts = $container->get(AgentArtifactRegistry::class);
@@ -327,8 +324,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             'task',
         );
         ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
-        $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->reservePending($identity);
+        $container->get(AgentArtifactRegistry::class)->create($parent, $identity->artifactId, $identity->childRunId, $identity->displayName);
 
         $events = $container->get(EventStoreInterface::class);
         $registry = $this->registry();
@@ -338,8 +334,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
                 $identity->childRunId,
                 new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'),
             );
-            $container->get(DeferredSubagentBatchRuntimeStartService::class)
-                ->startPrepared($parent, 'launch-call-'.$kind, $identity, new PreparedAgentChildRunDTO($identity, $input));
+            $container->get(AgentRunnerInterface::class)->start($input);
             $queued = $container->get('messenger.transport.run_control')->getSent()[0];
             $this->assertInstanceOf(StartRun::class, $queued->getMessage());
             $container->get('agent.command.bus')->dispatch($queued->with(new ReceivedStamp('run_control')));

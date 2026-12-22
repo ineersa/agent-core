@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery;
 
-use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -13,11 +12,9 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\Int
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
-use Psr\Log\LoggerInterface;
-use Symfony\Component\Messenger\Exception\ExceptionInterface;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
@@ -31,8 +28,13 @@ final readonly class DeferredSubagentBatchRecoveryService
         private AgentChildRunEventStoreFactory $childEventStoreFactory,
         private DeferredChildRunEventProjector $projector,
         private MessageBusInterface $commandBus,
-        private LoggerInterface $logger,
     ) {
+    }
+
+    #[AsMessageHandler(bus: 'agent.command.bus')]
+    public function __invoke(RecoverDeferredSubagentBatchLifecycleMessage $message): void
+    {
+        $this->recover($message->batchLifecycleId);
     }
 
     public function recover(string $batchLifecycleId): void
@@ -44,11 +46,9 @@ final readonly class DeferredSubagentBatchRecoveryService
         if (null === $batch || null !== $batch->terminalCompletionEnqueuedAt) {
             return;
         }
-        if (null === $batch->completionSource && null !== $batch->interruptionKind) {
-            $this->dispatchInterrupt($batchLifecycleId, $batch->interruptionKind);
-        } else {
-            $this->dispatchDeliver($batchLifecycleId);
-        }
+        $this->commandBus->dispatch(null === $batch->completionSource && null !== $batch->interruptionKind
+            ? new InterruptDeferredSubagentBatchMessage($batchLifecycleId, $batch->interruptionKind)
+            : new DeliverDeferredSubagentBatchLifecycleMessage($batchLifecycleId));
     }
 
     /** Cursor updates only: also safe inside the parent's metadata transaction. */
@@ -118,47 +118,15 @@ final readonly class DeferredSubagentBatchRecoveryService
 
             $bumpRevision = null === $batch->terminalCompletionEnqueuedAt && $updated->lastCommittedSeq > $cursor;
 
-            try {
-                $this->batchRepository->applyBatchChildLifecycleProjection(
-                    batchLifecycleId: $batchLifecycleId,
-                    batchIndex: $child->batchIndex,
-                    projection: $updated,
-                    childEventCursor: $updated->lastCommittedSeq,
-                    expectedChildProjectionVersion: $childEntity->projectionVersion,
-                    expectedBatchProjectionVersion: $batch->projectionVersion,
-                    bumpAggregateRevision: $bumpRevision,
-                );
-            } catch (OptimisticLockException $exception) {
-                $this->logger->warning('deferred_subagent_batch.recovery_projection_version_conflict', [
-                    'batch_lifecycle_id' => $batchLifecycleId,
-                    'child_run_id' => $child->childRunId,
-                    'batch_index' => $child->batchIndex,
-                    'cursor' => $cursor,
-                    'component' => 'agent.execution',
-                    'event_type' => 'deferred_subagent_batch.recovery_projection_version_conflict',
-                    'exception_class' => $exception::class,
-                ]);
-
-                throw $exception;
-            }
-        }
-    }
-
-    private function dispatchDeliver(string $batchLifecycleId): void
-    {
-        try {
-            $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($batchLifecycleId));
-        } catch (ExceptionInterface $exception) {
-            throw new \RuntimeException('Failed to enqueue deferred subagent batch lifecycle delivery after recovery.', previous: $exception);
-        }
-    }
-
-    private function dispatchInterrupt(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
-    {
-        try {
-            $this->commandBus->dispatch(new InterruptDeferredSubagentBatchMessage($batchLifecycleId, $kind));
-        } catch (ExceptionInterface $exception) {
-            throw new \RuntimeException('Failed to enqueue deferred subagent batch interruption after recovery.', previous: $exception);
+            $this->batchRepository->applyBatchChildLifecycleProjection(
+                batchLifecycleId: $batchLifecycleId,
+                batchIndex: $child->batchIndex,
+                projection: $updated,
+                childEventCursor: $updated->lastCommittedSeq,
+                expectedChildProjectionVersion: $childEntity->projectionVersion,
+                expectedBatchProjectionVersion: $batch->projectionVersion,
+                bumpAggregateRevision: $bumpRevision,
+            );
         }
     }
 }

@@ -133,11 +133,9 @@ final class SubagentPathHarness
     /** Runs every queued tool call in its worker, then the owner messages that follow. */
     public function runTools(): void
     {
-        foreach (['tool', 'agent'] as $queue) {
-            while (null !== $envelope = $this->receive($queue)) {
-                $this->toolDeliveries[] = $delivery = $envelope->with(new ReceivedStamp($queue));
-                $this->container->get('agent.execution.bus')->dispatch($delivery);
-            }
+        while (null !== $envelope = $this->receive('tool')) {
+            $this->toolDeliveries[] = $delivery = $envelope->with(new ReceivedStamp('tool'));
+            $this->container->get('agent.execution.bus')->dispatch($delivery);
         }
         $this->pump();
     }
@@ -157,7 +155,7 @@ final class SubagentPathHarness
             }
         };
         $queued ? $this->owner->afterSend = $hook : $this->owner->beforeSend = $hook;
-        $envelope = $this->receive('tool') ?? $this->receive('agent') ?? Assert::fail('No tool call is queued.');
+        $envelope = $this->receive('tool') ?? Assert::fail('No tool call is queued.');
         $this->toolDeliveries[] = $delivery = $envelope->with(new ReceivedStamp('tool'));
         $worker = new \Fiber(fn () => $this->container->get('agent.execution.bus')->dispatch($delivery));
         $worker->start();

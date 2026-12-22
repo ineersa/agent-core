@@ -27,6 +27,7 @@ use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
@@ -71,6 +72,7 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
             serializer: $serializer,
             validator: $validator,
             lockFactory: new LockFactory(new FlockStore()),
+            clock: new NativeClock(),
         );
 
         $this->directory = new AgentChildRunDirectory(
@@ -117,26 +119,6 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
 
         $this->assertSame('failed', $out['status']);
         $this->assertSame('Child attempted unsupported human interaction.', $out['failure_reason']);
-    }
-
-    public function testRetrievesNeedsClarificationMetadataWhenReservedStatusSet(): void
-    {
-        $parent = 'parent-c';
-        $artifactId = 'agent_nc';
-        $childRun = 'child-run-3';
-        $this->registry->create($parent, $artifactId, $childRun, 'scout');
-        $this->registry->update(
-            $parent,
-            $artifactId,
-            status: AgentArtifactStatusEnum::NeedsClarification,
-            needsClarification: 'Reserved future interactive mode note.',
-        );
-
-        $service = $this->makeService();
-        $out = $service->retrieve($parent, $this->args(['agent_id' => $this->registry->agentIdOf($parent, $artifactId), 'mode' => 'metadata']));
-
-        $this->assertSame('needs_clarification', $out['status']);
-        $this->assertSame('Reserved future interactive mode note.', $out['needs_clarification']);
     }
 
     public function testResolvesOnlyAmongTheCallingParentsChildren(): void
@@ -297,7 +279,6 @@ final class AgentArtifactRetrievalServiceTest extends IsolatedKernelTestCase
         $this->assertSame($childRun, $out['agent_run_id']);
         $this->assertSame($parent, $out['parent_run_id']);
         $this->assertSame('artifacts/agents/'.$artifactId, $out['artifact_dir']);
-        $this->assertSame('artifacts/agents/'.$artifactId.'/metadata.json', $out['metadata_path']);
         $this->assertSame('artifacts/agents/'.$artifactId.'/events.jsonl', $out['events_path']);
         $this->assertArrayNotHasKey('handoff_path', $out);
         $this->assertStringNotContainsString($isolatedRoot, json_encode($out, \JSON_THROW_ON_ERROR));

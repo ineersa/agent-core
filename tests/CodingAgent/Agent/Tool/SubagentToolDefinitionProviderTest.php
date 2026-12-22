@@ -16,7 +16,7 @@ final class SubagentToolDefinitionProviderTest extends TestCase
     public function testDefinitionDescribesSingleChildCallsWithoutToolExecutorTimeout(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new SubagentToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
+        $handler = new SubagentToolHandler(new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
         $def = (new SubagentToolDefinitionProvider($handler))->definition();
 
         $this->assertNull($def->timeoutSeconds);

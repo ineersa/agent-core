@@ -38,7 +38,7 @@ flowchart TB
     Controller -->|"Commands via in-process client"| Broker
     RC <-->|"run_control queue: commands, results, transitions"| Broker
     LLM <-->|"llm queue"| Broker
-    Tool <-->|"tool + agent queues"| Broker
+    Tool <-->|"tool queue"| Broker
     MCP <-->|"mcp queue"| Broker
     Extension <-->|"extension_agent queue"| Broker
     Scheduler -->|"Recurring messages, e.g. extension jobs to tool"| Broker

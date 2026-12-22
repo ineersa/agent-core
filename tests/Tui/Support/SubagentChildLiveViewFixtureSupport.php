@@ -57,7 +57,6 @@ final class SubagentChildLiveViewFixtureSupport
                 'created_at' => $now,
                 'paths' => [
                     'artifact_dir' => $artifactRel,
-                    'metadata_path' => $artifactRel.'/metadata.json',
                     'handoff_path' => $artifactRel.'/handoff.md',
                     'events_path' => $artifactRel.'/events.jsonl',
                 ],

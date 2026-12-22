@@ -131,13 +131,11 @@ proof that the child stopped. Steering and child notices use `agent_steer` and
 | Property | Named subagent | Resume |
 |---|---|---|
 | Starting context | Agent definition, task, configured project context | Existing child's retained context plus follow-up |
-| Transport for launch tool | `agent` | `agent` |
 | Identity | New child | Existing child |
 | Role configuration | Named definition | Existing child configuration |
 | Completion | Deferred handoff | New handoff for continued child |
 
-The `agent` transport is only a routing label: the same shared tool consumer reads
-`tool` and `agent`, so launch and resume share its capacity.
+Launch and resume are ordinary `tool` calls and share that consumer's capacity.
 
 A subagent is not a Git branch or worktree operation. Filesystem isolation must be chosen
 by the implementation owner. Separate child identities alone do not prevent concurrent

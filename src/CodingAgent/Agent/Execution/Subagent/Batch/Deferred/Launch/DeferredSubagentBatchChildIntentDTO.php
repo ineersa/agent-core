@@ -23,20 +23,4 @@ final readonly class DeferredSubagentBatchChildIntentDTO
         public ?int $resumeAfterSequence = null,
     ) {
     }
-
-    /**
-     * @return array{batchIndex: int, childRunId: string, artifactId: string, agentName: string, task: string, launchModel: string, launchReasoning: string}
-     */
-    public function toReserveArray(): array
-    {
-        return [
-            'batchIndex' => $this->batchIndex,
-            'childRunId' => $this->childRunId,
-            'artifactId' => $this->artifactId,
-            'agentName' => $this->agentName,
-            'task' => $this->task,
-            'launchModel' => $this->launchModel,
-            'launchReasoning' => $this->launchReasoning,
-        ];
-    }
 }

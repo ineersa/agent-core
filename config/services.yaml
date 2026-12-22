@@ -107,7 +107,7 @@ services:
           label: 'Hatfield 360 (built in)'
           class: Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension
 
-  Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber:
+  Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber:
     arguments:
       $writeDiagnostics: '%app.write_prompt_cache_diagnostics%'
 
@@ -324,12 +324,6 @@ services:
   # LoggingConfig is derived from AppConfig and autowireable.
   Ineersa\CodingAgent\Config\LoggingConfig:
     factory: '@=service("Ineersa\\CodingAgent\\Config\\AppConfig").logging'
-
-  Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO:
-    arguments:
-      $parentCancelSingleReason: 'Parent run cancelled subagent tool.'
-      $singleTimeoutCancelReason: 'Subagent timed out.'
-      $launchAbortCancelReason: 'Subagent launch aborted after failure.'
 
   # Shared project qualification for resource tags and log correlation.
   Ineersa\CodingAgent\Logging\TelemetrySessionKeyProvider:
@@ -629,7 +623,7 @@ services:
     alias: Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore
 
   Ineersa\AgentCore\Contract\ActiveRunContextInterface:
-    alias: Ineersa\CodingAgent\Agent\Artifact\ActiveRunContext
+    alias: Ineersa\CodingAgent\Session\ActiveRunContext
 
 
   Ineersa\AgentCore\Contract\History\HistorySelectionServiceInterface:
@@ -715,7 +709,7 @@ services:
   # Subagent tool: definition provider is tagged; handler resolves execution at invoke time only.
   Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler:
     arguments:
-      $executionService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\SubagentExecutionService'
+      $launchService: !service_closure '@Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService'
 
   Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler:
     arguments:
@@ -1109,11 +1103,9 @@ services:
   Ineersa\CodingAgent\Mcp\Tool\McpToolHandler:
     autowire: false
 
-  # ─── AGENT-07 / MCP-05 ExecuteToolCall routing middleware ──────────
-  # SubagentExecuteToolCallRoutingMiddleware and McpExecuteToolCallRoutingMiddleware
-  # are resource-discovered and autowired; messenger.yaml wires them on agent.execution.bus.
-
-  # ─── AGENT-05 Subagent execution service ──────────────────────────
+  # ─── MCP-05 ExecuteToolCall routing middleware ──────────
+  # McpExecuteToolCallRoutingMiddleware is resource-discovered and autowired;
+  # messenger.yaml wires it on agent.execution.bus.
 
   # Subagent child-run stack: inherited agents context comes from owner-prepared
   # immutable ExecuteToolCall launch context. Canonical parent progress is submitted

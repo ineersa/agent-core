@@ -313,7 +313,7 @@ final class RuntimeEventMapper
     /**
      * Map domain ToolExecutionUpdate → runtime tool_execution.output_delta.
      *
-     * Used by SubagentExecutionService to push inline progress updates
+     * Used to push inline progress updates
      * from child agent runs into the parent's transcript tool result block.
      */
     private function onToolExecutionUpdate(RunEvent $runEvent): RuntimeEvent

@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption;
 
-use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
-use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunBatchLifecyclePolicyDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
@@ -17,8 +14,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Clock\MonotonicClock;
-use Symfony\Component\Messenger\Exception\ExceptionInterface;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
 
@@ -32,12 +28,26 @@ final readonly class DeferredSubagentBatchInterruptionService
         private DeferredSubagentBatchLifecycleDeliveryService $deliveryService,
         private AgentRunnerInterface $agentRunner,
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
-        private ChildRunBatchLifecyclePolicyDTO $lifecyclePolicy,
         private MessageBusInterface $commandBus,
         private LoggerInterface $logger,
         private DeferredSubagentBatchRecoveryService $recovery,
-        private ClockInterface $clock = new MonotonicClock(),
+        private ClockInterface $clock,
     ) {
+    }
+
+    #[AsMessageHandler(bus: 'agent.command.bus')]
+    public function __invoke(InterruptDeferredSubagentBatchMessage $message): void
+    {
+        $this->interrupt($message->batchLifecycleId, $message->kind);
+    }
+
+    public function scheduleTimeout(string $batchLifecycleId, \DateTimeImmutable $deadlineAt): void
+    {
+        $delayMs = max(0, ($deadlineAt->getTimestamp() - $this->clock->now()->getTimestamp()) * 1000);
+        $this->commandBus->dispatch(
+            new InterruptDeferredSubagentBatchMessage($batchLifecycleId, DeferredSubagentInterruptionKindEnum::Timeout),
+            $delayMs > 0 ? [new DelayStamp($delayMs)] : [],
+        );
     }
 
     public function interrupt(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
@@ -52,20 +62,10 @@ final readonly class DeferredSubagentBatchInterruptionService
             return;
         }
 
-        if (DeferredSubagentInterruptionKindEnum::Timeout === $kind && null !== $projection->deadlineAt) {
-            $delayMs = ($projection->deadlineAt->getTimestamp() - $this->clock->now()->getTimestamp()) * 1000;
-            if ($delayMs > 0) {
-                try {
-                    $this->commandBus->dispatch(
-                        new InterruptDeferredSubagentBatchMessage($batchLifecycleId, $kind),
-                        [new DelayStamp($delayMs)],
-                    );
-                } catch (ExceptionInterface $exception) {
-                    throw new \RuntimeException('Failed to reschedule deferred subagent batch timeout interruption.', previous: $exception);
-                }
+        if (DeferredSubagentInterruptionKindEnum::Timeout === $kind && $projection->deadlineAt?->getTimestamp() > $this->clock->now()->getTimestamp()) {
+            $this->scheduleTimeout($batchLifecycleId, $projection->deadlineAt);
 
-                return;
-            }
+            return;
         }
 
         $projection = $this->claimInterruption($batchLifecycleId, $kind);
@@ -79,14 +79,11 @@ final readonly class DeferredSubagentBatchInterruptionService
             return;
         }
 
-        // Cancel reserved/launched children immediately; completion still waits
-        // for generic deferred registration so the parent tool can finish.
-        $deferredStatus = $this->deferredToolCompletionRepository->status($batchLifecycleId);
-        if (null === $deferredStatus) {
-            // Children may already be launched before parent tool registration.
-            // Cancel them immediately on parent-cancel/timeout intent; completion
-            // still waits for deferred registration so the parent tool can finish.
-            $this->cancelStartedChildren($projection, $effectiveKind);
+        // Children may already be launched before parent tool registration.
+        // Cancel them immediately on parent-cancel/timeout intent; completion
+        // still waits for deferred registration so the parent tool can finish.
+        $this->cancelStartedChildren($projection, $effectiveKind);
+        if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)) {
             $this->logger->info('deferred_subagent_batch.interruption_waiting_for_registration', [
                 'batch_lifecycle_id' => $batchLifecycleId,
                 'kind' => $effectiveKind->value,
@@ -96,14 +93,6 @@ final readonly class DeferredSubagentBatchInterruptionService
 
             return;
         }
-
-        if (DeferredToolCompletionStatusEnum::Completed === $deferredStatus && null === $projection->backgroundedAt) {
-            $this->deliveryService->deliver($batchLifecycleId);
-
-            return;
-        }
-
-        $this->cancelStartedChildren($projection, $effectiveKind);
 
         $this->deliveryService->deliver($batchLifecycleId);
     }
@@ -119,24 +108,12 @@ final readonly class DeferredSubagentBatchInterruptionService
             return $projection;
         }
 
-        try {
-            $this->batchRepository->persistInterruptionIntent(
-                batchLifecycleId: $batchLifecycleId,
-                kind: $kind,
-                requestedAt: $this->clock->now(),
-                expectedProjectionVersion: $projection->projectionVersion,
-            );
-        } catch (OptimisticLockException $exception) {
-            $this->logger->warning('deferred_subagent_batch.interruption_intent_conflict', [
-                'batch_lifecycle_id' => $batchLifecycleId,
-                'kind' => $kind->value,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.interruption_intent_conflict',
-                'exception_class' => $exception::class,
-            ]);
-
-            throw $exception;
-        }
+        $this->batchRepository->persistInterruptionIntent(
+            batchLifecycleId: $batchLifecycleId,
+            kind: $kind,
+            requestedAt: $this->clock->now(),
+            expectedProjectionVersion: $projection->projectionVersion,
+        );
 
         return $this->batchRepository->findByLifecycleId($batchLifecycleId);
     }
@@ -145,22 +122,14 @@ final readonly class DeferredSubagentBatchInterruptionService
         DeferredSubagentBatchProjectionDTO $projection,
         DeferredSubagentInterruptionKindEnum $effectiveKind,
     ): void {
-        $policy = $this->lifecyclePolicy;
         $cancelReason = match ($effectiveKind) {
-            DeferredSubagentInterruptionKindEnum::Timeout => $policy->singleTimeoutCancelReason,
-            DeferredSubagentInterruptionKindEnum::ParentCancelled => $policy->parentCancelSingleReason,
+            DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
+            DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
         };
 
         foreach ($projection->children as $child) {
-            if (DeferredSubagentChildLaunchStatusEnum::Failed === $child->launchStatus) {
-                continue;
-            }
-            if (DeferredSubagentChildLaunchStatusEnum::Reserved !== $child->launchStatus
-                && DeferredSubagentChildLaunchStatusEnum::Launched !== $child->launchStatus) {
-                continue;
-            }
-            $cp = $child->childLifecycleProjection;
-            if (null !== $cp && $cp->childStatus->isTerminal()) {
+            if (DeferredSubagentChildLaunchStatusEnum::Failed === $child->launchStatus
+                || true === $child->childLifecycleProjection?->childStatus->isTerminal()) {
                 continue;
             }
 

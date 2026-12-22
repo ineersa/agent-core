@@ -26,7 +26,7 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $finalizer->apply($outcome);
         $completedAt = $registry->get('parent', 'artifact')?->completedAt;
         $root = $this->root();
-        $files = [$root.'/registry.json', $root.'/artifact/metadata.json', $root.'/artifact/handoffs/index.json'];
+        $files = [$root.'/registry.json', $root.'/artifact/handoffs/index.json'];
         $history = $registry->listHandoffHistory('parent', 'artifact');
         $files[] = $root.'/artifact/handoffs/'.$history[0]['id'].'.md';
         (new Filesystem())->touch($files, 1234567890);
@@ -43,7 +43,7 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
 
     public static function statuses(): iterable
     {
-        foreach ([AgentArtifactStatusEnum::Completed, AgentArtifactStatusEnum::Failed, AgentArtifactStatusEnum::Cancelled, AgentArtifactStatusEnum::NeedsClarification] as $status) {
+        foreach ([AgentArtifactStatusEnum::Completed, AgentArtifactStatusEnum::Failed, AgentArtifactStatusEnum::Cancelled] as $status) {
             yield $status->value => [$status];
         }
     }
@@ -57,12 +57,12 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $original = $registry->readHandoff('parent', 'artifact');
         $oldTime = new \DateTimeImmutable('2000-01-01');
         $registry->update('parent', 'artifact', completedAt: $oldTime);
-        $changed = new ChildRunTerminalOutcomeDTO($first->identity, AgentArtifactStatusEnum::Failed, 'changed', 'failure', 'question', terminalEventCursor: 1);
+        $changed = new ChildRunTerminalOutcomeDTO($first->identity, AgentArtifactStatusEnum::Failed, 'changed', 'failure', terminalEventCursor: 1);
         $finalizer->apply($changed);
         $this->assertCount(2, $registry->listHandoffHistory('parent', 'artifact'));
         $this->assertGreaterThan($oldTime, $registry->get('parent', 'artifact')?->completedAt);
         $registry->update('parent', 'artifact', status: AgentArtifactStatusEnum::Running, completedAt: $oldTime);
-        $resumed = new ChildRunTerminalOutcomeDTO($first->identity, AgentArtifactStatusEnum::Failed, 'changed', 'failure', 'question', terminalEventCursor: 2);
+        $resumed = new ChildRunTerminalOutcomeDTO($first->identity, AgentArtifactStatusEnum::Failed, 'changed', 'failure', terminalEventCursor: 2);
         $finalizer->apply($resumed);
         $history = $registry->listHandoffHistory('parent', 'artifact');
         $this->assertCount(3, $history);
@@ -70,14 +70,13 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $this->assertGreaterThan($oldTime, $registry->get('parent', 'artifact')?->completedAt);
     }
 
-    #[DataProvider('partialWrites')]
-    public function testRetryCompletesPartialPersistence(string $blocked): void
+    public function testRetryCompletesPartialPersistence(): void
     {
         $outcome = $this->reserve(AgentArtifactStatusEnum::Completed);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $finalizer = self::getContainer()->get(SubagentChildRunArtifactFinalizer::class);
         $fs = new Filesystem();
-        $path = $this->root().'/artifact/'.$blocked;
+        $path = $this->root().'/artifact/handoffs/index.json';
         $fs->remove($path);
         $fs->mkdir($path);
         try {
@@ -86,7 +85,7 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         } catch (\RuntimeException $exception) {
             $this->assertStringContainsString('Failed to write', $exception->getMessage());
         }
-        // Registry status admits resume only after handoff and metadata are durable.
+        // Registry status admits resume only after the handoff is durable.
         $this->assertSame(AgentArtifactStatusEnum::Pending, $registry->get('parent', 'artifact')?->status);
         $this->assertNull($registry->get('parent', 'artifact')?->completedAt);
         $fs->remove($path);
@@ -94,15 +93,8 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $this->assertSame(AgentArtifactStatusEnum::Completed, $registry->get('parent', 'artifact')?->status);
         $this->assertCount(1, $registry->listHandoffHistory('parent', 'artifact'));
         $this->assertStringContainsString('summary', $registry->readHandoff('parent', 'artifact'));
-        $this->assertFileExists($this->root().'/artifact/metadata.json');
         $finalizer->apply($outcome);
         $this->assertCount(1, $registry->listHandoffHistory('parent', 'artifact'));
-    }
-
-    public static function partialWrites(): iterable
-    {
-        yield 'handoff staged, metadata failed' => ['metadata.json'];
-        yield 'handoff body committed, index failed' => ['handoffs/index.json'];
     }
 
     public function testResumedIdenticalTextRetriesPastAnOlderHandoff(): void
@@ -136,7 +128,7 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $this->assertSame($history, $registry->listHandoffHistory('parent', 'artifact'));
     }
 
-    public function testMissingHandoffAndStaleMetadataAreRepaired(): void
+    public function testMissingHandoffIsRepaired(): void
     {
         $outcome = $this->reserve(AgentArtifactStatusEnum::Completed);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
@@ -145,14 +137,8 @@ final class SubagentChildRunArtifactFinalizerTest extends IsolatedKernelTestCase
         $history = $registry->listHandoffHistory('parent', 'artifact');
         $fs = new Filesystem();
         $fs->remove($this->root().'/artifact/handoffs/'.$history[0]['id'].'.md');
-        $fs->dumpFile($this->root().'/artifact/metadata.json', '{}');
         $finalizer->apply($outcome);
         $this->assertStringContainsString('summary', $registry->readHandoff('parent', 'artifact'));
-        $this->assertCount(1, $registry->listHandoffHistory('parent', 'artifact'));
-        $this->assertStringContainsString('completed', (string) file_get_contents($this->root().'/artifact/metadata.json'));
-        $fs->remove($this->root().'/artifact/metadata.json');
-        $finalizer->apply($outcome);
-        $this->assertFileExists($this->root().'/artifact/metadata.json');
         $this->assertCount(1, $registry->listHandoffHistory('parent', 'artifact'));
     }
 

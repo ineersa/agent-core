@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
+namespace Ineersa\CodingAgent\Tests\Session;
 
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;

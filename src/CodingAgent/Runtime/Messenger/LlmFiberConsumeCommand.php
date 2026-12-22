@@ -39,7 +39,7 @@ use Symfony\Contracts\EventDispatcher\ListenerIntrospectionInterface;
  * ResetServicesListener so shared services survive overlap, renews sqlite-queue
  * leases with a Revolt timer (not SIGALRM), and owns the sqlite-queue native
  * idle WAIT: sleep=0 would otherwise busy-spin, and Transport::waitAny yields
- * through Amp so pending Fibers make progress while the queues are empty.
+ * through Amp so pending Fibers make progress while the queue is empty.
  */
 #[AsCommand(
     name: self::NAME,
@@ -135,18 +135,11 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
         if (!\in_array($transport, ['llm', 'tool'], true)) {
             throw new \InvalidArgumentException('--transport must be llm or tool.');
         }
-        // Keep consuming the durable agent queue after consolidation, including
-        // messages accepted by an older controller before its last shutdown.
-        $transportNames = 'tool' === $transport ? ['tool', 'agent'] : ['llm'];
-        $receivers = [];
-        foreach ($transportNames as $name) {
-            if (!$this->receiverLocator->has($name)) {
-                throw new \RuntimeException(\sprintf('The receiver "%s" does not exist.', $name));
-            }
-            /** @var ReceiverInterface $receiver */
-            $receiver = $this->receiverLocator->get($name);
-            $receivers[$name] = $receiver;
+        if (!$this->receiverLocator->has($transport)) {
+            throw new \RuntimeException(\sprintf('The receiver "%s" does not exist.', $transport));
         }
+        /** @var ReceiverInterface $receiver */
+        $receiver = $this->receiverLocator->get($transport);
         $concurrency = 'tool' === $transport
             ? null
             : self::LLM_ADMISSION_LIMIT;
@@ -159,15 +152,15 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
             $this->logger,
         ));
         $stop = $this->stop = new DeferredCancellation();
-        $wait = self::idleWait($receivers);
-        if (null !== $wait) {
+        // Receivers that are not sqlite-queue transports have no native WAIT.
+        if ($receiver instanceof Transport) {
             // After the other idle listeners, as the stock worker sleeps after them.
-            $eventDispatcher->addListener(WorkerRunningEvent::class, function (WorkerRunningEvent $event) use ($wait, $stop, $transportNames): void {
+            $eventDispatcher->addListener(WorkerRunningEvent::class, function (WorkerRunningEvent $event) use ($receiver, $stop, $transport): void {
                 if (!$event->isWorkerIdle() || $stop->isCancelled()) {
                     return;
                 }
                 try {
-                    $wait($stop);
+                    $receiver->waitAny([$receiver->queueName()], self::IDLE_WAIT_BUDGET_MILLISECONDS, $stop->getCancellation());
                 } catch (CancelledException|TransportException $error) {
                     if (!self::isStopCancellation($stop, $error)) {
                         throw $error;
@@ -176,18 +169,18 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
                         'event_type' => 'llm_fiber_consume.queue_wait_cancelled',
                         'component' => 'llm_fiber_consume',
                         'session_id' => $this->sessionId,
-                        'transport_names' => $transportNames,
+                        'transport_names' => [$transport],
                     ]);
                 }
             }, -10);
         }
         $io = new SymfonyStyle($input, $output);
-        $io->success(\sprintf('Consuming messages from transports "%s" with Fiber concurrency %s.', implode(', ', $transportNames), null === $concurrency ? 'unlimited' : (string) $concurrency));
+        $io->success(\sprintf('Consuming messages from transport "%s" with Fiber concurrency %s.', $transport, null === $concurrency ? 'unlimited' : (string) $concurrency));
         $io->comment('Per-message service reset is disabled for overlapping handlers.');
         $io->comment('Quit the worker with CONTROL-C.');
 
         $this->worker = new Worker(
-            $receivers,
+            [$transport => $receiver],
             $this->routableBus,
             $eventDispatcher,
             $this->logger,
@@ -210,7 +203,7 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
             if (null !== $keepaliveSeconds) {
                 $this->logger?->info('Arming Revolt keepalive timer.', [
                     'interval_seconds' => $keepaliveSeconds,
-                    'transport_names' => $transportNames,
+                    'transport_names' => [$transport],
                 ]);
                 // Revolt timer renews while Amp HTTP Fibers are suspended.
                 $keepaliveWatcher = EventLoop::repeat((float) $keepaliveSeconds, function () use ($keepaliveSeconds): void {
@@ -242,7 +235,7 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
             $this->logger?->critical('llm.consumer.zstd_codec_unavailable', [
                 'component' => 'LlmFiberConsumeCommand',
                 'event_type' => 'consumer.zstd_codec_unavailable',
-                'transport_names' => $transportNames,
+                'transport_names' => [$transport],
                 'exception' => $exception,
             ]);
             $io->error($exception->getMessage());
@@ -259,35 +252,6 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
         }
 
         return Command::SUCCESS;
-    }
-
-    /**
-     * One WAIT across every queue of the worker, on the first receiver's notification
-     * connection. Receivers that are not sqlite-queue transports have no native WAIT.
-     *
-     * @param array<string, ReceiverInterface> $receivers
-     *
-     * @return (\Closure(DeferredCancellation): bool)|null
-     */
-    private static function idleWait(array $receivers): ?\Closure
-    {
-        $owner = null;
-        $queues = [];
-        foreach ($receivers as $receiver) {
-            if (!$receiver instanceof Transport) {
-                return null;
-            }
-            if (null !== $owner && $owner->brokerEndpoint() !== $receiver->brokerEndpoint()) {
-                throw new \LogicException('Fiber execution receivers must share one queue broker.');
-            }
-            $owner ??= $receiver;
-            $queues[] = $receiver->queueName();
-        }
-        if (null === $owner) {
-            return null;
-        }
-
-        return static fn (DeferredCancellation $stop): bool => $owner->waitAny($queues, self::IDLE_WAIT_BUDGET_MILLISECONDS, $stop->getCancellation());
     }
 
     private static function isStopCancellation(DeferredCancellation $stop, \Throwable $error): bool

@@ -15,9 +15,6 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber;
-use Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsStore;
-use Ineersa\CodingAgent\Agent\Diagnostics\SessionPromptCacheInspectionService;
 use Ineersa\CodingAgent\CLI\Session\SessionCacheInspectCommand;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\AiModelDefinition;
@@ -28,6 +25,9 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
+use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber;
+use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsStore;
+use Ineersa\CodingAgent\Session\Diagnostics\SessionPromptCacheInspectionService;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
@@ -41,6 +41,7 @@ use Symfony\AI\Platform\Message\SystemMessage;
 use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\AI\Platform\Tool\ExecutionReference;
 use Symfony\AI\Platform\Tool\Tool;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -414,6 +415,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             serializer: $serializer,
             validator: (new ValidatorBuilder())->enableAttributeMapping()->getValidator(),
             lockFactory: new LockFactory(new FlockStore()),
+            clock: new NativeClock(),
         );
     }
 

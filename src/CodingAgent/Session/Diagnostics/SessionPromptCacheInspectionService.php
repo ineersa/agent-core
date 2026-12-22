@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Ineersa\CodingAgent\Agent\Diagnostics;
+namespace Ineersa\CodingAgent\Session\Diagnostics;
 
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;

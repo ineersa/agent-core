@@ -10,9 +10,7 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\CodingAgent\Agent\ChildExtensionSelectionService;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\AgentChildLaunchContextDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
@@ -72,19 +70,18 @@ final class SubagentChildLaunchInputFactory
     }
 
     /**
-     * @param list<string>                                 $allowedTools
-     * @param array<string, mixed>                         $mcp
-     * @param array{model: string, reasoning: string}|null $launch       Launch identity already resolved and reserved for this child; null resolves it from the definition
+     * @param list<string>                            $allowedTools
+     * @param array<string, mixed>                    $mcp
+     * @param array{model: string, reasoning: string} $launch       the reserved launch identity: the run starts on exactly these
      */
-    public function buildPrepared(
+    public function build(
         ChildRunIdentityDTO $identity,
         AgentDefinitionDTO $definition,
         array $allowedTools,
         array $mcp,
-        ?string $parentModel = null,
+        array $launch,
         ?ToolLaunchContextDTO $launchContext = null,
-        ?array $launch = null,
-    ): PreparedAgentChildRunDTO {
+    ): StartRunInput {
         $effectiveExtensions = $this->childExtensionSelection->resolveForSubagent($definition);
         $this->childExtensionSelection->assertSelectedAvailable(
             $effectiveExtensions,
@@ -92,7 +89,7 @@ final class SubagentChildLaunchInputFactory
         );
         $allowedTools = $this->filterToolsByExtensions($allowedTools, $effectiveExtensions);
 
-        $resolvedLaunchContext = $this->resolveChildLaunchContext($identity, $definition, $launchContext);
+        $agentsMd = $this->inheritedAgentsContext($identity, $definition, $launchContext);
         /** @var list<string> $mcpTools Resolved MCP policy, distinct from ordinary native tools. */
         $mcpTools = $mcp['tools'] ?? [];
         // The child's tool set as resolve() will give it once its run_started exists;
@@ -103,8 +100,8 @@ final class SubagentChildLaunchInputFactory
             task: $identity->taskSummary,
             artifactId: $identity->artifactId,
             allowedTools: $childTools->toolNames,
-            agentsMd: $resolvedLaunchContext->agentsMd,
-            skillsContext: $resolvedLaunchContext->skillsContext,
+            agentsMd: $agentsMd,
+            skillsContext: [] === $definition->skills ? '' : $this->skillsContextBuilder->buildFor($definition->skills),
             allowedExtensions: $effectiveExtensions,
             sections: [
                 'hatfield_cli' => $this->hatfieldToolsContext->build($childTools->allowListNames),
@@ -114,42 +111,18 @@ final class SubagentChildLaunchInputFactory
             ],
         );
 
-        // The run starts on exactly the reserved launch identity. Without one,
-        // pin the definition model, else the exact parent execution model that
-        // produced the tool call; reasoning is the definition thinking, else
-        // canonical parent/session resolution (run_started metadata → session →
-        // ai.default_reasoning → medium), clamped to the effective model.
-        $launch ??= $this->resolveLaunchIdentity($definition, $identity->parentRunId, $parentModel);
-        $effectiveModel = $launch['model'];
-        $effectiveReasoning = $launch['reasoning'];
-
-        $childMetadata = $this->buildChildRunMetadata(
-            parentRunId: $identity->parentRunId,
-            agentName: $identity->displayName,
-            artifactId: $identity->artifactId,
-            model: $effectiveModel,
-            reasoning: $effectiveReasoning,
-            allowedTools: $allowedTools,
-            mcp: $mcp,
-            extensions: $effectiveExtensions,
-        );
-
-        // Prepared identity always carries the concrete launch identity used for RunMetadata.
-        $launchIdentity = new ChildRunIdentityDTO(
-            parentRunId: $identity->parentRunId,
-            childRunId: $identity->childRunId,
-            artifactId: $identity->artifactId,
-            displayName: $identity->displayName,
-            taskSummary: $identity->taskSummary,
-            batchIndex: $identity->batchIndex,
-        );
-
-        return new PreparedAgentChildRunDTO(
-            identity: $launchIdentity,
-            startRunInput: new StartRunInput(
-                messages: $messages,
-                runId: $identity->childRunId,
-                metadata: $childMetadata,
+        return new StartRunInput(
+            messages: $messages,
+            runId: $identity->childRunId,
+            metadata: $this->buildChildRunMetadata(
+                parentRunId: $identity->parentRunId,
+                agentName: $identity->displayName,
+                artifactId: $identity->artifactId,
+                model: $launch['model'],
+                reasoning: $launch['reasoning'],
+                allowedTools: $allowedTools,
+                mcp: $mcp,
+                extensions: $effectiveExtensions,
             ),
         );
     }
@@ -251,35 +224,19 @@ final class SubagentChildLaunchInputFactory
         return null !== $definition ? ($definition->contextWindow ?? 0) : 0;
     }
 
-    private function resolveChildLaunchContext(
-        ChildRunIdentityDTO $identity,
-        AgentDefinitionDTO $definition,
-        ?ToolLaunchContextDTO $launchContext,
-    ): AgentChildLaunchContextDTO {
-        $agentsMd = '';
-        if ($definition->inheritProjectContext) {
-            if (null === $launchContext) {
-                throw new \RuntimeException('Cannot launch subagent with inherited project context: owner-prepared immutable launch context is required.');
-            }
-            if ($launchContext->producingRunId !== $identity->parentRunId) {
-                throw new \RuntimeException(\sprintf('Cannot launch subagent: launch context producing run %s does not match parent run %s.', $launchContext->producingRunId, $identity->parentRunId));
-            }
-            $agentsMd = $launchContext->agentsContext;
-        }
-
-        return new AgentChildLaunchContextDTO(
-            agentsMd: $agentsMd,
-            skillsContext: $this->resolveSkillsContextForChild($definition),
-        );
-    }
-
-    private function resolveSkillsContextForChild(AgentDefinitionDTO $definition): string
+    private function inheritedAgentsContext(ChildRunIdentityDTO $identity, AgentDefinitionDTO $definition, ?ToolLaunchContextDTO $launchContext): string
     {
-        if ([] === $definition->skills) {
+        if (!$definition->inheritProjectContext) {
             return '';
         }
+        if (null === $launchContext) {
+            throw new \RuntimeException('Cannot launch subagent with inherited project context: owner-prepared immutable launch context is required.');
+        }
+        if ($launchContext->producingRunId !== $identity->parentRunId) {
+            throw new \RuntimeException(\sprintf('Cannot launch subagent: launch context producing run %s does not match parent run %s.', $launchContext->producingRunId, $identity->parentRunId));
+        }
 
-        return $this->skillsContextBuilder->buildFor($definition->skills);
+        return $launchContext->agentsContext;
     }
 
     /**

@@ -16,7 +16,6 @@ final readonly class ChildRunIdentityDTO
         public string $artifactId,
         public string $displayName,
         public string $taskSummary,
-        public int $batchIndex = 1,
     ) {
     }
 }

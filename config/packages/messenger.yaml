@@ -20,9 +20,7 @@
 # - run_control, mcp, scheduler_default and (when extension agent jobs are
 #   registered) extension_agent use stock `messenger:consume <transport>`.
 # - llm and tool use the same-process Fiber consumer
-#   `hatfield:messenger:consume-llm --transport=llm|tool`. The single tool
-#   consumer reads the tool and agent transports; there is no separate agent
-#   consumer.
+#   `hatfield:messenger:consume-llm --transport=llm|tool`.
 #
 # Routing:
 # - StartRun, ApplyCommand, ApplyShellCommand, AdvanceRun, CompactRun → run_control.
@@ -30,10 +28,8 @@
 #   external-I/O Execute* effects use agent.execution.bus.
 # - ExecuteLlmStep, ExecuteCompactionStep → llm.
 # - ExecuteToolCall and ExecuteShellToolCall have no YAML route.
-#   SubagentExecuteToolCallRoutingMiddleware stamps subagent and agent_resume
-#   calls for the agent transport, McpExecuteToolCallRoutingMiddleware stamps
-#   MCP-backed calls for mcp, and ToolPayloadMiddleware stamps the remaining
-#   calls for tool.
+#   McpExecuteToolCallRoutingMiddleware stamps MCP-backed calls for mcp, and
+#   ToolPayloadMiddleware stamps the remaining calls for tool.
 # - MCP lifecycle commands (McpInitializeSessionCommand, McpRefreshCatalogCommand)
 #   → mcp, consumed by the single mcp consumer.
 # - Result messages route to run_control so execution workers enqueue results
@@ -54,7 +50,6 @@
 
 parameters:
     env(HATFIELD_SQLITE_QUEUE_ENDPOINT): ''
-    env(HATFIELD_AGENT_TRANSPORT_DSN): 'sync://'
     env(HATFIELD_MCP_TRANSPORT_DSN): 'in-memory://'
     env(HATFIELD_EXTENSION_AGENT_TRANSPORT_DSN): 'sync://'
 # Requests carry immutable DTO inputs; child launch inputs remain file references.
@@ -78,10 +73,6 @@ framework:
                     allow_no_handlers: false
                     allow_no_senders: true
                 middleware:
-                    # Subagent tool routing: stamps toolName=subagent|agent_resume
-                    # with TransportNamesStamp(['agent']) before ToolPayloadMiddleware
-                    # stamps unrouted calls for tool. Runs before MCP middleware.
-                    - Ineersa\CodingAgent\Agent\Messenger\SubagentExecuteToolCallRoutingMiddleware
                     # MCP-aware routing: stamps MCP-backed ExecuteToolCall with
                     # TransportNamesStamp(['mcp']) so send_message routes to the
                     # single mcp consumer instead of the default tool transport.
@@ -102,7 +93,6 @@ framework:
             tool:
                 dsn: '%env(HATFIELD_TOOL_TRANSPORT_DSN)%'
                 serializer: 'messenger.transport.native_php_serializer'
-            agent:       '%env(HATFIELD_AGENT_TRANSPORT_DSN)%'
             mcp:         '%env(HATFIELD_MCP_TRANSPORT_DSN)%'
             # Dedicated async worker for extension-owned agent jobs (Observer, etc.).
             # Uses default Symfony Serializer (scalar/array payload only).
@@ -116,7 +106,7 @@ framework:
 
         routing:
             Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO: run_control
-            # ToolPayloadMiddleware selects tool/agent/mcp/run_control through
+            # ToolPayloadMiddleware selects tool/mcp/run_control through
             # TransportNamesStamp. Inline tool messages have no fallback route.
             Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO: run_control
             Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO: run_control

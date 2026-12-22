@@ -44,6 +44,7 @@ use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolSurfaceToolSetResolver;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Log\NullLogger;
+use Symfony\Component\Clock\ClockInterface;
 
 final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCase
 {
@@ -165,6 +166,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
             $container->get(ApplicationDbTransactionInterface::class),
+            $container->get(ClockInterface::class),
         );
         $ownerAttach->attach($bus->messages[0]);
 
@@ -278,6 +280,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
             $container->get(ApplicationDbTransactionInterface::class),
+            $container->get(ClockInterface::class),
         );
         $ownerAttach->attach($bus->messages[0]);
         $this->assertSame(0, $runner->cancelCount);

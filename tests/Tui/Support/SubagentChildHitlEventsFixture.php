@@ -34,7 +34,7 @@ final class SubagentChildHitlEventsFixture
         SubagentChildLiveViewFixtureSupport::write(
             $projectDir,
             $sessionId,
-            'needs_clarification',
+            'running',
             'waiting_human',
             $childEvents,
         );

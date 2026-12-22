@@ -102,6 +102,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $child = $this->launch();
         $this->path->modelSays($child, 'Report A');
         $agentId = $this->agentId('call-1');
+        $this->time->sleep(1);
         $this->resume('call-2', $agentId);
         $this->path->modelSays($child, 'Report B');
 

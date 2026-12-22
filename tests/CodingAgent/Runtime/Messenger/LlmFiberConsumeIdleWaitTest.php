@@ -54,14 +54,14 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
     }
 
     #[RequiresPhpExtension('pcntl')]
-    public function testStopSignalCancelsTheIdleWaitOnBothToolQueues(): void
+    public function testStopSignalCancelsTheIdleWait(): void
     {
         $locator = $this->createStub(AppExecutableLocator::class);
         $locator->method('path')->willReturn(\dirname(__DIR__, 4).'/bin/console');
         $locator->method('command')->willReturn([\PHP_BINARY, \dirname(__DIR__, 4).'/bin/console']);
         $supervisor = new SessionSqliteQueueBrokerSupervisor(new TestLogger(), new RuntimeProcessConfig($locator, $this->tmpDir), readyTimeoutSeconds: 15.0);
         $paths = SessionSqliteQueuePaths::forSession($this->tmpDir.'/.hatfield/sessions', 'idle-wait');
-        $receivers = [];
+        $receiver = null;
         $relay = null;
         try {
             $supervisor->start($paths, SessionSqliteQueueBrokerTopology::requiredConnections(1, 1));
@@ -73,9 +73,7 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
             });
             $connect = static fn (): Client => Client::connect($paths->endpointPath);
             $notify = static fn (): Client => Client::connect($relay->path);
-            foreach (['tool', 'agent'] as $name) {
-                $receivers[$name] = new Transport(new BrokerConnection($connect), new QueueName($name), new PhpSerializer(), new BrokerConnection($notify), $paths->endpointPath);
-            }
+            $receiver = new Transport(new BrokerConnection($connect), new QueueName('tool'), new PhpSerializer(), new BrokerConnection($notify), $paths->endpointPath);
             $logger = new TestLogger();
             $dispatcher = new EventDispatcher();
             $idle = 0;
@@ -87,7 +85,7 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
             $bus = new TestMessageBus();
             $command = new LlmFiberConsumeCommand(
                 new RoutableMessageBus(new ServiceLocator(['default' => static fn (): TestMessageBus => $bus]), $bus),
-                new ServiceLocator(array_map(static fn (Transport $receiver): \Closure => static fn (): Transport => $receiver, $receivers)),
+                new ServiceLocator(['tool' => static fn (): Transport => $receiver]),
                 $dispatcher,
                 'idle-session',
                 $logger,
@@ -101,40 +99,14 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
             $this->assertCount(1, $cancelled);
             $this->assertSame('debug', $cancelled[0]['level']);
             $this->assertSame('idle-session', $cancelled[0]['context']['session_id']);
-            $this->assertSame(['tool', 'agent'], $cancelled[0]['context']['transport_names']);
-            foreach ($receivers as $receiver) {
-                $receiver->close();
-            }
+            $this->assertSame(['tool'], $cancelled[0]['context']['transport_names']);
+            $receiver->close();
             $relay->close();
-            $this->assertSame([['tool', 'agent']], $relay->waitAnyQueues, 'One idle WAIT_ANY covers both queues.');
+            $this->assertSame([['tool']], $relay->waitAnyQueues);
         } finally {
-            foreach ($receivers as $receiver) {
-                $receiver->close();
-            }
+            $receiver?->close();
             $supervisor->shutdownUntil(microtime(true) + 5.0);
         }
-    }
-
-    public function testReceiversOnDifferentBrokersAreRefused(): void
-    {
-        $connect = static fn (): never => throw new \LogicException('No broker is contacted before the receivers are checked.');
-        $receivers = [];
-        foreach (['tool' => '/broker-a.sock', 'agent' => '/broker-b.sock'] as $name => $endpoint) {
-            $receiver = new Transport(new BrokerConnection($connect), new QueueName($name), new PhpSerializer(), new BrokerConnection($connect), $this->tmpDir.$endpoint);
-            $receivers[$name] = static fn (): Transport => $receiver;
-        }
-        $bus = new TestMessageBus();
-        $command = new LlmFiberConsumeCommand(
-            new RoutableMessageBus(new ServiceLocator(['default' => static fn (): TestMessageBus => $bus]), $bus),
-            new ServiceLocator($receivers),
-            new EventDispatcher(),
-            'idle-session',
-        );
-        $input = new ArrayInput(['--transport' => 'tool']);
-        $input->bind($command->getDefinition());
-
-        $this->expectExceptionObject(new \LogicException('Fiber execution receivers must share one queue broker.'));
-        $command->run($input, new BufferedOutput());
     }
 
     #[DataProvider('waitFailures')]

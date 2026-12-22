@@ -11,6 +11,7 @@ use Doctrine\ORM\Events;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -27,9 +28,11 @@ use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\DeferredSubagentBatchInterruptionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnHandler;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
@@ -49,6 +52,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerStartedEvent;
@@ -157,7 +161,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             self::getContainer()->get(AgentChildRunEventStoreFactory::class),
             new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer())),
             $recoveryBus,
-            new TestLogger(),
         );
         if ($parentSettled) {
             try {
@@ -233,7 +236,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $recovery = new DeferredSubagentBatchRecoveryService($repo,
             self::getContainer()->get(DeferredSubagentChildRepository::class),
             self::getContainer()->get(AgentChildRunEventStoreFactory::class),
-            self::getContainer()->get(DeferredChildRunEventProjector::class), $bus, new TestLogger());
+            self::getContainer()->get(DeferredChildRunEventProjector::class), $bus);
         $em->getEventManager()->addEventListener([Events::postLoad], $listener);
         try {
             $recovery->recover('header-race');
@@ -355,7 +358,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $deferred,
             $wrongTransportBus,
             $sessionId,
-            new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00')),
+            $this->interruptionsOn($wrongTransportBus, new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00'))),
         );
         $wrongWorker = new Worker(['tool' => new InMemoryTransport()], $wrongTransportBus);
         $wrongWorker->getMetadata()->set(['transportNames' => ['tool']]);
@@ -368,7 +371,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $deferred,
             $unknownSessionBus,
             'unknown',
-            new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00')),
+            $this->interruptionsOn($unknownSessionBus, new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00'))),
         );
         $unknownWorker = new Worker(['run_control' => new InMemoryTransport()], $unknownSessionBus);
         $unknownWorker->getMetadata()->set(['transportNames' => ['run_control']]);
@@ -382,7 +385,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $deferred,
             $stampBus,
             $sessionId,
-            $clock,
+            $this->interruptionsOn($stampBus, $clock),
         );
         $worker = new Worker(['run_control' => new InMemoryTransport()], $stampBus);
         $worker->getMetadata()->set(['transportNames' => ['run_control']]);
@@ -408,7 +411,8 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $this->assertContains($reservedLifecycle, $recoverIds);
         $this->assertContains($interruptLifecycle, $recoverIds);
         $this->assertNotContains($otherLifecycle, $recoverIds);
-        $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $interruptKinds[$interruptLifecycle] ?? null);
+        // Recovery redispatches a claimed interruption; the start-up scan does not send it twice.
+        $this->assertArrayNotHasKey($interruptLifecycle, $interruptKinds);
         $this->assertSame(DeferredSubagentInterruptionKindEnum::Timeout, $interruptKinds[$unfinishedLifecycle] ?? null);
         $this->assertArrayNotHasKey($reservedLifecycle, $interruptKinds);
 
@@ -419,7 +423,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             self::getContainer()->get(AgentChildRunEventStoreFactory::class),
             new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer())),
             $interruptRecoveryBus,
-            new TestLogger(),
         );
         $interruptRecovery->recover($interruptLifecycle);
         $this->assertCount(1, $interruptRecoveryBus->messages);
@@ -430,6 +433,13 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
     protected static function createKernel(array $options = []): Kernel
     {
         return new SqlLoggingKernel('test', false);
+    }
+
+    private function interruptionsOn(MessageBusInterface $bus, ClockInterface $clock): DeferredSubagentBatchInterruptionService
+    {
+        $c = self::getContainer();
+
+        return new DeferredSubagentBatchInterruptionService($c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentBatchLifecycleDeliveryService::class), $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $bus, new TestLogger(), $c->get(DeferredSubagentBatchRecoveryService::class), $clock);
     }
 
     /**
