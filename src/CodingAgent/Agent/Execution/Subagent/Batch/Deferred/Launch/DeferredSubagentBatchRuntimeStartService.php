@@ -64,15 +64,15 @@ final class DeferredSubagentBatchRuntimeStartService
         \Throwable $cause,
         string $phase,
     ): void {
-        $this->logger->warning('child_run.launch_aborted', [
-            'run_id' => $parentRunId,
-            'component' => 'agent.execution',
-            'event_type' => 'child_run.launch_aborted',
-            'exception_class' => $cause::class,
-            'abort_phase' => $phase,
-        ]);
-
         try {
+            $this->logger->warning('child_run.launch_aborted', [
+                'run_id' => $parentRunId,
+                'component' => 'agent.execution',
+                'event_type' => 'child_run.launch_aborted',
+                'exception_class' => $cause::class,
+                'abort_phase' => $phase,
+            ]);
+
             if (!$this->artifactLifecycle->hasRegistryEntry($parentRunId, $identity->artifactId)) {
                 return;
             }
