@@ -4,18 +4,27 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
+use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Session\Contract\RunSequenceAllocatorInterface;
 use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\JsonlAppendJournal;
 use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\JsonlRunEventLog;
+use Ineersa\CodingAgent\Session\SessionRunEventStore;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
@@ -294,6 +303,40 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
         $this->assertFalse($observation->earlyExit());
     }
 
+    /** The end of the run is read, but not what came before it. A caller that took it would not know what it misses. */
+    #[TestWith(['late-short-events'], 'short read after the first complete lines')]
+    #[TestWith(['failread'], 'failed read')]
+    #[TestWith(['failopen'], 'failed open')]
+    public function testEventsAfterACursorAreNotReturnedFromAnIncompleteScan(string $mode): void
+    {
+        $store = $this->storeOn($mode);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('could not be read back to event 1');
+        $store->readAfterSeq('run', 1);
+    }
+
+    public function testEventsAfterACursorNeedNoReadBeforeIt(): void
+    {
+        $this->assertSame([3], array_map(static fn (RunEvent $event): int => $event->seq, $this->storeOn('late-short-events')->readAfterSeq('run', 2)));
+    }
+
+    /** A child that was reserved and not started has no log. */
+    public function testRunWithoutALogHasNoEvents(): void
+    {
+        $this->assertSame([], $this->storeOn('missing')->readAfterSeq('run', 0));
+    }
+
+    private function storeOn(string $mode): SessionRunEventStore
+    {
+        return HistoryEventStoreFactory::create(new HatfieldSessionStore(
+            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default'), logging: new LoggingConfig(), cwd: $this->path($mode)),
+            entityManager: $this->createStub(EntityManagerInterface::class),
+            dispatcher: new EventDispatcher(),
+            lockFactory: new LockFactory(new InMemoryStore()),
+        ));
+    }
+
     private function log(): JsonlRunEventLog
     {
         return new JsonlRunEventLog(
@@ -343,6 +386,9 @@ final class JsonlReverseLinesFailureStreamWrapper
     {
         $host = parse_url($path, \PHP_URL_HOST);
         $this->mode = \is_string($host) && '' !== $host ? $host : 'empty';
+        if (\in_array($this->mode, ['failopen', 'missing'], true)) {
+            return false;
+        }
         $this->data = $this->payloadFor($this->mode);
         $this->position = 0;
 
@@ -359,6 +405,9 @@ final class JsonlReverseLinesFailureStreamWrapper
         }
         $host = parse_url($path, \PHP_URL_HOST);
         $mode = \is_string($host) && '' !== $host ? $host : 'empty';
+        if ('missing' === $mode) {
+            return false;
+        }
 
         // Pathname filesize() succeeds even for failstat so the test proves handle fstat is required.
         return $this->statArray(\strlen($this->payloadFor($mode)));
@@ -411,7 +460,7 @@ final class JsonlReverseLinesFailureStreamWrapper
             return '';
         }
 
-        if ('short4of8' === $this->mode || ('late-short' === $this->mode && self::$streamReadCalls >= 3)) {
+        if ('short4of8' === $this->mode || (str_starts_with($this->mode, 'late-short') && self::$streamReadCalls >= 3)) {
             $chunk = substr($this->data, $this->position, min(4, $count));
             $this->position += \strlen($chunk);
 
@@ -439,9 +488,15 @@ final class JsonlReverseLinesFailureStreamWrapper
             'empty' => '',
             'failstat', 'failseek', 'failread' => "{\"seq\":1}\n{\"seq\":2}\n",
             'short4of8', 'zeroread' => str_repeat('a', 8),
+            'late-short-events' => $this->event(1, 'run_started', str_repeat('x', 65536)).$this->event(2, 'turn_advanced').$this->event(3, 'agent_end'),
             'late-short' => str_repeat('x', 65536)."\n{\"seq\":2}\n",
             default => '',
         };
+    }
+
+    private function event(int $seq, string $type, string $padding = ''): string
+    {
+        return json_encode((new EventPayloadNormalizer())->normalize('run', $seq, 1, $type, ['padding' => $padding]), \JSON_THROW_ON_ERROR)."\n";
     }
 
     /**

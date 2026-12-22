@@ -73,13 +73,13 @@ final readonly class JsonlRunEventReader
         }
     }
 
-    /** @return \Generator<int, RunEvent> */
+    /** @return \Generator<int, RunEvent, mixed, bool> returns whether the scan reached the start of the file */
     public function reverse(string $method = 'reverseFor'): \Generator
     {
         return $this->decoded($method, reverse: true);
     }
 
-    /** @return \Generator<int, RunEvent> */
+    /** @return \Generator<int, RunEvent, mixed, bool> */
     private function decoded(string $method, bool $reverse = false): \Generator
     {
         $observation = new JsonlPhysicalReadObservation();
@@ -113,6 +113,8 @@ final readonly class JsonlRunEventReader
                 'reached_eof' => $observation->reachedEof(),
             ]);
         }
+
+        return $observation->reachedEof();
     }
 
     private function eventFromLine(string $line): ?RunEvent

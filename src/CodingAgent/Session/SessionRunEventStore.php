@@ -151,7 +151,8 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
     /**
      * Reads the durable events after a cursor, without decoding the ones before it.
      *
-     * It waits for a writer without blocking the cooperative worker.
+     * It waits for a writer without blocking the cooperative worker. A scan that ended before it reached the cursor or
+     * the start of the log throws: the caller would move its cursor past events it never saw.
      *
      * @return list<RunEvent> Events with seq > $cursor, sorted ascending. Sequence holes are preserved.
      */
@@ -162,12 +163,17 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
             // wakeup against an old cut. Let Messenger retry the existing message.
             (new JsonlAppendJournal())->assertReady($this->eventsPath($runId));
             $events = [];
-            foreach ($this->reader($runId)->reverse('readAfterSeq') as $event) {
+            $tail = $this->reader($runId)->reverse('readAfterSeq');
+            foreach ($tail as $event) {
                 if ($event->seq <= $cursor) {
-                    break;
+                    return array_reverse($events);
                 }
 
                 $events[] = $event;
+            }
+            // Without a log there is nothing to miss: a run that has not started has none yet.
+            if (!$tail->getReturn() && is_file($this->eventsPath($runId))) {
+                throw new \RuntimeException(\sprintf('The event log of run "%s" could not be read back to event %d.', $runId, $cursor));
             }
 
             return array_reverse($events);
