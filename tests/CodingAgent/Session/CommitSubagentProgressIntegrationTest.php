@@ -219,10 +219,8 @@ final class CommitSubagentProgressIntegrationTest extends PerMethodIsolatedKerne
     private function seed(int $revision = 1): void
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
-        $repo->reserveBatch('batch', 'parent', 1, 'call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, 'child', 'artifact', 'scout', 'task', 'model', 'medium'));
-        $row = $repo->findEntityByLifecycleId('batch');
-        $row->aggregateProgressRevision = $revision;
-        self::getContainer()->get('doctrine.orm.entity_manager')->flush();
+        $repo->reserveBatch('batch', 'parent', 1, 'call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO('child', 'artifact', 'scout', 'task', 'model', 'medium'));
+        self::getContainer()->get('doctrine.orm.entity_manager')->getConnection()->update('deferred_subagent_child', ['child_event_cursor' => $revision], ['batch_lifecycle_id' => 'batch']);
         self::getContainer()->get(ActiveRunContextInterface::class)->loadRecovered(RunStateBuilder::running('parent')->withTurnNo(1)->withPendingToolCalls(['call' => false])->build());
     }
 }

@@ -47,9 +47,7 @@ class DeferredSubagentBatch
     #[ORM\Column(name: 'launch_status', type: 'string', length: 32, enumType: DeferredSubagentBatchLaunchStatusEnum::class)]
     public DeferredSubagentBatchLaunchStatusEnum $launchStatus = DeferredSubagentBatchLaunchStatusEnum::Reserved;
 
-    #[ORM\Column(name: 'aggregate_progress_revision', type: 'integer')]
-    public int $aggregateProgressRevision = 0;
-
+    // Child event cursor of the last delivered progress snapshot.
     #[ORM\Column(name: 'delivered_progress_revision', type: 'integer')]
     public int $deliveredProgressRevision = 0;
 
@@ -75,9 +73,6 @@ class DeferredSubagentBatch
 
     #[ORM\Column(name: 'interruption_kind', type: 'string', length: 32, enumType: DeferredSubagentInterruptionKindEnum::class, nullable: true)]
     public ?DeferredSubagentInterruptionKindEnum $interruptionKind = null;
-
-    #[ORM\Column(name: 'interruption_requested_at', type: 'datetime_immutable', nullable: true)]
-    public ?\DateTimeImmutable $interruptionRequestedAt = null;
 
     #[ORM\Column(name: 'interruption_progress_enqueued_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $interruptionProgressEnqueuedAt = null;

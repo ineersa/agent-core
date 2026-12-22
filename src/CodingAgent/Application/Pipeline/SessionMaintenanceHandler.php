@@ -15,7 +15,6 @@ use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
 use Ineersa\AgentCore\Domain\Run\GeneratedContext;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
@@ -213,45 +212,27 @@ final readonly class SessionMaintenanceHandler
                 continue;
             }
 
-            $allTerminal = true;
-            $unfinished = [];
-            foreach ($batch->children as $child) {
-                if (DeferredSubagentChildLaunchStatusEnum::Launched !== $child->launchStatus) {
-                    $allTerminal = false;
-                    continue;
-                }
-                $refusal = $this->repair->integrityRefusal($child->childRunId);
-                if (null !== $refusal) {
-                    return $refusal;
-                }
-                // Admit the existing child through the audited cold-owner entry.
-                // Preview every child before capturing cancellation for this batch.
-                $childCommand = new RepairSession($child->childRunId, $command->apply, $command->commandId, null);
-                $this->initialization->initializeForOwner($child->childRunId, $childCommand);
-                $state = $this->registry->requireLoaded($child->childRunId);
-                if ($state->status->isTerminal()) {
-                    continue;
-                }
-                $allTerminal = false;
-                if (RunStatus::WaitingHuman === $state->status) {
-                    continue;
-                }
-                // Parent maintenance cancels unfinished children rather than
-                // repeating their external operations to obtain another outcome.
-                $unfinished[] = $child->childRunId;
+            $childRunId = $batch->child()->childRunId;
+            $refusal = $this->repair->integrityRefusal($childRunId);
+            if (null !== $refusal) {
+                return $refusal;
             }
-            if ([] !== $unfinished) {
+            // Admit the existing child through the audited cold-owner entry,
+            // also for a preview, before capturing its cancellation.
+            $this->initialization->initializeForOwner($childRunId, new RepairSession($childRunId, $command->apply, $command->commandId, null));
+            $childStatus = $this->registry->requireLoaded($childRunId)->status;
+            if (!$childStatus->isTerminal() && RunStatus::WaitingHuman !== $childStatus) {
+                // Parent maintenance cancels an unfinished child rather than
+                // repeating its external operations to obtain another outcome.
                 $message = $command->apply ? 'Deferred children cancelled by session repair.' : 'Deferred children would be cancelled by session repair.';
-                foreach ($unfinished as $childRunId) {
-                    $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo, $childRunId);
-                }
+                $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo, $childRunId);
             }
             if ($command->apply) {
-                // Reconcile terminal children whose final observation was lost
+                // Reconcile a terminal child whose final observation was lost
                 // at shutdown or during repair, then settle the existing parent
-                // tool call. Completed siblings retain their natural outcomes.
+                // tool call.
                 $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo);
-                if ($allTerminal) {
+                if ($childStatus->isTerminal()) {
                     ++$redriven;
                     $message = 'Deferred child result delivery requested.';
                 }

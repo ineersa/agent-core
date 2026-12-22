@@ -7,56 +7,45 @@ namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\Batch\Deferred\Proj
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
-use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class DeferredSubagentBatchProjectionDTOTest extends TestCase
 {
-    public function testChildIsTheOneReservedChild(): void
+    public function testChildIsTheReservedChild(): void
     {
-        $batch = $this->batch(1);
+        $child = new DeferredSubagentChildProjectionDTO(
+            batchLifecycleId: 'batch',
+            childRunId: 'child',
+            artifactId: 'agent_1',
+            agentName: 'scout',
+            task: 'task',
+            launchModel: 'test/model',
+            launchReasoning: 'medium',
+            childEventCursor: 1,
+            childLifecycleProjection: null,
+            startedAt: null,
+            terminalCompletedAt: null,
+            terminalStatus: null,
+            projectionVersion: 1,
+        );
 
-        $this->assertSame($batch->children[0], $batch->child());
+        $this->assertSame($child, $this->batch($child)->child());
     }
 
-    /** Stored batches with no child or several still load; only using them as one invocation fails. */
-    #[TestWith([0])]
-    #[TestWith([2])]
-    public function testChildRefusesABatchThatIsNotOneInvocation(int $children): void
+    /** A settled invocation still loads after a resume took its child over; only using it as one with a child fails. */
+    public function testChildRefusesAnInvocationWithoutOne(): void
     {
-        $batch = $this->batch($children);
+        $batch = $this->batch(null);
 
         $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('Deferred invocation requires exactly one reserved child.');
+        $this->expectExceptionMessage('Deferred invocation requires its reserved child.');
 
         $batch->child();
     }
 
-    private function batch(int $children): DeferredSubagentBatchProjectionDTO
+    private function batch(?DeferredSubagentChildProjectionDTO $child): DeferredSubagentBatchProjectionDTO
     {
-        $rows = [];
-        for ($index = 1; $index <= $children; ++$index) {
-            $rows[] = new DeferredSubagentChildProjectionDTO(
-                batchLifecycleId: 'batch',
-                batchIndex: $index,
-                childRunId: 'child-'.$index,
-                artifactId: 'agent_'.$index,
-                agentName: 'scout',
-                task: 'task',
-                launchModel: 'test/model',
-                launchReasoning: 'medium',
-                launchStatus: DeferredSubagentChildLaunchStatusEnum::Launched,
-                childEventCursor: 1,
-                childLifecycleProjection: null,
-                startedAt: null,
-                terminalCompletedAt: null,
-                terminalStatus: null,
-                projectionVersion: 1,
-            );
-        }
-
         return new DeferredSubagentBatchProjectionDTO(
             lifecycleId: 'batch',
             parentRunId: 'parent',
@@ -64,14 +53,13 @@ final class DeferredSubagentBatchProjectionDTOTest extends TestCase
             parentToolCallId: 'call',
             parentOrderIndex: 0,
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::Launched,
-            aggregateProgressRevision: 1,
             deliveredProgressRevision: 0,
             terminalCompletionEnqueuedAt: null,
             startedAt: null,
             deadlineAt: null,
             createdAt: new \DateTimeImmutable('2026-01-01T00:00:00Z'),
             projectionVersion: 1,
-            children: $rows,
+            child: $child,
         );
     }
 }

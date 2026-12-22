@@ -25,7 +25,7 @@ final readonly class SubagentProgressCoordinationHandler implements Coordination
             $this->batchRepository->markInterruptionProgressEnqueued($current->lifecycleId, $action->consumedAt, $current->projectionVersion);
         } else {
             // Superseded progress retires the current obligation, not an append receipt.
-            $revision = $action->discarded ? $current->aggregateProgressRevision : $action->revision;
+            $revision = $action->discarded ? $current->child()->childEventCursor : $action->revision;
             $this->batchRepository->markDeliveredProgressRevision($current->lifecycleId, $revision, $current->projectionVersion);
         }
     }

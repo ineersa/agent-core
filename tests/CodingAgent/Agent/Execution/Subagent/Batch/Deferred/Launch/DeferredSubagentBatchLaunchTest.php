@@ -29,7 +29,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchPreparationService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
@@ -125,14 +124,14 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
         $this->assertSame($first->deferredId, $second->deferredId);
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
-        $this->assertSame('high', $batch?->children[0]->launchReasoning);
+        $this->assertSame('high', $batch?->child->launchReasoning);
     }
 
     public function testRuntimeStartFailureCancelsItsRunningChildAndBlocksDuplicateRetry(): void
     {
         $parentRunId = 'parent-batch-runtime-failure';
         $toolCallId = 'call-batch-runtime-failure';
-        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId, 1);
+        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
@@ -156,8 +155,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         );
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
-        $this->assertCount(1, $batch?->children ?? []);
-        $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Failed, $batch?->children[0]->launchStatus);
+        $this->assertNotNull($batch?->child);
         $entry = $registry->get($parentRunId, $child['artifactId']);
         $this->assertSame(AgentArtifactStatusEnum::Failed, $entry?->status);
         $this->assertSame('start failed after running transition', $entry->failureReason);
@@ -193,7 +191,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $batchRepo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $batch = $batchRepo->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertNotNull($batch);
-        $this->assertCount(1, $batch->children);
+        $this->assertNotNull($batch->child);
     }
 
     public function testToolModelAndReasoningAreRecordedOnTheChildAndItsStartedRun(): void
@@ -226,8 +224,8 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         ));
 
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parentRunId, $toolCallId);
-        $this->assertSame('llama_cpp_test/test', $batch?->children[0]->launchModel);
-        $this->assertSame('high', $batch?->children[0]->launchReasoning);
+        $this->assertSame('llama_cpp_test/test', $batch?->child->launchModel);
+        $this->assertSame('high', $batch?->child->launchReasoning);
         $this->assertSame('llama_cpp_test/test', $started?->metadata?->model);
         $this->assertSame('high', $started?->metadata?->reasoning);
     }
@@ -236,7 +234,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
     {
         $parentRunId = 'parent-batch-terminal-guard';
         $toolCallId = 'call-batch-terminal-guard';
-        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId, 1);
+        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->once())->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
@@ -263,7 +261,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
     {
         $parentRunId = 'parent-batch-abort-failure';
         $toolCallId = 'call-batch-abort-failure';
-        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId, 1);
+        $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $registry = self::getContainer()->get(AgentArtifactRegistry::class);
         $agentRunner = $this->createStub(AgentRunnerInterface::class);
         $agentRunner->method('start')->willReturnCallback(static function () use ($registry, $parentRunId, $child): never {
@@ -382,10 +380,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $batch = $batchRepo->findByParentRunAndToolCall($parentRunId, $toolCallId);
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch?->launchStatus);
         $this->assertNotNull($batch);
-        $this->assertCount(1, $batch->children);
-        foreach ($batch->children as $child) {
-            $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Failed, $child->launchStatus);
-        }
+        $this->assertNotNull($batch->child);
 
         $entries = $registry->list($parentRunId);
         $this->assertCount(1, $entries);
@@ -400,7 +395,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $toolCallId = 'call-batch-interrupt-before-launch';
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
         $lifecycleId = $identityFactory->batchLifecycleId($parentRunId, $toolCallId);
-        $child = $identityFactory->childIdentity($parentRunId, $toolCallId, 1);
+        $child = $identityFactory->childIdentity($parentRunId, $toolCallId);
 
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $repo->reserveBatch(
@@ -410,14 +405,13 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             parentToolCallId: $toolCallId,
             parentOrderIndex: 0,
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
-            childIntent: new DeferredSubagentBatchChildIntentDTO(1, $child['childRunId'], $child['artifactId'], 'batch-a', 'Late start', 'test-model', 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'batch-a', 'Late start', 'test-model', 'medium'),
         );
         $row = $repo->findEntityByLifecycleId($lifecycleId);
         $this->assertNotNull($row);
         $repo->persistInterruptionIntent(
             $lifecycleId,
             DeferredSubagentInterruptionKindEnum::ParentCancelled,
-            new \DateTimeImmutable(),
             $row->projectionVersion,
         );
 
@@ -435,7 +429,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
         $batch = $repo->findByLifecycleId($lifecycleId);
         $this->assertNotNull($batch);
-        $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Reserved, $batch->children[0]->launchStatus);
         $this->assertSame(
             DeferredSubagentInterruptionKindEnum::ParentCancelled,
             $batch->interruptionKind,
@@ -474,14 +467,12 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $em = self::getContainer()->get('doctrine')->getManager();
         $seed = new DeferredSubagentChild();
         $seed->batchLifecycleId = $oldBatchLifecycleId;
-        $seed->batchIndex = 1;
         $seed->childRunId = $childRunId;
         $seed->artifactId = $oldArtifactId;
         $seed->agentName = 'scout';
         $seed->task = 'old task';
         $seed->launchModel = 'old/model';
         $seed->launchReasoning = 'medium';
-        $seed->launchStatus = DeferredSubagentChildLaunchStatusEnum::Launched;
         $seed->childEventCursor = 5;
         $seed->childLifecycleProjection = $projectionArray;
         $seed->terminalCompletedAt = new \DateTimeImmutable('2026-08-21T00:01:00Z');
@@ -491,19 +482,17 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
         /** @var DeferredSubagentChildRepository $childRepo */
         $childRepo = self::getContainer()->get(DeferredSubagentChildRepository::class);
-        $intent = new DeferredSubagentBatchChildIntentDTO(1, $childRunId, $newArtifactId, 'scout', 'continue after handoff', 'new/model', 'high');
+        $intent = new DeferredSubagentBatchChildIntentDTO($childRunId, $newArtifactId, 'scout', 'continue after handoff', 'new/model', 'high');
         $childRepo->insertReservedChild($newBatchLifecycleId, $intent);
         $em->clear();
 
         $rebound = $childRepo->findByChildRunId($childRunId);
         $this->assertNotNull($rebound);
         $this->assertSame($newBatchLifecycleId, $rebound->batchLifecycleId);
-        $this->assertSame(1, $rebound->batchIndex);
         $this->assertSame($newArtifactId, $rebound->artifactId);
         $this->assertSame('continue after handoff', $rebound->task);
         $this->assertSame('new/model', $rebound->launchModel);
         $this->assertSame('high', $rebound->launchReasoning);
-        $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Reserved, $rebound->launchStatus);
         $this->assertSame(5, $rebound->childEventCursor);
         $this->assertNull($rebound->terminalCompletedAt);
         $this->assertNull($rebound->terminalStatus);
@@ -523,7 +512,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         $again = $childRepo->findByChildRunId($childRunId);
         $this->assertNotNull($again);
         $this->assertSame($newBatchLifecycleId, $again->batchLifecycleId);
-        $this->assertSame(DeferredSubagentChildLaunchStatusEnum::Reserved, $again->launchStatus);
         $this->assertSame(5, $again->childEventCursor);
     }
 

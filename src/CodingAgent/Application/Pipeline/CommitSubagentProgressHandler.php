@@ -40,13 +40,14 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
             || $batch->parentToolCallId !== $message->toolCallId || $batch->parentOrderIndex !== $message->orderIndex) {
             throw new \RuntimeException('Subagent progress invocation identity mismatch.');
         }
-        if ($message->revision > $batch->aggregateProgressRevision || $message->revision < 0) {
-            throw new \RuntimeException('Invalid subagent progress revision.');
-        }
-        $forced = null !== $message->interruptionKind;
         if (null !== $batch->terminalCompletionEnqueuedAt) {
             return new HandlerResult();
         }
+        $cursor = $batch->child()->childEventCursor;
+        if ($message->revision > $cursor || $message->revision < 0) {
+            throw new \RuntimeException('Invalid subagent progress revision.');
+        }
+        $forced = null !== $message->interruptionKind;
 
         if ($forced && $batch->interruptionKind?->value !== $message->interruptionKind) {
             throw new \RuntimeException('Subagent progress interruption identity mismatch.');
@@ -59,7 +60,7 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
         }
         if (($forced && null !== $batch->interruptionProgressEnqueuedAt)
             || (!$forced && ($message->revision <= $batch->deliveredProgressRevision
-                || $message->revision < $batch->aggregateProgressRevision || null !== $batch->interruptionKind))) {
+                || $message->revision < $cursor || null !== $batch->interruptionKind))) {
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($message->lifecycleId)]);
         }
 

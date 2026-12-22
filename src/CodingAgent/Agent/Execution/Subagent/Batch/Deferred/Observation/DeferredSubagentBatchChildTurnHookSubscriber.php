@@ -7,7 +7,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observatio
 use Ineersa\AgentCore\Contract\Extension\EssentialAfterTurnHookInterface;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Application\Message\DeferredAfterTurnCoordinationDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 
@@ -32,16 +31,12 @@ final readonly class DeferredSubagentBatchChildTurnHookSubscriber implements Ess
             return [];
         }
 
-        if (DeferredSubagentChildLaunchStatusEnum::Failed === $child->launchStatus) {
-            return [];
-        }
-
         $committedStatus = RunStatus::tryFrom($context->status) ?? RunStatus::Running;
 
         return [new DeferredAfterTurnCoordinationDTO(
             $context->runId, $predecessorSequence,
             new ObserveDeferredSubagentBatchChildTurnMessage(
-                batchLifecycleId: $child->batchLifecycleId, batchIndex: $child->batchIndex,
+                batchLifecycleId: $child->batchLifecycleId,
                 childRunId: $context->runId, committedStatus: $committedStatus,
                 turnNo: $context->turnNo, committedEvents: $context->events,
             ),

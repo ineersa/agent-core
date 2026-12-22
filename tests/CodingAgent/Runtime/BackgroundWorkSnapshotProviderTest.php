@@ -33,7 +33,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $root = $container->get(HatfieldSessionStore::class)->createSession('reservation');
         $child = $this->reserveChild($root, 'tool');
         $container->get(DeferredSubagentBatchRepository::class)->markBackgrounded((new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($root, 'tool'), new \DateTimeImmutable());
-        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'tool', 1);
+        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'tool');
         $container->get(AgentArtifactRegistry::class)->create($root, $identity['artifactId'], $child, 'scout');
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
         $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Running, parentRunId: $root));
@@ -53,7 +53,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $registry = $container->get(AgentArtifactRegistry::class);
         $registry->create($root, 'agent_earlier', 'child-earlier', 'scout');
         $child = $this->reserveChild($root, 'owner');
-        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'owner', 1);
+        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'owner');
         $registry->create($root, $identity['artifactId'], $child, 'scout');
         $record = new BackgroundProcess();
         $record->pid = 991235;
@@ -139,7 +139,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $this->reserveChild($root, 'resume');
         $factory = new DeferredSubagentBatchIdentityFactory();
         $container->get(DeferredSubagentChildRepository::class)->insertReservedChild(
-            $factory->batchLifecycleId($root, 'resume'), new DeferredSubagentBatchChildIntentDTO(2, $child, 'resumed', 'fork', 'resume task', 'provider/model', 'low'),
+            $factory->batchLifecycleId($root, 'resume'), new DeferredSubagentBatchChildIntentDTO($child, 'resumed', 'fork', 'resume task', 'provider/model', 'low'),
         );
         $this->assertContains($child, array_column($provider->snapshot($root)->children, 'runId'));
     }
@@ -179,12 +179,12 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
     private function reserveChild(string $root, string $tool): string
     {
         $factory = new DeferredSubagentBatchIdentityFactory();
-        $child = $factory->childIdentity($root, $tool, 1);
+        $child = $factory->childIdentity($root, $tool);
         self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             lifecycleId: $factory->batchLifecycleId($root, $tool), parentRunId: $root,
             parentTurnNo: 1, parentToolCallId: $tool, parentOrderIndex: 0,
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
-            childIntent: new DeferredSubagentBatchChildIntentDTO(1, $child['childRunId'], $child['artifactId'], 'scout', 'task', 'provider/model', 'low'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'task', 'provider/model', 'low'),
         );
 
         return $child['childRunId'];

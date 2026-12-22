@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
 
@@ -24,7 +23,6 @@ final readonly class DeferredSubagentBatchRecoveryService
 {
     public function __construct(
         private DeferredSubagentBatchRepository $batchRepository,
-        private DeferredSubagentChildRepository $childRepository,
         private AgentChildRunEventStoreFactory $childEventStoreFactory,
         private DeferredChildRunEventProjector $projector,
         private MessageBusInterface $commandBus,
@@ -39,7 +37,7 @@ final readonly class DeferredSubagentBatchRecoveryService
 
     public function recover(string $batchLifecycleId): void
     {
-        $this->reconcileChildren($batchLifecycleId);
+        $this->reconcileChild($batchLifecycleId);
         $batch = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
         // Parent interruption completion can precede child termination. Repair
         // its projection without redelivering the settled parent tool result.
@@ -52,81 +50,55 @@ final readonly class DeferredSubagentBatchRecoveryService
     }
 
     /** Cursor updates only: also safe inside the parent's metadata transaction. */
-    public function reconcileChildren(string $batchLifecycleId): void
+    public function reconcileChild(string $batchLifecycleId): void
     {
-        $batch = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
+        $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
         if (null === $batch || (null === $batch->terminalCompletionEnqueuedAt && (null !== $batch->completionSource || null !== $batch->interruptionKind))) {
             return;
         }
 
-        $children = $this->childRepository->findOrderedByBatchLifecycleId($batchLifecycleId);
-        foreach ($children as $child) {
-            $batch = $this->batchRepository->findEntityByLifecycleId($batchLifecycleId);
-            if (null === $batch) {
-                return;
-            }
+        $child = $batch->child;
+        if (null === $child || null !== $child->terminalStatus) {
+            return;
+        }
 
-            if (null === $batch->terminalCompletionEnqueuedAt && null !== $batch->interruptionKind) {
-                return;
-            }
+        $cursor = $child->childEventCursor;
+        $tailEvents = $this->childEventStoreFactory->create($batch->parentRunId, $child->childRunId, $child->artifactId)->readAfterSeq($cursor);
+        if ([] === $tailEvents) {
+            return;
+        }
 
-            $childEntity = $this->childRepository->findEntityByBatchLifecycleAndIndex($batchLifecycleId, $child->batchIndex);
-            if (null === $childEntity || null !== $childEntity->terminalStatus) {
-                continue;
-            }
+        $summaries = array_map(
+            static fn (RunEvent $event): AfterTurnCommitEventSummary => new AfterTurnCommitEventSummary(
+                seq: $event->seq,
+                type: $event->type,
+                payload: $event->payload,
+                turnNo: $event->turnNo,
+                createdAt: $event->createdAt->format(\DateTimeInterface::ATOM),
+            ),
+            $tailEvents,
+        );
 
-            $cursor = $childEntity->childEventCursor;
-            $childStore = $this->childEventStoreFactory->create($batch->parentRunId, $child->childRunId, $child->artifactId);
-            $tailEvents = $childStore->readAfterSeq($cursor);
-
-            if ([] === $tailEvents) {
-                continue;
-            }
-
-            $summaries = array_map(
-                static fn (RunEvent $event): AfterTurnCommitEventSummary => new AfterTurnCommitEventSummary(
-                    seq: $event->seq,
-                    type: $event->type,
-                    payload: $event->payload,
-                    turnNo: $event->turnNo,
-                    createdAt: $event->createdAt->format(\DateTimeInterface::ATOM),
-                ),
-                $tailEvents,
+        $current = $child->childLifecycleProjection
+            ?? new DeferredChildRunLifecycleProjectionDTO(
+                childStatus: RunStatus::Running,
+                childTurnNo: 0,
+                lastCommittedSeq: $cursor,
+                model: $child->launchModel,
+                reasoning: $child->launchReasoning,
+                cacheInputTokens: 0 === $cursor ? 0 : null,
             );
 
-            $current = $this->childRepository->decodeChildLifecycleProjection($childEntity->childLifecycleProjection)
-                ?? new DeferredChildRunLifecycleProjectionDTO(
-                    childStatus: RunStatus::Running,
-                    childTurnNo: 0,
-                    lastCommittedSeq: $cursor,
-                    model: $childEntity->launchModel,
-                    reasoning: $childEntity->launchReasoning,
-                    cacheInputTokens: 0 === $cursor ? 0 : null,
-                );
-
-            $maxTurnNo = $current->childTurnNo;
-            foreach ($tailEvents as $event) {
-                $maxTurnNo = max($maxTurnNo, $event->turnNo);
-            }
-
-            $updated = $this->projector->apply(
+        $this->batchRepository->applyBatchChildLifecycleProjection(
+            batchLifecycleId: $batchLifecycleId,
+            projection: $this->projector->apply(
                 current: $current,
                 summaries: $summaries,
                 committedStatus: null,
-                committedTurnNo: $maxTurnNo,
-            );
-
-            $bumpRevision = null === $batch->terminalCompletionEnqueuedAt && $updated->lastCommittedSeq > $cursor;
-
-            $this->batchRepository->applyBatchChildLifecycleProjection(
-                batchLifecycleId: $batchLifecycleId,
-                batchIndex: $child->batchIndex,
-                projection: $updated,
-                childEventCursor: $updated->lastCommittedSeq,
-                expectedChildProjectionVersion: $childEntity->projectionVersion,
-                expectedBatchProjectionVersion: $batch->projectionVersion,
-                bumpAggregateRevision: $bumpRevision,
-            );
-        }
+                committedTurnNo: max($current->childTurnNo, ...array_map(static fn (RunEvent $event): int => $event->turnNo, $tailEvents)),
+            ),
+            expectedChildProjectionVersion: $child->projectionVersion,
+            expectedBatchProjectionVersion: $batch->projectionVersion,
+        );
     }
 }

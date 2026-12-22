@@ -69,7 +69,6 @@ final class DeferredSubagentRunControlHandlersWiringTest extends IsolatedKernelT
             'ObserveDeferredSubagentBatchChildTurnMessage' => [
                 new ObserveDeferredSubagentBatchChildTurnMessage(
                     batchLifecycleId: 'batch-wiring-observe',
-                    batchIndex: 1,
                     childRunId: 'child-run-batch-wiring',
                     committedStatus: RunStatus::Running,
                     turnNo: 0,

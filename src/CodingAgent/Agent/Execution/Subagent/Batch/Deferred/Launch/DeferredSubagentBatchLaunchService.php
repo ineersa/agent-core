@@ -87,7 +87,7 @@ final readonly class DeferredSubagentBatchLaunchService
                 $this->agentRunner->start($input);
             } catch (\Throwable $e) {
                 $this->abort($identity, $toolCallId, $e);
-                $this->batchRepository->applyLaunchFailurePreparation($parentRunId, $toolCallId, $lifecycleId);
+                $this->batchRepository->applyLaunchFailure($lifecycleId);
 
                 $detail = DiagnosticMessageSanitizer::sanitize($e->getMessage());
 
@@ -96,7 +96,7 @@ final readonly class DeferredSubagentBatchLaunchService
         }
 
         try {
-            $this->batchRepository->applyLaunchSuccessState($parentRunId, $toolCallId, $lifecycleId, $startedAt);
+            $this->batchRepository->applyLaunchSuccessState($lifecycleId, $startedAt);
         } catch (\Throwable $persistFailure) {
             // The child runs. Its first observed commit marks the launch instead.
             $this->logger->warning('deferred_subagent_batch.launch_success_persist_failed', [

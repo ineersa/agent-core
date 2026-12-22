@@ -55,7 +55,7 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
             toolName: $this->identities->launchToolName($batch->parentRunId, $batch->parentToolCallId, $payload->agentRunId),
             progress: $payload,
             lifecycleId: $batch->lifecycleId,
-            revision: $batch->aggregateProgressRevision,
+            revision: $batch->child()->childEventCursor,
             interruptionKind: $kind?->value,
         );
     }
@@ -64,13 +64,13 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
     {
         $current = $this->batchRepository->findEntityByLifecycleId($batch->lifecycleId)
             ?? throw new \RuntimeException('Deferred subagent batch disappeared during progress delivery.');
-        if ($current->deliveredProgressRevision >= $batch->aggregateProgressRevision) {
+        if ($current->deliveredProgressRevision >= $batch->child()->childEventCursor) {
             return;
         }
 
         $this->batchRepository->markDeliveredProgressRevision(
             batchLifecycleId: $batch->lifecycleId,
-            deliveredProgressRevision: $batch->aggregateProgressRevision,
+            deliveredProgressRevision: $batch->child()->childEventCursor,
             expectedProjectionVersion: $current->projectionVersion,
         );
     }

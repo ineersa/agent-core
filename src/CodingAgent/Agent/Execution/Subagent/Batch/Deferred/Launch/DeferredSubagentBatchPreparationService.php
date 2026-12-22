@@ -61,7 +61,7 @@ final readonly class DeferredSubagentBatchPreparationService
         ?string $reasoningOverride,
         ?DeferredSubagentChildProjectionDTO $reservedChild,
     ): DeferredSubagentBatchChildIntentDTO {
-        $ids = $this->identityFactory->childIdentity($context->runId(), $context->toolCallId(), 1);
+        $ids = $this->identityFactory->childIdentity($context->runId(), $context->toolCallId());
 
         // A redelivered invocation keeps the identity it reserved: resolving again
         // could clamp against a catalog that changed since.
@@ -76,7 +76,6 @@ final readonly class DeferredSubagentBatchPreparationService
             );
 
         return new DeferredSubagentBatchChildIntentDTO(
-            batchIndex: 1,
             childRunId: $ids['childRunId'],
             artifactId: $ids['artifactId'],
             agentName: $agentName,

@@ -90,8 +90,8 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $first = $this->reserveOneChild('parent-inventory', 'first-tool');
         $this->reserveOneChild('parent-inventory', 'second-tool');
         $runs = [
-            $this->factory->childIdentity('parent-inventory', 'first-tool', 1)['childRunId'],
-            $this->factory->childIdentity('parent-inventory', 'second-tool', 1)['childRunId'],
+            $this->factory->childIdentity('parent-inventory', 'first-tool')['childRunId'],
+            $this->factory->childIdentity('parent-inventory', 'second-tool')['childRunId'],
         ];
         $rows = $this->repository->findOwnedChildStatuses('parent-inventory');
         $this->assertSame($runs, array_column($rows, 'child_run_id'));
@@ -115,8 +115,8 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     {
         $parent = 'parent-cancelling-inventory';
         $batch = $this->reserveOneChild($parent, 'cancel');
-        $child = $this->factory->childIdentity($parent, 'cancel', 1);
-        $this->repository->applyLaunchSuccessState($parent, 'cancel', $batch, new \DateTimeImmutable());
+        $child = $this->factory->childIdentity($parent, 'cancel');
+        $this->repository->applyLaunchSuccessState($batch, new \DateTimeImmutable());
         $this->connection->update('deferred_subagent_child', [
             'child_lifecycle_projection' => '{"child_status":"cancelling"}',
             'child_event_cursor' => 10,
@@ -132,8 +132,8 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     {
         $parent = 'parent-unobserved-cancellation';
         $batch = $this->reserveOneChild($parent, 'original');
-        $child = $this->factory->childIdentity($parent, 'original', 1);
-        $this->repository->applyLaunchSuccessState($parent, 'original', $batch, new \DateTimeImmutable());
+        $child = $this->factory->childIdentity($parent, 'original');
+        $this->repository->applyLaunchSuccessState($batch, new \DateTimeImmutable());
         $this->connection->update('deferred_subagent_child', [
             'child_lifecycle_projection' => '{"child_status":"running"}',
             'child_event_cursor' => 10,
@@ -149,7 +149,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     {
         $parent = 'parent-resume-inventory';
         $first = $this->reserveOneChild($parent, 'original');
-        $child = $this->factory->childIdentity($parent, 'original', 1);
+        $child = $this->factory->childIdentity($parent, 'original');
         $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $snapshot = self::getContainer()->get(BackgroundWorkSnapshotProvider::class);
         $markCompleted = fn (string $lifecycle): int => $this->connection->update('deferred_subagent_child', [
@@ -163,7 +163,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         // agent_resume reserves a new batch using the same run and artifact IDs.
         $resumed = $this->reserveOneChild($parent, 'resume', $child);
         $this->assertSame('running', $snapshot->snapshot($parent)->children[0]->status);
-        $this->repository->applyLaunchSuccessState($parent, 'resume', $resumed, new \DateTimeImmutable('2026-09-16 13:00:01'));
+        $this->repository->applyLaunchSuccessState($resumed, new \DateTimeImmutable('2026-09-16 13:00:01'));
         $children = $snapshot->snapshot($parent)->children;
         $this->assertCount(1, $children);
         $this->assertSame($child['childRunId'], $children[0]->runId);
@@ -194,7 +194,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         for ($round = 0; $round < 128; ++$round) {
             $batch = $this->repository->findByLifecycleId($lifecycle);
             $this->assertNotNull($batch);
-            $this->assertCount(1, $batch->children);
+            $this->assertNotNull($batch->child);
             $this->assertEquals($batch, $this->repository->findByParentRunAndToolCall($parent, $tool));
             $this->assertSame([], $this->entityManager->getUnitOfWork()->getIdentityMap());
         }
@@ -216,8 +216,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
 
         $this->connection->executeStatement(
             'UPDATE deferred_subagent_batch
-             SET aggregate_progress_revision = aggregate_progress_revision + 1,
-                 updated_at = :now,
+             SET updated_at = :now,
                  projection_version = projection_version + 1
              WHERE lifecycle_id = :lifecycle',
             [
@@ -244,12 +243,10 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $this->connection->executeStatement(
             'UPDATE deferred_subagent_batch
              SET interruption_kind = :kind,
-                 interruption_requested_at = :requested_at,
                  updated_at = :now
              WHERE lifecycle_id = :lifecycle',
             [
                 'kind' => DeferredSubagentInterruptionKindEnum::ParentCancelled->value,
-                'requested_at' => '2026-09-16 13:02:00',
                 'now' => '2026-09-16 13:02:00',
                 'lifecycle' => $lifecycle,
             ],
@@ -258,17 +255,15 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $this->repository->persistInterruptionIntent(
             $lifecycle,
             DeferredSubagentInterruptionKindEnum::Timeout,
-            new \DateTimeImmutable('2026-09-16 13:03:00'),
             $version,
         );
 
         $row = $this->connection->fetchAssociative(
-            'SELECT interruption_kind, interruption_requested_at FROM deferred_subagent_batch WHERE lifecycle_id = :lifecycle',
+            'SELECT interruption_kind FROM deferred_subagent_batch WHERE lifecycle_id = :lifecycle',
             ['lifecycle' => $lifecycle],
         );
         $this->assertIsArray($row);
         $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $row['interruption_kind']);
-        $this->assertSame('2026-09-16 13:02:00', $row['interruption_requested_at']);
     }
 
     #[Test]
@@ -325,7 +320,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     private function reserveOneChild(string $parent, string $tool, ?array $child = null): string
     {
         $lifecycle = $this->factory->batchLifecycleId($parent, $tool);
-        $child ??= $this->factory->childIdentity($parent, $tool, 1);
+        $child ??= $this->factory->childIdentity($parent, $tool);
         $this->repository->reserveBatch(
             lifecycleId: $lifecycle,
             parentRunId: $parent,
@@ -334,7 +329,6 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
             parentOrderIndex: 0,
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
             childIntent: new DeferredSubagentBatchChildIntentDTO(
-                batchIndex: 1,
                 childRunId: $child['childRunId'],
                 artifactId: $child['artifactId'],
                 agentName: 'fresh-agent',

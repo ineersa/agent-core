@@ -57,13 +57,13 @@ final readonly class DeferredSubagentBatchLifecycleDeliveryService
             return;
         }
 
-        if ($batch->aggregateProgressRevision > $batch->deliveredProgressRevision) {
+        if ($batch->child()->childEventCursor > $batch->deliveredProgressRevision) {
             $this->progressDelivery->deliver($batch);
             $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
             if (null === $batch || null !== $batch->terminalCompletionEnqueuedAt) {
                 return;
             }
-            if ($batch->aggregateProgressRevision > $batch->deliveredProgressRevision) {
+            if ($batch->child()->childEventCursor > $batch->deliveredProgressRevision) {
                 // The owner command is still queued. Consumption schedules
                 // lifecycle delivery again after canonical progress commits.
                 return;

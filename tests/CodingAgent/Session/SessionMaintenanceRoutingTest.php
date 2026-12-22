@@ -711,10 +711,10 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
 
             // Resume reuses the run and artifact while the old batch header survives.
             $row = $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child);
-            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $row->artifactId, 'scout', 'New work.', 'llama_cpp_test/test', 'medium');
+            $intent = new DeferredSubagentBatchChildIntentDTO($child, $row->artifactId, 'scout', 'New work.', 'llama_cpp_test/test', 'medium');
             $batches = $c->get(DeferredSubagentBatchRepository::class);
             $batches->reserveBatch($next, $run, 2, 'resume', 0, Clock::get()->now()->modify('+1 hour'), $intent);
-            $batches->applyLaunchSuccessState($run, 'resume', $next, Clock::get()->now());
+            $batches->applyLaunchSuccessState($next, Clock::get()->now());
         });
         $this->assertSame($next, $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)->batchLifecycleId);
         $this->assertEquals($before, $store->allFor($child));
@@ -773,26 +773,26 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $factory = new DeferredSubagentBatchIdentityFactory();
         // A child recorded by the removed fork tool is repaired and listed as a plain agent child.
         $batchId = $factory->batchLifecycleId($run, 'old-fork');
-        $identity = $factory->childIdentity($run, 'old-fork', 1);
+        $identity = $factory->childIdentity($run, 'old-fork');
         $child = $identity['childRunId'];
         $c->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'fork');
         $batches = $c->get(DeferredSubagentBatchRepository::class);
         $children = $c->get(DeferredSubagentChildRepository::class);
-        $batches->reserveBatch($batchId, $run, 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $child, $identity['artifactId'], 'fork', 'STALE_FORK', 'llama_cpp_test/test', 'medium'));
-        $batches->applyLaunchSuccessState($run, 'old-fork', $batchId, new \DateTimeImmutable());
+        $batches->reserveBatch($batchId, $run, 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($child, $identity['artifactId'], 'fork', 'STALE_FORK', 'llama_cpp_test/test', 'medium'));
+        $batches->applyLaunchSuccessState($batchId, new \DateTimeImmutable());
         $batches->markBackgrounded($batchId, new \DateTimeImmutable());
         PreparedEventStoreSeeder::appendMany($store, [
             RunEvent::forAppend($child, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => ['kind' => 'agent_child', 'child_kind' => 'fork', 'parent_run_id' => $run, 'artifact_id' => $identity['artifactId']]], 'messages' => []]]),
             RunEvent::forAppend($child, 0, 'agent_command_applied', ['kind' => 'cancel', 'idempotency_key' => 'cancel-old', 'options' => []]),
         ]);
         $cursor = 1; // The stored projection predates the canonical cancel command.
-        $batches->applyBatchChildLifecycleProjection($batchId, 1, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 0, $cursor, 'llama_cpp_test/test', 'medium'), $cursor, $children->findByChildRunId($child)->projectionVersion, $batches->findByLifecycleId($batchId)->projectionVersion, true);
-        $batches->persistInterruptionIntent($batchId, DeferredSubagentInterruptionKindEnum::ParentCancelled, new \DateTimeImmutable(), $batches->findByLifecycleId($batchId)->projectionVersion);
+        $batches->applyBatchChildLifecycleProjection($batchId, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 0, $cursor, 'llama_cpp_test/test', 'medium'), $children->findByChildRunId($child)->projectionVersion, $batches->findByLifecycleId($batchId)->projectionVersion);
+        $batches->persistInterruptionIntent($batchId, DeferredSubagentInterruptionKindEnum::ParentCancelled, $batches->findByLifecycleId($batchId)->projectionVersion);
         $batches->markTerminalCompletionEnqueued($batchId, new \DateTimeImmutable(), $batches->findByLifecycleId($batchId)->projectionVersion);
         $foreignBatch = $factory->batchLifecycleId('other-owner', 'old-fork');
-        $foreignChild = $factory->childIdentity('other-owner', 'old-fork', 1);
-        $batches->reserveBatch($foreignBatch, 'other-owner', 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $foreignChild['childRunId'], $foreignChild['artifactId'], 'fork', 'FOREIGN_FORK', 'llama_cpp_test/test', 'medium'));
-        $batches->applyLaunchSuccessState('other-owner', 'old-fork', $foreignBatch, new \DateTimeImmutable());
+        $foreignChild = $factory->childIdentity('other-owner', 'old-fork');
+        $batches->reserveBatch($foreignBatch, 'other-owner', 0, 'old-fork', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($foreignChild['childRunId'], $foreignChild['artifactId'], 'fork', 'FOREIGN_FORK', 'llama_cpp_test/test', 'medium'));
+        $batches->applyLaunchSuccessState($foreignBatch, new \DateTimeImmutable());
         $batches->markTerminalCompletionEnqueued($foreignBatch, new \DateTimeImmutable(), $batches->findByLifecycleId($foreignBatch)->projectionVersion);
         if ($childEnded) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 0, 'agent_end', ['reason' => 'cancelled']));
@@ -1430,7 +1430,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $observed = $this->createMock(LockFactory::class);
         $observed->expects($this->atLeastOnce())->method('createLock')->with('hatfield-run-'.$child)->willReturn($lock);
         $childStores = new AgentChildRunEventStoreFactory($c->get(SessionAgentArtifactPathResolver::class), $c->get(EventPayloadNormalizer::class), $observed, new TestLogger(), $c->get(RunSequenceAllocatorInterface::class), $c->get(RunPresentationProjectorFactory::class), new RunLockManager($observed, lockKeyPrefix: 'hatfield-run-'));
-        $c->set(DeferredSubagentBatchRecoveryService::class, new DeferredSubagentBatchRecoveryService($c->get(DeferredSubagentBatchRepository::class), $c->get(DeferredSubagentChildRepository::class), $childStores, $c->get(DeferredChildRunEventProjector::class), $c->get('agent.command.bus')));
+        $c->set(DeferredSubagentBatchRecoveryService::class, new DeferredSubagentBatchRecoveryService($c->get(DeferredSubagentBatchRepository::class), $childStores, $c->get(DeferredChildRunEventProjector::class), $c->get('agent.command.bus')));
         $other = $c->get(HatfieldSessionStore::class)->createSession('unrelated repair');
         $store = $c->get(PreparedTransitionEventStoreInterface::class);
         PreparedEventStoreSeeder::appendMany($store, [RunEvent::forAppend($other, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => []]]), RunEvent::forAppend($other, 0, 'agent_end', ['reason' => 'completed'])]);
@@ -1564,13 +1564,13 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
                 $lifecycle, $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->toolName, $call->args, $call->orderIndex,
                 $call->mode, $call->timeoutSeconds, argSchema: $call->argSchema, toolsRef: $call->toolsRef,
             ));
-            $identity = $factory->childIdentity($run, $toolId, 1);
+            $identity = $factory->childIdentity($run, $toolId);
             $childIds[] = $child = $identity['childRunId'];
             $container->get(AgentArtifactRegistry::class)->create($run, $identity['artifactId'], $child, 'scout');
-            $intent = new DeferredSubagentBatchChildIntentDTO(1, $child, $identity['artifactId'], 'scout', 'Finish existing work.', 'llama_cpp_test/test', 'medium');
+            $intent = new DeferredSubagentBatchChildIntentDTO($child, $identity['artifactId'], 'scout', 'Finish existing work.', 'llama_cpp_test/test', 'medium');
             $batches = $container->get(DeferredSubagentBatchRepository::class);
             $batches->reserveBatch($lifecycle, $run, 1, $toolId, $call->orderIndex, Clock::get()->now()->modify('+1 hour'), $intent);
-            $batches->applyLaunchSuccessState($run, $toolId, $lifecycle, Clock::get()->now());
+            $batches->applyLaunchSuccessState($lifecycle, Clock::get()->now());
             PreparedEventStoreSeeder::appendMany($store, [
                 RunEvent::forAppend($child, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'reasoning' => 'medium', 'tools_scope' => ['allowed_tools' => []], 'session' => ['kind' => 'agent_child', 'parent_run_id' => $run, 'agent_name' => 'scout', 'artifact_id' => $identity['artifactId']]], 'messages' => [
                     ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Finish child work.']]],

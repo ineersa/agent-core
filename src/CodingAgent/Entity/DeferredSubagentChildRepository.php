@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
-use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Symfony\Component\Clock\ClockInterface;
@@ -83,14 +81,14 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         return $key;
     }
 
-    /**
-     * @return list<DeferredSubagentChildProjectionDTO>
-     */
-    public function findOrderedByBatchLifecycleId(string $batchLifecycleId): array
+    /** An older batch lost its child row once a resume took the child over. */
+    public function findByBatchLifecycleId(string $batchLifecycleId): ?DeferredSubagentChildProjectionDTO
     {
-        return array_map($this->snapshot(...), $this->getEntityManager()->getConnection()->fetchAllAssociative(
-            'SELECT * FROM deferred_subagent_child WHERE batch_lifecycle_id = ? ORDER BY batch_index', [$batchLifecycleId],
-        ));
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative(
+            'SELECT * FROM deferred_subagent_child WHERE batch_lifecycle_id = ?', [$batchLifecycleId],
+        );
+
+        return false === $row ? null : $this->snapshot($row);
     }
 
     /**
@@ -109,13 +107,11 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         $cursor = $intent->resumeAfterSequence ?? $existing->childEventCursor ?? 0;
         $reservation = [
             'batch_lifecycle_id' => $batchLifecycleId,
-            'batch_index' => $intent->batchIndex,
             'artifact_id' => $intent->artifactId,
             'agent_name' => $intent->agentName,
             'task' => $intent->task,
             'launch_model' => $intent->launchModel,
             'launch_reasoning' => $intent->launchReasoning,
-            'launch_status' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
             'child_event_cursor' => $cursor,
             'updated_at' => $now,
         ];
@@ -150,20 +146,10 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         ], ['child_run_id' => $intent->childRunId]);
     }
 
-    public function findEntityByBatchLifecycleAndIndex(string $batchLifecycleId, int $batchIndex): ?DeferredSubagentChild
-    {
-        $row = $this->findFreshOneBy([
-            'batchLifecycleId' => $batchLifecycleId,
-            'batchIndex' => $batchIndex,
-        ]);
-
-        return $row instanceof DeferredSubagentChild ? $row : null;
-    }
-
     /**
      * @param array<string, mixed>|null $raw
      */
-    public function decodeChildLifecycleProjection(?array $raw): ?DeferredChildRunLifecycleProjectionDTO
+    private function decodeChildLifecycleProjection(?array $raw): ?DeferredChildRunLifecycleProjectionDTO
     {
         if (null === $raw || [] === $raw) {
             return null;
@@ -188,42 +174,17 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         return $projection;
     }
 
-    /**
-     * Load one child with committed mutable fields (status/cursor/projection).
-     *
-     * @param array<string, mixed> $criteria
-     */
-    private function findFreshOneBy(array $criteria): ?DeferredSubagentChild
-    {
-        $qb = $this->createQueryBuilder('c');
-        $i = 0;
-        foreach ($criteria as $field => $value) {
-            $param = 'p'.$i;
-            $qb->andWhere(\sprintf('c.%s = :%s', $field, $param))
-                ->setParameter($param, $value);
-            ++$i;
-        }
-
-        $row = $qb->getQuery()
-            ->setHint(Query::HINT_REFRESH, true)
-            ->getOneOrNullResult();
-
-        return $row instanceof DeferredSubagentChild ? $row : null;
-    }
-
     /** @param array<string, mixed> $row */
     private function snapshot(array $row): DeferredSubagentChildProjectionDTO
     {
         return new DeferredSubagentChildProjectionDTO(
             batchLifecycleId: $row['batch_lifecycle_id'],
-            batchIndex: (int) $row['batch_index'],
             childRunId: $row['child_run_id'],
             artifactId: $row['artifact_id'],
             agentName: $row['agent_name'],
             task: $row['task'],
             launchModel: $row['launch_model'],
             launchReasoning: $row['launch_reasoning'],
-            launchStatus: DeferredSubagentChildLaunchStatusEnum::from($row['launch_status']),
             childEventCursor: (int) $row['child_event_cursor'],
             childLifecycleProjection: $this->decodeChildLifecycleProjection(null === $row['child_lifecycle_projection'] ? null : json_decode($row['child_lifecycle_projection'], true, flags: \JSON_THROW_ON_ERROR)),
             startedAt: null === $row['started_at'] ? null : new \DateTimeImmutable($row['started_at']),

@@ -6,12 +6,12 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observatio
 
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -21,7 +21,6 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
 {
     public function __construct(
         private DeferredSubagentBatchRepository $batchRepository,
-        private DeferredSubagentChildRepository $childRepository,
         private DeferredChildRunEventProjector $projector,
         private LoggerInterface $logger,
         private MessageBusInterface $commandBus,
@@ -30,8 +29,8 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
 
     public function __invoke(ObserveDeferredSubagentBatchChildTurnMessage $message): void
     {
-        $batch = $this->batchRepository->findEntityByLifecycleId($message->batchLifecycleId);
-        if (null === $batch) {
+        $batch = $this->batchRepository->findByLifecycleId($message->batchLifecycleId);
+        if (null === $batch || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
             return;
         }
 
@@ -41,7 +40,7 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             return;
         }
 
-        $child = $this->childRepository->findEntityByBatchLifecycleAndIndex($message->batchLifecycleId, $message->batchIndex);
+        $child = $batch->child;
         if ($parentSettled && (null === $child || null !== $child->terminalStatus)) {
             return;
         }
@@ -49,7 +48,6 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             $this->logger->warning('deferred_subagent_batch.child_turn_child_mismatch', [
                 'batch_lifecycle_id' => $message->batchLifecycleId,
                 'child_run_id' => $message->childRunId,
-                'batch_index' => $message->batchIndex,
                 'component' => 'agent.execution',
                 'event_type' => 'deferred_subagent_batch.child_turn_child_mismatch',
             ]);
@@ -63,12 +61,9 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             if ($parentSettled) {
                 return;
             }
-            $this->enqueueDeliveryIfNeeded(
-                $batch->lifecycleId,
-                $batch->aggregateProgressRevision,
-                $batch->deliveredProgressRevision,
-                $this->childRepository->decodeChildLifecycleProjection($child->childLifecycleProjection),
-            );
+            if ($cursor > $batch->deliveredProgressRevision || true === $child->childLifecycleProjection?->childStatus->isTerminal()) {
+                $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId));
+            }
 
             return;
         }
@@ -82,7 +77,6 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             $this->logger->warning('deferred_subagent_batch.child_event_gap', [
                 'batch_lifecycle_id' => $message->batchLifecycleId,
                 'child_run_id' => $message->childRunId,
-                'batch_index' => $message->batchIndex,
                 'cursor' => $cursor,
                 'received_first_seq' => $firstSeq,
                 'component' => 'agent.execution',
@@ -93,7 +87,7 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             return;
         }
 
-        $current = $this->childRepository->decodeChildLifecycleProjection($child->childLifecycleProjection)
+        $current = $child->childLifecycleProjection
             ?? new DeferredChildRunLifecycleProjectionDTO(
                 childStatus: RunStatus::Running,
                 childTurnNo: $message->turnNo,
@@ -110,37 +104,16 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             committedTurnNo: $message->turnNo,
         );
 
-        $bumpRevision = !$parentSettled && $updated->lastCommittedSeq > $cursor;
-
         $this->batchRepository->applyBatchChildLifecycleProjection(
             batchLifecycleId: $message->batchLifecycleId,
-            batchIndex: $message->batchIndex,
             projection: $updated,
-            childEventCursor: $updated->lastCommittedSeq,
             expectedChildProjectionVersion: $child->projectionVersion,
             expectedBatchProjectionVersion: $batch->projectionVersion,
-            bumpAggregateRevision: $bumpRevision,
         );
 
         if (!$parentSettled) {
             $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($message->batchLifecycleId));
         }
-    }
-
-    private function enqueueDeliveryIfNeeded(
-        string $batchLifecycleId,
-        int $aggregateRevision,
-        int $deliveredRevision,
-        ?DeferredChildRunLifecycleProjectionDTO $childProjection,
-    ): void {
-        $needsProgress = $aggregateRevision > $deliveredRevision;
-        $needsTerminal = $childProjection?->childStatus->isTerminal() ?? false;
-
-        if (!$needsProgress && !$needsTerminal) {
-            return;
-        }
-
-        $this->commandBus->dispatch(new DeliverDeferredSubagentBatchLifecycleMessage($batchLifecycleId));
     }
 
     /**

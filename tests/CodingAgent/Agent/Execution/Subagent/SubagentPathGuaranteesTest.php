@@ -214,7 +214,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
     public function testLaunchWhoseStatusWriteFailsStillEndsLaunchedAndDelivers(): void
     {
         $db = self::getContainer()->get('doctrine')->getConnection();
-        $db->executeStatement("CREATE TEMP TRIGGER refuse_launched BEFORE UPDATE ON deferred_subagent_child WHEN NEW.launch_status = 'launched' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        $db->executeStatement("CREATE TEMP TRIGGER refuse_launched BEFORE UPDATE ON deferred_subagent_batch WHEN NEW.launch_status = 'launched' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
         $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
         $this->path->killToolWorkerAt(StartRun::class, true);
         $this->path->redeliverTool(pump: false);
@@ -365,7 +365,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
     private function launchStatus(): string
     {
-        return self::getContainer()->get('doctrine')->getConnection()->fetchOne('SELECT launch_status FROM deferred_subagent_child');
+        return self::getContainer()->get('doctrine')->getConnection()->fetchOne('SELECT launch_status FROM deferred_subagent_batch');
     }
 
     private function storedChildStatus(): string

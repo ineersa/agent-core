@@ -26,15 +26,16 @@ final class DeferredSubagentBatchIdentityFactory
     /** Only the child of a `subagent` call has the identity derived from that call; a resumed child keeps an older one. */
     public function launchToolName(string $parentRunId, string $parentToolCallId, string $childRunId): string
     {
-        return $childRunId === $this->childIdentity($parentRunId, $parentToolCallId, 1)['childRunId'] ? ChildLaunchToolName::SUBAGENT : AgentResumeToolHandler::NAME;
+        return $childRunId === $this->childIdentity($parentRunId, $parentToolCallId)['childRunId'] ? ChildLaunchToolName::SUBAGENT : AgentResumeToolHandler::NAME;
     }
 
     /**
      * @return array{childRunId: string, artifactId: string}
      */
-    public function childIdentity(string $parentRunId, string $parentToolCallId, int $batchIndex): array
+    public function childIdentity(string $parentRunId, string $parentToolCallId): array
     {
-        $name = $parentRunId.'|'.$parentToolCallId.'|'.$batchIndex;
+        // The suffix is part of every stored child identity.
+        $name = $parentRunId.'|'.$parentToolCallId.'|1';
         $childRunId = Uuid::v5(Uuid::fromString(self::CHILD_NAMESPACE), $name)->toRfc4122();
         $artifactId = 'agent_'.substr(hash('sha256', $name.'|artifact'), 0, 16);
 

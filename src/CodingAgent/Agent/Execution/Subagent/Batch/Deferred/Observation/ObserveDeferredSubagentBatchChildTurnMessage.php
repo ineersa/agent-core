@@ -17,7 +17,6 @@ final readonly class ObserveDeferredSubagentBatchChildTurnMessage
      */
     public function __construct(
         public string $batchLifecycleId,
-        public int $batchIndex,
         public string $childRunId,
         public RunStatus $committedStatus,
         public int $turnNo,

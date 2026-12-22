@@ -26,18 +26,25 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
         $container = self::getContainer();
         $db = $container->get(Connection::class);
         PreCodeModeCleanupSchema::restore($db);
-        // This historical rebuild predates removal of the deferred batch cap.
-        // Restore that column in the isolated fixture before exercising its SQL.
+        // This historical rebuild predates removal of the deferred batch cap and of the
+        // child's index and launch status. Restore those columns in the isolated fixture before exercising its SQL.
         $manager = $db->createSchemaManager();
         $currentSchema = $manager->introspectSchema();
         $historicalSchema = clone $currentSchema;
         $historicalSchema->getTable('tool_deferred_completion')->addColumn('max_parallelism', Types::INTEGER, ['notnull' => false]);
+        $children = $historicalSchema->getTable('deferred_subagent_child');
+        $children->addColumn('batch_index', Types::INTEGER, ['default' => 1]);
+        $children->addColumn('launch_status', Types::STRING, ['length' => 32, 'default' => 'launched']);
+        $children->dropIndex('idx_child_batch');
+        $children->dropIndex('idx_child_active');
+        $children->addUniqueIndex(['batch_lifecycle_id', 'batch_index'], 'uniq_deferred_subagent_child_batch_index');
+        $children->addIndex(['terminal_status', 'terminal_completed_at', 'launch_status', 'batch_lifecycle_id'], 'idx_child_active');
         $manager->migrateSchema($historicalSchema);
         $root = $container->get(HatfieldSessionStore::class)->createSession('migration');
         $container->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             lifecycleId: 'migration-batch', parentRunId: $root, parentTurnNo: 1,
             parentToolCallId: 'tool', parentOrderIndex: 0, deadlineAt: new \DateTimeImmutable('+600 seconds'),
-            childIntent: new DeferredSubagentBatchChildIntentDTO(1, 'migration-child', 'artifact', 'scout', 'task', 'provider/model', 'low'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO('migration-child', 'artifact', 'scout', 'task', 'provider/model', 'low'),
         );
         $db->update('deferred_subagent_child', ['child_event_cursor' => 42, 'child_lifecycle_projection' => '{"model":"provider/model"}', 'terminal_status' => 'completed'], ['child_run_id' => 'migration-child']);
         $correlation = new DeferredToolCompletionCorrelation('migration-deferred', $root, 1, 'step', 1, 'key', 'host', 'code_mode', [], 0);

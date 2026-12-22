@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -245,14 +244,13 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
             parentToolCallId: 'tc-1',
             parentOrderIndex: 0,
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::Launched,
-            aggregateProgressRevision: 1,
             deliveredProgressRevision: 0,
             terminalCompletionEnqueuedAt: null,
             startedAt: $startedAt,
             deadlineAt: null,
             createdAt: $startedAt,
             projectionVersion: 1,
-            children: [$child],
+            child: $child,
         );
     }
 
@@ -267,14 +265,12 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
     ): DeferredSubagentChildProjectionDTO {
         return new DeferredSubagentChildProjectionDTO(
             batchLifecycleId: 'batch-1',
-            batchIndex: $index,
             childRunId: $runId,
             artifactId: $artifactId,
             agentName: $agentName,
             task: 'task '.$agentName,
             launchModel: 'test/model',
             launchReasoning: 'medium',
-            launchStatus: DeferredSubagentChildLaunchStatusEnum::Launched,
             childEventCursor: 1,
             childLifecycleProjection: $projection,
             startedAt: $startedAt,

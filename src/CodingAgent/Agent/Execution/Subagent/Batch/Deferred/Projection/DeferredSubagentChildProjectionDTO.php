@@ -13,14 +13,12 @@ final readonly class DeferredSubagentChildProjectionDTO
 {
     public function __construct(
         public string $batchLifecycleId,
-        public int $batchIndex,
         public string $childRunId,
         public string $artifactId,
         public string $agentName,
         public string $task,
         public string $launchModel,
         public string $launchReasoning,
-        public DeferredSubagentChildLaunchStatusEnum $launchStatus,
         public int $childEventCursor,
         public ?DeferredChildRunLifecycleProjectionDTO $childLifecycleProjection,
         public ?\DateTimeImmutable $startedAt,

@@ -13,7 +13,6 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 final readonly class DeferredSubagentBatchChildIntentDTO
 {
     public function __construct(
-        public int $batchIndex,
         public string $childRunId,
         public string $artifactId,
         public string $agentName,

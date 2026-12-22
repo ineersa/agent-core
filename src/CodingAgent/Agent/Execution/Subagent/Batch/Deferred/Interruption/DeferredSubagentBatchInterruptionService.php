@@ -6,9 +6,9 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interrupti
 
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -79,10 +79,10 @@ final readonly class DeferredSubagentBatchInterruptionService
             return;
         }
 
-        // Children may already be launched before parent tool registration.
-        // Cancel them immediately on parent-cancel/timeout intent; completion
+        // The child may already be launched before parent tool registration.
+        // Cancel it immediately on parent-cancel/timeout intent; completion
         // still waits for deferred registration so the parent tool can finish.
-        $this->cancelStartedChildren($projection, $effectiveKind);
+        $this->cancelStartedChild($projection, $effectiveKind);
         if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)) {
             $this->logger->info('deferred_subagent_batch.interruption_waiting_for_registration', [
                 'batch_lifecycle_id' => $batchLifecycleId,
@@ -101,39 +101,32 @@ final readonly class DeferredSubagentBatchInterruptionService
     public function claimInterruption(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): ?DeferredSubagentBatchProjectionDTO
     {
         // A committed child may have lost its observation or be behind us in the FIFO.
-        $this->recovery->reconcileChildren($batchLifecycleId);
+        $this->recovery->reconcileChild($batchLifecycleId);
         $projection = $this->batchRepository->findByLifecycleId($batchLifecycleId);
         if (null === $projection || null !== $projection->interruptionKind || null !== $projection->completionSource || null !== $projection->terminalCompletionEnqueuedAt
-            || array_all($projection->children, static fn ($child): bool => true === $child->childLifecycleProjection?->childStatus->isTerminal())) {
+            || null === $projection->child || true === $projection->child->childLifecycleProjection?->childStatus->isTerminal()) {
             return $projection;
         }
 
         $this->batchRepository->persistInterruptionIntent(
             batchLifecycleId: $batchLifecycleId,
             kind: $kind,
-            requestedAt: $this->clock->now(),
             expectedProjectionVersion: $projection->projectionVersion,
         );
 
         return $this->batchRepository->findByLifecycleId($batchLifecycleId);
     }
 
-    private function cancelStartedChildren(
-        DeferredSubagentBatchProjectionDTO $projection,
-        DeferredSubagentInterruptionKindEnum $effectiveKind,
-    ): void {
-        $cancelReason = match ($effectiveKind) {
+    private function cancelStartedChild(DeferredSubagentBatchProjectionDTO $projection, DeferredSubagentInterruptionKindEnum $effectiveKind): void
+    {
+        if (null === $projection->child || DeferredSubagentBatchLaunchStatusEnum::Failed === $projection->launchStatus
+            || true === $projection->child->childLifecycleProjection?->childStatus->isTerminal()) {
+            return;
+        }
+
+        $this->agentRunner->cancel($projection->child->childRunId, match ($effectiveKind) {
             DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
             DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
-        };
-
-        foreach ($projection->children as $child) {
-            if (DeferredSubagentChildLaunchStatusEnum::Failed === $child->launchStatus
-                || true === $child->childLifecycleProjection?->childStatus->isTerminal()) {
-                continue;
-            }
-
-            $this->agentRunner->cancel($child->childRunId, $cancelReason);
-        }
+        });
     }
 }

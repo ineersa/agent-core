@@ -14,9 +14,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
  */
 final readonly class DeferredSubagentBatchProjectionDTO
 {
-    /**
-     * @param list<DeferredSubagentChildProjectionDTO> $children
-     */
     public function __construct(
         public string $lifecycleId,
         public string $parentRunId,
@@ -24,16 +21,14 @@ final readonly class DeferredSubagentBatchProjectionDTO
         public string $parentToolCallId,
         public int $parentOrderIndex,
         public DeferredSubagentBatchLaunchStatusEnum $launchStatus,
-        public int $aggregateProgressRevision,
         public int $deliveredProgressRevision,
         public ?\DateTimeImmutable $terminalCompletionEnqueuedAt,
         public ?\DateTimeImmutable $startedAt,
         public ?\DateTimeImmutable $deadlineAt,
         public \DateTimeImmutable $createdAt,
         public int $projectionVersion,
-        public array $children,
+        public ?DeferredSubagentChildProjectionDTO $child,
         public ?DeferredSubagentInterruptionKindEnum $interruptionKind = null,
-        public ?\DateTimeImmutable $interruptionRequestedAt = null,
         public ?\DateTimeImmutable $interruptionProgressEnqueuedAt = null,
         public ?string $parentModel = null,
         public ?\DateTimeImmutable $backgroundedAt = null,
@@ -41,15 +36,9 @@ final readonly class DeferredSubagentBatchProjectionDTO
     ) {
     }
 
-    /**
-     * The one child an invocation launches. Checked on use, not on load: stored
-     * batches can have no row left after a resume took their child over, and
-     * batches written by older releases can have several.
-     */
+    /** The child this invocation started. A settled invocation has none left after a resume took its child over. */
     public function child(): DeferredSubagentChildProjectionDTO
     {
-        return 1 === \count($this->children)
-            ? $this->children[0]
-            : throw new ToolCallException('Deferred invocation requires exactly one reserved child.', retryable: false);
+        return $this->child ?? throw new ToolCallException('Deferred invocation requires its reserved child.', retryable: false);
     }
 }

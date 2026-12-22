@@ -133,7 +133,7 @@ final class AgentResumeExecutionService
             if (RunEventTypeEnum::AgentCommandRejected->value === $event->type) {
                 throw new ToolCallException('The resume follow_up command was rejected.', retryable: false);
             }
-            $this->batchRepository->applyLaunchSuccessState($parentRunId, $toolCallId, $lifecycleId, $event->createdAt);
+            $this->batchRepository->applyLaunchSuccessState($lifecycleId, $event->createdAt);
 
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
@@ -187,12 +187,7 @@ final class AgentResumeExecutionService
         }
 
         try {
-            $this->batchRepository->applyLaunchSuccessState(
-                $parentRunId,
-                $toolCallId,
-                $lifecycleId,
-                $this->clock->now(),
-            );
+            $this->batchRepository->applyLaunchSuccessState($lifecycleId, $this->clock->now());
         } catch (\Throwable $persistFailure) {
             // follow_up already dispatched; leave the Reserved batch recoverable for the
             // deferred recovery path instead of incorrectly failing the parent tool call.
@@ -334,7 +329,6 @@ final class AgentResumeExecutionService
         $childRow = $this->childRepository->findByChildRunId($entry->agentRunId);
 
         return new DeferredSubagentBatchChildIntentDTO(
-            batchIndex: 1,
             childRunId: $entry->agentRunId,
             artifactId: $entry->artifactId,
             agentName: $entry->agentName,

@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\Batch\Deferred\Recovery;
 
-use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
-use Doctrine\ORM\Event\PostLoadEventArgs;
-use Doctrine\ORM\Events;
+use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
@@ -40,8 +38,8 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRunControlWorkerStartedSubscriber;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
-use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
@@ -82,7 +80,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $parent = $c->get(HatfieldSessionStore::class)->createSession('gap recovery');
         $tool = 'tool-batch-gap';
         $lifecycle = $factory->batchLifecycleId($parent, $tool);
-        $c1 = $factory->childIdentity($parent, $tool, 1);
+        $c1 = $factory->childIdentity($parent, $tool);
         $batchRepo->reserveBatch(
             lifecycleId: $lifecycle,
             parentRunId: $parent,
@@ -90,31 +88,21 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             parentToolCallId: $tool,
             parentOrderIndex: 0,
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
-            childIntent: new DeferredSubagentBatchChildIntentDTO(batchIndex: 1, childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 'g-one', task: 'G1', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $c1['childRunId'], artifactId: $c1['artifactId'], agentName: 'g-one', task: 'G1', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
-        $batchRepo->applyLaunchSuccessState($parent, $tool, $lifecycle, new \DateTimeImmutable());
+        $batchRepo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
 
-        $child1Entity = $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1);
+        $child1Entity = $childRepo->findByBatchLifecycleId($lifecycle);
         $this->assertNotNull($child1Entity);
         $batchRepo->applyBatchChildLifecycleProjection(
             batchLifecycleId: $lifecycle,
-            batchIndex: 1,
-            projection: $childRepo->decodeChildLifecycleProjection([
-                'model' => 'deepseek/deepseek-v4-flash',
-                'reasoning' => 'medium',
-                'child_status' => 'running',
-                'child_turn_no' => 1,
-                'last_committed_seq' => 1,
-                'input_tokens' => 1,
-            ]),
-            childEventCursor: 1,
+            projection: new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 1, 'deepseek/deepseek-v4-flash', 'medium', inputTokens: 1),
             expectedChildProjectionVersion: $child1Entity->projectionVersion,
             expectedBatchProjectionVersion: $batchRepo->findByLifecycleId($lifecycle)->projectionVersion,
-            bumpAggregateRevision: false,
         );
 
         if ($parentSettled) {
-            $batchRepo->persistInterruptionIntent($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
+            $batchRepo->persistInterruptionIntent($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled, $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
             $batchRepo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $batchRepo->findByLifecycleId($lifecycle)->projectionVersion);
         }
         $c->get(AgentArtifactRegistry::class)->create($parent, $c1['artifactId'], $c1['childRunId'], 'g-one');
@@ -132,14 +120,12 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $bus = new TestMessageBus();
         $observe = new ObserveDeferredSubagentBatchChildTurnHandler(
             $batchRepo,
-            $childRepo,
             new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer())),
             new TestLogger(),
             $bus,
         );
         $observe(new ObserveDeferredSubagentBatchChildTurnMessage(
             $lifecycle,
-            1,
             $c1['childRunId'],
             RunStatus::from($reason),
             2,
@@ -147,17 +133,15 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             predecessorSequence: 2,
         ));
 
-        $child1AfterGap = $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1);
+        $child1AfterGap = $childRepo->findByBatchLifecycleId($lifecycle);
         $this->assertSame(1, $child1AfterGap?->childEventCursor);
         $this->assertInstanceOf(RecoverDeferredSubagentBatchLifecycleMessage::class, $bus->messages[0]);
 
         $batchBeforeRecovery = $batchRepo->findByLifecycleId($lifecycle);
-        $this->assertSame(0, $batchBeforeRecovery->aggregateProgressRevision);
 
         $recoveryBus = new TestMessageBus();
         $recovery = new DeferredSubagentBatchRecoveryService(
             $batchRepo,
-            $childRepo,
             self::getContainer()->get(AgentChildRunEventStoreFactory::class),
             new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer())),
             $recoveryBus,
@@ -169,7 +153,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             } catch (\RuntimeException $error) {
                 $this->assertStringContainsString('requires coordination recovery', $error->getMessage());
             }
-            $this->assertSame(1, $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1)->childEventCursor);
+            $this->assertSame(1, $childRepo->findByBatchLifecycleId($lifecycle)->childEventCursor);
         }
         $startup = new PendingTransitionRecoverySubscriber($events, $c->get(PendingTransitionRecovery::class), $c->get(RunLockManager::class), $ownership, $parent, new TestLogger());
         $startup->onStarted(new WorkerStartedEvent(new Worker(['run_control' => new InMemoryTransport()], new TestMessageBus())));
@@ -178,17 +162,15 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $sql->records = [];
         $recovery->recover($lifecycle);
         $childReads = array_filter($sql->records, static fn (array $row): bool => str_starts_with($row['context']['sql'] ?? '', 'SELECT') && str_contains($row['context']['sql'], 'deferred_subagent_child'));
-        $this->assertCount(2, $childReads, 'One identity list and one fresh cursor read; headers must not fetch children.');
+        $this->assertCount(1, $childReads, 'One fresh cursor read; headers must not fetch the child.');
 
-        $child1Recovered = $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1);
+        $child1Recovered = $childRepo->findByBatchLifecycleId($lifecycle);
         $this->assertSame($endSeq, $child1Recovered?->childEventCursor);
-        $this->assertSame($reason, $child1Recovered?->childLifecycleProjection['child_status'] ?? null);
+        $this->assertSame($reason, $child1Recovered?->childLifecycleProjection?->childStatus->value);
         $this->assertSame($reason, $child1Recovered?->terminalStatus);
         $this->assertNotNull($child1Recovered?->terminalCompletedAt);
 
         $batchAfterRecovery = $batchRepo->findByLifecycleId($lifecycle);
-        $expectedRevision = $parentSettled ? 0 : 1;
-        $this->assertSame($expectedRevision, $batchAfterRecovery->aggregateProgressRevision);
         $this->assertEquals($batchBeforeRecovery->terminalCompletionEnqueuedAt, $batchAfterRecovery->terminalCompletionEnqueuedAt);
         if ($parentSettled) {
             $this->assertNotNull($batchBeforeRecovery->terminalCompletionEnqueuedAt);
@@ -198,10 +180,8 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         }
 
         $recovery->recover($lifecycle);
-        $child1Dup = $childRepo->findEntityByBatchLifecycleAndIndex($lifecycle, 1);
+        $child1Dup = $childRepo->findByBatchLifecycleId($lifecycle);
         $this->assertSame($endSeq, $child1Dup?->childEventCursor);
-        $batchDup = $batchRepo->findByLifecycleId($lifecycle);
-        $this->assertSame($expectedRevision, $batchDup->aggregateProgressRevision);
     }
 
     public static function gapRecoveryCases(): array
@@ -209,41 +189,22 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         return ['open parent' => [false], 'parent cancellation already settled' => [true]];
     }
 
-    public function testRecoveryRereadsInterruptionHeaderBeforeReadingChildCursor(): void
+    public function testInterruptionClaimedDuringReconciliationKeepsTheChildCursor(): void
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
-        $repo->reserveBatch('header-race', 'header-parent', 1, 'header-tool', 0, new \DateTimeImmutable('+1 hour'),
-            new DeferredSubagentBatchChildIntentDTO(1, 'header-child', 'header-artifact', 'worker', 'task', 'model', 'medium'));
+        $stale = $repo->reserveBatch('header-race', 'header-parent', 1, 'header-tool', 0, new \DateTimeImmutable('+1 hour'),
+            new DeferredSubagentBatchChildIntentDTO('header-child', 'header-artifact', 'worker', 'task', 'model', 'medium'));
         $em = self::getContainer()->get(EntityManagerInterface::class);
-        $listener = new class($em->getConnection()) {
-            public bool $fired = false;
-
-            public function __construct(private Connection $connection)
-            {
-            }
-
-            public function postLoad(PostLoadEventArgs $event): void
-            {
-                $entity = $event->getObject();
-                if ($this->fired || !$entity instanceof DeferredSubagentBatch) {
-                    return;
-                }
-                $this->fired = true;
-                $this->connection->executeStatement('UPDATE deferred_subagent_batch SET interruption_kind = ?, projection_version = projection_version + 1 WHERE lifecycle_id = ?', [DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $entity->lifecycleId]);
-            }
-        };
-        $bus = new TestMessageBus();
-        $recovery = new DeferredSubagentBatchRecoveryService($repo,
-            self::getContainer()->get(DeferredSubagentChildRepository::class),
-            self::getContainer()->get(AgentChildRunEventStoreFactory::class),
-            self::getContainer()->get(DeferredChildRunEventProjector::class), $bus);
-        $em->getEventManager()->addEventListener([Events::postLoad], $listener);
+        $repo->persistInterruptionIntent('header-race', DeferredSubagentInterruptionKindEnum::ParentCancelled, $stale->projectionVersion);
         try {
-            $recovery->recover('header-race');
-        } finally {
-            $em->getEventManager()->removeEventListener([Events::postLoad], $listener);
+            $repo->applyBatchChildLifecycleProjection('header-race', new DeferredChildRunLifecycleProjectionDTO(RunStatus::Completed, 1, 1, 'model', 'medium'), $stale->child()->projectionVersion, $stale->projectionVersion);
+            $this->fail('A child tail read before the interruption was claimed must not be applied.');
+        } catch (OptimisticLockException) {
         }
-        $this->assertTrue($listener->fired);
+        $bus = new TestMessageBus();
+        new DeferredSubagentBatchRecoveryService($repo,
+            self::getContainer()->get(AgentChildRunEventStoreFactory::class),
+            self::getContainer()->get(DeferredChildRunEventProjector::class), $bus)->recover('header-race');
         $this->assertCount(1, $bus->messages);
         $this->assertInstanceOf(InterruptDeferredSubagentBatchMessage::class, $bus->messages[0]);
         $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $bus->messages[0]->kind);
@@ -261,7 +222,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
 
         $unfinishedTool = 'tool-unfinished';
         $unfinishedLifecycle = $factory->batchLifecycleId($sessionId, $unfinishedTool);
-        $u1 = $factory->childIdentity($sessionId, $unfinishedTool, 1);
+        $u1 = $factory->childIdentity($sessionId, $unfinishedTool);
         $batchRepo->reserveBatch(
             lifecycleId: $unfinishedLifecycle,
             parentRunId: $sessionId,
@@ -269,13 +230,13 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             parentToolCallId: $unfinishedTool,
             parentOrderIndex: 0,
             deadlineAt: $deadline,
-            childIntent: new DeferredSubagentBatchChildIntentDTO(batchIndex: 1, childRunId: $u1['childRunId'], artifactId: $u1['artifactId'], agentName: 'w-one', task: 'W1', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $u1['childRunId'], artifactId: $u1['artifactId'], agentName: 'w-one', task: 'W1', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
-        $batchRepo->applyLaunchSuccessState($sessionId, $unfinishedTool, $unfinishedLifecycle, new \DateTimeImmutable());
+        $batchRepo->applyLaunchSuccessState($unfinishedLifecycle, new \DateTimeImmutable());
 
         $reservedTool = 'tool-reserved';
         $reservedLifecycle = $factory->batchLifecycleId($sessionId, $reservedTool);
-        $r1 = $factory->childIdentity($sessionId, $reservedTool, 1);
+        $r1 = $factory->childIdentity($sessionId, $reservedTool);
         $batchRepo->reserveBatch(
             lifecycleId: $reservedLifecycle,
             parentRunId: $sessionId,
@@ -283,12 +244,12 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             parentToolCallId: $reservedTool,
             parentOrderIndex: 1,
             deadlineAt: $deadline,
-            childIntent: new DeferredSubagentBatchChildIntentDTO(batchIndex: 1, childRunId: $r1['childRunId'], artifactId: $r1['artifactId'], agentName: 'w-res', task: 'WR', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $r1['childRunId'], artifactId: $r1['artifactId'], agentName: 'w-res', task: 'WR', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
 
         $interruptTool = 'tool-interrupt';
         $interruptLifecycle = $factory->batchLifecycleId($sessionId, $interruptTool);
-        $i1 = $factory->childIdentity($sessionId, $interruptTool, 1);
+        $i1 = $factory->childIdentity($sessionId, $interruptTool);
         $batchRepo->reserveBatch(
             lifecycleId: $interruptLifecycle,
             parentRunId: $sessionId,
@@ -296,20 +257,19 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             parentToolCallId: $interruptTool,
             parentOrderIndex: 2,
             deadlineAt: $deadline,
-            childIntent: new DeferredSubagentBatchChildIntentDTO(batchIndex: 1, childRunId: $i1['childRunId'], artifactId: $i1['artifactId'], agentName: 'w-int', task: 'WI', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $i1['childRunId'], artifactId: $i1['artifactId'], agentName: 'w-int', task: 'WI', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
-        $batchRepo->applyLaunchSuccessState($sessionId, $interruptTool, $interruptLifecycle, new \DateTimeImmutable());
+        $batchRepo->applyLaunchSuccessState($interruptLifecycle, new \DateTimeImmutable());
         $interruptBatch = $batchRepo->findByLifecycleId($interruptLifecycle);
         $batchRepo->persistInterruptionIntent(
             $interruptLifecycle,
             DeferredSubagentInterruptionKindEnum::ParentCancelled,
-            new \DateTimeImmutable(),
             $interruptBatch->projectionVersion,
         );
 
         $otherTool = 'tool-other';
         $otherLifecycle = $factory->batchLifecycleId($otherParent, $otherTool);
-        $o1 = $factory->childIdentity($otherParent, $otherTool, 1);
+        $o1 = $factory->childIdentity($otherParent, $otherTool);
         $batchRepo->reserveBatch(
             lifecycleId: $otherLifecycle,
             parentRunId: $otherParent,
@@ -317,9 +277,9 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             parentToolCallId: $otherTool,
             parentOrderIndex: 0,
             deadlineAt: $deadline,
-            childIntent: new DeferredSubagentBatchChildIntentDTO(batchIndex: 1, childRunId: $o1['childRunId'], artifactId: $o1['artifactId'], agentName: 'w-oth', task: 'WO', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO(childRunId: $o1['childRunId'], artifactId: $o1['artifactId'], agentName: 'w-oth', task: 'WO', launchModel: 'deepseek/deepseek-v4-flash', launchReasoning: 'medium'),
         );
-        $batchRepo->applyLaunchSuccessState($otherParent, $otherTool, $otherLifecycle, new \DateTimeImmutable());
+        $batchRepo->applyLaunchSuccessState($otherLifecycle, new \DateTimeImmutable());
 
         $deferred = self::getContainer()->get(DeferredToolCompletionRepositoryInterface::class);
         $unfinishedCorrelation = new DeferredToolCompletionCorrelation(
@@ -419,7 +379,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $interruptRecoveryBus = new TestMessageBus();
         $interruptRecovery = new DeferredSubagentBatchRecoveryService(
             $batchRepo,
-            self::getContainer()->get(DeferredSubagentChildRepository::class),
             self::getContainer()->get(AgentChildRunEventStoreFactory::class),
             new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer())),
             $interruptRecoveryBus,

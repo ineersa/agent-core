@@ -51,7 +51,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $run = $c->get(HatfieldSessionStore::class)->createSession('observation send failure');
         $state = RunState::queued($run);
         $c->get(ActiveRunContextInterface::class)->loadRecovered($state);
-        $observation = new DeferredAfterTurnCoordinationDTO($run, 0, new ObserveDeferredSubagentBatchChildTurnMessage('batch', 1, $run, RunStatus::Running, 1, [new AfterTurnCommitEventSummary(0, 'turn_advanced', [])]));
+        $observation = new DeferredAfterTurnCoordinationDTO($run, 0, new ObserveDeferredSubagentBatchChildTurnMessage('batch', $run, RunStatus::Running, 1, [new AfterTurnCommitEventSummary(0, 'turn_advanced', [])]));
         $effect = new ExecuteLlmStep($run, 1, 'step', 1, 'invocation', 'tools');
         $events = $c->get('event_dispatcher');
         $fail = static function (SendMessageToTransportsEvent $event): void {
@@ -88,7 +88,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $summary = new AfterTurnCommitEventSummary(0, 'run_started', []);
         $action = new DeferredAfterTurnCoordinationDTO($run, 0,
             new ObserveDeferredSubagentBatchChildTurnMessage(
-                'decode-batch', 1, $run, RunStatus::Running, 1, [$summary],
+                'decode-batch', $run, RunStatus::Running, 1, [$summary],
             ),
         );
         $effect = new ExecuteLlmStep($run, 1, 'decode-step', 1, 'decode-key', 'tools', [

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\ChildRun\Deferred;
 
+use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredPendingToolCallRowDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -24,7 +26,6 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
 {
     public function testFullProjectionRoundTripsCanonicalShape(): void
     {
-        $repo = self::getContainer()->get(DeferredSubagentChildRepository::class);
         $projection = new DeferredChildRunLifecycleProjectionDTO(
             childStatus: RunStatus::WaitingHuman,
             childTurnNo: 4,
@@ -77,7 +78,7 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
             $wire['pending_tool_calls'],
         );
 
-        $roundTrip = $repo->decodeChildLifecycleProjection($wire);
+        $roundTrip = $this->decodeStored($wire);
         $this->assertEquals($projection, $roundTrip);
         $this->assertSame($wire, $this->encodeProjection($roundTrip));
     }
@@ -115,11 +116,9 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
 
     public function testInvalidChildStatusFailsAtBoundary(): void
     {
-        $repo = self::getContainer()->get(DeferredSubagentChildRepository::class);
-
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('Invalid deferred child lifecycle projection');
-        $repo->decodeChildLifecycleProjection([
+        $this->decodeStored([
             'child_status' => 'not-a-status',
             'child_turn_no' => 1,
             'last_committed_seq' => 1,
@@ -130,10 +129,8 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
 
     public function testMalformedPendingToolCallFailsAtBoundary(): void
     {
-        $repo = self::getContainer()->get(DeferredSubagentChildRepository::class);
-
         try {
-            $repo->decodeChildLifecycleProjection([
+            $this->decodeStored([
                 'child_status' => 'running',
                 'child_turn_no' => 1,
                 'last_committed_seq' => 1,
@@ -179,6 +176,16 @@ final class DeferredChildRunLifecycleProjectionSerializerTest extends IsolatedKe
         $this->assertInstanceOf(DeferredChildRunLifecycleProjectionDTO::class, $decoded);
         $this->assertCount(0, $validator->validate($decoded));
         $this->assertEquals($projection, $decoded);
+    }
+
+    /** @param array<string, mixed> $wire */
+    private function decodeStored(array $wire): ?DeferredChildRunLifecycleProjectionDTO
+    {
+        $children = self::getContainer()->get(DeferredSubagentChildRepository::class);
+        $children->insertReservedChild('batch', new DeferredSubagentBatchChildIntentDTO('child', 'agent_1', 'scout', 'task', 'test/model', 'medium'));
+        self::getContainer()->get(Connection::class)->update('deferred_subagent_child', ['child_lifecycle_projection' => json_encode($wire, \JSON_THROW_ON_ERROR)], ['child_run_id' => 'child']);
+
+        return $children->findByChildRunId('child')?->childLifecycleProjection;
     }
 
     /**
