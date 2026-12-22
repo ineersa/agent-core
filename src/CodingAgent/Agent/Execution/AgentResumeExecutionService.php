@@ -120,8 +120,7 @@ final class AgentResumeExecutionService
             throw new ToolCallException('agent_resume agent_id does not match its prepared reservation.', retryable: false);
         }
 
-        $stepId = 'agent-resume-'.$lifecycleId;
-        $commandKey = hash('sha256', $child->childRunId.'|'.$stepId);
+        $commandKey = AgentResumeCommandReader::commandKey($child->childRunId, $lifecycleId);
         // A crash can lose local success recording after the child has accepted
         // or consumed follow_up. Its exact canonical command is execution
         // evidence for this intent; unrelated child status is not.
@@ -184,7 +183,7 @@ final class AgentResumeExecutionService
             $this->commandBus->dispatch(new ApplyCommand(
                 runId: $child->childRunId,
                 turnNo: 0,
-                stepId: $stepId,
+                stepId: 'agent-resume-'.$lifecycleId,
                 attempt: 1,
                 idempotencyKey: $commandKey,
                 kind: CoreCommandKind::FollowUp,

@@ -43,6 +43,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   Before, the repeated launch could fail while its child kept running.
 - An `agent_resume` that cannot start leaves the child as it was, so it can be
   resumed again.
+- The task of an `agent_resume` that timed out or was cancelled before the child
+  started it no longer runs together with the next resume.
 - A child stopped by a timeout is recorded as finished without `/repair`.
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.

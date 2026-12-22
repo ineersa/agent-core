@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
@@ -353,20 +354,79 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report B');
     }
 
-    public function testResumeThatStartsAfterItsCallTimedOutIsToldToStop(): void
+    public function testResumeStillQueuedWhenItsCallTimesOutNeverStarts(): void
     {
         $child = $this->launch();
         $this->path->modelSays($child, 'Report A');
-        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']]]);
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
         $this->path->killToolWorkerAt(ApplyCommand::class, true);
         $this->path->redeliverTool(pump: false);
         $this->time->sleep(self::PAST_DEADLINE);
-        $this->path->pump();
+        // The refusal is an event of the child, so it wakes the settled call. That must not become a cancel, which
+        // the ended child would refuse with the next event.
+        for ($handled = 0; $handled < 50 && $this->path->handleNext(); ++$handled) {
+        }
+        $this->assertLessThan(50, $handled);
 
         $this->assertDelivered('call-2', 'timed out', true);
-        $this->assertStopRequested($child);
+        $this->assertFalse($this->path->awaitsModel($child));
+        $this->assertSame(['follow_up'], array_column($this->path->payloads($child, 'agent_command_rejected'), 'kind'));
+        $this->assertSame(['follow_up'], array_column($this->path->payloads($child, 'agent_command_queued'), 'kind'));
+        $this->assertSame([], $this->path->payloads($child, 'agent_command_applied'));
+        $this->assertSame('completed', $this->storedChildStatus());
+
+        $this->resume('call-3', $agentId);
         $this->path->modelSays($child, 'Report B');
-        $this->assertSame('cancelled', $this->storedChildStatus());
+        $this->assertDelivered('call-3', 'Report B');
+    }
+
+    /** The interrupted task still waits in the child's mailbox when the next continuation arrives there. */
+    public function testResumeWhoseCallTimedOutNeverRunsWithTheNextResume(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->beforeOwnerSend(static function (object $message) use ($child): void {
+            if ($message instanceof AdvanceRun && $child === $message->runId()) {
+                throw new \RuntimeException('process died');
+            }
+        });
+        $this->resume('call-2', $agentId, 'abandoned task');
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->restart();
+        $this->assertDelivered('call-2', 'timed out', true);
+        $this->assertFalse($this->path->awaitsModel($child));
+
+        $this->resume('call-3', $agentId, 'next task');
+        $this->assertSame(['next task'], $this->tasksGivenTo($child));
+        $this->assertCount(1, $this->path->payloads($child, 'agent_command_rejected'));
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-3', 'Report B');
+        $this->assertSame('completed', $this->storedChildStatus());
+    }
+
+    public function testResumeThatArrivesWhileTheChildRunsTheNextOneIsRefused(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'abandoned task']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        $late = $this->path->takeOwnerMessage(ApplyCommand::class);
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->restart();
+        $this->path->redeliverTool();
+        $this->assertDelivered('call-2', 'timed out', true);
+
+        $this->resume('call-3', $agentId, 'next task');
+        self::getContainer()->get('agent.command.bus')->dispatch($late);
+        $this->path->pump();
+        $this->path->modelSays($child, 'Report B');
+
+        $this->assertFalse($this->path->awaitsModel($child), 'The child ends with the task it was given last.');
+        $this->assertSame(['next task'], $this->tasksGivenTo($child));
+        $this->assertDelivered('call-3', 'Report B');
     }
 
     /** The redelivered call cannot tell whether the child has the continuation. The child does, so it must stay supervised. */
@@ -501,10 +561,18 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         return $this->childRunId();
     }
 
-    private function resume(string $callId, string $agentId): void
+    private function resume(string $callId, string $agentId, string $task = 'continue'): void
     {
-        $this->path->modelCalls($this->parent, [$callId => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->modelCalls($this->parent, [$callId => ['agent_resume', ['agent_id' => $agentId, 'task' => $task]]]);
         $this->path->runTools();
+    }
+
+    /** @return list<string> the texts of the continuations that entered the child's history */
+    private function tasksGivenTo(string $child): array
+    {
+        $applied = array_filter($this->path->payloads($child, 'agent_command_applied'), static fn (array $payload): bool => 'follow_up' === $payload['kind']);
+
+        return array_column($applied, 'text');
     }
 
     /** @param array<string, mixed> $arguments */

@@ -165,6 +165,23 @@ final class SubagentPathHarness
         gc_collect_cycles();
     }
 
+    /**
+     * Takes the oldest owner message of a class from the queue, to deliver it later than the ones behind it.
+     *
+     * @param class-string $message
+     */
+    public function takeOwnerMessage(string $message): object
+    {
+        foreach ($this->owner->get() as $envelope) {
+            if ($envelope->getMessage() instanceof $message) {
+                $this->owner->ack($envelope);
+
+                return $envelope->getMessage();
+            }
+        }
+        Assert::fail('No '.$message.' is queued.');
+    }
+
     /** Delivers the last tool call again, as a broker does after its consumer died. */
     public function redeliverTool(bool $pump = true): void
     {

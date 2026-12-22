@@ -204,6 +204,11 @@ reach its child therefore only marks its own invocation as failed. A child canno
 resumed until the result of its current invocation is sent, because that result is
 built from the child row.
 
+A continuation can still wait in the child's mailbox when its call times out or is
+cancelled. `AgentResumeConsumptionPolicy` rejects it there unless its call is the
+child's current invocation and is not interrupted, so an abandoned task never starts,
+neither alone nor together with the next resume.
+
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.
 

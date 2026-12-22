@@ -128,14 +128,13 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->registry()->storeHandoff($parent, $artifactId, $firstHandoffId = new DeferredSubagentBatchIdentityFactory()->handoffId('batch-'.$childRunId), 'implemented slice');
 
         $commandBus = new TestMessageBus();
-        $agentRunner = new AgentRunner($commandBus, self::getContainer()->get(SerializerInterface::class));
 
         $this->resume(
             parentRunId: $parent,
             task: new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifactId), task: 'Address review: fix ownership wording'),
             childRunId: $childRunId,
-            agentRunner: $agentRunner,
             toolCallId: 'tc-child-resume-1',
+            commandBus: $commandBus,
         );
 
         $this->assertCount(1, $commandBus->messages);
@@ -1269,6 +1268,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         ?TestLogger $logger = null,
         ?RunRelationshipReaderInterface $relationshipReader = null,
         ?RunHistorySourceProviderInterface $historySources = null,
+        ?MessageBusInterface $commandBus = null,
     ): DeferredToolCompletionOutcome {
         $contextAccessor = new StackToolExecutionContextAccessor();
         $eventStore = self::getContainer()->get(SessionRunEventStore::class);
@@ -1277,7 +1277,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             batchRepository: self::getContainer()->get(DeferredSubagentBatchRepository::class),
             childRepository: self::getContainer()->get(DeferredSubagentChildRepository::class),
             identityFactory: new DeferredSubagentBatchIdentityFactory(),
-            commandBus: $this->resumeCommandBus($agentRunner ?? $this->createStub(AgentRunnerInterface::class)),
+            commandBus: $commandBus ?? $this->resumeCommandBus($agentRunner ?? $this->createStub(AgentRunnerInterface::class)),
             normalizer: self::getContainer()->get(SerializerInterface::class),
             lifecycle: self::getContainer()->get(DeferredSubagentBatchLifecycleService::class),
             eventStore: $eventStore,
