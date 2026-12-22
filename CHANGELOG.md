@@ -71,7 +71,10 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   reopened.
 - `/repair` says that it cancelled running subagents. Before, it reported "No
   repairable corruption detected".
-- Deleting a session also deletes its subagent records from the project database.
+- A backgrounded child keeps its deadline when the tool worker that started it
+  crashes. Before, it could run without one until the session was opened again.
+- Deleting a session also deletes its subagent records and the run states of the
+  session and its children from the project database.
 - An oversized tool result that is shortened only when it is sent to the model
   no longer saves another full copy on every request. The copy is reused, so the
   path in the notice also stays the same between requests.

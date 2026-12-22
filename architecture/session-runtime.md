@@ -13,7 +13,8 @@ state so the next operation reconstructs rather than trusting a partial cache.
 run, status and last event sequence.
 Controller startup acquires the owner lock and clears the disposable projection
 row of the session before starting consumers. The rows of its children stay, because
-a redelivered tool call of a child needs its parent before the child is loaded. What
+a redelivered tool call of a child needs its parent before the child is loaded.
+Permanent session deletion removes them all. What
 a child ended with is read from its row in `deferred_subagent_child`, which is the
 child's event log folded up to a cursor. `agent_resume` folds the
 events after that cursor too, and refuses a child whose log ends before it.
