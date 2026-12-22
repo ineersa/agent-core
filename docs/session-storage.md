@@ -187,6 +187,11 @@ has finished.
 If the session changes before the request runs, Hatfield refuses the stale
 request. Run `/repair` again to check the current session.
 
+While the session waits for subagents, `/repair` cancels those that have not
+finished, also one that is still working, and says so. Their calls end as
+cancelled. Repair cannot tell a working child from a stranded one, so do not use
+it to check on a running subagent.
+
 If a parent repair stops partway through cancelling deferred children, run
 `/repair` again. It checks which children still need attention, keeps completed
 results and does not launch replacements. Ordinary parent cancellation does not

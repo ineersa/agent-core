@@ -175,7 +175,7 @@ final readonly class SessionMaintenanceHandler
     {
         $obligations = [];
         $redriven = 0;
-        $message = null;
+        $message = $cancellation = null;
         foreach ($this->deferredBatches->findSettledHeadersWithUnfinishedChildren($command->runId) as $batch) {
             // A settled parent can retain a stale child projection. Reconcile
             // canonical facts without another cancellation or parent delivery.
@@ -224,7 +224,9 @@ final readonly class SessionMaintenanceHandler
             if (!$childStatus->isTerminal() && RunStatus::WaitingHuman !== $childStatus) {
                 // Parent maintenance cancels an unfinished child rather than
                 // repeating its external operations to obtain another outcome.
-                $message = $command->apply ? 'Deferred children cancelled by session repair.' : 'Deferred children would be cancelled by session repair.';
+                $cancellation = $command->apply ? 'Unfinished subagents cancelled by session repair.' : 'Unfinished subagents would be cancelled by session repair.';
+                // Without a count, clients report that nothing was repaired.
+                $redriven += (int) $command->apply;
                 $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo, $childRunId);
             }
             if ($command->apply) {
@@ -239,7 +241,7 @@ final readonly class SessionMaintenanceHandler
             }
         }
 
-        return ['obligations' => $obligations, 'message' => $message, 'activeOperationsRedriven' => $redriven];
+        return ['obligations' => $obligations, 'message' => $cancellation ?? $message, 'activeOperationsRedriven' => $redriven];
     }
 
     /**

@@ -677,7 +677,8 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $result = $handled->last(HandledStamp::class)->getResult();
         $expected = $completedSibling ? [$childIds[0]] : $childIds;
         $this->assertCount(0, $llm->getSent(), 'Repair must cancel unfinished children without retrying their provider requests.');
-        $this->assertSame($completedSibling ? 'Deferred child result delivery requested.' : 'Deferred children cancelled by session repair.', $result->message);
+        $this->assertSame('Unfinished subagents cancelled by session repair.', $result->message);
+        $this->assertSame($children, $result->activeOperationsRedriven, 'Without a count a client reports that nothing was repaired.');
         $this->assertNull($result->refusalReason);
         $this->assertCount($children + ($completedOrdinaryTool ? 1 : 0), $tools->getSent(), 'Do not launch or requeue another child.');
         foreach ($expected as $childId) {
