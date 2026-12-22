@@ -333,7 +333,7 @@ agents:
     subagent_tool_timeout_seconds: 86400
 
     # Durable deferred-batch deadline (seconds) for foreground subagent tool execution.
-    # Schedules timeout interruption (DelayStamp + InterruptDeferredSubagentBatchMessage).
+    # Schedules timeout interruption (a delayed DeliverDeferredSubagentBatchLifecycleMessage).
     # Not the generic ToolExecutor timeout (the subagent tool has no ToolExecutor cap).
     # Default: 86400 (24 hours). Minimum 60; values below 60 are rejected at load.
     # subagent_tool_timeout_seconds: 2400

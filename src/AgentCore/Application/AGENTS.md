@@ -198,6 +198,6 @@ Repair prepares a typed decision before mutation and submits it once through `Ru
 
 `RepairDeferredChildrenDTO` is a live manual maintenance plan. After interruption, a new explicit repair re-evaluates remaining work with parent-turn and child-generation fences. No completed maintenance IDs are retained.
 
-`EssentialAfterTurnHookInterface` prepares automatic compaction, child observation, parent cancellation and context-budget actions. `CanonicalSequenceBoundActionInterface` binds observations to the allocated sequence list. The predecessor distinguishes allocation holes from cursor gaps. `VerifiedTransitionDTO` carries identity and sequence information through Messenger's non-sendable `HandlerArgumentsStamp`, not the action graph.
+`EssentialAfterTurnHookInterface` prepares automatic compaction, child wake-ups, parent cancellation and context-budget actions. A wake-up is sent after the lock release that follows publication, so its handler can read the events of the commit that sent it. `VerifiedTransitionDTO` carries identity and sequence information through Messenger's non-sendable `HandlerArgumentsStamp`, not the action graph.
 
 Extension observers and transient snapshot cleanup run after required coordination and transition finalization. Observer failures remain best effort, and recovery does not replay arbitrary extension callbacks. This does not provide power-loss durability.

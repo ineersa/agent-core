@@ -161,31 +161,31 @@ sequenceDiagram
     Tool-->>RC: Deferred outcome, not final handoff
     Tool->>RC: DeferredToolCompletionRegisteredEvent sends DeliverDeferredSubagentBatchLifecycleMessage
     opt Batch has a deadline
-        Tool->>RC: InterruptDeferredSubagentBatchMessage with DelayStamp
+        Tool->>RC: The same message with DelayStamp, due at the deadline
     end
     opt backgrounded true
         Tool->>RC: BackgroundChildInvocationDTO
     end
-    loop Each child turn commit
-        Child->>RC: ObserveDeferredSubagentBatchChildTurnMessage
-        RC->>Batch: Read unseen child events, advance observation cursor
+    loop Each child commit, after its events are published
+        Child->>RC: DeliverDeferredSubagentBatchLifecycleMessage
+        RC->>Batch: Read the child's event log from the stored cursor, store the projection
         opt Parent tool call is not settled
-            RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage when progress or a terminal state needs delivery
             RC->>RC: Progress delivery appends the parent progress card (CommitSubagentProgress)
         end
     end
-    alt Child terminal outcome
-        Child->>Artifact: Finalize handoff, metadata, bounded summaries
-        RC->>Batch: DeliverDeferredSubagentBatchLifecycleMessage settles batch
+    opt Parent cancellation
+        RC->>Batch: Claim the interruption in the parent's commit transaction
+        RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage
+    end
+    alt Child ended before an interruption was claimed
+        RC->>Artifact: Finalize handoff, metadata, bounded summaries
         RC->>RC: CompleteDeferredToolCall, or DeliverBackgroundCompletionDTO if backgrounded
-    else Parent cancellation or deadline
-        RC->>RC: InterruptDeferredSubagentBatchMessage
+    else Claimed cancellation, or deadline passed
+        RC->>Batch: Claim the timeout if nothing is claimed
         RC->>Child: Request cancellation
-        RC->>Batch: Persist interruption outcome
         RC->>RC: Settle deferred parent call
     end
-    Note over RC,Batch: After a timeout or parent cancellation settles the call, late child turns update only the child projection (no progress, no delivery). Other settled batches ignore late child turns; an already terminal child is not updated.
-    Note over RC,Batch: On run_control worker start, RecoverDeferredSubagentBatchLifecycleMessage reconciles unfinished batches
+    Note over RC,Batch: After an interruption settles the call, later wake-ups only follow the child's log until the child stops.
 ```
 
 Launch is idempotent. Every identity derives from the parent run and tool call, the
@@ -196,6 +196,17 @@ A resume that cannot reach its child fails its own invocation and restores the c
 
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.
+
+Every trigger sends the same `DeliverDeferredSubagentBatchLifecycleMessage`: a child
+commit, the registration of the waiting call, the deadline and run_control start-up.
+It carries only the invocation id. `DeferredSubagentBatchLifecycleService::advance()`
+decides from stored facts what is due, so a repeated, early or late message is
+harmless; `/repair` calls the same method. The child's event log is the only source of
+the stored projection. The first claimed interruption wins, and none can be claimed
+once the invocation has an outcome.
+
+Queued deadlines survive a restart in the session queue. Start-up sends them again,
+because a release before this one queued them as a message that no longer exists.
 
 Recovery uses durable child event cursors and reads the unseen event-log suffix.
 Sequence allocation can leave holes, so `sequence.cursor` is not proof of a committed

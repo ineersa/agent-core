@@ -12,7 +12,6 @@ use Ineersa\AgentCore\Contract\ApplicationDbTransactionInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
-use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
@@ -22,8 +21,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
-use Ineersa\CodingAgent\Application\Message\DeferredAfterTurnCoordinationDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Runtime\Stream\StreamingCommittedRuntimeEventStore;
@@ -39,7 +37,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
-use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 use Symfony\Component\Process\Process;
 
@@ -51,11 +48,11 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $run = $c->get(HatfieldSessionStore::class)->createSession('observation send failure');
         $state = RunState::queued($run);
         $c->get(ActiveRunContextInterface::class)->loadRecovered($state);
-        $observation = new DeferredAfterTurnCoordinationDTO($run, 0, new ObserveDeferredSubagentBatchChildTurnMessage('batch', $run, RunStatus::Running, 1, [new AfterTurnCommitEventSummary(0, 'turn_advanced', [])]));
+        $observation = new DeliverDeferredSubagentBatchLifecycleMessage('batch');
         $effect = new ExecuteLlmStep($run, 1, 'step', 1, 'invocation', 'tools');
         $events = $c->get('event_dispatcher');
         $fail = static function (SendMessageToTransportsEvent $event): void {
-            if ($event->getEnvelope()->getMessage() instanceof ObserveDeferredSubagentBatchChildTurnMessage) {
+            if ($event->getEnvelope()->getMessage() instanceof DeliverDeferredSubagentBatchLifecycleMessage) {
                 throw new \RuntimeException('Observation transport unavailable.');
             }
         };
@@ -63,8 +60,8 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         try {
             $c->get(RunLockManager::class)->synchronized($run, static fn () => $c->get(RunCommit::class)->commit($state, $state, [RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1])], [$effect], false, postCommitActions: [$observation]));
             $this->fail('The original coordination error must remain visible.');
-        } catch (HandlerFailedException $failure) {
-            $this->assertStringContainsString('Observation transport unavailable.', $failure->getMessage());
+        } catch (\RuntimeException $failure) {
+            $this->assertSame('Observation transport unavailable.', $failure->getMessage());
         } finally {
             $events->removeListener(SendMessageToTransportsEvent::class, $fail);
         }
@@ -85,12 +82,7 @@ final class PreparedTransitionEventStoreTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $run = $container->get(HatfieldSessionStore::class)->createSession('decode reuse');
         $store = $container->get(PreparedTransitionEventStoreInterface::class);
-        $summary = new AfterTurnCommitEventSummary(0, 'run_started', []);
-        $action = new DeferredAfterTurnCoordinationDTO($run, 0,
-            new ObserveDeferredSubagentBatchChildTurnMessage(
-                'decode-batch', $run, RunStatus::Running, 1, [$summary],
-            ),
-        );
+        $action = new DeliverDeferredSubagentBatchLifecycleMessage('decode-batch');
         $effect = new ExecuteLlmStep($run, 1, 'decode-step', 1, 'decode-key', 'tools', [
             new AgentMessage('user', [['type' => 'text', 'text' => 'context']], metadata: ['probe' => new Support\JournalWorkDecodeCounter()]),
         ]);

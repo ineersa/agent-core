@@ -122,10 +122,7 @@ framework:
             Ineersa\AgentCore\Domain\Message\LlmStepResult: run_control
             Ineersa\AgentCore\Domain\Message\CommitSubagentProgress: run_control
             Ineersa\AgentCore\Domain\Message\CompactionStepResult: run_control
-            Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage: run_control
             Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage: run_control
-            Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage: run_control
-            Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage: run_control
 
             # State transitions are sent only to agent.command.bus by
             # StepDispatcher and are durably handled once by run_control.

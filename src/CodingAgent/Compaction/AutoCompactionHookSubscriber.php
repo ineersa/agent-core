@@ -60,7 +60,7 @@ final class AutoCompactionHookSubscriber implements EssentialAfterTurnHookInterf
     ) {
     }
 
-    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array
+    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array
     {
         // A failed execution cannot be revived by automatic model work.
         // Other after-turn subscribers still receive the failure for cleanup.

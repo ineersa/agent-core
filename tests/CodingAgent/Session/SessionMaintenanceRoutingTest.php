@@ -65,12 +65,14 @@ use Ineersa\AgentCore\Tests\Support\SymfonyAiTestMessages;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\InterruptDeferredSubagentBatchMessage;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionDispatcher;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\DeferredSubagentBatchChildTurnHookSubscriber;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -787,7 +789,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         ]);
         $cursor = 1; // The stored projection predates the canonical cancel command.
         $batches->applyBatchChildLifecycleProjection($batchId, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 0, $cursor, 'llama_cpp_test/test', 'medium'), $children->findByChildRunId($child)->projectionVersion, $batches->findByLifecycleId($batchId)->projectionVersion);
-        $batches->persistInterruptionIntent($batchId, DeferredSubagentInterruptionKindEnum::ParentCancelled, $batches->findByLifecycleId($batchId)->projectionVersion);
+        $batches->claimInterruption($batchId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
         $batches->markTerminalCompletionEnqueued($batchId, new \DateTimeImmutable(), $batches->findByLifecycleId($batchId)->projectionVersion);
         $foreignBatch = $factory->batchLifecycleId('other-owner', 'old-fork');
         $foreignChild = $factory->childIdentity('other-owner', 'old-fork');
@@ -858,7 +860,6 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $this->assertSame(0, $children->findByChildRunId($foreignChild['childRunId'])->childEventCursor, 'Another owner must not be reconciled.');
         foreach ($c->get('messenger.transport.run_control')->getSent() as $envelope) {
             $this->assertNotInstanceOf(DeliverDeferredSubagentBatchLifecycleMessage::class, $envelope->getMessage());
-            $this->assertNotInstanceOf(InterruptDeferredSubagentBatchMessage::class, $envelope->getMessage());
         }
         if (!$childEnded) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 0, 'agent_end', ['reason' => 'cancelled']));
@@ -1430,7 +1431,11 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $observed = $this->createMock(LockFactory::class);
         $observed->expects($this->atLeastOnce())->method('createLock')->with('hatfield-run-'.$child)->willReturn($lock);
         $childStores = new AgentChildRunEventStoreFactory($c->get(SessionAgentArtifactPathResolver::class), $c->get(EventPayloadNormalizer::class), $observed, new TestLogger(), $c->get(RunSequenceAllocatorInterface::class), $c->get(RunPresentationProjectorFactory::class), new RunLockManager($observed, lockKeyPrefix: 'hatfield-run-'));
-        $c->set(DeferredSubagentBatchRecoveryService::class, new DeferredSubagentBatchRecoveryService($c->get(DeferredSubagentBatchRepository::class), $childStores, $c->get(DeferredChildRunEventProjector::class), $c->get('agent.command.bus')));
+        $c->set(DeferredSubagentBatchLifecycleService::class, new DeferredSubagentBatchLifecycleService(
+            $c->get(DeferredSubagentBatchRepository::class), $childStores, $c->get(DeferredChildRunEventProjector::class),
+            $c->get(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
+            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(DeferredSubagentBatchCompletionDispatcher::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class),
+        ));
         $other = $c->get(HatfieldSessionStore::class)->createSession('unrelated repair');
         $store = $c->get(PreparedTransitionEventStoreInterface::class);
         PreparedEventStoreSeeder::appendMany($store, [RunEvent::forAppend($other, 0, 'run_started', ['payload' => ['metadata' => ['model' => 'llama_cpp_test/test', 'session' => []], 'messages' => []]]), RunEvent::forAppend($other, 0, 'agent_end', ['reason' => 'completed'])]);

@@ -465,30 +465,14 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     /**
      * Persist first-wins interruption intent with optimistic lock guard.
      */
-    public function persistInterruptionIntent(
-        string $batchLifecycleId,
-        DeferredSubagentInterruptionKindEnum $kind,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        if (null !== $row->terminalCompletionEnqueuedAt) {
-            return;
-        }
-
-        if (null !== $row->interruptionKind) {
-            return;
-        }
-
-        $row->interruptionKind = $kind;
-        $this->getEntityManager()->flush();
+    /** First claim wins. An invocation with an outcome cannot be interrupted any more. */
+    public function claimInterruption(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
+    {
+        $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_batch SET interruption_kind = ?, updated_at = ?, projection_version = projection_version + 1
+             WHERE lifecycle_id = ? AND interruption_kind IS NULL AND completion_source IS NULL AND terminal_completion_enqueued_at IS NULL',
+            [$kind->value, $this->clock->now()->format('Y-m-d H:i:s'), $batchLifecycleId],
+        );
     }
 
     /**

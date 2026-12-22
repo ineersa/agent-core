@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
@@ -166,6 +168,28 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->restart();
 
         $this->assertDelivered('call-1', 'Report A');
+    }
+
+    /** No later trigger exists here: the clock stands still, so no timer is due, and nothing restarts. */
+    public function testWakeUpOfTheLastChildCommitCanReadThatCommit(): void
+    {
+        $child = $this->launch();
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $published = [];
+        $this->path->beforeOwnerSend(function (object $message) use ($child, $connection, &$published): void {
+            if ($message instanceof DeliverDeferredSubagentBatchLifecycleMessage) {
+                $this->assertFalse($connection->isTransactionActive(), 'A wake-up is never sent from the metadata transaction.');
+                $published[] = \count($this->path->payloads($child, 'agent_end'));
+            }
+        });
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        $this->assertSame([1], $published, 'The commit that ends the child sends one wake-up, after its events are published.');
+        $this->path->beforeOwnerSend(null);
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'Report A');
+        $this->assertSame('completed', $this->storedChildStatus());
     }
 
     public function testBackgroundCompletionIsDeliveredOnce(): void

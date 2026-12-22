@@ -8,7 +8,6 @@ use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
 use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
-use Ineersa\AgentCore\Contract\CanonicalSequenceBoundActionInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -47,7 +46,7 @@ final readonly class RunCommit
         $afterTurnActions = [];
         if ($dispatchAfterTurnHooks || \in_array(RunEventTypeEnum::HistoryTailDiscarded->value, array_column($events, 'type'), true)) {
             $afterTurnActions = $this->probe('commit.prepare_hooks', $attributes, fn () => $this->hookDispatcher->prepareAfterTurnCommit(
-                AfterTurnCommitHookContext::fromRunState($nextState, $events, \count($effects)), $state->lastSeq,
+                AfterTurnCommitHookContext::fromRunState($nextState, $events, \count($effects)),
             ));
         }
         foreach ([...$postCommitActions, ...$afterTurnActions] as $action) {
@@ -66,15 +65,9 @@ final readonly class RunCommit
             } else {
                 // Readiness above fences any unpublished append. A SQL-only
                 // commitment advances the same owner revision without staging.
-                $verifiedSource = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $nextState->runId, [], $state->lastSeq);
+                $verifiedSource = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $nextState->runId);
             }
             $actions = [...$postCommitActions, ...$afterTurnActions];
-            foreach ($actions as $index => $action) {
-                if ($action instanceof CanonicalSequenceBoundActionInterface) {
-                    $actions[$index] = $action->bindCanonicalSequences($verifiedSource->eventSequences);
-                }
-            }
-
             $committedState = $nextState;
             if ([] !== $persistedEvents) {
                 $lastPersisted = $persistedEvents[array_key_last($persistedEvents)];

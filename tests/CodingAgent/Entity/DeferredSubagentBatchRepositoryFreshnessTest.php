@@ -230,33 +230,14 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     }
 
     #[Test]
-    public function persistInterruptionIntentUsesRefreshedMarkersBeforeFirstWinsAssign(): void
+    public function firstInterruptionClaimWins(): void
     {
         $parent = 'parent-batch-fresh-interrupt';
         $tool = 'tool-batch-fresh-interrupt';
         $lifecycle = $this->reserveOneChild($parent, $tool);
 
-        $dto = $this->repository->findByLifecycleId($lifecycle);
-        $this->assertNotNull($dto);
-        $version = $dto->projectionVersion;
-
-        $this->connection->executeStatement(
-            'UPDATE deferred_subagent_batch
-             SET interruption_kind = :kind,
-                 updated_at = :now
-             WHERE lifecycle_id = :lifecycle',
-            [
-                'kind' => DeferredSubagentInterruptionKindEnum::ParentCancelled->value,
-                'now' => '2026-09-16 13:02:00',
-                'lifecycle' => $lifecycle,
-            ],
-        );
-
-        $this->repository->persistInterruptionIntent(
-            $lifecycle,
-            DeferredSubagentInterruptionKindEnum::Timeout,
-            $version,
-        );
+        $this->repository->claimInterruption($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled);
+        $this->repository->claimInterruption($lifecycle, DeferredSubagentInterruptionKindEnum::Timeout);
 
         $row = $this->connection->fetchAssociative(
             'SELECT interruption_kind FROM deferred_subagent_batch WHERE lifecycle_id = :lifecycle',

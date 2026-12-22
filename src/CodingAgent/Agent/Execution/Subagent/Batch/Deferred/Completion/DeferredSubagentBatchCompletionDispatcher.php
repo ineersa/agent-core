@@ -111,18 +111,6 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                 : \sprintf("\nRetrieve this handoff: agent_retrieve agent_id=%s mode=handoff", $agentId);
         }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
-        if (null === $deferredStatus) {
-            $this->logger->info('deferred_subagent_batch.completion_waiting_for_registration', [
-                'batch_lifecycle_id' => $lifecycleId,
-                'parent_run_id' => $parentRunId,
-                'tool_call_id' => $parentToolCallId,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.completion_waiting_for_registration',
-            ]);
-
-            return;
-        }
-
         // Registration makes execution redelivery independent of launch input.
         // Single-child completion is retained on the original batch before publication.
         try {

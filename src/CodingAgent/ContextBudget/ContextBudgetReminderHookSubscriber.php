@@ -43,7 +43,7 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
     ) {
     }
 
-    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array
+    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array
     {
         if (null === $context->runState->parentRunId && $this->config->disableForMain) {
             return [];

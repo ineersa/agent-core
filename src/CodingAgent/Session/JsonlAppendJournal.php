@@ -90,7 +90,7 @@ final readonly class JsonlAppendJournal
             return null;
         }
 
-        return new VerifiedTransitionDTO($manifest['identity'], $manifest['run_id'], $manifest['sequences'], $manifest['predecessor']);
+        return new VerifiedTransitionDTO($manifest['identity'], $manifest['run_id'], $manifest['sequences']);
     }
 
     /**

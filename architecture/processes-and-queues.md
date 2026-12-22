@@ -62,7 +62,7 @@ Messages routed to `run_control` in `config/packages/messenger.yaml`:
 | Session maintenance | `AttachRun`, `SelectHistoryEntry`, `RepairSession` |
 | Background work | `RequestBashBackgroundDTO`, `BackgroundChildInvocationDTO`, `DeliverBackgroundCompletionDTO` |
 | Agent communication | `AcceptSubmissionDTO`, `CompleteSubmissionDTO`, `DeliverSubmissionDTO` |
-| Deferred subagent batches | Observe child turn, deliver lifecycle, interrupt and recover lifecycle messages |
+| Deferred subagent batches | One lifecycle wake-up for child commits, call registration, deadlines, start-up and parent cancellation |
 
 Tool results and deferred completions have no YAML route; `ToolPayloadMiddleware`
 stamps them for `run_control`.

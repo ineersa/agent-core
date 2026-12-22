@@ -13,7 +13,7 @@ use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
@@ -29,7 +29,7 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
         private DeferredSubagentBatchRepository $deferredBatches,
         private DeferredSubagentChildRepository $children,
         private RunLockManager $locks,
-        private DeferredSubagentBatchRecoveryService $deferredRecovery,
+        private DeferredSubagentBatchLifecycleService $lifecycle,
         private ActiveRunContextInterface $registry,
         private RunOperationalStatusReaderInterface $statuses,
         private OwnerRunInitializationMiddleware $initialization,
@@ -57,7 +57,7 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
 
             $childRunId = $obligation->childRunId;
             if (null === $childRunId) {
-                $this->deferredRecovery->recover($obligation->lifecycleId);
+                $this->lifecycle->advance($obligation->lifecycleId);
                 continue;
             }
             $this->locks->synchronized($childRunId, function () use ($childRunId, $action, $obligation): void {

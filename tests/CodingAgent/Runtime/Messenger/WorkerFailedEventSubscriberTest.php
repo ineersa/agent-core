@@ -444,7 +444,7 @@ final class WorkerFailedEventSubscriberTest extends IsolatedKernelTestCase
         $this->assertSame([], $bus->messages);
         // Positive control uses the same usage and partition with successful completion.
         $completed = $state->with(['status' => RunStatus::Completed]);
-        $actions = $auto->prepareAfterTurnCommit(AfterTurnCommitHookContext::fromRunState($completed, [RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed'])], 0), $completed->lastSeq);
+        $actions = $auto->prepareAfterTurnCommit(AfterTurnCommitHookContext::fromRunState($completed, [RunEvent::forAppend($run, 1, 'agent_end', ['reason' => 'completed'])], 0));
         $this->assertCount(1, $actions);
         $this->assertInstanceOf(DispatchCoordinationMessageDTO::class, $actions[0]);
         $this->assertInstanceOf(CompactRun::class, $actions[0]->message);

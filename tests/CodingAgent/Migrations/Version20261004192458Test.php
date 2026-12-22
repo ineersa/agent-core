@@ -11,7 +11,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\DeferredSubagentBatchRecoveryService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -102,20 +102,20 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
             'child_lifecycle_projection' => $container->get(SerializerInterface::class)->serialize($legacy, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
         ], ['child_run_id' => $childId]);
         $repository->insertReservedChild('resume-batch', new DeferredSubagentBatchChildIntentDTO($childId, 'agent_resume', 'fork', 'resume task', 'test/model', 'medium'));
-        $recovery = $container->get(DeferredSubagentBatchRecoveryService::class);
+        $recovery = $container->get(DeferredSubagentBatchLifecycleService::class);
         if ($resultCommitted) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($childId, 2, 'agent_command_queued', ['kind' => CoreCommandKind::FollowUp]));
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($childId, 2, 'llm_step_completed', [
                 'usage' => ['input_tokens' => 20, 'output_tokens' => 2, 'total_tokens' => 22, 'cost' => 0.02, 'cache_read_tokens' => 18],
                 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'resumed result']]],
             ]));
-            $recovery->recover('resume-batch');
+            $recovery->readChildLog('resume-batch');
         }
         $before = $connection->fetchAssociative('SELECT child_event_cursor, child_lifecycle_projection, projection_version FROM deferred_subagent_child WHERE child_run_id = ?', [$childId]);
         $this->migrateLegacyChildTable();
         $em->clear();
         $afterMigration = $connection->fetchAssociative('SELECT child_event_cursor, child_lifecycle_projection, projection_version FROM deferred_subagent_child WHERE child_run_id = ?', [$childId]);
-        $recovery->recover('resume-batch');
+        $recovery->readChildLog('resume-batch');
         $projection = $repository->findByChildRunId($childId)?->childLifecycleProjection;
         $this->assertNotNull($projection);
         $this->assertSame(RunStatus::Running, $projection->childStatus);

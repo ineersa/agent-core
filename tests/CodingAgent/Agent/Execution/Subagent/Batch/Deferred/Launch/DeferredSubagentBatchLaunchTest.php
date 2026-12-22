@@ -407,13 +407,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
             childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'batch-a', 'Late start', 'test-model', 'medium'),
         );
-        $row = $repo->findEntityByLifecycleId($lifecycleId);
-        $this->assertNotNull($row);
-        $repo->persistInterruptionIntent(
-            $lifecycleId,
-            DeferredSubagentInterruptionKindEnum::ParentCancelled,
-            $row->projectionVersion,
-        );
+        $repo->claimInterruption($lifecycleId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
 
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->never())->method('start');

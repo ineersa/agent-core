@@ -25,7 +25,6 @@ use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
-use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -50,12 +49,10 @@ use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeExecutionService;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\DeferredSubagentBatchInterruptionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnHandler;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observation\ObserveDeferredSubagentBatchChildTurnMessage;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
@@ -1014,24 +1011,24 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $now = new \DateTimeImmutable();
         $batches->reserveBatch('old', $parent, 1, 'launch', 0, $now, new DeferredSubagentBatchChildIntentDTO($child, $artifact, 'scout', 'inspect', 'test/model', 'medium'));
         $batches->applyLaunchSuccessState('old', $now);
-        $batches->persistInterruptionIntent('old', DeferredSubagentInterruptionKindEnum::Timeout, $batches->findByLifecycleId('old')->projectionVersion);
+        $batches->claimInterruption('old', DeferredSubagentInterruptionKindEnum::Timeout);
         $batches->markTerminalCompletionEnqueued('old', $now, $batches->findByLifecycleId('old')->projectionVersion);
 
         $store = $c->get(AgentChildRunEventStoreFactory::class)->create($parent, $child, $artifact);
         $end = PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 1, 'agent_end', ['reason' => 'cancelled']));
         $c->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Cancelled, parentRunId: $parent, lastSeq: $end->seq));
         $this->registry()->update($parent, $artifact, status: AgentArtifactStatusEnum::Cancelled, summary: 'timed out');
-        $c->get(ObserveDeferredSubagentBatchChildTurnHandler::class)(new ObserveDeferredSubagentBatchChildTurnMessage('old', $child, RunStatus::Cancelled, 1, [new AfterTurnCommitEventSummary($end->seq, $end->type, $end->payload)]));
+        $lifecycle = $c->get(DeferredSubagentBatchLifecycleService::class);
+        $lifecycle->advance('old');
         $this->assertSame('cancelled', $batches->findByLifecycleId('old')->child->terminalStatus, 'The stopped child is terminal without a repair.');
 
         $resume = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'),
             operationalStatusReader: $c->get(RunOperationalStatusReaderInterface::class), eventStore: $store);
-        // Cancellation may arrive before the new follow-up or after its own completion.
+        // The log can be read before the new follow-up or after its own completion.
         if ($completed) {
             $end = PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 2, 'agent_end', ['reason' => 'completed']));
         }
-        $batch = $c->get(DeferredSubagentBatchInterruptionService::class)->claimInterruption($resume->deferredId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
-        $this->assertSame($completed ? null : DeferredSubagentInterruptionKindEnum::ParentCancelled, $batch->interruptionKind);
+        $batch = $lifecycle->readChildLog($resume->deferredId);
         $this->assertSame($end->seq, $batch->child->childEventCursor);
         $this->assertSame($completed ? RunStatus::Completed : RunStatus::Running, $batch->child->childLifecycleProjection->childStatus);
     }
