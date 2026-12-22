@@ -29,6 +29,8 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -72,6 +74,18 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $bus = $container->get('agent.command.bus');
         $receive = static fn (object $message) => $bus->dispatch(new Envelope($message, [new ReceivedStamp('run_control')]));
         $receive($this->start($run));
+        $parent = $this->reserve();
+        ChildRunFixture::create($container, $parent, 'agent_resume_target', $run);
+        // A continuation is consumed only for the invocation that the child works for.
+        $reserve = static function (string $lifecycleId) use ($container, $parent, $run): string {
+            $container->get(DeferredSubagentBatchRepository::class)->reserveBatch(
+                $lifecycleId, $parent, 1, $lifecycleId.'-call', 0, new \DateTimeImmutable('+1 hour'),
+                new DeferredSubagentBatchChildIntentDTO($run, 'agent_resume_target', 'scout', 'task', 'model', 'medium', resumeAfterSequence: 1),
+            );
+
+            return AgentResumeCommandReader::commandKey($run, $lifecycleId);
+        };
+        $first = $reserve('resume-first');
         $events = $container->get(EventStoreInterface::class);
         $commands = $container->get(CommandStoreInterface::class);
         $command = static fn (string $key, bool $tagged = true): ApplyCommand => new ApplyCommand(
@@ -89,26 +103,27 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             $container->get(PendingTransitionRecovery::class)->recover($run);
             $this->registry()->release($run);
         };
-        $receive($command('resume-first'));
+        $receive($command($first));
         $drain('drain-first');
         $this->assertSame([], $commands->pending($run));
         $before = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
-        $receive($command('resume-first'));
+        $receive($command($first));
         $downstream = $this->createMock(MiddlewareInterface::class);
         $downstream->expects($this->never())->method('handle');
         $container->get(OwnerRunInitializationMiddleware::class)->handle(
-            new Envelope($command('resume-first'), [new ReceivedStamp('run_control')]),
+            new Envelope($command($first), [new ReceivedStamp('run_control')]),
             new StackMiddleware($downstream),
         );
         $this->assertEquals($before, iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX)));
         $this->assertSame([], $commands->pending($run));
 
-        $receive($command('resume-later'));
+        $later = $reserve('resume-later');
+        $receive($command($later));
         $pending = $commands->pending($run);
         $this->assertCount(1, $pending);
         $before = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
         $state = $this->registry()->requireLoaded($run);
-        $receive($command('resume-first'));
+        $receive($command($first));
         $this->assertSame($state, $this->registry()->requireLoaded($run));
         $this->assertEquals($pending, $commands->pending($run));
         $this->assertEquals($before, iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX)));
@@ -121,7 +136,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertCount(1, $commands->pending($run), 'Untagged completed command IDs remain reusable.');
         $all = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
         $applied = array_values(array_filter($all, static fn (RunEvent $event): bool => 'agent_command_applied' === $event->type));
-        $this->assertSame(['resume-first', 'resume-later', 'ordinary'], array_column(array_map(static fn (RunEvent $event): array => $event->payload, $applied), 'idempotency_key'));
+        $this->assertSame([$first, $later, 'ordinary'], array_column(array_map(static fn (RunEvent $event): array => $event->payload, $applied), 'idempotency_key'));
         $this->assertCount(3, array_filter($all, static fn (RunEvent $event): bool => 'turn_advanced' === $event->type));
     }
 
