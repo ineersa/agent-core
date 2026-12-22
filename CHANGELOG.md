@@ -49,6 +49,21 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - The card of a finished foreground subagent shows its status, usage and model
   again after the session is reopened.
 - Deleting a session also deletes its subagent records from the project database.
+
+## 0.4.4 (2026-12-22)
+
+### Changed
+
+- `hatfield session:list` no longer loads extensions, so a slow or broken
+  extension cannot delay or fail it.
+
+### Fixed
+
+- `hatfield session:list` now says when the project database needs migration. If
+  the database is too old to read, it exits with status `3`, prints nothing on
+  standard output, and explains on standard error to start `hatfield` once in
+  that project, together with the original database error. It never migrates the
+  database itself.
 - `--model` and `--reasoning` with `--resume` now change only the resumed
   session. They no longer overwrite `ai.default_model` and
   `ai.default_reasoning` in your user settings.

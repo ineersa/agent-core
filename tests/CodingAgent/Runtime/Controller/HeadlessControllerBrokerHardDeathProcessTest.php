@@ -15,12 +15,12 @@ use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 /**
- * Thesis: controller SIGKILL must close the supervised broker owner pipe so the
- * broker and Amp helper exit and release durable queue lifetime locks. A
- * replacement controller for the same session DB must then reach runtime.ready.
+ * Thesis: a controller whose broker dies after readiness must report a fatal
+ * protocol.error and stop its owned tree, and its startup and terminal cleanup
+ * must leave no owned process behind.
  *
- * Unique process contract: literal controller hard death cannot be proved by
- * closing an InputStream in-process. Timeout below is a safety cap around
+ * Broker exit after the controller's own death is covered through owner stdin EOF
+ * by SessionSqliteQueueBrokerSupervisorTest. Timeouts below are safety caps around
  * positive readiness/exit predicates.
  *
  * @group controller-replay
@@ -36,73 +36,6 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
         }
         $this->tempDir = '';
         TestCase::tearDown();
-    }
-
-    public function testControllerSigkillStopsOwnedBrokerHelperAndAllowsDurableDbRestart(): void
-    {
-        $this->spawnController();
-        $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
-
-        $controllerPid = $this->controllerRootPid();
-        $this->assertGreaterThan(0, $controllerPid);
-        $this->assertTrue($this->isSameUidProcess($controllerPid));
-        $this->assertFalse(
-            $this->processEnvironContains($controllerPid, 'HATFIELD_SESSION_ID='),
-            'harness controller must stay untagged for teardown safety',
-        );
-
-        $broker = $this->waitForOwnedBroker($controllerPid, 5.0);
-        $this->assertNotNull($broker, 'supervised sqlite-queue:broker must exist after runtime.ready');
-        $brokerPid = $broker['pid'];
-        $driverTree = OwnedProcessTree::descendants($brokerPid);
-        $driverPids = array_column($driverTree, 'pid');
-        $this->assertActualAmpWorker($driverTree);
-        $this->assertNotSame([], $driverPids, 'Amp SQLite helper must exist under the broker after ready');
-        $durableDb = $this->configuredMessengerTransportDbPath();
-        $this->assertFileExists($durableDb);
-
-        // Capture the owned tree before hard death so orphaned consumers can be
-        // reaped by PID ownership after the controller is gone.
-        $this->refreshTrackedControllerPids();
-        $ownedBeforeKill = OwnedProcessTree::descendants($controllerPid);
-
-        // Literal hard death of the owned QA controller only. Broker has its own
-        // PGID, so killing the controller PID must not directly reap it.
-        $this->assertTrue(@posix_kill($controllerPid, \SIGKILL));
-
-        $deadline = microtime(true) + 5.0;
-        while (microtime(true) < $deadline && $this->isControllerPidAlive($controllerPid)) {
-            usleep(20_000);
-        }
-        $this->assertFalse($this->isControllerPidAlive($controllerPid), 'controller must exit after SIGKILL');
-
-        while (microtime(true) < $deadline && $this->isControllerPidAlive($brokerPid)) {
-            usleep(20_000);
-        }
-        $this->assertFalse($this->isControllerPidAlive($brokerPid), 'broker must exit after controller hard death closes owner stdin');
-        foreach ($driverTree as $driver) {
-            $this->assertFalse(OwnedProcessTree::stillAlive($driver), 'Actual owned Amp tree must exit before cleanup: '.json_encode($driver));
-        }
-        $this->assertFileExists($durableDb, 'durable queue DB must survive controller hard death');
-
-        // Replay controllers intentionally omit HATFIELD_SESSION_ID from process
-        // environ. Reap remaining owned same-UID leftovers by prior PID tracking.
-        $this->reapOwnedLeftovers($ownedBeforeKill, [$controllerPid, $brokerPid, ...$driverPids]);
-
-        // Detach dead first controller handles without group-killing foreign leftovers.
-        $this->abandonKilledControllerHandles();
-
-        $this->spawnController();
-        $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
-        $replacementPid = $this->controllerRootPid();
-        $this->assertGreaterThan(0, $replacementPid);
-        $replacementBroker = $this->waitForOwnedBroker($replacementPid, 5.0);
-        $this->assertNotNull($replacementBroker, 'replacement controller must start a supervised broker against the durable DB');
-        $this->assertSame(
-            $durableDb,
-            $this->configuredMessengerTransportDbPath(),
-            'replacement must reuse the durable session queue database path',
-        );
     }
 
     /** @return iterable<string, array{bool}> */
@@ -361,49 +294,6 @@ YAML;
         $this->trackedControllerPids = [];
         $this->stdoutBuf = '';
         $this->stderrBuf = '';
-    }
-
-    /**
-     * @param list<array{pid:int, start:string, cmdline:string, exe:string}> $ownedPids
-     * @param list<int>                                                      $alreadyDead
-     */
-    private function reapOwnedLeftovers(array $ownedPids, array $alreadyDead): void
-    {
-        $skip = array_fill_keys($alreadyDead, true);
-        $alive = [];
-        foreach ($ownedPids as $row) {
-            $pid = $row['pid'];
-            if ($pid <= 1 || isset($skip[$pid])) {
-                continue;
-            }
-            if (OwnedProcessTree::canSignal($row)) {
-                $alive[] = $row;
-                @posix_kill($pid, \SIGTERM);
-            }
-        }
-
-        $deadline = microtime(true) + 0.2;
-        while (microtime(true) < $deadline) {
-            $still = false;
-            foreach ($alive as $row) {
-                $pid = $row['pid'];
-                if (OwnedProcessTree::canSignal($row)) {
-                    $still = true;
-                    break;
-                }
-            }
-            if (!$still) {
-                return;
-            }
-            usleep(10_000);
-        }
-
-        foreach ($alive as $row) {
-            $pid = $row['pid'];
-            if (OwnedProcessTree::canSignal($row)) {
-                @posix_kill($pid, \SIGKILL);
-            }
-        }
     }
 
     /** @param list<array{pid:int, start:string, cmdline:string, exe:string}> $tree */

@@ -83,9 +83,8 @@ function test_tui(?string $filter = null): void
 
     // ParaTest bootstrap migrates per-worker DBs; sequential full group still needs default DB.
     if (null !== $filter || !class_exists(ParaTestCommand::class)) {
-        @mkdir('var/test', 0755, true);
         $migrate = run_test_db_migrate_bounded(
-            qa_observability_env_command().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
+            qa_observability_env_command().' APP_ENV=test '.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration')
         );
         if (0 !== $migrate['exitCode']) {
             $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];
@@ -137,11 +136,10 @@ function test_tui(?string $filter = null): void
 function test_controller_replay(): void
 {
     \CastorTasks\initialize_standalone_qa_run();
-    @mkdir('var/test', 0755, true);
     // Prewarm both the fixture kernel and debug controller/broker before timing tests.
     $migrate = run_test_db_migrate_bounded(
-        qa_observability_env_command().' APP_ENV=test APP_DEBUG=0 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
-        .' && '.qa_observability_env_command().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console cache:warmup --no-interaction'
+        qa_observability_env_command().' APP_ENV=test APP_DEBUG=0 '.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration')
+        .' && '.qa_observability_env_command().' APP_ENV=test APP_DEBUG=1 '.\CastorTasks\qa_console_command('cache:warmup --no-interaction')
     );
     if (0 !== $migrate['exitCode']) {
         $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];

@@ -96,9 +96,8 @@ function test(
     }
     \CastorTasks\initialize_standalone_qa_run();
     // Test DB schema readiness (bounded setup; session-reaped on hang).
-    @mkdir('var/test', 0755, true);
     $migrate = run_test_db_migrate_bounded(
-        qa_observability_env_command().' APP_ENV=test '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
+        qa_observability_env_command().' APP_ENV=test '.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration')
     );
     if (0 !== $migrate['exitCode']) {
         $detail = '' !== trim($migrate['output']) ? $migrate['output'] : 'exit '.$migrate['exitCode'];

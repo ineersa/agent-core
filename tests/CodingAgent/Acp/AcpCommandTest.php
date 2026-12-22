@@ -116,16 +116,13 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame(ToolKind::Read, $call->kind);
                 self::assertSame(ToolCallStatus::Pending, $call->status);
 
-                $toolUpdates = self::toolUpdates($updates);
-                self::assertCount(3, $toolUpdates);
-                self::assertSame(['path' => 'notes.txt'], $toolUpdates[0]->rawInput);
-                self::assertSame('read: notes.txt', $toolUpdates[0]->title);
-                self::assertSame(ToolCallStatus::InProgress, $toolUpdates[1]->status);
-                self::assertSame(ToolCallStatus::Completed, $toolUpdates[2]->status);
-                self::assertStringContainsString('hello from notes', self::toolContent($toolUpdates[2]));
-                self::assertSame(self::toolContent($toolUpdates[2]), $toolUpdates[2]->rawOutput);
+                [$input, $completed] = self::ranToCompletion(self::toolUpdates($updates));
+                self::assertSame(['path' => 'notes.txt'], $input->rawInput);
+                self::assertSame('read: notes.txt', $input->title);
+                self::assertStringContainsString('hello from notes', self::toolContent($completed));
+                self::assertSame(self::toolContent($completed), $completed->rawOutput);
 
-                self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+                self::assertSame('The note says: hello from notes.', self::agentText($updates));
                 // The first prompt turned the draft into a stored session.
                 self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
 
@@ -141,7 +138,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertSame('call_client_echo', $call->toolCallId);
                 self::assertSame(ToolCallStatus::Completed, $call->status);
                 self::assertSame('echo: from the client', self::toolContent($call));
-                self::assertSame(['The server echoed it.'], self::agentMessages($updates));
+                self::assertSame('The server echoed it.', self::agentText($updates));
 
                 // The cassette repeats the tool call id: the next turn of the same session announces its calls anew.
                 $client->forgetUpdates();
@@ -150,11 +147,8 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $updates = $client->updatesFor($sessionId);
                 self::assertInstanceOf(ToolCall::class, $updates[0]);
                 self::assertSame('call_acp_read', $updates[0]->toolCallId);
-                self::assertSame(
-                    [null, ToolCallStatus::InProgress, ToolCallStatus::Completed],
-                    array_map(static fn (ToolCallUpdate $update): ?ToolCallStatus => $update->status, self::toolUpdates($updates)),
-                );
-                self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+                self::ranToCompletion(self::toolUpdates($updates));
+                self::assertSame('The note says: hello from notes.', self::agentText($updates));
 
                 // The cassette answers with a shell command that waits on the pipe of the project: the turn runs
                 // until the pipe is opened or the turn is cancelled. A busy session refuses another prompt.
@@ -184,7 +178,10 @@ final class AcpCommandTest extends AcpProcessTestCase
                     self::assertSame('bash', $call->title);
                     self::assertSame(ToolKind::Execute, $call->kind);
                     // The command is known once the arguments are: it titles their update.
-                    self::assertSame('bash: read -r release < release.fifo', self::toolUpdates($updates)[0]->title);
+                    self::assertContains(
+                        'bash: read -r release < release.fifo',
+                        array_map(static fn (ToolCallUpdate $update): mixed => $update->title, self::toolUpdates($updates)),
+                    );
                     self::assertSame(ToolCallStatus::Failed, self::lastToolUpdate($updates)->status);
                     self::assertSame([], self::agentMessages($updates));
                 } finally {
@@ -229,10 +226,8 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertInstanceOf(ToolCall::class, $call);
                 self::assertSame('call_acp_read_again', $call->toolCallId);
                 self::assertSame(ToolCallStatus::Pending, $call->status);
-                $toolUpdates = self::toolUpdates($live);
-                self::assertCount(3, $toolUpdates);
-                self::assertSame(ToolCallStatus::Completed, $toolUpdates[2]->status);
-                self::assertSame(['Once more, the note says: ', 'hello from notes.'], self::agentMessages($live));
+                self::ranToCompletion(self::toolUpdates($live));
+                self::assertSame('Once more, the note says: hello from notes.', self::agentText($live));
             });
         });
 
@@ -296,7 +291,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 self::assertInstanceOf(ToolCall::class, $call);
                 self::assertSame('call_acp_read', $call->toolCallId);
                 self::assertSame(ToolCallStatus::Completed, self::lastToolUpdate($updates)->status);
-                self::assertSame(['The note says: ', 'hello from notes.'], self::agentMessages($updates));
+                self::assertSame('The note says: hello from notes.', self::agentText($updates));
             });
         });
 
@@ -306,6 +301,28 @@ final class AcpCommandTest extends AcpProcessTestCase
             ['user', 'user', 'user', 'user', 'user', 'user', 'user', 'tool'],
             array_column($this->completionRequests(), 'role'),
         );
+    }
+
+    /**
+     * A tool call that ran sends its arguments once, and in_progress before completed.
+     *
+     * The arguments come from the LLM worker and the start from the tool worker, so either may arrive first.
+     *
+     * @param list<ToolCallUpdate> $updates
+     *
+     * @return array{ToolCallUpdate, ToolCallUpdate} the update with the arguments, and the completed one
+     */
+    private static function ranToCompletion(array $updates): array
+    {
+        $input = array_values(array_filter($updates, static fn (ToolCallUpdate $update): bool => null === $update->status));
+        $states = array_values(array_filter($updates, static fn (ToolCallUpdate $update): bool => null !== $update->status));
+        self::assertCount(1, $input);
+        self::assertSame(
+            [ToolCallStatus::InProgress, ToolCallStatus::Completed],
+            array_map(static fn (ToolCallUpdate $update): ?ToolCallStatus => $update->status, $states),
+        );
+
+        return [$input[0], $states[1]];
     }
 
     /**

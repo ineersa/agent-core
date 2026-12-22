@@ -58,7 +58,7 @@ final readonly class DeferredSubagentBatchLifecycleService
     public function advance(string $batchLifecycleId): void
     {
         $batch = $this->readChildLog($batchLifecycleId);
-        // Up to 0.4.3 a resume took over the child's row, so an invocation of that time can be without one.
+        // Up to 0.4.4 a resume took over the child's row, so an invocation of that time can be without one.
         if (null === $batch?->child || null !== $batch->terminalCompletionEnqueuedAt || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
             return;
         }

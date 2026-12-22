@@ -28,7 +28,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
     private TmuxHarness $tmux;
     private string $testProjectDir;
 
-    /** @var array{app: string, appEnv: string}|null */
+    /** @var array{app: string, appAbsolute: string}|null */
     private ?array $dbPaths = null;
 
     protected function setUp(): void
@@ -59,7 +59,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         $paths = $this->dbPaths ?? $this->fail('DB paths must be allocated before seeding');
         $sessionId = TuiE2eSessionCatalogSeeder::createSession(
             $this->testProjectDir,
-            $paths['appEnv'],
+            $paths['appAbsolute'],
             'Tell me about testing.',
         );
         ResumeCanonicalEventsFixture::write($this->testProjectDir, $sessionId);
@@ -125,7 +125,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
             $this->markTestSkipped('The shared-tty nonblocking regression requires libuv.');
         }
         $paths = $this->dbPaths ?? $this->fail('Missing isolated DB paths.');
-        $sessionId = TuiE2eSessionCatalogSeeder::createSession($this->testProjectDir, $paths['appEnv'], 'Long transcript');
+        $sessionId = TuiE2eSessionCatalogSeeder::createSession($this->testProjectDir, $paths['appAbsolute'], 'Long transcript');
         ResumeCanonicalEventsFixture::write($this->testProjectDir, $sessionId);
         $eventPath = $this->testProjectDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl';
         $this->assertStringStartsWith(realpath($this->testProjectDir).'/', realpath($eventPath));
@@ -192,7 +192,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         return \sprintf(
             'APP_ENV=test %sHOME=%s %s %s agent --model=llama_cpp_test/test --tools-excluded=bash 2>&1',
             TuiE2eDatabaseEnv::shellPrefixWithSourceMessenger(
-                $paths['appEnv'],
+                $paths['appAbsolute'],
                 $this->testProjectDir,
             ),
             escapeshellarg($this->testProjectDir.'/home'),
@@ -206,15 +206,7 @@ final class TuiResumeSessionSwitchE2eTest extends TestCase
         $dir = TestDirectoryIsolation::createProjectTempDir('tui-e2e');
         @mkdir($dir.'/.hatfield', 0o777, true);
 
-        $allocated = TuiE2eDatabaseEnv::allocateIsolatedPaths(
-            ProjectDir::get(),
-            $dir,
-            'tui-resume-',
-        );
-        $this->dbPaths = [
-            'app' => $allocated['app'],
-            'appEnv' => $allocated['appEnv'],
-        ];
+        $this->dbPaths = TuiE2eDatabaseEnv::allocateIsolatedPaths($dir, 'tui-resume-');
 
         $settings = TuiE2eDatabaseEnv::replayBaseSettings();
         TuiE2eDatabaseEnv::writeReplaySettings($dir, $settings);

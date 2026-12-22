@@ -185,11 +185,10 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             // Hard controller death closes the owner write end without graceful shutdown.
             $ownerInput->close();
 
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline && $process->isRunning()) {
-                usleep(20_000);
-            }
-            $this->assertFalse($process->isRunning(), 'broker must exit when controller owner stdin closes');
+            // Safety cap only, counted by Process from its start. It must stay well above the
+            // broker's own 5-second shutdown budget, which a slow disk can use up legitimately.
+            $process->setTimeout(microtime(true) - $process->getStartTime() + 15.0);
+            $process->wait();
             foreach ($driverTree as $driver) {
                 $this->assertFalse(OwnedProcessTree::stillAlive($driver), 'Actual owned Amp tree must exit before cleanup: '.json_encode($driver));
             }

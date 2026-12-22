@@ -1,8 +1,7 @@
 # Test environment: per-suite SQLite path for parallel test execution.
-# HATFIELD_TEST_DATABASE_PATH overrides the default DB filename.
-# When running through Castor test or Castor check, the env var is
-# always set — parallel suites each get an isolated DB file, and
-# filtered/sequential runs use the default.
+# HATFIELD_TEST_DATABASE_PATH is the absolute path of the database file.
+# Castor always sets it, inside the private temporary directory of the QA run;
+# the default below is only for running PHPUnit or bin/console directly.
 #
 # DAMA/DoctrineTestBundle wraps each test in a transaction for
 # rollback isolation; separate DB files per worker prevent
@@ -11,8 +10,8 @@
 # Schema is created once per DB via Castor migrations before
 # PHPUnit execution.
 parameters:
-    test.db.filename: 'app_test.sqlite'
-    test.db.path: '%kernel.project_dir%/var/test/%env(default:test.db.filename:string:HATFIELD_TEST_DATABASE_PATH)%'
+    test.db.default_path: '%kernel.project_dir%/var/test/app_test.sqlite'
+    test.db.path: '%env(default:test.db.default_path:string:HATFIELD_TEST_DATABASE_PATH)%'
 
 doctrine:
     dbal:

@@ -266,8 +266,8 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
     castor_check_fail_if_wall_exceeded($checkWallDeadline, 'before test database migration');
     $migrateTimeout = min(30, castor_check_remaining_wall_seconds($checkWallDeadline));
     $migrate = run_quiet_command(timeout_check_command(
-        qa_check_run_env_command().' APP_ENV=test APP_DEBUG=0 '.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration'
-        .' && '.qa_check_run_env_command().' APP_ENV=test APP_DEBUG=1 '.\PHP_BINARY.' bin/console cache:warmup --no-interaction',
+        qa_check_run_env_command().' APP_ENV=test APP_DEBUG=0 '.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration')
+        .' && '.qa_check_run_env_command().' APP_ENV=test APP_DEBUG=1 '.\CastorTasks\qa_console_command('cache:warmup --no-interaction'),
         $migrateTimeout,
     ));
     if (0 !== $migrate->getExitCode()) {
@@ -301,7 +301,7 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
         finalize_qa_run_tui_tmux_sessions($qaRunId);
     }
 
-    // Check the wall after safe exact-run cache cleanup.
+    // Check the wall after the run directory is reclaimed.
     finalize_castor_check_run(
         $qaRunId,
         $failures,
@@ -336,15 +336,15 @@ function finalize_castor_check_run(
     float $checkStartedAt,
 ): void {
     assert_castor_check_lane_artifacts_integrity($laneSteps);
-    // Only delete exact-run cache roots after process/tmux leak assertion returns.
+    // Only reclaim the run directory after process/tmux leak assertion returns.
     // On leak failure assert_castor_check_run_no_process_leaks exits via fail_quality
-    // and never returns, so cleanup below is skipped and caches remain for diagnosis.
+    // and never returns, so cleanup below is skipped and the directory remains for diagnosis.
     assert_castor_check_run_no_process_leaks($qaRunId);
     \CastorTasks\complete_qa_run($qaRunId, \CastorTasks\project_root_dir());
 
     // Post-lane quality guards after cleanup: wall overruns must still fail the
-    // gate, but must not strand exact-run cache trees when those guards fire.
-    castor_check_fail_if_wall_exceeded($checkWallDeadline, 'during post-lane finalizers (after exact-run cache cleanup)');
+    // gate, but must not strand the run directory when those guards fire.
+    castor_check_fail_if_wall_exceeded($checkWallDeadline, 'during post-lane finalizers (after run directory cleanup)');
 
     if ([] !== $failures) {
         fail_quality('quality failed:'.\PHP_EOL.format_step_failures($failures));

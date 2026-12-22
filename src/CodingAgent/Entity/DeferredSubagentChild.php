@@ -36,7 +36,7 @@ class DeferredSubagentChild
     #[ORM\Column(name: 'artifact_id', type: 'string', length: 64)]
     public string $artifactId = '';
 
-    /** Model-facing handle, unique within the parent. Null for children of 0.4.3 and older, which have no handle any more. */
+    /** Model-facing handle, unique within the parent. Null for children of 0.4.4 and older, which have no handle any more. */
     #[ORM\Column(name: 'agent_id', type: 'string', length: 32, nullable: true)]
     public ?string $agentId = null;
 

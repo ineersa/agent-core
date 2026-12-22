@@ -204,6 +204,26 @@ final class ApplicationMigrationExecutor
         }
     }
 
+    /**
+     * Whether any known migration is not recorded as applied.
+     *
+     * Reads only: a missing versions table means pending and is not created.
+     */
+    public function hasPendingMigrations(): bool
+    {
+        if (!$this->connection->createSchemaManager()->tablesExist(['doctrine_migration_versions'])) {
+            return true;
+        }
+
+        foreach ($this->knownMigrations as $class) {
+            if (!$this->isApplied($class, $this->resolveVersionId($class))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // ─── Schema ───────────────────────────────────────────────────────────
 
     /**

@@ -17,7 +17,7 @@ function preflight_failure(string $mode = 'exit'): void
     $filesystem = new Filesystem();
     $filesystem->dumpFile($root.'/var/reports/'.$id.'/preflight.log', 'controlled preflight failure');
     $filesystem->dumpFile($os.'/proof.txt', 'owned OS diagnostic');
-    echo 'ALLOCATED '.json_encode([$id, $os, getenv('HATFIELD_TEST_DATABASE_PATH')], \JSON_THROW_ON_ERROR)."\n";
+    echo 'ALLOCATED '.json_encode([$id, $os, getenv('HATFIELD_TEST_DATABASE_PATH'), getenv('HATFIELD_CACHE_DIR')], \JSON_THROW_ON_ERROR)."\n";
     fflush(\STDOUT);
     fgets(\STDIN);
     if ('exit' === $mode) {

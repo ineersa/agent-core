@@ -10,7 +10,7 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
 final readonly class AgentArtifactEntryDTO
 {
     /**
-     * @param ?string $agentId null for a child launched by 0.4.3 or older
+     * @param ?string $agentId null for a child launched by 0.4.4 or older
      * @param string  $summary short text of the latest outcome; the handoff file has all of it
      */
     public function __construct(

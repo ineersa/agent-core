@@ -58,28 +58,9 @@ final class TuiE2eDatabaseEnv
     }
 
     /**
-     * Value for HATFIELD_TEST_* env vars given test Doctrine config:
-     *   %kernel.project_dir%/var/test/{env}
-     *
-     * The env value is a relative path from {kernel.project_dir}/var/test/ to the
-     * isolated absolute SQLite file. Raw PDO must use isolatedSqliteAbsolutePath()
-     * instead — opening only the basename under the isolated tree was the GF-04 bug.
+     * @return array{app: string, appAbsolute: string} basename, and the path for HATFIELD_TEST_DATABASE_PATH
      */
-    public static function doctrineEnvPathForIsolatedSqlite(
-        string $kernelProjectDir,
-        string $isolatedProjectDir,
-        string $basename,
-    ): string {
-        $absolute = self::isolatedSqliteAbsolutePath($isolatedProjectDir, $basename);
-        $varTestAnchor = rtrim($kernelProjectDir, '/').'/var/test';
-
-        return self::relativePath($varTestAnchor, $absolute);
-    }
-
-    /**
-     * @return array{app: string, appAbsolute: string, appEnv: string}
-     */
-    public static function allocateIsolatedPaths(string $kernelProjectDir, string $isolatedProjectDir, string $prefix): array
+    public static function allocateIsolatedPaths(string $isolatedProjectDir, string $prefix): array
     {
         $paths = self::allocatePaths($prefix);
         @mkdir(self::isolatedSqliteDirectory($isolatedProjectDir), 0o777, true);
@@ -87,7 +68,6 @@ final class TuiE2eDatabaseEnv
         return [
             'app' => $paths['app'],
             'appAbsolute' => self::isolatedSqliteAbsolutePath($isolatedProjectDir, $paths['app']),
-            'appEnv' => self::doctrineEnvPathForIsolatedSqlite($kernelProjectDir, $isolatedProjectDir, $paths['app']),
         ];
     }
 
@@ -203,29 +183,5 @@ final class TuiE2eDatabaseEnv
         );
 
         return $prefix.'HATFIELD_BINARY_PATH='.escapeshellarg($wrapper).' ';
-    }
-
-    /**
-     * @param non-empty-string $from Directory anchor (kernel.project_dir/var/test)
-     * @param non-empty-string $to   Target file path
-     */
-    private static function relativePath(string $from, string $to): string
-    {
-        $from = str_replace('\\', '/', $from);
-        $to = str_replace('\\', '/', $to);
-        $fromParts = explode('/', rtrim($from, '/'));
-        $toParts = explode('/', $to);
-        $fromParts = array_values(array_filter($fromParts, static fn (string $p): bool => '' !== $p));
-        $toParts = array_values(array_filter($toParts, static fn (string $p): bool => '' !== $p));
-
-        while ([] !== $fromParts && [] !== $toParts && $fromParts[0] === $toParts[0]) {
-            array_shift($fromParts);
-            array_shift($toParts);
-        }
-
-        $ups = array_fill(0, \count($fromParts), '..');
-        $rel = array_merge($ups, $toParts);
-
-        return implode('/', $rel);
     }
 }

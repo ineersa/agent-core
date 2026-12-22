@@ -392,7 +392,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
     }
 
     /**
-     * The snapshot stored with the tool result. Results of sessions written by 0.4.3 and older carry none; their
+     * The snapshot stored with the tool result. Results of sessions written by 0.4.4 and older carry none; their
      * card keeps the last stored progress event.
      *
      * @param array<string, mixed> $payload

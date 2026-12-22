@@ -291,6 +291,12 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
         ));
     }
 
+    /** The streamed answer as one text: the runtime may merge adjacent chunks, so their split depends on timing. */
+    protected static function agentText(array $updates): string
+    {
+        return implode('', self::agentMessages($updates));
+    }
+
     /** @return list<ToolCallUpdate> */
     protected static function toolUpdates(array $updates): array
     {

@@ -118,7 +118,6 @@ function qa_check_run_env_command(): string
     foreach ([
         'HATFIELD_QA_RUN_ID',
         'HATFIELD_QA_REPORTS_DIR',
-        'HATFIELD_QA_TMP_DIR',
         'HATFIELD_CACHE_DIR',
         'HATFIELD_TEST_DATABASE_PATH',
     ] as $name) {

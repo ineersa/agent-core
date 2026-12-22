@@ -32,7 +32,7 @@ final readonly class DeferredSubagentBatchProjectionDTO
     ) {
     }
 
-    /** The child of this invocation. Only a settled invocation of 0.4.3 has none, when a resume took its child over. */
+    /** The child of this invocation. Only a settled invocation of 0.4.4 has none, when a resume took its child over. */
     public function child(): DeferredSubagentChildProjectionDTO
     {
         return $this->child ?? throw new ToolCallException('Deferred invocation requires its reserved child.', retryable: false);

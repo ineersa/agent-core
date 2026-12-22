@@ -85,7 +85,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
      * The child as one invocation sees it. A resume starts from a fresh projection: until the child commits an event
      * after the resume, its row still describes the invocation before.
      *
-     * @param array<string, mixed> $batch the row of the invocation; one of 0.4.3 has no child left after a resume
+     * @param array<string, mixed> $batch the row of the invocation; one of 0.4.4 has no child left after a resume
      */
     public function findOfInvocation(array $batch): ?DeferredSubagentChildProjectionDTO
     {

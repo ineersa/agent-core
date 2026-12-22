@@ -52,7 +52,7 @@ class DeferredSubagentBatch
     #[ORM\Column(name: 'terminal_completion_enqueued_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $terminalCompletionEnqueuedAt = null;
 
-    /** What the parent was told, set with terminal_completion_enqueued_at. Null for invocations settled by 0.4.3. */
+    /** What the parent was told, set with terminal_completion_enqueued_at. Null for invocations settled by 0.4.4. */
     #[ORM\Column(name: 'outcome', type: 'string', length: 32, enumType: AgentArtifactStatusEnum::class, nullable: true)]
     public ?AgentArtifactStatusEnum $outcome = null;
 
