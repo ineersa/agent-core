@@ -149,6 +149,7 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         // Columns this historical migration copies and a later one removed.
         $connection->executeStatement('ALTER TABLE deferred_subagent_child ADD COLUMN batch_index INTEGER NOT NULL DEFAULT 1');
         $connection->executeStatement("ALTER TABLE deferred_subagent_child ADD COLUMN launch_status VARCHAR(32) NOT NULL DEFAULT 'launched'");
+        $connection->executeStatement('ALTER TABLE deferred_subagent_child ADD COLUMN started_at DATETIME DEFAULT NULL');
         $down = new Version20261004192458($connection, new NullLogger());
         $down->down($connection->createSchemaManager()->introspectSchema());
         foreach ($down->getSql() as $query) {

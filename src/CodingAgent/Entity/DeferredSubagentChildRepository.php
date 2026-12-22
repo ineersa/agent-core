@@ -239,7 +239,6 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
             launchReasoning: $row['launch_reasoning'],
             childEventCursor: (int) $row['child_event_cursor'],
             childLifecycleProjection: $this->decodeChildLifecycleProjection(null === $row['child_lifecycle_projection'] ? null : json_decode($row['child_lifecycle_projection'], true, flags: \JSON_THROW_ON_ERROR)),
-            startedAt: null === $row['started_at'] ? null : new \DateTimeImmutable($row['started_at']),
             terminalCompletedAt: null === $row['terminal_completed_at'] ? null : new \DateTimeImmutable($row['terminal_completed_at']),
             terminalStatus: $row['terminal_status'],
             projectionVersion: (int) $row['projection_version'],

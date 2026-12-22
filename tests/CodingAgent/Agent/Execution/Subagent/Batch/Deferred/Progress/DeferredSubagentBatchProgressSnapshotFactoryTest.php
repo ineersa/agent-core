@@ -18,7 +18,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Clock\MockClock;
 
 /**
- * Thesis: child elapsed_ms freezes from startedAt/terminalCompletedAt; single
+ * Thesis: child elapsed_ms freezes from the start of the call to the child's terminalCompletedAt; single
  * terminal snapshots do not keep advancing from batch start on later rebuilds.
  */
 final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKernelTestCase
@@ -26,7 +26,7 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
     public function testSnapshotCarriesTheAgentIdAndTheInternalIdentity(): void
     {
         $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $child = $this->child(1, 'child-1', 'agent_1', $started, null, null);
+        $child = $this->child(1, 'child-1', 'agent_1', null, null);
         $factory = $this->factory(new MockClock());
         $snapshot = $factory->build($this->singleBatch(child: new DeferredSubagentChildProjectionDTO(...['agentId' => 'otter-4821'] + get_object_vars($child)), startedAt: $started));
 
@@ -42,7 +42,7 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
     public function testSnapshotFieldsForNormalTimeoutAndCancelledPayloads(?DeferredChildRunLifecycleProjectionDTO $projection, ?DeferredSubagentInterruptionKindEnum $interruption, SubagentProgressSnapshotDTO $expected): void
     {
         $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $batch = $this->singleBatch(child: $this->child(1, 'child-1', 'agent_1', $started, null, $projection), startedAt: $started, interruption: $interruption);
+        $batch = $this->singleBatch(child: $this->child(1, 'child-1', 'agent_1', null, $projection), startedAt: $started, interruption: $interruption);
         $factory = $this->factory(new MockClock(new \DateTimeImmutable('2026-01-01T00:00:42Z')));
 
         $snapshot = $factory->build($batch);
@@ -145,7 +145,6 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
                 index: 1,
                 runId: 'child-1',
                 artifactId: 'agent_1',
-                startedAt: $started,
                 terminalCompletedAt: $terminal,
                 projection: $this->projection($status, toolCount: 38, totalTokens: 49000),
             ),
@@ -203,7 +202,6 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         int $index,
         string $runId,
         string $artifactId,
-        ?\DateTimeImmutable $startedAt,
         ?\DateTimeImmutable $terminalCompletedAt,
         ?DeferredChildRunLifecycleProjectionDTO $projection,
         string $agentName = 'scout',
@@ -217,7 +215,6 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
             launchReasoning: 'medium',
             childEventCursor: 1,
             childLifecycleProjection: $projection,
-            startedAt: $startedAt,
             terminalCompletedAt: $terminalCompletedAt,
             terminalStatus: null !== $terminalCompletedAt ? RunStatus::Completed->value : null,
             projectionVersion: 1,

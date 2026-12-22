@@ -27,7 +27,7 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
         $db = $container->get(Connection::class);
         PreCodeModeCleanupSchema::restore($db);
         // This historical rebuild predates removal of the deferred batch cap and of the
-        // child's index and launch status. Restore those columns in the isolated fixture before exercising its SQL.
+        // child's index, launch status and start time. Restore those columns in the isolated fixture before exercising its SQL.
         $manager = $db->createSchemaManager();
         $currentSchema = $manager->introspectSchema();
         $historicalSchema = clone $currentSchema;
@@ -35,6 +35,7 @@ final class Version20261102143815Test extends IsolatedKernelTestCase
         $children = $historicalSchema->getTable('deferred_subagent_child');
         $children->addColumn('batch_index', Types::INTEGER, ['default' => 1]);
         $children->addColumn('launch_status', Types::STRING, ['length' => 32, 'default' => 'launched']);
+        $children->addColumn('started_at', Types::DATETIME_IMMUTABLE, ['notnull' => false]);
         $children->dropColumn('agent_id');
         $children->dropIndex('idx_child_batch');
         $children->dropIndex('idx_child_active');

@@ -20,7 +20,6 @@ final readonly class DeferredSubagentChildProjectionDTO
         public string $launchReasoning,
         public int $childEventCursor,
         public ?DeferredChildRunLifecycleProjectionDTO $childLifecycleProjection,
-        public ?\DateTimeImmutable $startedAt,
         public ?\DateTimeImmutable $terminalCompletedAt,
         public ?string $terminalStatus,
         public int $projectionVersion,

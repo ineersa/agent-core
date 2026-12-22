@@ -23,7 +23,6 @@ final class DeferredSubagentBatchProjectionDTOTest extends TestCase
             launchReasoning: 'medium',
             childEventCursor: 1,
             childLifecycleProjection: null,
-            startedAt: null,
             terminalCompletedAt: null,
             terminalStatus: null,
             projectionVersion: 1,

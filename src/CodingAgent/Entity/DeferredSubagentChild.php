@@ -65,9 +65,6 @@ class DeferredSubagentChild
     #[ORM\Column(name: 'projection_version', type: 'integer')]
     public int $projectionVersion = 1;
 
-    #[ORM\Column(name: 'started_at', type: 'datetime_immutable', nullable: true)]
-    public ?\DateTimeImmutable $startedAt = null;
-
     #[ORM\Column(name: 'terminal_completed_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $terminalCompletedAt = null;
 

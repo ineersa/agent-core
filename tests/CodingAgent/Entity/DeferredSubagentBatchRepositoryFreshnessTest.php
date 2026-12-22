@@ -136,19 +136,22 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     {
         $parent = 'parent-resume-inventory';
         $first = $this->reserveOneChild($parent, 'original');
+        $this->repository->applyLaunchSuccessState($first, new \DateTimeImmutable('2026-09-16 12:59:00'));
         $child = $this->factory->childIdentity($parent, 'original');
         $snapshot = self::getContainer()->get(BackgroundWorkSnapshotProvider::class);
-        $markCompleted = fn (): int => $this->connection->update('deferred_subagent_child', [
+        $markCompleted = fn (int $cursor): int => $this->connection->update('deferred_subagent_child', [
             'terminal_status' => RunStatus::Completed->value,
             'terminal_completed_at' => '2026-09-16 13:00:00',
+            'child_event_cursor' => $cursor,
             'child_lifecycle_projection' => '{"child_status":"completed","child_turn_no":1,"last_committed_seq":10,"model":"test/model","reasoning":"medium"}',
         ], ['batch_lifecycle_id' => $first]);
-        $this->assertSame(1, $markCompleted());
+        $this->assertSame(1, $markCompleted(10));
         $this->assertSame([], $snapshot->snapshot($parent)->children);
 
         // agent_resume reserves a new invocation of the same child. The end before it is history.
         $resumed = $this->reserveOneChild($parent, 'resume', $child, resumeAfterSequence: 10);
-        $this->assertSame('running', $snapshot->snapshot($parent, observedChildRunIds: [$child['childRunId']])->children[0]->status);
+        $reopened = $snapshot->snapshot($parent, observedChildRunIds: [$child['childRunId']])->children[0];
+        $this->assertSame(['running', null], [$reopened->status, $reopened->finishedAt]);
         $this->repository->applyLaunchSuccessState($resumed, new \DateTimeImmutable('2026-09-16 13:00:01'));
         $resume = $this->repository->findByLifecycleId($resumed);
         $this->repository->applyBatchChildLifecycleProjection($resumed, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 11, 'test/model', 'medium'), $resume->child()->projectionVersion, $resume->projectionVersion);
@@ -157,12 +160,13 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $this->assertSame($child['childRunId'], $children[0]->runId);
         $this->assertSame($child['artifactId'], $children[0]->artifactId);
         $this->assertSame('running', $children[0]->status);
+        $this->assertSame('2026-09-16 13:00:01', $children[0]->startedAt?->format('Y-m-d H:i:s'), 'The time shown is the time of the resume.');
         $this->connection->update('deferred_subagent_child', [
             'child_lifecycle_projection' => '{"child_status":"cancelling"}',
             'child_event_cursor' => 11,
         ], ['batch_lifecycle_id' => $first]);
         $this->assertSame('cancelling', $snapshot->snapshot($parent)->children[0]->status);
-        $this->assertSame(1, $markCompleted());
+        $this->assertSame(1, $markCompleted(12));
         $this->assertSame('completed', $snapshot->snapshot($parent, observedChildRunIds: [$child['childRunId']])->children[0]->status);
         $this->assertSame([], $snapshot->snapshot($parent)->children);
     }

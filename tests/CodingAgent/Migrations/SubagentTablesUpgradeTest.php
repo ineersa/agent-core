@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Migrations;
 
-use DoctrineMigrations\Version20261222154454;
+use DoctrineMigrations\Version20261222162508;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
@@ -28,7 +28,7 @@ final class SubagentTablesUpgradeTest extends PerMethodIsolatedKernelTestCase
     {
         $connection = self::getContainer()->get('doctrine')->getConnection();
         $migrate = static function (string $direction) use ($connection): void {
-            $migration = new Version20261222154454($connection, new NullLogger());
+            $migration = new Version20261222162508($connection, new NullLogger());
             $migration->{$direction}($connection->createSchemaManager()->introspectSchema());
             foreach ($migration->getSql() as $query) {
                 $connection->executeStatement($query->getStatement(), $query->getParameters(), $query->getTypes());

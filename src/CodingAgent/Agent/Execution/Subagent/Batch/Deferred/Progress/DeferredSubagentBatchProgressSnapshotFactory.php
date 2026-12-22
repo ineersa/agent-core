@@ -82,7 +82,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
         DeferredSubagentChildProjectionDTO $child,
         DeferredSubagentBatchProjectionDTO $batch,
     ): int {
-        $startedAt = $child->startedAt ?? $batch->startedAt;
+        $startedAt = $batch->startedAt;
         if (null === $startedAt) {
             return 0;
         }
