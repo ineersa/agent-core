@@ -375,8 +375,13 @@ test('a message sent into a running turn is reported once', () => {
         add('PLANNER_RESPONSE', 'GENERIC', 'USER_INPUT');
         assert.deepEqual(send('PreInvocation', 'sent again', { invocationNum: 1 }), ['sent again']);
         assert.equal(send('PreInvocation', 'sent again', { invocationNum: 2 }), null);
-        add('PLANNER_RESPONSE');
+        // Agent mail that hooks or the wake daemon deliver is a SYSTEM_MESSAGE entry, never USER_INPUT.
+        add('SYSTEM_MESSAGE', 'PLANNER_RESPONSE', 'GENERIC');
+        assert.equal(send('PreInvocation', 'sent again', { invocationNum: 3 }), null);
+        add('SYSTEM_MESSAGE', 'PLANNER_RESPONSE');
         assert.deepEqual(send('Stop', 'sent again', stop), ['turn.ended']);
+        add('USER_INPUT');
+        assert.deepEqual(send('PreInvocation', 'next', { invocationNum: 0 }), ['next']);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
