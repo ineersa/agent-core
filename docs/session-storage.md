@@ -104,8 +104,9 @@ still be read is listed normally. If the read fails with a database error and
 migrations are pending, the command exits with status `3`, writes nothing to
 standard output, and reports on standard error that the project database needs
 migration, followed by the original database error. Start `hatfield` once in that
-project to migrate it. Other errors use the normal Hatfield diagnostics and
-nonzero exit status.
+project to migrate it. A locked database is not reported this way, even with
+migrations pending: retry instead. Other errors use the normal Hatfield
+diagnostics and nonzero exit status.
 
 ### Find large sessions
 

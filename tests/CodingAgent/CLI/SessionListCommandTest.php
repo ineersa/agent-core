@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Driver\API\SQLite\ExceptionConverter;
+use Doctrine\DBAL\Driver\PDO\Exception as PdoDriverException;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\CLI\Session\SessionListCommand;
@@ -346,6 +349,23 @@ final class SessionListCommandTest extends IsolatedKernelTestCase
 
         // The console exits with the driver's error code.
         $this->assertPlainFailure(26, 'file is not a database');
+    }
+
+    public function testLockTimeoutWithPendingMigrationsKeepsItsOwnError(): void
+    {
+        $locked = (new ExceptionConverter())->convert(PdoDriverException::new(new \PDOException('SQLSTATE[HY000]: General error: 5 database is locked')), null);
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getRepository')->willThrowException($locked);
+        $store = new HatfieldSessionStore(new AppConfig(new TuiConfig(theme: 'test'), new LoggingConfig()), $em, new EventDispatcher(), new LockFactory(new InMemoryStore()));
+        // The stubbed connection has no versions table, so migrations are pending.
+        $migrations = new ApplicationMigrationExecutor($this->createStub(Connection::class), new NullLogger());
+        $this->assertTrue($migrations->hasPendingMigrations());
+        [$serializer, $validator] = AttributeSerializerValidatorTestFactory::create();
+        $command = new SessionListCommand($store, $validator, $serializer, $migrations, new NullLogger());
+
+        $this->expectExceptionObject($locked);
+        $this->expectException(LockWaitTimeoutException::class);
+        $command(new BufferedOutput(), json: true);
     }
 
     private function assertNeedsMigration(Process $process, string $databaseError): void

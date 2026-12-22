@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\CLI\Session;
 
 use Doctrine\DBAL\Exception as DbalException;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Ineersa\CodingAgent\Migrations\ApplicationMigrationExecutor;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Psr\Log\LoggerInterface;
@@ -86,8 +87,9 @@ final class SessionListCommand
                 : $this->store->listSessions($from, $to, $query, $pageSize + 1, $pageOffset);
         } catch (DbalException $e) {
             // Listing never migrates: a migration can be one way and break older
-            // Hatfield sessions still open in the project.
-            if (!$this->hasPendingMigrations()) {
+            // Hatfield sessions still open in the project. A busy database is no
+            // reason to advise one: such a session may be holding the lock.
+            if ($e instanceof LockWaitTimeoutException || !$this->hasPendingMigrations()) {
                 throw $e;
             }
             $errorOutput->writeln(
