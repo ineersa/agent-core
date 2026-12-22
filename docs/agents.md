@@ -139,7 +139,8 @@ main-orchestrated workflow and starter-update instructions.
 - Responses over 50,000 characters omit inline handoffs and return a notice with the child's `agent_id`. The full handoffs remain available through `agent_retrieve`.
 - Default child denylist includes `hatfield_docs` (`agents.subagent_excluded_tools`). Empty list disables the denylist.
 - **Always stripped on every child:** `subagent` and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
-- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption.
+- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`). When it passes, Hatfield stops the child and the call returns an error result.
+- Cancelling the parent also cancels the children its open calls wait for. A backgrounded child keeps running under its original deadline and still reports back.
 - Child extensions: `agents.extensions.always_on` ∪ per-agent frontmatter `extensions` only (does **not** use parent `extensions.enabled`).
 
 ## Launch versus continue
@@ -168,7 +169,7 @@ New tool results name children by `agent_id`; `agent_retrieve` with
 earlier may still mention those older IDs, but they no longer identify a child
 in any tool.
 
-Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
+Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction. If a resume cannot start, the call returns the error and the child stays as it was: same final status, still resumable.
 
 Child runs cannot resume or launch other children. Resume is same-parent-session scoped.
 

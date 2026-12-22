@@ -186,9 +186,18 @@ sequenceDiagram
         RC->>Batch: Persist interruption outcome
         RC->>RC: Settle deferred parent call
     end
-    Note over RC,Batch: After parent cancellation settles the call, late child turns update only the child projection (no progress, no delivery). Other settled batches ignore late child turns; an already terminal child is not updated.
+    Note over RC,Batch: After a timeout or parent cancellation settles the call, late child turns update only the child projection (no progress, no delivery). Other settled batches ignore late child turns; an already terminal child is not updated.
     Note over RC,Batch: On run_control worker start, RecoverDeferredSubagentBatchLifecycleMessage reconciles unfinished batches
 ```
+
+Launch is idempotent. Every identity derives from the parent run and tool call, the
+artifact reservation accepts the same child again, and the child ignores a second
+`StartRun`. A redelivered call therefore continues where the first attempt died. A
+committed child event also proves the launch when the tool worker could not record it.
+A resume that cannot reach its child fails its own invocation and restores the child row.
+
+Parent cancellation interrupts only the children whose calls still wait. A backgrounded
+child's call already has its result, so the child keeps its own deadline.
 
 Recovery uses durable child event cursors and reads the unseen event-log suffix.
 Sequence allocation can leave holes, so `sequence.cursor` is not proof of a committed

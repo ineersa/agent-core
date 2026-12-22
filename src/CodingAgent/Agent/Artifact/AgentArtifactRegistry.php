@@ -65,12 +65,15 @@ final class AgentArtifactRegistry
     }
 
     /**
-     * Create a new agent artifact entry, its directory, metadata file,
+     * Reserve an agent artifact entry, its directory, metadata file,
      * and empty handoffs/ index.
      *
      * Adds the entry to the registry.  The artifact starts in Pending
      * status; caller should transition to Running when the child run
      * actually begins.
+     *
+     * A repeated call for the same child returns the existing entry and
+     * leaves its status alone, so a redelivered launch can pass here again.
      *
      * @param string $parentRunId parent session run ID
      * @param string $artifactId  Unique artifact identifier within the
@@ -79,57 +82,11 @@ final class AgentArtifactRegistry
      * @param string $agentRunId  agentCore run ID assigned to the child run
      * @param string $agentName   Agent definition name (e.g. "scout").
      *
-     * @return AgentArtifactEntryDTO the newly created entry
-     *
      * @throws \InvalidArgumentException when any ID contains path separators
      *                                   or traversal components
-     * @throws \RuntimeException         when the artifact ID already exists
+     * @throws \RuntimeException         when the artifact ID belongs to another child
      */
     public function create(
-        string $parentRunId,
-        string $artifactId,
-        string $agentRunId,
-        string $agentName,
-    ): AgentArtifactEntryDTO {
-        $this->pathResolver->validatePathComponent($parentRunId, 'parentRunId');
-        $this->pathResolver->validatePathComponent($artifactId, 'artifactId');
-        $this->pathResolver->validatePathComponent($agentRunId, 'agentRunId');
-
-        $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
-        while (!$lock->acquire()) {
-            delay(0.02);
-        }
-
-        try {
-            $entries = $this->loadRegistry($parentRunId);
-
-            // Reject duplicate artifact IDs within the same parent scope.
-            foreach ($entries as $existing) {
-                if ($existing->artifactId === $artifactId) {
-                    throw new \RuntimeException(\sprintf('Agent artifact "%s" already exists for parent run "%s".', $artifactId, $parentRunId));
-                }
-            }
-
-            $this->assertAgentIdAvailable($parentRunId, $entries);
-            $entry = $this->buildPendingEntry($parentRunId, $artifactId, $agentRunId, $agentName);
-            $entries[] = $entry;
-            $this->persistPendingEntry($parentRunId, $artifactId, $entry, $entries);
-            $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
-
-            return $entry;
-        } finally {
-            $lock->release();
-        }
-    }
-
-    /**
-     * Idempotently reserve an artifact for an exact immutable child identity.
-     *
-     * When the artifact already exists with the same agentRunId and agentName,
-     * returns the existing entry without mutating status (Pending, Running, or terminal).
-     * Conflicting identity fields throw so retries cannot create a second child.
-     */
-    public function ensureReserved(
         string $parentRunId,
         string $artifactId,
         string $agentRunId,
@@ -152,9 +109,12 @@ final class AgentArtifactRegistry
                     continue;
                 }
 
-                if ($existing->agentRunId !== $agentRunId
-                    || $existing->agentName !== $agentName) {
+                if ($existing->agentRunId !== $agentRunId || $existing->agentName !== $agentName) {
                     throw new \RuntimeException(\sprintf('Agent artifact "%s" already exists for parent run "%s" with conflicting identity (agentRunId/agentName).', $artifactId, $parentRunId));
+                }
+                if (AgentArtifactStatusEnum::Pending === $existing->status) {
+                    // The first attempt may have died before this, or in an earlier parent lifetime.
+                    $this->bindArtifactToCurrentParentLifetime($parentRunId, $artifactId);
                 }
 
                 return $existing;

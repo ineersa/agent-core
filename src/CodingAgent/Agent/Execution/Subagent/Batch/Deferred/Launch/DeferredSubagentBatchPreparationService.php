@@ -106,8 +106,9 @@ final class DeferredSubagentBatchPreparationService
         $identity = $plan->identity;
         $definition = $plan->definition ?? throw new \LogicException('Subagent launch requires a definition.');
         try {
-            $this->launchPreparation->reserveIdentity($identity);
-            $prepared = $this->launchPreparation->prepareFromDefinition(
+            $this->artifactLifecycle->reservePending($identity);
+
+            return $this->launchPreparation->prepareFromDefinition(
                 $parentRunId,
                 $definition,
                 $intent->agentName,
@@ -120,9 +121,6 @@ final class DeferredSubagentBatchPreparationService
                 launchContext: $plan->launchContext,
                 launch: ['model' => $intent->launchModel, 'reasoning' => $intent->launchReasoning],
             );
-            $this->artifactLifecycle->ensureReservedPending($identity);
-
-            return $prepared;
         } catch (\Throwable $e) {
             throw new DeferredSubagentBatchPreparationFailure($e);
         }

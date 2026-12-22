@@ -118,7 +118,8 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             RunStatus::WaitingHuman => 'waiting_human',
             RunStatus::Completed => 'completed',
             RunStatus::Failed => 'failed',
-            RunStatus::Cancelled, RunStatus::Cancelling => 'cancelled',
+            RunStatus::Cancelled => 'cancelled',
+            RunStatus::Cancelling => 'cancelling',
             default => 'running',
         };
     }

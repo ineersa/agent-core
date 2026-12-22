@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 
 /**
  * After a parent run commit enters Cancelling/Cancelled, enqueue durable parent-cancel interruptions
- * for active deferred batch lifecycles. No RunStore reads.
+ * for the foreground children it still waits for. No RunStore reads.
  */
 final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements EssentialAfterTurnHookInterface
 {
@@ -31,6 +31,10 @@ final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements 
 
         $actions = [];
         foreach ($this->batchRepository->findUnfinishedHeadersByParentRunId($context->runId) as $batch) {
+            if (null !== $batch->backgroundedAt) {
+                // Its call already has a result. The child keeps running under its own deadline.
+                continue;
+            }
             $interrupt = new InterruptDeferredSubagentBatchMessage($batch->lifecycleId, DeferredSubagentInterruptionKindEnum::ParentCancelled);
             $actions[] = new DispatchLocalMetadataMessageDTO(new DeferredAfterTurnCoordinationDTO($context->runId, $predecessorSequence, $interrupt));
             $actions[] = $interrupt;

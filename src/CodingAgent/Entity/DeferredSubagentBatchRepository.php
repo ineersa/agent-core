@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\OptimisticLockException;
 use Doctrine\ORM\Query;
@@ -207,6 +208,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         try {
             $childAffected = $conn->executeStatement(
                 'UPDATE deferred_subagent_child SET child_lifecycle_projection = :projection, child_event_cursor = :cursor,
+                    launch_status = CASE launch_status WHEN :reserved THEN :launched ELSE launch_status END,
+                    started_at = COALESCE(started_at, :now),
                     terminal_completed_at = COALESCE(terminal_completed_at, :terminal_at),
                     terminal_status = COALESCE(terminal_status, :terminal_status),
                     updated_at = :now, projection_version = projection_version + 1
@@ -218,6 +221,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                         [AbstractObjectNormalizer::SKIP_NULL_VALUES => true],
                     ),
                     'cursor' => $childEventCursor,
+                    'reserved' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
+                    'launched' => DeferredSubagentChildLaunchStatusEnum::Launched->value,
                     'terminal_at' => $terminalAt,
                     'terminal_status' => $terminalStatus,
                     'now' => $now,
@@ -235,6 +240,18 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
 
                 throw new \RuntimeException('Deferred subagent child projection version conflict.');
             }
+
+            // A committed child event proves the launch when the tool worker could not record it.
+            $conn->executeStatement(
+                'UPDATE deferred_subagent_batch SET launch_status = :launched, started_at = COALESCE(started_at, :now)
+                 WHERE lifecycle_id = :batch AND launch_status = :reserved',
+                [
+                    'launched' => DeferredSubagentBatchLaunchStatusEnum::Launched->value,
+                    'now' => $now,
+                    'batch' => $batchLifecycleId,
+                    'reserved' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
+                ],
+            );
 
             if ($bumpAggregateRevision) {
                 $batchAffected = $conn->executeStatement(
@@ -438,6 +455,28 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         }
 
         $this->getEntityManager()->clear();
+    }
+
+    /**
+     * The resume did not reach its child: this invocation failed, and the child row is what it was before.
+     *
+     * @param array<string, mixed>|null $childRow the row before the reservation; null when it created the row
+     */
+    public function undoResumeReservation(string $lifecycleId, ?array $childRow): void
+    {
+        $em = $this->getEntityManager();
+        $em->getConnection()->transactional(static function (Connection $conn) use ($lifecycleId, $childRow): void {
+            if (null === $childRow) {
+                $conn->delete('deferred_subagent_child', ['batch_lifecycle_id' => $lifecycleId]);
+            } else {
+                $conn->update('deferred_subagent_child', $childRow, ['id' => $childRow['id'], 'batch_lifecycle_id' => $lifecycleId]);
+            }
+            $conn->executeStatement(
+                'UPDATE deferred_subagent_batch SET launch_status = ?, updated_at = ?, projection_version = projection_version + 1 WHERE lifecycle_id = ?',
+                [DeferredSubagentBatchLaunchStatusEnum::Failed->value, Clock::get()->now()->format('Y-m-d H:i:s'), $lifecycleId],
+            );
+        });
+        $em->clear();
     }
 
     public function applyLaunchSuccessState(

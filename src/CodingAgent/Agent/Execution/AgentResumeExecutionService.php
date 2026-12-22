@@ -81,6 +81,7 @@ final class AgentResumeExecutionService
         $toolCallId = $toolContext->toolCallId();
         $lifecycleId = $this->identityFactory->batchLifecycleId($parentRunId, $toolCallId);
         $projection = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $undo = null;
         if (null === $projection) {
             $this->relationshipReader->requireKnownTopLevel($parentRunId);
             $depthBlock = $this->depthGuard->checkLaunchAllowed();
@@ -90,6 +91,8 @@ final class AgentResumeExecutionService
             $entry = $this->resolveTargetIdentity($parentRunId, $task);
             $this->assertCanonicalSameChildBatchPermission($parentRunId, $toolContext->turnNo(), $toolContext->stepId() ?? '', $toolCallId, $entry, $task->agent_id);
             $intent = $this->resolveAndValidateTarget($parentRunId, $task);
+            $childRow = $this->childRepository->findRow($intent->childRunId);
+            $undo = fn () => $this->batchRepository->undoResumeReservation($lifecycleId, $childRow);
             $projection = $this->batchRepository->reserveBatch(
                 $lifecycleId, $parentRunId, $toolContext->turnNo(), $toolCallId, $toolContext->orderIndex(),
                 Clock::get()->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
@@ -149,6 +152,7 @@ final class AgentResumeExecutionService
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
 
+        $failure = 'agent_resume could not mark the child running.';
         try {
             $this->artifactRegistry->update(
                 parentRunId: $parentRunId,
@@ -156,20 +160,14 @@ final class AgentResumeExecutionService
                 status: AgentArtifactStatusEnum::Running,
                 startedAt: Clock::get()->now(),
             );
-        } catch (\Throwable $markRunningFailure) {
-            throw new ToolCallException('agent_resume could not mark the child running.', retryable: false, previous: $markRunningFailure);
-        }
-        try {
             // The continuation belongs to the current parent lifetime before anything runs in it, so
             // cancellation, steering and child notices reach it. Without that binding nothing is
             // dispatched and the child returns to its prior terminal state; a binding left by a
             // dispatch that then failed authorizes nothing, because no control accepts a terminal child.
+            $failure = 'agent_resume could not bind the continuation to the current parent lifetime.';
             $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $child->artifactId);
-        } catch (\Throwable $bindingFailure) {
-            $this->revertRunningMark($parentRunId, $toolCallId, $child, $priorStatus);
-            throw new ToolCallException('agent_resume could not bind the continuation to the current parent lifetime.', retryable: false, previous: $bindingFailure);
-        }
-        try {
+
+            $failure = 'agent_resume failed to follow_up the child.';
             $message = new AgentMessage(
                 role: 'user',
                 content: [['type' => 'text', 'text' => $requestedTask]],
@@ -184,14 +182,10 @@ final class AgentResumeExecutionService
                 kind: CoreCommandKind::FollowUp,
                 payload: ['message' => $this->normalizer->normalize($message)],
             ));
-        } catch (\Throwable $followUpFailure) {
-            // Failed followUp restores the child's prior terminal artifact status (best-effort).
-            $this->revertRunningMark($parentRunId, $toolCallId, $child, $priorStatus);
-            if ($followUpFailure instanceof ToolCallException) {
-                throw $followUpFailure;
-            }
+        } catch (\Throwable $exception) {
+            $this->restoreChild($parentRunId, $toolCallId, $child, $priorStatus, $undo);
 
-            throw new ToolCallException('agent_resume failed to follow_up the child.', retryable: false, previous: $followUpFailure);
+            throw $exception instanceof ToolCallException ? $exception : new ToolCallException($failure, retryable: false, previous: $exception);
         }
 
         try {
@@ -218,25 +212,33 @@ final class AgentResumeExecutionService
         return new DeferredToolCompletionOutcome($lifecycleId);
     }
 
-    /** Best-effort return to the prior terminal status when a continuation did not start; a failed revert is logged, never hidden. */
-    private function revertRunningMark(string $parentRunId, string $toolCallId, DeferredSubagentChildProjectionDTO $child, AgentArtifactStatusEnum $priorStatus): void
+    /**
+     * The continuation did not start, so the child is again what it was: same terminal status, still resumable.
+     * A failed restore is logged, never hidden; the caller still reports why the resume failed.
+     *
+     * @param \Closure(): void|null $undo null on a redelivery, which no longer knows the row before the reservation
+     */
+    private function restoreChild(string $parentRunId, string $toolCallId, DeferredSubagentChildProjectionDTO $child, AgentArtifactStatusEnum $priorStatus, ?\Closure $undo): void
     {
         try {
+            if (null !== $undo) {
+                $undo();
+            }
             $this->artifactRegistry->update(
                 parentRunId: $parentRunId,
                 artifactId: $child->artifactId,
                 status: $priorStatus,
             );
-        } catch (\Throwable $revertFailure) {
-            $this->logger->warning('agent_resume.artifact_running_revert_failed', [
+        } catch (\Throwable $restoreFailure) {
+            $this->logger->warning('agent_resume.child_restore_failed', [
                 'run_id' => $parentRunId,
                 'tool_call_id' => $toolCallId,
                 'child_run_id' => $child->childRunId,
                 'artifact_id' => $child->artifactId,
                 'prior_status' => $priorStatus->value,
                 'component' => 'agent.execution',
-                'event_type' => 'agent_resume.artifact_running_revert_failed',
-                'exception_class' => $revertFailure::class,
+                'event_type' => 'agent_resume.child_restore_failed',
+                'exception_class' => $restoreFailure::class,
             ]);
         }
     }

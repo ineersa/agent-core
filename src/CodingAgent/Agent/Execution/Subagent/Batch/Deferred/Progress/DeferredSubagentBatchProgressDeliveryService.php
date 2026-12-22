@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Doctrine\ORM\OptimisticLockException;
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender;
@@ -23,6 +23,7 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
         private DeferredSubagentBatchRepository $batchRepository,
         private DeferredSubagentBatchProgressSnapshotFactory $snapshotFactory,
         private SubagentProgressEventAppender $progressEventAppender,
+        private DeferredSubagentBatchIdentityFactory $identities,
         private LoggerInterface $logger,
     ) {
     }
@@ -66,7 +67,7 @@ final readonly class DeferredSubagentBatchProgressDeliveryService
                 parentTurnNo: $batch->parentTurnNo,
                 parentToolCallId: $batch->parentToolCallId,
                 parentOrderIndex: $batch->parentOrderIndex,
-                toolName: ChildLaunchToolName::SUBAGENT,
+                toolName: $this->identities->launchToolName($batch->parentRunId, $batch->parentToolCallId, $payload->agentRunId),
                 progress: $payload,
                 lifecycleId: $batch->lifecycleId,
                 revision: $batch->aggregateProgressRevision,

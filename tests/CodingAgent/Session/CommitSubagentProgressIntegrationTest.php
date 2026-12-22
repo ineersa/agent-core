@@ -27,6 +27,7 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Artifact\ChildAwareEventStore;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Application\Pipeline\CommitSubagentProgressHandler;
@@ -110,7 +111,7 @@ final class CommitSubagentProgressIntegrationTest extends PerMethodIsolatedKerne
         // before the interrupted child's final progress reaches the owner.
         $active = self::getContainer()->get(ActiveRunContextInterface::class);
         $active->loadRecovered($active->requireLoaded('parent')->with(['status' => RunStatus::Cancelled, 'pendingToolCalls' => []]));
-        $forced = new CommitSubagentProgress('parent', 1, 'batch', 'call', 0, 1, ['status' => 'cancelled'], 'parent_cancelled');
+        $forced = new CommitSubagentProgress('parent', 1, 'batch', 'call', 0, 1, ['status' => 'cancelled', 'agent_run_id' => 'child'], 'parent_cancelled');
         $this->consume($forced);
         $this->assertNotNull($repo->findByLifecycleId('batch')->interruptionProgressEnqueuedAt);
         $this->consume($forced);
@@ -138,7 +139,7 @@ final class CommitSubagentProgressIntegrationTest extends PerMethodIsolatedKerne
         );
         $processor = new RunMessageProcessor($active,
             self::getContainer()->get(RunLockManager::class), $commit,
-            [new CommitSubagentProgressHandler(self::getContainer()->get(DeferredSubagentBatchRepository::class), $bus)],
+            [new CommitSubagentProgressHandler(self::getContainer()->get(DeferredSubagentBatchRepository::class), new DeferredSubagentBatchIdentityFactory())],
             self::getContainer()->get(CommandStoreInterface::class), historyTailDiscard: $this->createStub(HistoryTailDiscardInterface::class));
         $this->expectExceptionMessage('canonical append failed');
         try {

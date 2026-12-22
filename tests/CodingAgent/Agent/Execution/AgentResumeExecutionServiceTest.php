@@ -507,13 +507,16 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         );
     }
 
-    public function testFollowUpFailureRetainsRecoverableReservationAndRevertsChildToPriorTerminal(): void
+    public function testFollowUpFailureFailsTheInvocationAndLeavesTheChildAsItWas(): void
     {
         $parent = $this->parentSession('followup-fail');
         $artifactId = 'agent_followup_fail';
         $childRunId = 'child-followup-fail';
         $toolCallId = 'tc-followup-fail';
         $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+
+        $childRow = self::getContainer()->get(DeferredSubagentChildRepository::class)->findRow($childRunId);
+        $this->assertNotNull($childRow);
 
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->once())
@@ -537,11 +540,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)
             ->findByParentRunAndToolCall($parent, $toolCallId);
         $this->assertNotNull($batch);
-        $this->assertSame(
-            DeferredSubagentBatchLaunchStatusEnum::Reserved,
-            $batch->launchStatus,
-            'Failed dispatch leaves the reservation available for retry.',
-        );
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch->launchStatus);
+        $this->assertSame($childRow, self::getContainer()->get(DeferredSubagentChildRepository::class)->findRow($childRunId));
 
         $entry = $this->registry()->get($parent, $artifactId);
         $this->assertNotNull($entry);
@@ -802,7 +802,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         yield 'empty current lifetime' => ['empty current lifetime'];
     }
 
-    public function testContinuationIsNotDispatchedWhenTheLifetimeBindingFailsAndTheRetryBindsFirst(): void
+    public function testContinuationIsNotDispatchedWhenTheLifetimeBindingFailsAndANewCallBindsFirst(): void
     {
         $parent = $this->parentSession('binding-fails');
         $artifactId = 'agent_binding_fails';
@@ -826,11 +826,11 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame([], $commandBus->messages, 'Nothing is dispatched before the binding.');
         $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry()->get($parent, $artifactId)?->status, 'No stranded running artifact.');
         $this->assertDirectoryExists($lifetimes);
-        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Reserved, self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'tc-binding-fails')?->launchStatus);
+        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'tc-binding-fails')?->launchStatus);
 
-        // The redelivered intent prepares the same reservation again and dispatches exactly once, bound first.
+        // The child is still resumable: a new call dispatches exactly once, bound first.
         rmdir($lifetimes);
-        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-binding-fails');
+        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-binding-works');
         $this->assertCount(1, $commandBus->messages);
         $this->assertSame($childRunId, $commandBus->messages[0]->runId());
         $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
@@ -865,8 +865,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(AgentArtifactStatusEnum::Completed, $this->registry()->get($parent, $artifactId)?->status);
         $this->assertSame($lifetimesBefore, file_get_contents($lifetimes), 'No binding without a started continuation.');
 
-        // Once the write works again, the same redelivered intent starts the continuation exactly once.
-        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-running-mark-fails');
+        // Once the write works again, a new call starts the continuation exactly once.
+        $this->resume(parentRunId: $parent, task: $task, childRunId: $childRunId, agentRunner: $agentRunner, toolCallId: 'tc-running-mark-works');
         $this->assertCount(1, $commandBus->messages);
         $this->assertTrue($this->registry()->belongsToCurrentParentLifetime($parent, $artifactId));
         $this->assertSame(AgentArtifactStatusEnum::Running, $this->registry()->get($parent, $artifactId)?->status);
@@ -1047,7 +1047,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $c->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Cancelled, parentRunId: $parent, lastSeq: $end->seq));
         $this->registry()->update($parent, $artifact, status: AgentArtifactStatusEnum::Cancelled, summary: 'timed out');
         $c->get(ObserveDeferredSubagentBatchChildTurnHandler::class)(new ObserveDeferredSubagentBatchChildTurnMessage('old', 1, $child, RunStatus::Cancelled, 1, [new AfterTurnCommitEventSummary($end->seq, $end->type, $end->payload)]));
-        $this->assertSame(0, $batches->findByLifecycleId('old')->children[0]->childEventCursor);
+        $this->assertSame('cancelled', $batches->findByLifecycleId('old')->children[0]->terminalStatus, 'The stopped child is terminal without a repair.');
 
         $resume = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'),
             operationalStatusReader: $c->get(RunOperationalStatusReaderInterface::class), eventStore: $store);

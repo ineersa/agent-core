@@ -1,0 +1,411 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
+
+use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\StartRun;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
+use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Filesystem\Filesystem;
+
+/** What the subagent path promises its parent, whatever the path looks like inside. */
+#[Group('db')]
+final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
+{
+    private const int PAST_DEADLINE = 86401;
+
+    private ClockInterface $systemClock;
+    private MockClock $time;
+    private SubagentPathHarness $path;
+    private string $parent;
+
+    protected function tearDown(): void
+    {
+        Clock::set($this->systemClock);
+        unset($_ENV['HATFIELD_SESSION_ID']);
+        parent::tearDown();
+    }
+
+    public function testParentCallGetsExactlyOneResult(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'Report A');
+
+        $this->path->redeliverTool();
+        $this->restart();
+
+        $this->assertDelivered('call-1', 'Report A');
+    }
+
+    public function testChildSuccessAfterAClaimedTimeoutIsNotDelivered(): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        // The due timer is older in the queue than the answer, and the answer older than the cancel it causes.
+        $this->path->modelSays($child, 'Report A');
+
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->assertStringNotContainsString('Report A', $this->textOf('call-1'));
+        // The handoff quotes the late answer as partial context, never as the result.
+        $this->assertStringContainsString('status: failed', $this->retrieve('call-2', $this->agentId('call-1')));
+    }
+
+    public function testChildSuccessAfterAClaimedParentCancelIsNotDelivered(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->path->modelSays($child, 'Report A');
+
+        $this->assertDelivered('call-1', 'cancel', true);
+        $this->assertStringNotContainsString('Report A', $this->textOf('call-1'));
+    }
+
+    public function testChildSuccessCommittedBeforeTheTimeoutClaimWins(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'Report A');
+    }
+
+    public function testArtifactOutcomeEqualsTheDeliveredResultAlsoAfterAResume(): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->assertStringContainsString('timed out', $this->retrieve('call-2', $agentId));
+
+        $this->resume('call-3', $agentId);
+        $this->path->modelSays($child, 'Report B');
+
+        $this->assertDelivered('call-3', 'Report B');
+        $this->assertStringContainsString('Report B', $this->retrieve('call-4', $agentId));
+        $this->assertDelivered('call-1', 'timed out', true);
+    }
+
+    public function testHandoffIsImmutableAndIsWhatAgentRetrieveReturns(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->resume('call-2', $agentId);
+        $this->path->modelSays($child, 'Report B');
+
+        preg_match_all('/^  ([0-9a-f-]{36}),completed/m', $this->retrieve('call-3', $agentId, ['mode' => 'handoff_history']), $handoffs);
+        $this->assertCount(2, $handoffs[1]);
+        foreach (['Report A', 'Report B'] as $index => $report) {
+            $delivered = $this->path->results($this->parent, 'call-'.($index + 1))[0]['result']['details']['handoff_markdown'];
+            $this->assertStringContainsString($report, $delivered);
+            $this->assertStringContainsString(json_encode($delivered, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES), $this->retrieve('call-handoff-'.$index, $agentId, ['mode' => 'handoff_history', 'handoff_id' => $handoffs[1][$index]]));
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function abandonments(): iterable
+    {
+        yield 'timeout' => [false];
+        yield 'parent cancel' => [true];
+    }
+
+    #[DataProvider('abandonments')]
+    public function testAbandonedForegroundChildIsToldToStop(bool $parentCancel): void
+    {
+        $child = $this->launch();
+        $parentCancel ? self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent) : $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+
+        $this->assertStopRequested($child);
+        $this->path->modelSays($child, 'Report A');
+        $this->assertSame('cancelled', $this->storedChildStatus());
+        $this->assertCount(1, $this->path->results($this->parent, 'call-1'));
+    }
+
+    public function testParentCancelSurvivesALostWakeUp(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->assertTrue($this->path->handleNext());
+        $this->restart();
+
+        $this->assertStopRequested($child);
+        $this->assertDelivered('call-1', 'cancel', true);
+    }
+
+    public function testTimeoutSurvivesAControllerRestart(): void
+    {
+        $child = $this->launch();
+        $this->restart();
+        $this->assertSame([], $this->path->results($this->parent, 'call-1'));
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->assertStopRequested($child);
+    }
+
+    public function testLostObservationSurvivesAControllerRestart(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        $this->restart();
+
+        $this->assertDelivered('call-1', 'Report A');
+    }
+
+    public function testBackgroundCompletionIsDeliveredOnce(): void
+    {
+        $child = $this->launch(['backgrounded' => true]);
+        $this->assertDelivered('call-1', 'moved to background');
+        $this->path->modelSays($this->parent, 'Waiting.');
+        $this->path->modelSays($child, 'Report A');
+        $this->assertSame(1, $this->noticesOf('Report A'));
+
+        $this->path->redeliverTool();
+        $this->restart();
+
+        $this->assertSame(1, $this->noticesOf('Report A'));
+        $this->assertDelivered('call-1', 'moved to background');
+    }
+
+    /** @return iterable<string, array{bool, string}> */
+    public static function launchCrashes(): iterable
+    {
+        yield 'reservation written' => [false, 'forget files'];
+        yield 'artifact registered' => [false, ''];
+        yield 'start queued' => [true, ''];
+        yield 'child started' => [true, 'start child'];
+    }
+
+    #[DataProvider('launchCrashes')]
+    public function testLaunchRedeliveredAfterACrashEndsWithOneRunningChild(bool $queued, string $then): void
+    {
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
+        $this->path->killToolWorkerAt(StartRun::class, $queued);
+        if ('start child' === $then) {
+            $this->path->pump();
+        } elseif ('forget files' === $then) {
+            new Filesystem()->remove($this->isolatedCwd().'/.hatfield/sessions/'.$this->parent.'/artifacts');
+        }
+        $this->path->redeliverTool();
+
+        $child = $this->childRunId();
+        $this->assertSame('launched', $this->launchStatus());
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'Report A');
+        $this->assertCount(1, $this->path->payloads($child, 'run_started'));
+    }
+
+    public function testLaunchWhoseStatusWriteFailsStillEndsLaunchedAndDelivers(): void
+    {
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        $db->executeStatement("CREATE TEMP TRIGGER refuse_launched BEFORE UPDATE ON deferred_subagent_child WHEN NEW.launch_status = 'launched' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
+        $this->path->killToolWorkerAt(StartRun::class, true);
+        $this->path->redeliverTool(pump: false);
+        $db->executeStatement('DROP TRIGGER refuse_launched');
+        $this->path->pump();
+
+        $child = $this->childRunId();
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'Report A');
+        $this->assertSame('launched', $this->launchStatus());
+    }
+
+    public function testFailedResumeLeavesTheChildAsItWas(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->beforeOwnerSend(static function (object $message) use ($child): void {
+            if ($message instanceof ApplyCommand && $child === $message->runId()) {
+                throw new \RuntimeException('queue is read-only');
+            }
+        });
+        $this->resume('call-2', $agentId);
+        $this->path->beforeOwnerSend(null);
+
+        $this->assertDelivered('call-2', 'failed to follow_up the child', true);
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertStringContainsString('Report A', $this->retrieve('call-3', $agentId));
+
+        $this->resume('call-4', $agentId);
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-4', 'Report B');
+    }
+
+    public function testParentCancelLeavesABackgroundedChildRunning(): void
+    {
+        $child = $this->launch(['backgrounded' => true]);
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        // The cancelled model request ends, and with it the parent's turn.
+        $this->path->modelSays($this->parent, 'Aborted.');
+        $this->assertSame([['reason' => 'cancelled']], $this->path->payloads($this->parent, 'agent_end'));
+        $this->assertSame([], $this->path->payloads($child, 'agent_end'));
+        $this->restart();
+        $this->assertSame([], $this->path->payloads($child, 'agent_end'));
+
+        $this->path->modelSays($child, 'Report A');
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertSame(1, $this->noticesOf('Report A'));
+    }
+
+    public function testResumeProgressCarriesTheNameOfTheResumeTool(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $this->resume('call-2', $this->agentId('call-1'));
+        $names = [];
+        foreach ($this->path->payloads($this->parent, 'tool_execution_update') as $update) {
+            $names[$update['tool_call_id']][] = $update['tool_name'];
+        }
+
+        $this->assertSame(['subagent'], array_values(array_unique($names['call-1'])));
+        $this->assertSame(['agent_resume'], array_values(array_unique($names['call-2'])));
+    }
+
+    public function testStillCancellingChildIsNotPresentedAsCancelled(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($child);
+        $this->path->pump();
+        $this->assertSame('cancelling', $this->storedChildStatus());
+        $this->assertNotContains('cancelled', $this->shownStatuses());
+
+        $this->path->modelSays($child, 'Report A');
+        $this->assertContains('cancelled', $this->shownStatuses());
+        $this->assertDelivered('call-1', 'cancelled');
+    }
+
+    public function testDeletingASessionDeletesItsSubagentRows(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        self::getContainer()->get(HatfieldSessionStore::class)->deleteSession($this->parent);
+
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        $this->assertSame(0, (int) $db->fetchOne('SELECT COUNT(*) FROM deferred_subagent_child'));
+        $this->assertSame(0, (int) $db->fetchOne('SELECT COUNT(*) FROM deferred_subagent_batch'));
+    }
+
+    protected function afterKernelBoot(): void
+    {
+        $this->systemClock = Clock::get();
+        Clock::set($this->time = new MockClock());
+        SubagentPathHarness::writeAgentDefinition($this->isolatedCwd());
+        $this->path = new SubagentPathHarness(self::getContainer());
+        $this->parent = $this->path->startParent();
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     *
+     * @return string the run id of the running child
+     */
+    private function launch(array $arguments = []): string
+    {
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect'] + $arguments]]);
+        $this->path->runTools();
+
+        return $this->childRunId();
+    }
+
+    private function resume(string $callId, string $agentId): void
+    {
+        $this->path->modelCalls($this->parent, [$callId => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->runTools();
+    }
+
+    /** @param array<string, mixed> $arguments */
+    private function retrieve(string $callId, string $agentId, array $arguments = []): string
+    {
+        $this->path->modelCalls($this->parent, [$callId => ['agent_retrieve', ['agent_id' => $agentId] + $arguments]]);
+        $this->path->runTools();
+
+        return $this->textOf($callId);
+    }
+
+    /** The controller dies with everything it had queued or loaded, and a new one opens the session. */
+    private function restart(): void
+    {
+        $_ENV['HATFIELD_SESSION_ID'] = $this->parent;
+        self::$kernel->shutdown();
+        self::bootKernel(['environment' => 'test', 'debug' => false]);
+        $this->path->restart(self::getContainer());
+    }
+
+    private function childRunId(): string
+    {
+        $ids = self::getContainer()->get('doctrine')->getConnection()->fetchFirstColumn('SELECT child_run_id FROM deferred_subagent_child');
+        $this->assertCount(1, $ids);
+
+        return $ids[0];
+    }
+
+    /** @return list<string> child statuses shown on the parent's cards */
+    private function shownStatuses(): array
+    {
+        return array_column(array_column($this->path->payloads($this->parent, 'tool_execution_update'), 'subagent_progress'), 'status');
+    }
+
+    private function launchStatus(): string
+    {
+        return self::getContainer()->get('doctrine')->getConnection()->fetchOne('SELECT launch_status FROM deferred_subagent_child');
+    }
+
+    private function storedChildStatus(): string
+    {
+        $projection = self::getContainer()->get('doctrine')->getConnection()->fetchOne('SELECT child_lifecycle_projection FROM deferred_subagent_child');
+
+        return json_decode($projection, true, flags: \JSON_THROW_ON_ERROR)['child_status'];
+    }
+
+    private function assertStopRequested(string $child): void
+    {
+        $kinds = array_column($this->path->payloads($child, 'agent_command_queued'), 'kind');
+        $kinds = [...$kinds, ...array_column($this->path->payloads($child, 'agent_command_applied'), 'kind')];
+        $this->assertContains('cancel', $kinds);
+    }
+
+    private function assertDelivered(string $callId, string $text, bool $isError = false): void
+    {
+        $this->assertStringContainsString($text, $this->textOf($callId));
+        $this->assertSame($isError, $this->path->results($this->parent, $callId)[0]['is_error']);
+    }
+
+    private function textOf(string $callId): string
+    {
+        $results = $this->path->results($this->parent, $callId);
+        $this->assertCount(1, $results, 'Call '.$callId.' must have exactly one result.');
+
+        return implode("\n", array_column($results[0]['result']['content'], 'text'));
+    }
+
+    private function agentId(string $callId): string
+    {
+        return $this->path->results($this->parent, $callId)[0]['result']['structuredContent']['agent_id'];
+    }
+
+    /** Messages given to the parent's model, tool results aside, that contain the text. */
+    private function noticesOf(string $text): int
+    {
+        return \count(array_filter(
+            $this->path->payloads($this->parent, 'agent_command_applied'),
+            static fn (array $payload): bool => str_contains(json_encode($payload, \JSON_THROW_ON_ERROR), $text),
+        ));
+    }
+}

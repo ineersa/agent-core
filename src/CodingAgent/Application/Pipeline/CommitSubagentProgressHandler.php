@@ -6,12 +6,12 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\CommitSubagentProgress;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Application\Message\ConsumeSubagentProgressDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -20,6 +20,7 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
 {
     public function __construct(
         private DeferredSubagentBatchRepository $batchRepository,
+        private DeferredSubagentBatchIdentityFactory $identities,
     ) {
     }
 
@@ -63,7 +64,8 @@ final readonly class CommitSubagentProgressHandler implements RunMessageHandler
         }
 
         $event = new RunEvent($message->runId(), 0, $message->turnNo(), RunEventTypeEnum::ToolExecutionUpdate->value, [
-            'tool_call_id' => $message->toolCallId, 'tool_name' => ChildLaunchToolName::SUBAGENT, 'delta' => '',
+            'tool_call_id' => $message->toolCallId, 'delta' => '',
+            'tool_name' => $this->identities->launchToolName($message->runId(), $message->toolCallId, $message->progress['agent_run_id']),
             'subagent_progress' => $message->progress, 'order_index' => $message->orderIndex,
         ]);
 

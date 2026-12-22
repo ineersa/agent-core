@@ -10,6 +10,7 @@ use Doctrine\ORM\Events;
 use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
@@ -122,6 +123,7 @@ final class DeferredSubagentBatchProgressDeliveryServiceTest extends IsolatedKer
             self::getContainer()->get(DeferredSubagentBatchRepository::class),
             self::getContainer()->get(DeferredSubagentBatchProgressSnapshotFactory::class),
             $appender,
+            new DeferredSubagentBatchIdentityFactory(),
             $logger,
         );
     }

@@ -469,6 +469,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $repo,
             $this->createSnapshotFactory(),
             $spy,
+            new DeferredSubagentBatchIdentityFactory(),
             new TestLogger(),
         );
         $progress->deliverIfNeeded($batch);
@@ -637,7 +638,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $commandBus = new TestMessageBus();
         $lifecycleDelivery = $this->buildLifecycleDelivery($commandBus, $spy, docCap: 'timeout' === $kind ? 160 : null);
         $batch = $repo->findByLifecycleId($lifecycle);
-        $progressDelivery = new DeferredSubagentBatchProgressDeliveryService($repo, $this->createSnapshotFactory(), $spy, new TestLogger());
+        $progressDelivery = new DeferredSubagentBatchProgressDeliveryService($repo, $this->createSnapshotFactory(), $spy, new DeferredSubagentBatchIdentityFactory(), new TestLogger());
         if ('no_projection' !== $variant) {
             $progressDelivery->deliverIfNeeded($batch);
         }
@@ -777,9 +778,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $batchDone = $repo->findByLifecycleId($lifecycle);
 
         if ('timeout' === $kind) {
-            $this->assertFalse($complete->isError);
-            $this->assertNull($complete->error);
-            $this->assertNull($complete->details);
+            $this->assertTrue($complete->isError);
+            $this->assertStringContainsString('timed out', $complete->error['message'] ?? '');
+            $this->assertArrayNotHasKey('cancelled', $complete->error);
             $this->assertOmittedCanonicalResult($complete, 'Child run timed out.');
             $this->assertStringContainsString('timed out', strtolower($registry->readHandoff($parent, $c1['artifactId'])));
             $this->assertSame(AgentArtifactStatusEnum::Failed, $art->status);
@@ -1490,7 +1491,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
                 $normalized = SubagentProgressSerializerTestSupport::normalizer()->normalize($progress);
                 $this->appended[] = $normalized;
                 $bus = new TestMessageBus();
-                $handler = new CommitSubagentProgressHandler($this->repo);
+                $handler = new CommitSubagentProgressHandler($this->repo, new DeferredSubagentBatchIdentityFactory());
                 $active = new TestActiveRunContext();
                 $active->loadRecovered(RunStateBuilder::running($parentRunId)
                     ->withTurnNo($parentTurnNo)->withLastSeq($this->store->latestSequenceFor($parentRunId) ?? 0)->withPendingToolCalls([$parentToolCallId => false])->build());
@@ -1548,7 +1549,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $recovered = $codec->fromEventPayload($codec->toEventPayload($result));
         $map = $recovered->result['structuredContent'];
         $this->assertSame($completion->content, $recovered->result['content']);
-        $this->assertNull($recovered->result['details']);
+        $this->assertSame($completion->details, $recovered->result['details']);
         $this->assertSame($completion->structuredContent, $map);
         $this->assertTrue($map['handoff_omitted']);
         $this->assertNull($map['handoff']);
@@ -1583,6 +1584,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $repo,
             $this->createSnapshotFactory(),
             $spyAppender ?? $this->createSpyProgressAppender($ignoredProgress),
+            new DeferredSubagentBatchIdentityFactory(),
             new TestLogger(),
         );
         $completionDispatcher = new DeferredSubagentBatchCompletionDispatcher(
@@ -1629,7 +1631,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         string $task,
     ): void {
         $lifecycle = self::getContainer()->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->ensureReservedPending(new ChildRunIdentityDTO(
+        $lifecycle->reservePending(new ChildRunIdentityDTO(
             parentRunId: $parentRunId,
             childRunId: $childRunId,
             artifactId: $artifactId,

@@ -289,7 +289,7 @@ final class SessionToolLaunchInputStoreTest extends IsolatedKernelTestCase
         $child = 'launch-input-child';
         $artifact = 'agent_launch_input_child';
         $lifecycle = self::getContainer()->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->ensureReservedPending(new ChildRunIdentityDTO($parent, $child, $artifact, 'worker', 'task'));
+        $lifecycle->reservePending(new ChildRunIdentityDTO($parent, $child, $artifact, 'worker', 'task'));
         $store = self::getContainer()->get(ToolLaunchInputStoreInterface::class);
         $reference = $store->publish($child, 1, 'step', 'call', 'model', 'agents-text');
         $resolver = self::getContainer()->get(SessionAgentArtifactPathResolver::class);

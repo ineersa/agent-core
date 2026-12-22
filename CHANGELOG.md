@@ -5,8 +5,24 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Changed
+
+- A `subagent` or `agent_resume` call that times out now returns an error result.
+  The text is unchanged.
+- Cancelling the parent run no longer cancels backgrounded children. They keep
+  running under their original deadline and still report back. A child whose call
+  is still waiting is cancelled with its parent, as before.
+
 ### Fixed
 
+- A subagent launch interrupted by a crash now continues with one running child.
+  Before, the repeated launch could fail while its child kept running.
+- An `agent_resume` that cannot start leaves the child as it was, so it can be
+  resumed again.
+- A child stopped by a timeout is recorded as finished without `/repair`.
+- A child that is still stopping is shown as cancelling, not as cancelled, and
+  progress of an `agent_resume` call names that tool.
+- Deleting a session also deletes its subagent records from the project database.
 - `--model` and `--reasoning` with `--resume` now change only the resumed
   session. They no longer overwrite `ai.default_model` and
   `ai.default_reasoning` in your user settings.

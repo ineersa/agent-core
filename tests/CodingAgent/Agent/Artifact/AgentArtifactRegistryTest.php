@@ -170,7 +170,7 @@ final class AgentArtifactRegistryTest extends TestCase
         // Renaming an animal, reordering the list or changing the derivation
         // renames every existing child; this fixed registry catches that.
         $this->registry->create('known-parent', 'agent_a', 'child-a', 'scout');
-        $this->registry->ensureReserved('known-parent', 'agent_b', 'child-b', 'scout');
+        $this->registry->create('known-parent', 'agent_b', 'child-b', 'scout');
         $this->registry->create('known-parent', 'agent_c', 'child-c', 'reviewer');
 
         $this->assertSame(
@@ -184,7 +184,7 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->registry->create('stable', 'agent_first', 'child-first', 'scout');
         $first = $this->registry->agentIds('stable')['agent_first'];
 
-        $this->registry->ensureReserved('stable', 'agent_first', 'child-first', 'scout');
+        $this->registry->create('stable', 'agent_first', 'child-first', 'scout');
         $this->registry->update('stable', 'agent_first', AgentArtifactStatusEnum::Completed, completedAt: new \DateTimeImmutable(), handoffContent: 'done');
         $this->registry->create('stable', 'agent_second', 'child-second', 'scout');
         $this->registry->update('stable', 'agent_second', AgentArtifactStatusEnum::Running);

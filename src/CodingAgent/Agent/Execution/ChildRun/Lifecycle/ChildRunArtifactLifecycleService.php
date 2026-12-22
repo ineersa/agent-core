@@ -17,17 +17,6 @@ final class ChildRunArtifactLifecycleService
     ) {
     }
 
-    public function ensureReservedPending(ChildRunIdentityDTO $identity): void
-    {
-        $entry = $this->artifactRegistry->ensureReserved(
-            parentRunId: $identity->parentRunId,
-            artifactId: $identity->artifactId,
-            agentRunId: $identity->childRunId,
-            agentName: $identity->displayName,
-        );
-        $this->childRunDirectory->register($entry);
-    }
-
     public function reservePending(ChildRunIdentityDTO $identity): void
     {
         $entry = $this->artifactRegistry->create(

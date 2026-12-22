@@ -82,8 +82,8 @@ final readonly class DeferredSubagentBatchInterruptionCompletionService
                 batch: $batch,
                 artifactOutcome: $artifactOutcome,
                 presentation: $presentation,
-                isError: false,
-                errorEnvelope: null,
+                isError: true,
+                errorEnvelope: $this->buildErrorEnvelope($presentation, false),
             );
 
             return;

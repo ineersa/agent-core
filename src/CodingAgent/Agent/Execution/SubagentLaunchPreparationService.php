@@ -25,11 +25,6 @@ final class SubagentLaunchPreparationService
     ) {
     }
 
-    public function reserveIdentity(ChildRunIdentityDTO $identity): void
-    {
-        $this->artifactLifecycle->reservePending($identity);
-    }
-
     public function assertDepthAllowed(string $parentRunId): void
     {
         $this->definitionPolicy->assertDepthAllowed($parentRunId);

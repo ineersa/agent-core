@@ -58,6 +58,16 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         return false === $parent ? null : (string) $parent;
     }
 
+    /** @return array<string, mixed>|null the stored columns, to restore them after a failed resume */
+    public function findRow(string $childRunId): ?array
+    {
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative(
+            'SELECT * FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId],
+        );
+
+        return false === $row ? null : $row;
+    }
+
     public function findProviderCacheKey(string $childRunId): ?string
     {
         $key = $this->getEntityManager()->getConnection()->fetchOne(

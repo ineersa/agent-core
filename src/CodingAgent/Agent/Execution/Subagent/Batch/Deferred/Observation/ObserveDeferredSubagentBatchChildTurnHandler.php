@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Recovery\RecoverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Psr\Log\LoggerInterface;
@@ -38,9 +37,9 @@ final readonly class ObserveDeferredSubagentBatchChildTurnHandler
             return;
         }
 
-        // Parent cancellation can settle the tool call before the child stops.
+        // A timeout or parent cancellation settles the tool call before the child stops.
         $parentSettled = null !== $batch->terminalCompletionEnqueuedAt;
-        if ($parentSettled && DeferredSubagentInterruptionKindEnum::ParentCancelled !== $batch->interruptionKind) {
+        if ($parentSettled && null === $batch->interruptionKind) {
             return;
         }
 
