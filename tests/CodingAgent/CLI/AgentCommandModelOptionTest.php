@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI;
 
 use Ineersa\CodingAgent\CLI\AgentCommand;
+use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\SettingsLayerEnum;
+use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\Migrations\StartupDatabaseMigrator;
@@ -41,6 +44,7 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
  *  - prompt-bearing launches still ride StartRunRequest,
  *  - prompt-less --resume with explicit options updates session selection
  *    through the real container AgentCommand before InteractiveMode::run,
+ *    and leaves the user's default model and reasoning alone,
  *  - omitted resume options preserve the existing session selection,
  *  - invalid --reasoning fails before any model write.
  */
@@ -290,6 +294,9 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     public function publicStartupResumeAppliesExplicitOverridesBeforeInteractiveMode(): void
     {
         $this->armInteractiveModeAbortBeforeSessionLoop();
+        // Ask the writer: the class-scoped container may have resolved HOME before this method's.
+        $userSettings = self::getContainer()->get(SettingsOverrideWriter::class)->layerPath(SettingsLayerEnum::User, '');
+        $userSettingsBefore = is_file($userSettings) ? file_get_contents($userSettings) : null;
 
         try {
             $this->invokePublicAgentCommand([
@@ -312,6 +319,11 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
         $this->assertSame('llama_cpp_test', $session->modelProvider);
         $this->assertSame('alt', $session->modelName);
         $this->assertSame('high', $session->reasoning);
+        // The overrides belong to the resumed session: the user's defaults stay as they were.
+        $this->assertSame($userSettingsBefore, is_file($userSettings) ? file_get_contents($userSettings) : null);
+        $ai = self::getContainer()->get(AppConfig::class)->ai;
+        $this->assertSame('llama_cpp_test/test', $ai?->defaultModel);
+        $this->assertSame('medium', $ai->defaultReasoning);
         $this->assertNull($this->buildInitialRequest('', 'llama_cpp_test/alt', 'high'));
     }
 

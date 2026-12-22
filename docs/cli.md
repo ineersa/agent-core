@@ -36,7 +36,7 @@ hatfield agent --prompt="Suggest a commit message for this diff: $(git diff --st
 
 `--tools=none` must be given alone; `--tools=none,read` fails the command. See [limit the tool set](tools.md#limit-the-tool-set).
 
-`--model` and `--reasoning` apply to that session. On `--resume`, they also save `ai.default_model` or `ai.default_reasoning` to your user settings, which changes the default for future sessions. See [model settings](settings-models.md#selection-keys).
+`--model` and `--reasoning` apply to that session only, also with `--resume`; your default model and reasoning level stay as they are. See [model settings](settings-models.md#selection-keys).
 
 The global `--no-interaction` option skips extension update checks. See [extension updates](extensions.md#auto-update).
 

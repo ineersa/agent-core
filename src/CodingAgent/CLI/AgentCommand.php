@@ -224,7 +224,8 @@ final class AgentCommand
      *
      * Prompt-less resume has no StartRunRequest carrier. The session row is the
      * selection owner, so overrides must write through ModelSelectionService
-     * before InteractiveMode / footer resolution run.
+     * before InteractiveMode / footer resolution run. A command-line override is
+     * for this session only, so the user's defaults are not written.
      */
     private function applyResumeSelectionOverrides(string $sessionId, string $model, string $reasoning): void
     {
@@ -232,11 +233,11 @@ final class AgentCommand
         // failure cannot leave a partially applied model override.
         $ref = $this->modelSelectionService->validateExplicitSelection('' !== $model ? $model : null, '' !== $reasoning ? $reasoning : null);
         if (null !== $ref) {
-            $this->modelSelectionService->changeModel($ref, $sessionId);
+            $this->modelSelectionService->changeModel($ref, $sessionId, writeDefaults: false);
         }
 
         if ('' !== $reasoning) {
-            $this->modelSelectionService->changeReasoning($reasoning, $sessionId);
+            $this->modelSelectionService->changeReasoning($reasoning, $sessionId, writeDefaults: false);
         }
     }
 
