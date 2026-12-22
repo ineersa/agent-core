@@ -6,12 +6,14 @@ namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
@@ -316,6 +318,52 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->resume('call-4', $agentId);
         $this->path->modelSays($child, 'Report B');
         $this->assertDelivered('call-4', 'Report B');
+    }
+
+    public function testResumeCancelledBeforeItReachedTheChildLeavesTheChildAsItWas(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, false);
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $runner->cancel($this->parent);
+        // The ended child gets no command: it would reject each one, and each rejection is a new wake-up.
+        for ($handled = 0; $handled < 50 && $this->path->handleNext(); ++$handled) {
+        }
+        $this->assertLessThan(50, $handled);
+        $this->assertSame([], $this->path->payloads($child, 'agent_command_rejected'));
+        $this->path->redeliverTool();
+
+        $this->assertDelivered('call-2', 'cancel', true);
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertSame('completed', self::getContainer()->get(DeferredSubagentBatchRepository::class)->findOwnedChildStatuses($this->parent, includeHistory: true)[0]['status']);
+
+        $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $this->resume('call-3', $agentId);
+        // A new controller finds the interrupted call again. It must not stop the continuation that runs now.
+        $this->restart();
+        $this->assertSame([], $this->path->payloads($child, 'agent_command_rejected'));
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-3', 'Report B');
+    }
+
+    public function testResumeThatStartsAfterItsCallTimedOutIsToldToStop(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        $this->path->redeliverTool(pump: false);
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+
+        $this->assertDelivered('call-2', 'timed out', true);
+        $this->assertStopRequested($child);
+        $this->path->modelSays($child, 'Report B');
+        $this->assertSame('cancelled', $this->storedChildStatus());
     }
 
     public function testParentCancelLeavesABackgroundedChildRunning(): void

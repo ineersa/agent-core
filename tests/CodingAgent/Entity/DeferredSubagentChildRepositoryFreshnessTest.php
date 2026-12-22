@@ -126,7 +126,7 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
         $child = $resume->child();
         $this->assertSame(['resume task', 43, null, null], [$child->task, $child->childEventCursor, $child->terminalStatus, $child->terminalCompletedAt]);
         $fresh = $child->childLifecycleProjection;
-        $this->assertSame([RunStatus::Running, 43, 12345, 200000, 0, 30, 18, null], [
+        $this->assertSame([RunStatus::Queued, 43, 12345, 200000, 0, 30, 18, null], [
             $fresh->childStatus, $fresh->lastCommittedSeq, $fresh->latestInputTokens, $fresh->contextWindow, $fresh->inputTokens, $fresh->cacheInputTokens, $fresh->cacheReadTokens, $fresh->assistantResultText,
         ]);
         $this->assertSame($before, $stored(), 'The row still describes the invocation before.');

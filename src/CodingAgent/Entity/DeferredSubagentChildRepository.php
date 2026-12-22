@@ -32,7 +32,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
 
     /** A child as its parent's tools see it: its status is the outcome of its latest invocation. */
     private const string ENTRY = 'SELECT child.artifact_id, launch.parent_run_id, child.child_run_id, child.agent_name, child.agent_id, child.created_at, child.child_event_cursor,
-            batch.launch_status, batch.resumed_child_run_id, batch.started_at, batch.terminal_completion_enqueued_at, batch.outcome, batch.outcome_summary, batch.outcome_failure_reason
+            batch.launch_status, batch.interruption_kind, batch.resumed_child_run_id, batch.started_at, batch.terminal_completion_enqueued_at, batch.outcome, batch.outcome_summary, batch.outcome_failure_reason
         FROM deferred_subagent_child child
         JOIN deferred_subagent_batch launch ON launch.lifecycle_id = child.batch_lifecycle_id
         JOIN deferred_subagent_batch batch ON batch.lifecycle_id = '.self::LATEST_INVOCATION;
@@ -82,8 +82,8 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     }
 
     /**
-     * The child as one invocation sees it. A resume starts from a fresh projection: until the child commits an event
-     * after the resume, its row still describes the invocation before.
+     * The child as one invocation sees it. A resume starts from a fresh projection: until the child starts it,
+     * its row still describes the invocation before.
      *
      * @param array<string, mixed> $batch the row of the invocation; one of 0.4.4 has no child left after a resume
      */
@@ -113,7 +113,7 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
             'terminalCompletedAt' => null,
             'terminalStatus' => null,
             'childLifecycleProjection' => new DeferredChildRunLifecycleProjectionDTO(
-                childStatus: RunStatus::Running,
+                childStatus: RunStatus::Queued,
                 childTurnNo: 0,
                 lastCommittedSeq: $after,
                 model: $child->launchModel,
@@ -216,6 +216,8 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
             status: match (true) {
                 null !== $row['outcome'] => AgentArtifactStatusEnum::from($row['outcome']),
                 DeferredSubagentBatchLaunchStatusEnum::Failed->value === $row['launch_status'] => AgentArtifactStatusEnum::Failed,
+                // Never sent to the child. After a crash its call is not delivered either, so nothing else ends it.
+                null !== $row['resumed_child_run_id'] && null !== $row['interruption_kind'] && DeferredSubagentBatchLaunchStatusEnum::Reserved->value === $row['launch_status'] => AgentArtifactStatusEnum::Cancelled,
                 null === $row['resumed_child_run_id'] && null === $settledAt && 0 === (int) $row['child_event_cursor'] => AgentArtifactStatusEnum::Pending,
                 default => AgentArtifactStatusEnum::Running,
             },

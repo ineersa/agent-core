@@ -459,6 +459,26 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['agent_resume.launch_failure_persist_failed'], array_column($logger->records, 'message'));
     }
 
+    public function testAFailedEvidenceReadLeavesTheChildResumable(): void
+    {
+        $parent = $this->parentSession('evidence-read-fails');
+        $this->seedTerminalChild($parent, 'agent_1', 'child-1', latestInputTokens: 10, contextWindow: 200_000);
+        $task = new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, 'agent_1'), task: 'continue');
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willThrowException(new \RuntimeException('history index is unreadable'));
+
+        try {
+            $this->resume($parent, $task, historySources: $sources);
+            $this->fail('Expected the read failure');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('history index is unreadable', $exception->getMessage());
+        }
+        $this->assertSame(AgentArtifactStatusEnum::Completed, $this->entry($parent, 'agent_1')?->status);
+
+        $this->resume($parent, $task, toolCallId: 'tc-resume-2');
+        $this->assertSame(AgentArtifactStatusEnum::Running, $this->entry($parent, 'agent_1')?->status);
+    }
+
     public function testLaunchSuccessPersistenceFailureLeavesDeferredResumeRecoverable(): void
     {
         $parent = $this->parentSession('launch-success-persist-failure');
@@ -658,7 +678,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $lifecycle->advance($resume->deferredId);
         $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByLifecycleId($resume->deferredId);
         $this->assertSame($end->seq, $batch->child->childEventCursor);
-        $this->assertSame($completed ? RunStatus::Completed : RunStatus::Running, $batch->child->childLifecycleProjection->childStatus);
+        $this->assertSame($completed ? RunStatus::Completed : RunStatus::Queued, $batch->child->childLifecycleProjection->childStatus);
     }
 
     public function testActualTerminalTailAcceptsDespiteAllocationHoles(): void
@@ -1232,6 +1252,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         string $toolCallId = 'tc-resume-1',
         ?TestLogger $logger = null,
         ?RunRelationshipReaderInterface $relationshipReader = null,
+        ?RunHistorySourceProviderInterface $historySources = null,
     ): DeferredToolCompletionOutcome {
         $contextAccessor = new StackToolExecutionContextAccessor();
         $eventStore = self::getContainer()->get(SessionRunEventStore::class);
@@ -1253,7 +1274,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             toolBatches: self::getContainer()->get(ToolBatchStoreInterface::class),
             denormalizer: self::getContainer()->get(SerializerInterface::class),
             validator: self::getContainer()->get(ValidatorInterface::class),
-            resumeCommands: new AgentResumeCommandReader($eventStore, self::getContainer()->get(RunHistorySourceProviderInterface::class)),
+            resumeCommands: new AgentResumeCommandReader($eventStore, $historySources ?? self::getContainer()->get(RunHistorySourceProviderInterface::class)),
             clock: self::getContainer()->get(ClockInterface::class),
         );
 

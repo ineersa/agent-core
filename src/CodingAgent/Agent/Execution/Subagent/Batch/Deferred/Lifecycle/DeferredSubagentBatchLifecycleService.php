@@ -59,7 +59,13 @@ final readonly class DeferredSubagentBatchLifecycleService
     {
         $batch = $this->readChildLog($batchLifecycleId);
         // Up to 0.4.4 a resume took over the child's row, so an invocation of that time can be without one.
-        if (null === $batch?->child || null !== $batch->terminalCompletionEnqueuedAt || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
+        if (null === $batch?->child || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
+            return;
+        }
+        if (null !== $batch->terminalCompletionEnqueuedAt) {
+            // A resume can start after its interrupted call was settled.
+            $this->cancelInterrupted($batch);
+
             return;
         }
 
@@ -69,13 +75,8 @@ final readonly class DeferredSubagentBatchLifecycleService
                 $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId)
                     ?? throw new \RuntimeException('Deferred subagent invocation disappeared while it was interrupted.');
             }
-            if (null !== $batch->interruptionKind) {
-                // Not delayed until registration: the child may already run before its tool call is registered.
-                $this->agentRunner->cancel($batch->child()->childRunId, match ($batch->interruptionKind) {
-                    DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
-                    DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
-                });
-            }
+            // Not delayed until registration: the child may already run before its tool call is registered.
+            $this->cancelInterrupted($batch);
         }
 
         // Nothing can be delivered to an unregistered call. Its registration sends the next wake-up.
@@ -116,6 +117,24 @@ final readonly class DeferredSubagentBatchLifecycleService
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
     }
 
+    private function cancelInterrupted(DeferredSubagentBatchProjectionDTO $batch): void
+    {
+        $status = $batch->child()->childLifecycleProjection?->childStatus;
+        // A child that has not started its resume rejects a cancel; its start is the next wake-up. A child that
+        // already cancels needs no second one. Either answer is an event, so it would wake us to cancel again.
+        if (null === $batch->interruptionKind || true === $status?->isTerminal() || \in_array($status, [RunStatus::Queued, RunStatus::Cancelling], true)) {
+            return;
+        }
+        // A later invocation is not ours to stop.
+        if ($batch->lifecycleId !== $this->batchRepository->findLatestOfChild($batch->child()->childRunId)?->lifecycleId) {
+            return;
+        }
+        $this->agentRunner->cancel($batch->child()->childRunId, match ($batch->interruptionKind) {
+            DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
+            DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
+        });
+    }
+
     /**
      * Brings the child projection up to the end of the child's event log, its only source.
      *
@@ -129,7 +148,8 @@ final readonly class DeferredSubagentBatchLifecycleService
             return $batch;
         }
         $projection = $this->childState($child);
-        if ($projection->lastCommittedSeq === $child->childEventCursor) {
+        // Until a resume starts, the row keeps what the child ended with, also when the child refused a command.
+        if ($projection->lastCommittedSeq === $child->childEventCursor || RunStatus::Queued === $projection->childStatus) {
             return $batch;
         }
 

@@ -124,24 +124,30 @@ final class AgentResumeExecutionService
         // A crash can lose local success recording after the child has accepted
         // or consumed follow_up. Its exact canonical command is execution
         // evidence for this intent; unrelated child status is not.
-        $event = $this->resumeCommands->find($child->childRunId, $commandKey);
-        if (null !== $event) {
-            if (RunEventTypeEnum::AgentCommandRejected->value === $event->type) {
+        try {
+            $event = $this->resumeCommands->find($child->childRunId, $commandKey);
+            if (RunEventTypeEnum::AgentCommandRejected->value === $event?->type) {
                 throw new ToolCallException('The resume follow_up command was rejected.', retryable: false);
             }
+        } catch (\Throwable $exception) {
+            $this->failResume($parentRunId, $toolCallId, $lifecycleId);
+
+            throw $exception;
+        }
+        if (null !== $event) {
             $this->batchRepository->applyLaunchSuccessState($lifecycleId, $event->createdAt);
 
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
 
-        // Interruption can commit after local reservation and before launch.
-        // Read fresh intent before dispatching follow-up.
-        if (null !== $this->batchRepository->findByLifecycleId($lifecycleId)?->interruptionKind) {
-            return new DeferredToolCompletionOutcome($lifecycleId);
-        }
-
         $failure = 'agent_resume could not bind the continuation to the current parent lifetime.';
         try {
+            // Interruption can commit after local reservation and before launch.
+            // Read fresh intent before dispatching follow-up.
+            if (null !== $this->batchRepository->findByLifecycleId($lifecycleId)?->interruptionKind) {
+                return new DeferredToolCompletionOutcome($lifecycleId);
+            }
+
             // The continuation belongs to the current parent lifetime before anything runs in it, so
             // cancellation, steering and child notices reach it. Without that binding nothing is
             // dispatched; a binding left by a dispatch that then failed authorizes nothing, because
