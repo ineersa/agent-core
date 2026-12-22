@@ -26,7 +26,6 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\LlmStreamCancelledExcep
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmInvocationCancelScope;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmPlatformAdapter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmProviderErrorClassifier;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderCompatibilityRequestShaper;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry\LlmRequestRetryPolicy;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
@@ -129,7 +128,7 @@ final class ExecuteLlmStepWorkerTest extends TestCase
             transformContextHooks: [], convertToLlmHook: PlatformCollaborators::convertHook(new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock())), streamObserver: $observer,
             costCalculator: $this->createStub(CostCalculatorInterface::class), logger: $logger,
             denormalizer: AttributeSerializerValidatorTestFactory::denormalizer(),
-            modelResolver: $resolver, providerRequestPreparer: new ProviderRequestPreparer(new ProviderCompatibilityRequestShaper(), new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(), clock: new NativeClock(),
+            modelResolver: $resolver, providerRequestPreparer: new ProviderRequestPreparer(new EventDispatcher()), errorClassifier: new LlmProviderErrorClassifier(), toolCallSequenceValidator: new AgentMessageToolCallSequenceValidator(), retryObserver: $this->createStub(LlmRequestRetryObserverInterface::class), requestRetryPolicy: new LlmRequestRetryPolicy(), clock: new NativeClock(),
         );
         $worker = new ExecuteLlmStepWorker($bus, $adapter, logger: $logger, tracer: $tracer);
         $prefix = new AgentMessage('user', [['type' => 'text', 'text' => 'prefix-a']]);

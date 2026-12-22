@@ -8,9 +8,7 @@ use Ineersa\AgentCore\Contract\Model\ModelResolverInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ModelResolutionOptions;
 use Ineersa\AgentCore\Domain\Model\ResolvedModel;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\ReasoningContentFeatureShaper;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\ReasoningOptionsFeatureShaper;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\ZaiToolStreamFeatureShaper;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparer;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Ineersa\CodingAgent\Config\ModelResolver;
@@ -97,8 +95,8 @@ final class SessionAwareModelResolver implements ModelResolverInterface
             $reasoningOptions = $this->resolveReasoningOptions($modelRef, $reasoning);
 
             // Pass 'reasoning' compat when options are present (z.ai off sends disabled thinking).
-            if ([] !== $reasoningOptions && !\in_array(ReasoningOptionsFeatureShaper::FEATURE, $compatFeatures, true)) {
-                $compatFeatures[] = ReasoningOptionsFeatureShaper::FEATURE;
+            if ([] !== $reasoningOptions && !\in_array(ProviderRequestPreparer::REASONING_FEATURE, $compatFeatures, true)) {
+                $compatFeatures[] = ProviderRequestPreparer::REASONING_FEATURE;
             }
 
             return new ResolvedModel(
@@ -192,11 +190,11 @@ final class SessionAwareModelResolver implements ModelResolverInterface
         $features = [];
 
         if ($compat->zaiToolStream) {
-            $features[] = ZaiToolStreamFeatureShaper::FEATURE;
+            $features[] = ProviderRequestPreparer::ZAI_TOOL_STREAM_FEATURE;
         }
 
         if ($compat->requiresReasoningContentOnAssistantMessages) {
-            $features[] = ReasoningContentFeatureShaper::FEATURE;
+            $features[] = ProviderRequestPreparer::REASONING_CONTENT_FEATURE;
         }
 
         return $features;
@@ -209,7 +207,7 @@ final class SessionAwareModelResolver implements ModelResolverInterface
      * Uses {@see ReasoningOptionsResolver} to produce options such as
      * {@code thinking.type}, {@code reasoning_effort}, {@code reasoning.effort}.
      * This is done in CodingAgent where the catalog is available; AgentCore's
-     * {@see ReasoningOptionsFeatureShaper}
+     * {@see ProviderRequestPreparer}
      * only merges the result.
      *
      * @return array<string, mixed>
