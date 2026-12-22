@@ -43,6 +43,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   Before, the repeated launch could fail while its child kept running.
 - An `agent_resume` that cannot start leaves the child as it was, so it can be
   resumed again.
+- An `agent_resume` that failed because the project database could not be read or
+  written no longer blocks the next attempt.
 - The task of an `agent_resume` that timed out or was cancelled before the child
   started it no longer runs together with the next resume.
 - Cancelling a run also stops a `subagent` or `agent_resume` call that was just

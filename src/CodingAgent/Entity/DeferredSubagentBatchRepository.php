@@ -314,6 +314,9 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             if (null === $childIntent->resumeAfterSequence) {
                 $this->childRepository->insertReservedChild($lifecycleId, $parentRunId, $childIntent);
             }
+            // Read before the commit: a failure here must not leave a reservation the caller does not know about.
+            $reserved = $this->findByParentRunAndToolCall($parentRunId, $parentToolCallId)
+                ?? throw new \RuntimeException('Reserved child invocation could not be loaded.');
 
             $conn->commit();
         } catch (UniqueConstraintViolationException) {
@@ -335,8 +338,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             throw $e;
         }
 
-        return $this->findByParentRunAndToolCall($parentRunId, $parentToolCallId)
-            ?? throw new \RuntimeException('Reserved child invocation could not be loaded.');
+        return $reserved;
     }
 
     /** The launch or resume failed. Forward-only: a launch already recorded stays. */

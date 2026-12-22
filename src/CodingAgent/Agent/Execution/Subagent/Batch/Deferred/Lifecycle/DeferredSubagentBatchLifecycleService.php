@@ -88,7 +88,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         // died can also get a result of its own, such as the one of a cancelled parent. It never registers then, and
         // only the outcome is left to record.
         if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)
-            && $this->invocations->find($batch->parentRunId, $batch->parentToolCallId)?->turnNo === $batch->parentTurnNo) {
+            && ($this->awaitsRegistration($batch) || $this->failAbandonedReservation($batch))) {
             return;
         }
 
@@ -99,6 +99,21 @@ final readonly class DeferredSubagentBatchLifecycleService
         } else {
             $this->completion->completeIfTerminal($batch, $progress);
         }
+    }
+
+    /**
+     * A call that failed before it reached its child normally records that itself. When that write failed too, the
+     * reservation stays, and the child looks busy. Nothing continues it once the parent's step is over.
+     */
+    public function failAbandonedReservation(DeferredSubagentBatchProjectionDTO $batch): bool
+    {
+        if (DeferredSubagentBatchLaunchStatusEnum::Reserved !== $batch->launchStatus || null !== $batch->interruptionKind
+            || null !== $this->deferredToolCompletionRepository->status($batch->lifecycleId) || $this->awaitsRegistration($batch)) {
+            return false;
+        }
+        $this->batchRepository->applyLaunchFailure($batch->lifecycleId);
+
+        return true;
     }
 
     /** Whether the child's event log says that it ended. Only reads. */
@@ -123,6 +138,12 @@ final readonly class DeferredSubagentBatchLifecycleService
         $events = $this->eventStore->readAfterSeq($child->childRunId, $child->childEventCursor);
 
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
+    }
+
+    /** The parent's current step still contains the call, so its worker, or a redelivery, can register it. */
+    private function awaitsRegistration(DeferredSubagentBatchProjectionDTO $batch): bool
+    {
+        return $this->invocations->find($batch->parentRunId, $batch->parentToolCallId)?->turnNo === $batch->parentTurnNo;
     }
 
     private function isOverdue(DeferredSubagentBatchProjectionDTO $batch): bool

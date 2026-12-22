@@ -215,6 +215,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $artifactId = 'agent_running';
         $childRunId = 'child-running';
         $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
+        ChildRunFixture::parentCall(self::getContainer(), $parent, 'running');
         self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('running', $parent, 1, 'running', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($childRunId, $artifactId, 'scout', 'more', 'test/model', 'medium', resumeAfterSequence: 5));
 
         $this->expectException(ToolCallException::class);

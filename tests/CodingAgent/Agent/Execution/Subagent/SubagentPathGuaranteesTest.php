@@ -373,6 +373,44 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-4', 'Report B');
     }
 
+    /** The resume fails, and so does the write that would have recorded that. */
+    #[TestWith(['the reservation cannot be read back'])]
+    #[TestWith(['the failure cannot be stored'])]
+    #[TestWith(['the failure cannot be stored', true])]
+    public function testResumeCanBeRepeatedAtOnceAfterAFailedReservation(string $failure, bool $restart = false): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        if ('the failure cannot be stored' === $failure) {
+            $db->executeStatement("CREATE TEMP TRIGGER refuse_failed BEFORE UPDATE ON deferred_subagent_batch WHEN NEW.launch_status = 'failed' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+            $this->path->beforeOwnerSend(static function (object $message) use ($child): void {
+                if ($message instanceof ApplyCommand && $child === $message->runId()) {
+                    throw new \RuntimeException('queue is read-only');
+                }
+            });
+            $this->resume('call-2', $agentId);
+            $this->path->beforeOwnerSend(null);
+            $db->executeStatement('DROP TRIGGER refuse_failed');
+            $this->assertSame('reserved', $db->fetchOne("SELECT launch_status FROM deferred_subagent_batch WHERE parent_tool_call_id = 'call-2'"));
+            if ($restart) {
+                $this->restart();
+                $this->assertSame('failed', self::getContainer()->get('doctrine')->getConnection()->fetchOne("SELECT launch_status FROM deferred_subagent_batch WHERE parent_tool_call_id = 'call-2'"));
+            }
+        } else {
+            $this->path->failStatement('INSERT INTO deferred_subagent_batch', 'WHERE parent_run_id = ? AND parent_tool_call_id = ?');
+            $this->resume('call-2', $agentId);
+        }
+        $this->assertTrue($this->path->results($this->parent, 'call-2')[0]['is_error']);
+        $this->assertStringContainsString('Report A', $this->retrieve('call-3', $agentId));
+
+        $this->resume('call-4', $agentId, 'next task');
+        $this->assertSame(['next task'], $this->tasksGivenTo($child));
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-4', 'Report B');
+    }
+
     public function testResumeCancelledBeforeItReachedTheChildLeavesTheChildAsItWas(): void
     {
         $child = $this->launch();

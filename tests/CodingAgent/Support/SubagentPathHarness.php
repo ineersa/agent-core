@@ -202,6 +202,12 @@ final class SubagentPathHarness
         }
     }
 
+    /** The first statement that contains the second text, sent after one that contains the first, fails once. */
+    public function failStatement(string $after, string $statement): void
+    {
+        $this->sql->failures = [$after, $statement];
+    }
+
     /**
      * Takes the oldest owner message of a class from the queue, to deliver it later than the ones behind it.
      *
@@ -317,16 +323,25 @@ final class OwnerQueueTransport extends InMemoryTransport
     }
 }
 
-/** @internal Suspends the current fiber just before it sends a statement that contains the text. */
+/** @internal Suspends the current fiber, or fails, just before a statement that contains the text is sent. */
 final class SqlBreakpoint extends AbstractLogger
 {
     public ?string $breakpoint = null;
+
+    /** @var list<string> the last one fails, once those before it were seen */
+    public array $failures = [];
 
     public function log($level, \Stringable|string $message, array $context = []): void
     {
         if (null !== $this->breakpoint && null !== \Fiber::getCurrent() && str_contains($context['sql'] ?? $message, $this->breakpoint)) {
             $this->breakpoint = null;
             \Fiber::suspend();
+        }
+        if ([] !== $this->failures && str_contains($context['sql'] ?? $message, $this->failures[0])) {
+            array_shift($this->failures);
+            if ([] === $this->failures) {
+                throw new \RuntimeException('database is locked');
+            }
         }
     }
 }

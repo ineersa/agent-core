@@ -318,6 +318,11 @@ final class AgentResumeExecutionService
         }
 
         $entry = $this->resolveTargetIdentity($parentRunId, $task);
+        if (AgentArtifactStatusEnum::Running === $entry->status
+            && null !== ($latest = $this->batchRepository->findLatestOfChild($entry->agentRunId))
+            && $this->lifecycle->failAbandonedReservation($latest)) {
+            $entry = $this->resolveTargetIdentity($parentRunId, $task);
+        }
 
         // A parent reattach starts a new parent lifetime, but the same parent keeps its own children: the launch
         // lifetime is not an eligibility rule for continuation. The continuation is bound to the current lifetime

@@ -228,6 +228,10 @@ ordinary cancelled result of its parent. Once the call is no longer part of the
 parent's current step, the invocation only records its outcome, so the child can be
 resumed again.
 
+A call that fails before it reaches its child marks its invocation as failed. If that
+write fails as well, the reservation is marked failed later, by the next resume of the
+child or at start-up, once the parent's step no longer contains the call.
+
 Every trigger sends the same `DeliverDeferredSubagentBatchLifecycleMessage`: a child
 commit, the registration of the waiting call, the deadline and run_control start-up.
 It carries only the invocation id. `DeferredSubagentBatchLifecycleService::advance()`
