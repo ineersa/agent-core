@@ -13,13 +13,16 @@ use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
- * Loads Hatfield extensions on every console command invocation.
+ * Loads Hatfield extensions on every console command invocation except session:list.
  *
  * Extensions must be loaded in every process — not just the main `agent`
  * command — because Messenger worker processes (messenger:consume) handle
  * tool execution in separate PHP processes with their own container.
  * Without loading here, the tool worker's ExtensionHookRegistry would be
  * empty and extension hooks (e.g. SafeGuard) would never fire.
+ *
+ * session:list only reads the session catalog and integrations call it in the
+ * background, so a slow or broken extension must not affect it.
  *
  * After extensions register tools, worker commands reapply the controller's
  * tool filters from HATFIELD_TOOLS* so the provider-visible ToolRegistry in
@@ -49,7 +52,8 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
 
     public function onConsoleCommand(ConsoleCommandEvent $event): void
     {
-        if ($this->loaded) {
+        $command = $event->getCommand()?->getName();
+        if ($this->loaded || 'session:list' === $command) {
             return;
         }
         $this->loaded = true;
@@ -63,7 +67,6 @@ final class ExtensionLoaderSubscriber implements EventSubscriberInterface
         // name here is a configuration error from the worker's own controller
         // and still throws. Any other command keeps the settings' surface, even
         // when it inherited a session's environment.
-        $command = $event->getCommand()?->getName();
         if (\in_array($command, ConsumerSupervisor::WORKER_COMMANDS, true)
             || ('agent' === $command && $event->getInput()->hasParameterOption('--controller'))) {
             $this->toolFilterConfig->hydrateFromEnvironment();

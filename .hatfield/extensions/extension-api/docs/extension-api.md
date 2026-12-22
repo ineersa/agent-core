@@ -126,7 +126,7 @@ enablement and troubleshooting for users are in [extensions](https://github.com/
 ## Lifecycle
 
 Hatfield loads extensions when a console command starts, in each process, including
-consumer processes. `HatfieldExtensionInterface::register(ExtensionApiInterface $api)`
+consumer processes, except for `session:list`. `HatfieldExtensionInterface::register(ExtensionApiInterface $api)`
 runs once per process. `/new` inside a running host does not reload classes; `/reload`
 restarts the process. Session-start hooks are a separate interactive-controller
 lifecycle, not worker-start callbacks.
