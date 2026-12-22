@@ -78,6 +78,15 @@ function select(previous, hook, sequence) {
         schedules: {}, wakeup: null, scheduleInventoryKnown: source === 'startup' };
 }
 
+function startTurn(state, id, trigger = {}) {
+    state.turn = { id, status: 'working', ...trigger };
+    state.scripts = null;
+    state.waits = {};
+    state.tools = {};
+    // The new response receives the results the stopped children delivered.
+    if (state.agents) for (const [key, value] of Object.entries(state.agents)) if (value === 'delivering') delete state.agents[key];
+}
+
 export function observe(previous, hook, secret) {
     const { session_id: session, hook_event_name: event, prompt_id: prompt } = hook;
     const sequence = (previous?.sequence ?? 0) + 1;
@@ -88,6 +97,13 @@ export function observe(previous, hook, secret) {
     let refreshTitle = false;
     // Claude listed every in-flight task with this Stop, so it covers children whose starts went unrecorded.
     let registrySampled = false;
+    // Claude runs UserPromptSubmit once per message. One queued until the turn ended then
+    // starts its own turn, whose first hook here is a tool call or the end of the turn.
+    if (state?.session === session && !state.ended && state.midTurnPrompt === true && state.turn.status !== 'working' &&
+        hook.agent_id == null && uuid(prompt) && prompt !== state.turn.id && ['PreToolUse', 'Stop', 'StopFailure'].includes(event)) {
+        startTurn(state, prompt);
+        state.midTurnPrompt = false;
+    }
     if (event === 'SessionStart' && hook.agent_id == null) {
         state = select(previous, hook, sequence);
         if (!state) return null;
@@ -116,11 +132,17 @@ export function observe(previous, hook, secret) {
         kind = 'session.ended';
     } else if (!uuid(prompt)) return null;
     else if (event === 'UserPromptSubmit') {
-        if (prompt === state.turn?.id) return null;
-        state.turn = { id: prompt, status: 'working', ...(scheduledRun(state, hook, secret, now) ? { trigger: 'schedule' } : {}) };
-        state.scripts = null;
-        // The new response receives the results the stopped children delivered.
-        if (state.agents) for (const [key, value] of Object.entries(state.agents)) if (value === 'delivering') delete state.agents[key];
+        if (prompt === state.turn?.id) {
+            // A message that arrives during a turn, or while its Stop hooks run, carries that
+            // turn's prompt ID. It is only reported: the turn, even a completed one, its
+            // waits, tools and schedules stay as they are.
+            state.midTurnPrompt = true;
+            state.sequence = sequence;
+            return { state, kind, refreshTitle, registrySampled };
+        }
+        // Keeps midTurnPrompt: a new ID here can also be a message sent during a queued
+        // message's turn that no hook has reported yet, and it can start one more turn.
+        startTurn(state, prompt, scheduledRun(state, hook, secret, now) ? { trigger: 'schedule' } : {});
         refreshTitle = true;
     } else if (state.turn?.id !== prompt || state.turn.status !== 'working') return null;
     else if (event === 'Stop' && hook.stop_hook_active === false) {
@@ -147,7 +169,7 @@ export function observe(previous, hook, secret) {
         const effort = extractEffort(hook);
         if (effort !== null) state.reasoning = effort;
     }
-    if (state.ended || event === 'UserPromptSubmit' || state.turn?.status === 'failed' || refreshTitle && event === 'Stop') {
+    if (state.ended || state.turn?.status === 'failed' || refreshTitle && event === 'Stop') {
         state.waits = {};
         state.tools = {};
     }

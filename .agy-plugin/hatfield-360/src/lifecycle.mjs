@@ -71,6 +71,12 @@ export function observe(previous, hook, extras = {}) {
     let userPromptSubmitted = false;
 
     const model = normalizeModel(hook.modelName);
+    // A message sent into a running turn starts no turn of its own. It shows up as a new
+    // USER_INPUT entry at a later PreInvocation of that turn or at its Stop.
+    const sentDuringTurn = ['PreInvocation', 'Stop'].includes(event) && state?.session === session &&
+        state.turn?.status === 'working' && !(event === 'PreInvocation' && hook.invocationNum === 0) &&
+        Number.isSafeInteger(state.lastUserInputOffset) && Number.isSafeInteger(extras.transcriptUserInput?.lastUserInputOffset) &&
+        extras.transcriptUserInput.lastUserInputOffset !== state.lastUserInputOffset;
 
     if (event === 'SessionStart') {
         if (state && state.session === session) {
@@ -111,7 +117,7 @@ export function observe(previous, hook, extras = {}) {
         } else {
             const hadTools = Object.keys(state.tools).length > 0;
             const modelChanged = model !== null && model !== previous?.model;
-            if (!hadTools && !modelChanged) return null;
+            if (!hadTools && !modelChanged && !sentDuringTurn) return null;
             if (hadTools) {
                 state.tools = {};
             }
@@ -168,6 +174,10 @@ export function observe(previous, hook, extras = {}) {
         }
     } else {
         return null;
+    }
+    if (sentDuringTurn) {
+        userPromptSubmitted = true;
+        state.lastUserInputOffset = extras.transcriptUserInput.lastUserInputOffset;
     }
 
     state.sequence = sequence;

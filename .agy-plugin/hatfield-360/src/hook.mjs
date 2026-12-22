@@ -76,7 +76,7 @@ async function report() {
     }
 
     const tail = !notify && hook.hookEventName === 'Stop' ? readTranscriptTail(hook.transcriptPath) : { text: null, context: null };
-    const transcriptUserInput = !notify && hook.hookEventName === 'PreInvocation'
+    const transcriptUserInput = !notify && ['PreInvocation', 'Stop'].includes(hook.hookEventName)
         ? inspectTranscriptUserInput(hook.transcriptPath)
         : null;
     const titlePromise = !notify && endpointAvailable && typeof hook.conversationId === 'string' &&

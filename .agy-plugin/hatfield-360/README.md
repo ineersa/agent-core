@@ -60,6 +60,11 @@ prompts to Hatfield 360.
 - **No `PermissionRequest` or `Elicitation` hook:** interactive tool approval
   prompts cannot be reported as `Needs input`. Only `ask_question` waits are
   reported (`input.requested` / `input.resolved`).
+- **No hook for a message sent into a running turn** (`alt+m`, recorded with
+  AGY 1.6.2): `prompt.submitted` for it is reported at the next `PreInvocation`
+  or `Stop` that shows a new `USER_INPUT` transcript entry, not when it is sent.
+  Several sent between two such hooks are reported as the latest one only. A
+  message left queued is reported when it starts the next turn.
 - **No `SessionEnd` hook:** `worker.capabilities` omits `session.ended`. A new
   `SessionStart` or resumed `PreInvocation` for a different `conversationId`
   advances `sessionEpoch` directly.
