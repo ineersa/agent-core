@@ -12,8 +12,6 @@ final readonly class ClaimParentCancellationDTO
     public function __construct(
         #[Assert\NotBlank]
         public string $parentRunId,
-        /** @var list<string> invocations whose child ended before this commit, so its own outcome is delivered */
-        public array $endedLifecycleIds = [],
     ) {
     }
 }

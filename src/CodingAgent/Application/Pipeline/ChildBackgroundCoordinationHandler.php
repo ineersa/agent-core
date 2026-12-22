@@ -39,7 +39,7 @@ final readonly class ChildBackgroundCoordinationHandler implements CoordinationA
     public function claimParentCancellation(ClaimParentCancellationDTO $action): void
     {
         $this->validate($action);
-        $this->batches->claimParentCancellation($action->parentRunId, $action->endedLifecycleIds);
+        $this->batches->claimParentCancellation($action->parentRunId);
     }
 
     public function supports(object $action): bool

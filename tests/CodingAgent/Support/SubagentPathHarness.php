@@ -274,7 +274,7 @@ final class SubagentPathHarness
         unset($this->requests[$runId]);
         $this->container->get('agent.command.bus')->dispatch(new LlmStepResult(
             $runId, $request->turnNo(), $request->stepId(), $request->attempt(), $request->idempotencyKey(),
-            $message, [], $stopReason, model: self::MODEL, reasoning: 'medium',
+            $message, [], $stopReason, toolsRef: $request->toolsRef, model: self::MODEL, reasoning: 'medium',
         ));
         if ($pump) {
             $this->pump();

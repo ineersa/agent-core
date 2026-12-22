@@ -123,14 +123,6 @@ final readonly class DeferredSubagentBatchLifecycleService
         return true;
     }
 
-    /** Whether the child's event log says that it ended. Only reads. */
-    public function childEnded(string $batchLifecycleId): bool
-    {
-        $child = $this->batchRepository->findByLifecycleId($batchLifecycleId)?->child;
-
-        return null !== $child && (null !== $child->terminalStatus || $this->childState($child)->childStatus->isTerminal());
-    }
-
     /** The state of the child at the end of its event log: the stored one plus the events after it. Only reads. */
     public function childState(DeferredSubagentChildProjectionDTO $child): DeferredChildRunLifecycleProjectionDTO
     {

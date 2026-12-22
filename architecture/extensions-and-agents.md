@@ -212,9 +212,13 @@ neither alone nor together with the next resume.
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.
 
-The claim runs inside the transaction that commits the parent's cancel and selects the
-waiting invocations itself, except those whose child had already ended. A tool worker
-that passed its cancellation check earlier can still be about to reserve one. The
+The claim runs inside the transaction that commits the parent's cancel. It takes every
+foreground invocation without a sent result, also when its child has already ended, and
+reads no child log. AgentCore can still replace a result that was already sent: it keeps
+the first result that reaches a cancelling run and answers the other calls itself. The
+child then keeps its own outcome.
+
+A tool worker that passed its cancellation check earlier can still be about to reserve one. The
 reservation therefore checks in its own transaction that the parent is not cancelled
 and that the call's tool batch is still open. SQLite serializes the two transactions,
 so an invocation is either claimed by the cancel or never reserved.
@@ -237,8 +241,14 @@ commit, the registration of the waiting call, the deadline and run_control start
 It carries only the invocation id. `DeferredSubagentBatchLifecycleService::advance()`
 decides from stored facts what is due, so a repeated, early or late message is
 harmless; `/repair` calls the same method. The child's event log is the only source of
-the stored projection. The first claimed interruption wins, and none can be claimed
-once the invocation has an outcome.
+the stored projection. Whichever is recorded first on the invocation wins, its outcome
+or an interruption. A timeout is claimed only after the child's log was read, so a child
+that ended before its deadline normally keeps its result.
+
+The path survives one fault at any point: one crash, one cancel or one timeout. For a
+crash combined with storage that cannot be read it promises only that nothing is
+silently corrupted, and that a parent cancel or `/repair` gets the user out. Do not add
+recovery for such double faults.
 
 Live progress is a transient `tool_execution.output_delta` event and is never stored.
 The final snapshot travels in the details of the tool result, so a replayed card takes

@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
@@ -89,6 +90,53 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
         $this->assertDelivered('call-1', 'cancel', true);
         $this->assertStringNotContainsString('Report A', $this->textOf('call-1'));
+    }
+
+    /** The children have ended, but nothing has recorded that on their calls yet. */
+    public function testParentCancelClaimsEveryCallWhoseResultWasNotSent(): void
+    {
+        $children = $this->launchTwo();
+        foreach ($children as $callId => $child) {
+            $this->path->modelSays($child, 'Report of '.$callId, pump: false);
+            $this->assertTrue($this->path->handleNext());
+            $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+        }
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->path->pump();
+
+        foreach ([false, true] as $replayed) {
+            if ($replayed) {
+                $this->restart();
+            }
+            foreach ($children as $callId => $child) {
+                $this->assertDelivered($callId, 'cancel', true);
+                $this->assertStringNotContainsString('Report of', $this->textOf($callId));
+                $this->assertSame('cancelled', $this->artifactStatus($child));
+            }
+        }
+    }
+
+    /**
+     * The accepted exception. AgentCore keeps the first result that reaches a cancelling run and answers the other
+     * pending calls itself. A result that is on its way when the cancel is applied can be replaced like that.
+     */
+    public function testParentCancelCanReplaceAResultThatWasAlreadySent(): void
+    {
+        $children = $this->launchTwo();
+        foreach ($children as $callId => $child) {
+            $this->path->modelSays($child, 'Report of '.$callId, pump: false);
+        }
+        $outcomes = static fn (): array => self::getContainer()->get('doctrine')->getConnection()->fetchFirstColumn('SELECT outcome FROM deferred_subagent_batch ORDER BY id');
+        while ($outcomes() !== ['completed', 'completed']) {
+            $this->assertTrue($this->path->handleNext());
+        }
+        $this->assertSame([], [...$this->path->results($this->parent, 'call-1'), ...$this->path->results($this->parent, 'call-2')]);
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'Report of call-1');
+        $this->assertDelivered('call-2', 'cancel', true);
+        $this->assertSame('completed', $this->artifactStatus($children['call-2']), 'The child keeps its own outcome.');
     }
 
     public function testChildSuccessCommittedBeforeTheTimeoutClaimWins(): void
@@ -850,6 +898,27 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         rmdir($index);
         rename($index.'.away', $index);
         $this->path->pump();
+    }
+
+    /** @return array<string, string> child run ids by parent call */
+    private function launchTwo(): array
+    {
+        $calls = [];
+        foreach (['call-1', 'call-2'] as $callId) {
+            $calls[$callId] = ['subagent', ['agent' => 'scout', 'task' => 'inspect '.$callId]];
+        }
+        $this->path->modelCalls($this->parent, $calls);
+        $this->path->runTools();
+
+        $children = self::getContainer()->get('doctrine')->getConnection()->fetchAllKeyValue('SELECT batch.parent_tool_call_id, child.child_run_id FROM deferred_subagent_batch batch JOIN deferred_subagent_child child ON child.batch_lifecycle_id = batch.lifecycle_id ORDER BY batch.id');
+        $this->assertCount(2, $children, 'Both children run at the same time.');
+
+        return $children;
+    }
+
+    private function artifactStatus(string $childRunId): ?string
+    {
+        return self::getContainer()->get(DeferredSubagentChildRepository::class)->findEntry($childRunId)?->status->value;
     }
 
     private function childRunId(): string

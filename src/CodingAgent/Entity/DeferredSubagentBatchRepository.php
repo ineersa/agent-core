@@ -419,18 +419,17 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     }
 
     /**
-     * Every foreground invocation the parent still waits for, whether or not its commit knew it. Runs in the
-     * transaction that makes the parent's cancel durable; {@see reserveBatch()} adds none after it.
-     *
-     * @param list<string> $endedLifecycleIds
+     * Every foreground invocation without a sent result, whether or not the parent's commit knew it and also when its
+     * child has already ended. Runs in the transaction that makes the parent's cancel durable; {@see reserveBatch()}
+     * adds none after it.
      */
-    public function claimParentCancellation(string $parentRunId, array $endedLifecycleIds): void
+    public function claimParentCancellation(string $parentRunId): void
     {
         $this->getEntityManager()->getConnection()->executeStatement(
             'UPDATE deferred_subagent_batch SET interruption_kind = ?, updated_at = ?, projection_version = projection_version + 1
              WHERE parent_run_id = ? AND interruption_kind IS NULL AND terminal_completion_enqueued_at IS NULL
-                AND backgrounded_at IS NULL AND launch_status <> ? AND lifecycle_id NOT IN (SELECT value FROM json_each(?))',
-            [DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $this->clock->now()->format('Y-m-d H:i:s'), $parentRunId, DeferredSubagentBatchLaunchStatusEnum::Failed->value, json_encode($endedLifecycleIds, \JSON_THROW_ON_ERROR)],
+                AND backgrounded_at IS NULL AND launch_status <> ?',
+            [DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $this->clock->now()->format('Y-m-d H:i:s'), $parentRunId, DeferredSubagentBatchLaunchStatusEnum::Failed->value],
         );
     }
 
