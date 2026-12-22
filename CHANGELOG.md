@@ -15,6 +15,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - Subagent launches use the ordinary `tool` queue; the separate `agent` queue and
   `HATFIELD_AGENT_TRANSPORT_DSN` are gone. If a session was closed during the
   upgrade with a launch still queued, `/repair` starts it again.
+- The progress of a running child is no longer stored in the parent session. Its
+  last state is stored with the tool result. Cards of older sessions still show.
 - Hatfield no longer writes `metadata.json` for a child, and `agent_retrieve` in
   `debug` mode no longer returns `metadata_path`. Existing files are left alone.
 

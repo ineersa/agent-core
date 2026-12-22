@@ -204,7 +204,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     }
 
     #[Test]
-    public function markDeliveredProgressRevisionRejectsStaleCachedProjectionVersion(): void
+    public function markTerminalCompletionEnqueuedRejectsStaleCachedProjectionVersion(): void
     {
         $parent = 'parent-batch-fresh-version';
         $tool = 'tool-batch-fresh-version';
@@ -226,7 +226,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         );
 
         $this->expectException(OptimisticLockException::class);
-        $this->repository->markDeliveredProgressRevision($lifecycle, 1, $cachedVersion);
+        $this->repository->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $cachedVersion);
     }
 
     #[Test]

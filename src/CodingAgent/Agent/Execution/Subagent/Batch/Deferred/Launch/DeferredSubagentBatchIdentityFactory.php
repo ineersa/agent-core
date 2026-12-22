@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
-use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
-use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -21,12 +19,6 @@ final class DeferredSubagentBatchIdentityFactory
         $name = $parentRunId.'|'.$parentToolCallId.'|deferred_subagent_batch';
 
         return Uuid::v5(Uuid::fromString(self::BATCH_NAMESPACE), $name)->toRfc4122();
-    }
-
-    /** Only the child of a `subagent` call has the identity derived from that call; a resumed child keeps an older one. */
-    public function launchToolName(string $parentRunId, string $parentToolCallId, string $childRunId): string
-    {
-        return $childRunId === $this->childIdentity($parentRunId, $parentToolCallId)['childRunId'] ? ChildLaunchToolName::SUBAGENT : AgentResumeToolHandler::NAME;
     }
 
     /**

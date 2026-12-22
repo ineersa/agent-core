@@ -14,7 +14,7 @@ use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 
-/** Pure payload assembly for deferred invocation progress. Delivery owns revision, append, markers. */
+/** Pure payload assembly for deferred invocation progress. */
 final readonly class DeferredSubagentBatchProgressSnapshotFactory
 {
     public function __construct(
@@ -25,38 +25,19 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
     }
 
     /**
-     * Build the invocation progress payload.
+     * Map the child's lifecycle projection, or its launch identity before one exists, into the snapshot.
+     * A claimed interruption decides the status, whatever the child still does.
+     * The cache hit ratio is clamped to 0-100.
      */
-    public function buildNormalPayload(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
+    public function build(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
     {
         $child = $batch->child();
         $cp = $child->childLifecycleProjection;
-
-        return $this->snapshot($batch, $child, null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running');
-    }
-
-    /**
-     * Build forced progress payload for interruption (single-child only).
-     *
-     * Single timeout → flat 'failed' payload.
-     * Single parent-cancel → flat 'cancelled' payload.
-     */
-    public function buildSingleForcedPayload(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind): SubagentProgressSnapshotDTO
-    {
-        return $this->snapshot(
-            $batch,
-            $batch->child(),
-            DeferredSubagentInterruptionKindEnum::Timeout === $kind ? 'failed' : 'cancelled',
-        );
-    }
-
-    /**
-     * Map the child's lifecycle projection, or its launch identity before one exists, into the snapshot.
-     * The cache hit ratio is clamped to 0-100.
-     */
-    private function snapshot(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child, string $status): SubagentProgressSnapshotDTO
-    {
-        $cp = $child->childLifecycleProjection;
+        $status = match ($batch->interruptionKind) {
+            DeferredSubagentInterruptionKindEnum::Timeout => 'failed',
+            DeferredSubagentInterruptionKindEnum::ParentCancelled => 'cancelled',
+            null => null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running',
+        };
 
         return new SubagentProgressSnapshotDTO(
             status: $status,

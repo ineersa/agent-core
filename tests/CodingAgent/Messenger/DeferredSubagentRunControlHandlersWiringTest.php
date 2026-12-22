@@ -110,9 +110,9 @@ final class DeferredSubagentRunControlHandlersWiringTest extends IsolatedKernelT
         (new Worker(['run_control' => $transport], $container->get('agent.command.bus'), $events))->run(['sleep' => 0, 'stop_when_empty' => true]);
 
         $this->assertEquals(new DeliverDeferredSubagentBatchLifecycleMessage('6f1c8f0e-3f0b-5c55-9b8e-2f6f1f2f3a4b'), array_last($transport->handled));
-        $this->assertCount(4, $transport->handled, 'Each removed message is sent for its one retry; the known one is handled.');
-        $this->assertSame(3, $transport->rejections, 'Each removed message is dropped after that retry.');
-        $this->assertCount(3, array_filter($logger->records, static fn (array $record): bool => 'critical' === $record['level']), 'Each drop is logged.');
+        $this->assertCount(5, $transport->handled, 'Each removed message is sent for its one retry; the known one is handled.');
+        $this->assertSame(4, $transport->rejections, 'Each removed message is dropped after that retry.');
+        $this->assertCount(4, array_filter($logger->records, static fn (array $record): bool => 'critical' === $record['level']), 'Each drop is logged.');
     }
 
     /**

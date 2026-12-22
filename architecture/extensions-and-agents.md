@@ -170,7 +170,7 @@ sequenceDiagram
         Child->>RC: DeliverDeferredSubagentBatchLifecycleMessage
         RC->>Batch: Read the child's event log from the stored cursor, store the projection
         opt Parent tool call is not settled
-            RC->>RC: Progress delivery appends the parent progress card (CommitSubagentProgress)
+            RC-->>RC: Progress delivery shows the parent card a transient snapshot
         end
     end
     opt Parent cancellation
@@ -204,6 +204,10 @@ decides from stored facts what is due, so a repeated, early or late message is
 harmless; `/repair` calls the same method. The child's event log is the only source of
 the stored projection. The first claimed interruption wins, and none can be claimed
 once the invocation has an outcome.
+
+Live progress is a transient `tool_execution.output_delta` event and is never stored.
+The final snapshot travels in the details of the tool result, so a replayed card takes
+its last state from there.
 
 Queued deadlines survive a restart in the session queue. Start-up sends them again,
 because a release before this one queued them as a message that no longer exists.

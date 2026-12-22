@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Projection;
 
+use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ToolProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -272,6 +278,23 @@ final class SubagentProgressProjectionTest extends TestCase
         $this->assertSame('scout', $progress->agentName);
         $this->assertSame('test/model', $progress->model);
         $this->assertStringContainsString('subagent scout', $block->text);
+    }
+
+    /** 0.4.3 stored progress events and no snapshot in the result. The events were written by that release. */
+    public function testCardsOfAnOlderReleaseKeepTheirStoredProgress(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
+        foreach (file(\dirname(__DIR__, 2).'/Fixtures/upgrade-0.4.3/subagent-cards.jsonl', \FILE_IGNORE_NEW_LINES) as $line) {
+            $event = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+            $this->projector->accept($mapper->toRuntimeEvent(new RunEvent($event['run_id'], $event['seq'], $event['turn_no'], $event['type'], $event['payload'])));
+        }
+
+        $cards = array_values(array_filter($this->projector->blocks(), static fn (TranscriptBlock $block): bool => TranscriptBlockKindEnum::ToolResult === $block->kind));
+        $this->assertSame(['completed', 'failed'], array_map(static fn (TranscriptBlock $card): string => $card->meta['subagent_progress']->status, $cards));
+        $this->assertSame([4299, 2279], array_map(static fn (TranscriptBlock $card): int => $card->meta['subagent_progress']->totalTokens, $cards));
+        $this->assertSame([true, true], array_map(static fn (TranscriptBlock $card): bool => $card->meta['subagent_final'], $cards));
+        $this->assertStringContainsString('timed out after 60 seconds', $cards[1]->text);
     }
 
     /** @param array<string, mixed> $payload */

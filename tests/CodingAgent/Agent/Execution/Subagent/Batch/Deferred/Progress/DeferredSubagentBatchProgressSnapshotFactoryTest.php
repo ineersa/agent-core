@@ -42,11 +42,10 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
 
         $agentId = $registry->agentIdOf($parent, 'agent_1');
         $this->assertNotNull($agentId);
-        $this->assertSame($agentId, $factory->buildNormalPayload($batch)->agentId);
-        $this->assertSame($agentId, $factory->buildSingleForcedPayload($batch, DeferredSubagentInterruptionKindEnum::Timeout)->agentId);
+        $this->assertSame($agentId, $factory->build($batch)->agentId);
         // Internal identity stays on the snapshot for runtime control.
-        $this->assertSame('agent_1', $factory->buildNormalPayload($batch)->artifactId);
-        $this->assertSame('child-1', $factory->buildNormalPayload($batch)->agentRunId);
+        $this->assertSame('agent_1', $factory->build($batch)->artifactId);
+        $this->assertSame('child-1', $factory->build($batch)->agentRunId);
     }
 
     public function testInterruptionBeforeReservationHasNoAgentId(): void
@@ -57,9 +56,10 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
             child: $this->child(1, 'child-1', 'agent_1', $started, null, null),
             startedAt: $started,
             parentRunId: $parent,
+            interruption: DeferredSubagentInterruptionKindEnum::ParentCancelled,
         );
 
-        $this->assertNull($this->factory(new MockClock())->buildSingleForcedPayload($batch, DeferredSubagentInterruptionKindEnum::ParentCancelled)->agentId);
+        $this->assertNull($this->factory(new MockClock())->build($batch)->agentId);
     }
 
     public function testUnreadableRegistryDropsOnlyTheCardHandleAndLogsWhy(): void
@@ -79,7 +79,7 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         );
         $logger = new TestLogger();
 
-        $snapshot = $this->factory(new MockClock(), $logger)->buildNormalPayload($batch);
+        $snapshot = $this->factory(new MockClock(), $logger)->build($batch);
 
         $this->assertNull($snapshot->agentId);
         $this->assertSame('agent_1', $snapshot->artifactId);
@@ -96,10 +96,10 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
     public function testSnapshotFieldsForNormalTimeoutAndCancelledPayloads(?DeferredChildRunLifecycleProjectionDTO $projection, ?DeferredSubagentInterruptionKindEnum $interruption, SubagentProgressSnapshotDTO $expected): void
     {
         $started = new \DateTimeImmutable('2026-01-01T00:00:00Z');
-        $batch = $this->singleBatch(child: $this->child(1, 'child-1', 'agent_1', $started, null, $projection), startedAt: $started);
+        $batch = $this->singleBatch(child: $this->child(1, 'child-1', 'agent_1', $started, null, $projection), startedAt: $started, interruption: $interruption);
         $factory = $this->factory(new MockClock(new \DateTimeImmutable('2026-01-01T00:00:42Z')));
 
-        $snapshot = null === $interruption ? $factory->buildNormalPayload($batch) : $factory->buildSingleForcedPayload($batch, $interruption);
+        $snapshot = $factory->build($batch);
 
         $this->assertEquals($expected, $snapshot);
     }
@@ -206,12 +206,12 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
             startedAt: $started,
         );
 
-        $first = $factory->buildNormalPayload($batch);
+        $first = $factory->build($batch);
         $this->assertInstanceOf(SubagentProgressSnapshotDTO::class, $first);
         $this->assertSame(139000, $first->elapsedMs);
 
         $clock->modify('+10 minutes');
-        $second = $factory->buildNormalPayload($batch);
+        $second = $factory->build($batch);
         $this->assertInstanceOf(SubagentProgressSnapshotDTO::class, $second);
         $this->assertSame(139000, $second->elapsedMs);
     }
@@ -236,6 +236,7 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         DeferredSubagentChildProjectionDTO $child,
         \DateTimeImmutable $startedAt,
         ?string $parentRunId = null,
+        ?DeferredSubagentInterruptionKindEnum $interruption = null,
     ): DeferredSubagentBatchProjectionDTO {
         return new DeferredSubagentBatchProjectionDTO(
             lifecycleId: 'batch-single',
@@ -244,13 +245,13 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
             parentToolCallId: 'tc-1',
             parentOrderIndex: 0,
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::Launched,
-            deliveredProgressRevision: 0,
             terminalCompletionEnqueuedAt: null,
             startedAt: $startedAt,
             deadlineAt: null,
             createdAt: $startedAt,
             projectionVersion: 1,
             child: $child,
+            interruptionKind: $interruption,
         );
     }
 

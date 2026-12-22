@@ -53,7 +53,6 @@ final class DeferredSubagentBatchProjectionDTOTest extends TestCase
             parentToolCallId: 'call',
             parentOrderIndex: 0,
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::Launched,
-            deliveredProgressRevision: 0,
             terminalCompletionEnqueuedAt: null,
             startedAt: null,
             deadlineAt: null,

@@ -41,13 +41,17 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
     ) {
     }
 
-    /** @param array{error: array<string, mixed>, details: array<string, mixed>}|null $errorEnvelope */
+    /**
+     * @param array{error: array<string, mixed>, details: array<string, mixed>}|null $errorEnvelope
+     * @param array<string, mixed>                                                   $progress
+     */
     public function dispatchSingleCompletion(
         DeferredSubagentBatchProjectionDTO $batch,
         ChildRunTerminalOutcomeDTO $artifactOutcome,
         string $presentation,
         bool $isError,
         ?array $errorEnvelope,
+        array $progress,
     ): void {
         // Persist the original invocation result before the artifact permits resume.
         // Only rendered handoff content is retained, not a second child transcript.
@@ -55,7 +59,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             $batch->lifecycleId,
             new DeferredSubagentCompletionSourceDTO(
                 $this->artifactFinalizer->preparePublication($artifactOutcome, $batch->lifecycleId),
-                $presentation, $isError, $errorEnvelope,
+                $presentation, $isError, $errorEnvelope, $progress,
             ),
             $batch->projectionVersion,
         );
@@ -82,7 +86,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         $this->dispatchCompletion(
             $batch->lifecycleId, $batch->parentRunId, $batch->parentToolCallId,
             $batch->projectionVersion, $source->presentation, $source->isError, $source->errorEnvelope,
-            $publication,
+            $publication, $source->progress,
         );
 
         return true;
@@ -90,6 +94,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
 
     /**
      * @param array{error: array<string, mixed>, details: array<string, mixed>}|null $errorEnvelope
+     * @param array<string, mixed>|null                                              $progress
      */
     private function dispatchCompletion(
         string $lifecycleId,
@@ -100,6 +105,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         bool $isError,
         ?array $errorEnvelope,
         SubagentChildRunArtifactPublicationDTO $publication,
+        ?array $progress,
     ): void {
         $identity = $publication->identity;
         $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
@@ -155,6 +161,10 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         }
 
         $details = $errorEnvelope['details'] ?? [];
+        if (null !== $progress) {
+            // The card takes its final state from here.
+            $details['subagent_progress'] = $progress;
+        }
         if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
             if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {

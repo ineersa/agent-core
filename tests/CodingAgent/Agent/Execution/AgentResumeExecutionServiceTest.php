@@ -1028,7 +1028,8 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         if ($completed) {
             $end = PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 2, 'agent_end', ['reason' => 'completed']));
         }
-        $batch = $lifecycle->readChildLog($resume->deferredId);
+        $lifecycle->advance($resume->deferredId);
+        $batch = self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByLifecycleId($resume->deferredId);
         $this->assertSame($end->seq, $batch->child->childEventCursor);
         $this->assertSame($completed ? RunStatus::Completed : RunStatus::Running, $batch->child->childLifecycleProjection->childStatus);
     }

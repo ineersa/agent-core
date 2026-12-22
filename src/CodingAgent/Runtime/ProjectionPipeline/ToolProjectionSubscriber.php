@@ -223,12 +223,7 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         }
 
         if (\array_key_exists('subagent_progress', $p)) {
-            $rawProgress = $p['subagent_progress'];
-            if (!\is_array($rawProgress)) {
-                throw new \InvalidArgumentException('subagent_progress payload must be an array when present.');
-            }
-            /** @var SubagentProgressSnapshotDTO $progress */
-            $progress = $this->denormalizer->denormalize($rawProgress, SubagentProgressSnapshotDTO::class);
+            $progress = $this->denormalizeProgress($p['subagent_progress']);
             $meta = $block->meta;
             $meta['subagent_progress'] = $progress;
             if (isset($p['tool_name']) && \is_string($p['tool_name']) && '' !== $p['tool_name']) {
@@ -292,19 +287,15 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             if (isset($existing->meta['tool_name'])) {
                 $meta['tool_name'] = $existing->meta['tool_name'];
             }
-            $priorProgress = $existing->meta['subagent_progress'] ?? null;
-            if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
-                if (true === ($existing->meta['cancelled'] ?? false)) {
-                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'completed', 'activeTool' => null]);
-                }
-                $meta['subagent_progress'] = $priorProgress;
-                $meta['subagent_final'] = true;
-            }
+        }
+        $progress = $this->finalProgress($p, $existing, 'completed');
+        if (null !== $progress) {
+            $meta['subagent_progress'] = $progress;
+            $meta['subagent_final'] = true;
         }
 
         $displayText = $result;
-        $progress = $meta['subagent_progress'] ?? null;
-        if ($progress instanceof SubagentProgressSnapshotDTO) {
+        if (null !== $progress) {
             $widgetText = $this->subagentProgressFormatter->format($progress);
             $displayText = $widgetText."\n\n".$result;
         }
@@ -342,19 +333,15 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
             if (isset($existing->meta['tool_name'])) {
                 $meta['tool_name'] = $existing->meta['tool_name'];
             }
-            $priorProgress = $existing->meta['subagent_progress'] ?? null;
-            if ($priorProgress instanceof SubagentProgressSnapshotDTO) {
-                if (true === ($existing->meta['cancelled'] ?? false)) {
-                    $priorProgress = new SubagentProgressSnapshotDTO(...[...get_object_vars($priorProgress), 'status' => 'failed', 'activeTool' => null]);
-                }
-                $meta['subagent_progress'] = $priorProgress;
-                $meta['subagent_final'] = true;
-            }
+        }
+        $progress = $this->finalProgress($p, $existing, 'failed');
+        if (null !== $progress) {
+            $meta['subagent_progress'] = $progress;
+            $meta['subagent_final'] = true;
         }
 
         $displayText = $result;
-        $progress = $meta['subagent_progress'] ?? null;
-        if ($progress instanceof SubagentProgressSnapshotDTO) {
+        if (null !== $progress) {
             $widgetText = $this->subagentProgressFormatter->format($progress);
             $displayText = '' !== $result ? $widgetText."\n\n".$result : $widgetText;
         }
@@ -402,6 +389,34 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
     public function onTurnStarted(TranscriptProjectionEvent $event): void
     {
         $event->state->removeOrphanedToolCallBlocks();
+    }
+
+    /**
+     * The snapshot stored with the tool result. Results of sessions written by 0.4.3 and older carry none; their
+     * card keeps the last stored progress event.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function finalProgress(array $payload, ?TranscriptBlock $existing, string $status): ?SubagentProgressSnapshotDTO
+    {
+        if (isset($payload['subagent_progress'])) {
+            return $this->denormalizeProgress($payload['subagent_progress']);
+        }
+        $progress = $existing?->meta['subagent_progress'] ?? null;
+        if (!$progress instanceof SubagentProgressSnapshotDTO || true !== ($existing->meta['cancelled'] ?? false)) {
+            return $progress;
+        }
+
+        return new SubagentProgressSnapshotDTO(...[...get_object_vars($progress), 'status' => $status, 'activeTool' => null]);
+    }
+
+    private function denormalizeProgress(mixed $progress): SubagentProgressSnapshotDTO
+    {
+        if (!\is_array($progress)) {
+            throw new \InvalidArgumentException('subagent_progress payload must be an array when present.');
+        }
+
+        return $this->denormalizer->denormalize($progress, SubagentProgressSnapshotDTO::class);
     }
 
     /**

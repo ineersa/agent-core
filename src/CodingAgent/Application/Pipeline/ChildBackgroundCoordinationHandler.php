@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Application\Message\DTO\ClaimParentCancellationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
@@ -44,7 +45,7 @@ final readonly class ChildBackgroundCoordinationHandler implements CoordinationA
 
     public function supports(object $action): bool
     {
-        return $action instanceof MarkChildBackgroundedDTO || $action instanceof ClaimParentCancellationDTO;
+        return $action instanceof MarkChildBackgroundedDTO || $action instanceof ClaimParentCancellationDTO || $action instanceof DeliverDeferredSubagentBatchLifecycleMessage;
     }
 
     public function validate(object $action): void

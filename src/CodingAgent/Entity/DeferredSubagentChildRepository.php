@@ -41,6 +41,14 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         return false === $row ? null : $this->snapshot($row);
     }
 
+    /** Runs on every commit of every run, so it reads no projection. */
+    public function findLifecycleId(string $childRunId): ?string
+    {
+        $lifecycleId = $this->getEntityManager()->getConnection()->fetchOne('SELECT batch_lifecycle_id FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId]);
+
+        return false === $lifecycleId ? null : (string) $lifecycleId;
+    }
+
     /** Every child run is reserved here before its artifact exists; agent_resume rebinds the same row. */
     public function findParentRunId(string $childRunId): ?string
     {

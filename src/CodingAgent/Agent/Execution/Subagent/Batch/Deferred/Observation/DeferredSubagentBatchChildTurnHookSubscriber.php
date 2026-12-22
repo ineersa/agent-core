@@ -19,8 +19,8 @@ final readonly class DeferredSubagentBatchChildTurnHookSubscriber implements Ess
 
     public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array
     {
-        $child = [] === $context->events ? null : $this->childRepository->findByChildRunId($context->runId);
+        $lifecycleId = [] === $context->events ? null : $this->childRepository->findLifecycleId($context->runId);
 
-        return null === $child ? [] : [new DeliverDeferredSubagentBatchLifecycleMessage($child->batchLifecycleId)];
+        return null === $lifecycleId ? [] : [new DeliverDeferredSubagentBatchLifecycleMessage($lifecycleId)];
     }
 }

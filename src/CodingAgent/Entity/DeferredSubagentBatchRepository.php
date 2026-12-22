@@ -231,24 +231,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         $em->clear();
     }
 
-    public function markDeliveredProgressRevision(
-        string $batchLifecycleId,
-        int $deliveredProgressRevision,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        $row->deliveredProgressRevision = max($row->deliveredProgressRevision, $deliveredProgressRevision);
-        $this->getEntityManager()->flush();
-    }
-
     public function freezeCompletionSource(
         string $lifecycleId,
         DeferredSubagentCompletionSourceDTO $source,
@@ -325,7 +307,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                 'parent_order_index' => $parentOrderIndex,
                 'parent_model' => $parentModel,
                 'launch_status' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
-                'delivered_progress_revision' => $childIntent->resumeAfterSequence ?? 0,
                 'projection_version' => 1,
                 'started_at' => null,
                 'deadline_at' => $deadlineAt->format('Y-m-d H:i:s'),
@@ -475,31 +456,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         );
     }
 
-    /**
-     * Durable first-wins marker that interruption terminal progress was emitted.
-     */
-    public function markInterruptionProgressEnqueued(
-        string $batchLifecycleId,
-        \DateTimeImmutable $enqueuedAt,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        if (null !== $row->interruptionProgressEnqueuedAt) {
-            return;
-        }
-
-        $row->interruptionProgressEnqueuedAt = $enqueuedAt;
-        $this->getEntityManager()->flush();
-    }
-
     private function backgroundCandidateQuery(string $parentRunId): QueryBuilder
     {
         $activeChild = $this->getEntityManager()->createQueryBuilder()
@@ -587,7 +543,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             parentToolCallId: $row['parent_tool_call_id'],
             parentOrderIndex: (int) $row['parent_order_index'],
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::from($row['launch_status']),
-            deliveredProgressRevision: (int) $row['delivered_progress_revision'],
             terminalCompletionEnqueuedAt: null === $row['terminal_completion_enqueued_at'] ? null : new \DateTimeImmutable($row['terminal_completion_enqueued_at']),
             startedAt: null === $row['started_at'] ? null : new \DateTimeImmutable($row['started_at']),
             deadlineAt: null === $row['deadline_at'] ? null : new \DateTimeImmutable($row['deadline_at']),
@@ -595,7 +550,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             projectionVersion: (int) $row['projection_version'],
             child: $this->childRepository->findByBatchLifecycleId($row['lifecycle_id']),
             interruptionKind: null === $row['interruption_kind'] ? null : DeferredSubagentInterruptionKindEnum::from($row['interruption_kind']),
-            interruptionProgressEnqueuedAt: null === $row['interruption_progress_enqueued_at'] ? null : new \DateTimeImmutable($row['interruption_progress_enqueued_at']),
             parentModel: $row['parent_model'],
             backgroundedAt: null === $row['backgrounded_at'] ? null : new \DateTimeImmutable($row['backgrounded_at']),
             completionSource: null === $row['completion_source'] ? null : $this->serializer->deserialize($row['completion_source'], DeferredSubagentCompletionSourceDTO::class, 'json'),

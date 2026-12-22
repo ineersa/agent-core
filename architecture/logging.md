@@ -151,7 +151,7 @@ so no span outlives its callback.
 
 | Span names | Level | Opened by |
 |---|---|---|
-| Run-control message event types that pass span attributes (for example `command.start_run`, `turn.orchestrator.advance`), `root: true` | DEBUG | `RunOrchestrator::dispatch()`; `ApplyShellCommand` and `CommitSubagentProgress` pass none and are not traced |
+| Run-control message event types that pass span attributes (for example `command.start_run`, `turn.orchestrator.advance`), `root: true` | DEBUG | `RunOrchestrator::dispatch()`; `ApplyShellCommand` passes none and is not traced |
 | `turn.execution.llm_worker`, `turn.execution.tool_worker`, `turn.execution.compaction_worker`, `compaction.call` | DEBUG | Execution workers |
 | `llm.call`, `tool.call` | INFO | `ExecuteLlmStepWorker`, `ExecuteToolCallWorker` |
 | `run_control.consume`, `root: true` | DEBUG | `OwnerRunInitializationMiddleware` |

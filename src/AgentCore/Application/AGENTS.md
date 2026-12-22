@@ -17,7 +17,6 @@ Topology map for AgentCore application handlers. Authoritative routing: `config/
 | `CompactRun` | `agent.command.bus` (transport `run_control`) | `Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler` (App layer; depends on compaction services) |
 | `CompactionStepResult` | `agent.command.bus` (transport `run_control`) | `Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler` |
 | `CompleteDeferredToolCall` | `agent.command.bus` (transport `run_control`) | `CompleteDeferredToolCallHandler` |
-| `CommitSubagentProgress` | `agent.command.bus` (transport `run_control`) | `Ineersa\CodingAgent\Application\Pipeline\CommitSubagentProgressHandler` |
 | `RefreshRunContext` | Owner-local `RunMessageProcessor` call from attach and after a history selection, no bus route; both calls pass `dispatchAfterTurnHooks: false` | `RefreshRunContextHandler` replaces generated messages and commits `context_refreshed` without advancing a turn |
 | `AcceptSubmissionDTO` | `agent.command.bus` (transport `run_control`) | App `SubmissionHandler` enters owner recovery; `SubmissionRunHandler` accepts a source receipt for a native deferred communication call |
 | `DeliverSubmissionDTO` | `agent.command.bus` (transport `run_control`) | App `SubmissionDeliveryHandler` enters recipient recovery; `SubmissionDeliveryRunHandler` admits a canonical source receipt to the existing mailbox |
@@ -57,16 +56,6 @@ calling Fiber, not every invocation in the process.
 `AdvanceRunHandler` evaluates automatic compaction before the next LLM request, including after a completed tool batch. Unresolved tools and human-input waits stop advancement before this boundary. Parent input usage at or above the independent compaction threshold holds the request with `continueAfterCompaction=true`; result handling resumes it on compacted history. Children never compact. The after-turn hook retains maintenance scheduling and does not race post-tool advancement.
 
 Continuation compaction revalidates cancellation when the owner consumes `CompactRun`. Hook-provided `context_compacted` events persist continuation intent so cold replay matches the live lifecycle. Explicit terminal-session maintenance remains available without continuation.
-
-## Subagent progress ownership
-
-`SubagentProgressEventAppender` submits `CommitSubagentProgress` for canonical progress. `RunOrchestrator` routes consumption through the locked `RunMessageProcessor` and App handler. The handler validates durable lifecycle, parent invocation, and revision identities before returning a `tool_execution_update` transition. `RunCommit` publishes the new owner sequence without invalidation or parent replay.
-
-Controller nonterminal progress remains transient at sequence zero. Terminal snapshots and in-process progress remain canonical. Queued commands do not advance `deliveredProgressRevision` or the existing `interruptionProgressEnqueuedAt` marker. Owner coordination handlers advance those consumption markers in the metadata transaction using a freshly read projection version. For a current destination, the marker commits with the append identity before canonical publication. The delivery wakeup follows lock release. When a newer parent turn or resolved call supersedes the destination, consumption retires the outstanding progress obligation without appending or publishing progress. A retired normal destination consumes the current child event cursor; a retired forced destination consumes its interruption obligation. These markers therefore mean consumed or discarded, not proof of canonical append. Natural and forced-interruption completion wait for consumption, including explicit discard. Duplicate or stale commands do not append again.
-
-Each launch reservation contains exactly one child: `DeferredSubagentBatchLaunchService` prepares one child intent, and `DeferredSubagentBatchRepository::reserveBatch()` inserts the batch and its reserved child in one transaction. Before completion is frozen, missing child rows are an invariant failure, not a reason to wait for an unsubmitted command. Timeout and parent-cancellation completion wait for forced progress consumption through the interruption-progress marker.
-
-Lifecycle consumption commits with its canonical transition. Wakeups run after lock release. Existing lifecycle recovery handles missing wakeups; append recovery never sends.
 
 ## Direct shell lifecycle ownership
 

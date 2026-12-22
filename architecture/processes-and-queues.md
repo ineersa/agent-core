@@ -58,7 +58,7 @@ Messages routed to `run_control` in `config/packages/messenger.yaml`:
 
 | Group | Messages |
 |---|---|
-| Run transitions and results | `StartRun`, `ApplyCommand`, `ApplyShellCommand`, `AdvanceRun`, `CompactRun`, `LlmStepResult`, `CompactionStepResult`, `CommitSubagentProgress` |
+| Run transitions and results | `StartRun`, `ApplyCommand`, `ApplyShellCommand`, `AdvanceRun`, `CompactRun`, `LlmStepResult`, `CompactionStepResult` |
 | Session maintenance | `AttachRun`, `SelectHistoryEntry`, `RepairSession` |
 | Background work | `RequestBashBackgroundDTO`, `BackgroundChildInvocationDTO`, `DeliverBackgroundCompletionDTO` |
 | Agent communication | `AcceptSubmissionDTO`, `CompleteSubmissionDTO`, `DeliverSubmissionDTO` |

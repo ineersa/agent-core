@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
@@ -70,7 +71,7 @@ final readonly class DeferredSubagentBatchLifecycleService
                 $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId)
                     ?? throw new \RuntimeException('Deferred subagent invocation disappeared while it was interrupted.');
             }
-            if (null !== $batch->interruptionKind && null === $batch->interruptionProgressEnqueuedAt) {
+            if (null !== $batch->interruptionKind) {
                 // Not delayed until registration: the child may already run before its tool call is registered.
                 $this->agentRunner->cancel($batch->child()->childRunId, match ($batch->interruptionKind) {
                     DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
@@ -85,36 +86,21 @@ final readonly class DeferredSubagentBatchLifecycleService
             return;
         }
 
-        // Route persisted interruption to the interruption path before natural completion
+        $progress = $this->progressDelivery->deliver($batch);
+        // A claimed interruption wins over an outcome the child reaches later.
         if (null !== $batch->interruptionKind) {
-            if (null === $batch->interruptionProgressEnqueuedAt) {
-                $this->progressDelivery->emitForcedInterruptionProgress($batch, $batch->interruptionKind);
-                $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
-                if (null === $batch?->interruptionProgressEnqueuedAt || null !== $batch->terminalCompletionEnqueuedAt) {
-                    // Only owner consumption marks forced progress delivered. Its
-                    // post-commit callback schedules lifecycle delivery again.
-                    return;
-                }
-            }
-            $this->completion->completeInterrupted($batch, $batch->interruptionKind);
-
-            return;
+            $this->completion->completeInterrupted($batch, $batch->interruptionKind, $progress);
+        } else {
+            $this->completion->completeIfTerminal($batch, $progress);
         }
+    }
 
-        if ($batch->child()->childEventCursor > $batch->deliveredProgressRevision) {
-            $this->progressDelivery->deliver($batch);
-            $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
-            if (null === $batch || null !== $batch->terminalCompletionEnqueuedAt) {
-                return;
-            }
-            if ($batch->child()->childEventCursor > $batch->deliveredProgressRevision) {
-                // The owner command is still queued. Consumption schedules
-                // lifecycle delivery again after canonical progress commits.
-                return;
-            }
-        }
+    /** Whether the child's event log says that it ended. Only reads. */
+    public function childEnded(string $batchLifecycleId): bool
+    {
+        $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
 
-        $this->completion->completeIfTerminal($batch);
+        return null !== $batch?->child && true === ($this->projectChildLog($batch, $batch->child) ?? $batch->child->childLifecycleProjection)?->childStatus->isTerminal();
     }
 
     /**
@@ -122,32 +108,40 @@ final readonly class DeferredSubagentBatchLifecycleService
      *
      * An invocation settled by an interruption keeps following its child until that child stops.
      */
-    public function readChildLog(string $batchLifecycleId): ?DeferredSubagentBatchProjectionDTO
+    private function readChildLog(string $batchLifecycleId): ?DeferredSubagentBatchProjectionDTO
     {
         $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId);
         $child = $batch?->child;
-        if (null === $batch || null === $child || null !== $child->terminalStatus) {
-            return $batch;
-        }
-        $events = $this->childEventStoreFactory->create($batch->parentRunId, $child->childRunId, $child->artifactId)->readAfterSeq($child->childEventCursor);
-        if ([] === $events) {
+        $projection = null === $child ? null : $this->projectChildLog($batch, $child);
+        if (null === $projection) {
             return $batch;
         }
 
         $this->batchRepository->applyBatchChildLifecycleProjection(
             batchLifecycleId: $batchLifecycleId,
-            projection: $this->projector->apply($child->childLifecycleProjection ?? new DeferredChildRunLifecycleProjectionDTO(
-                childStatus: RunStatus::Running,
-                childTurnNo: 0,
-                lastCommittedSeq: $child->childEventCursor,
-                model: $child->launchModel,
-                reasoning: $child->launchReasoning,
-                cacheInputTokens: 0 === $child->childEventCursor ? 0 : null,
-            ), $events),
+            projection: $projection,
             expectedChildProjectionVersion: $child->projectionVersion,
             expectedBatchProjectionVersion: $batch->projectionVersion,
         );
 
         return $this->batchRepository->findByLifecycleId($batchLifecycleId);
+    }
+
+    /** Null when the stored projection is already up to date. */
+    private function projectChildLog(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child): ?DeferredChildRunLifecycleProjectionDTO
+    {
+        if (null !== $child->terminalStatus) {
+            return null;
+        }
+        $events = $this->childEventStoreFactory->create($batch->parentRunId, $child->childRunId, $child->artifactId)->readAfterSeq($child->childEventCursor);
+
+        return [] === $events ? null : $this->projector->apply($child->childLifecycleProjection ?? new DeferredChildRunLifecycleProjectionDTO(
+            childStatus: RunStatus::Running,
+            childTurnNo: 0,
+            lastCommittedSeq: $child->childEventCursor,
+            model: $child->launchModel,
+            reasoning: $child->launchReasoning,
+            cacheInputTokens: 0 === $child->childEventCursor ? 0 : null,
+        ), $events);
     }
 }

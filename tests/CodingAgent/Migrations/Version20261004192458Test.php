@@ -109,13 +109,13 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
                 'usage' => ['input_tokens' => 20, 'output_tokens' => 2, 'total_tokens' => 22, 'cost' => 0.02, 'cache_read_tokens' => 18],
                 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'resumed result']]],
             ]));
-            $recovery->readChildLog('resume-batch');
+            $recovery->advance('resume-batch');
         }
         $before = $connection->fetchAssociative('SELECT child_event_cursor, child_lifecycle_projection, projection_version FROM deferred_subagent_child WHERE child_run_id = ?', [$childId]);
         $this->migrateLegacyChildTable();
         $em->clear();
         $afterMigration = $connection->fetchAssociative('SELECT child_event_cursor, child_lifecycle_projection, projection_version FROM deferred_subagent_child WHERE child_run_id = ?', [$childId]);
-        $recovery->readChildLog('resume-batch');
+        $recovery->advance('resume-batch');
         $projection = $repository->findByChildRunId($childId)?->childLifecycleProjection;
         $this->assertNotNull($projection);
         $this->assertSame(RunStatus::Running, $projection->childStatus);

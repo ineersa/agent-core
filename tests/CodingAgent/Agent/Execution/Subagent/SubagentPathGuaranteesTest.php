@@ -9,7 +9,13 @@ use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
+use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
+use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -18,6 +24,7 @@ use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 /** What the subagent path promises its parent, whatever the path looks like inside. */
 #[Group('db')]
@@ -28,6 +35,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
     private ClockInterface $systemClock;
     private MockClock $time;
     private SubagentPathHarness $path;
+    private RecordingRuntimeEventSink $shown;
     private string $parent;
 
     protected function tearDown(): void
@@ -289,18 +297,22 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame(1, $this->noticesOf('Report A'));
     }
 
-    public function testResumeProgressCarriesTheNameOfTheResumeTool(): void
+    public function testReplayedCardTakesItsToolNameAndFinalStateFromTheToolResult(): void
     {
         $child = $this->launch();
         $this->path->modelSays($child, 'Report A');
         $this->resume('call-2', $this->agentId('call-1'));
-        $names = [];
-        foreach ($this->path->payloads($this->parent, 'tool_execution_update') as $update) {
-            $names[$update['tool_call_id']][] = $update['tool_name'];
-        }
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
 
-        $this->assertSame(['subagent'], array_values(array_unique($names['call-1'])));
-        $this->assertSame(['agent_resume'], array_values(array_unique($names['call-2'])));
+        $this->assertSame([], $this->path->payloads($this->parent, 'tool_execution_update'), 'Progress is not stored.');
+        $cards = [];
+        foreach (self::getContainer()->get(ChildRunTranscriptSnapshotProvider::class)->snapshot($this->parent)->transcriptBlocks as $block) {
+            if (TranscriptBlockKindEnum::ToolResult === $block->kind) {
+                $cards[$block->meta['tool_call_id']] = [$block->meta['tool_name'], $block->meta['subagent_progress']->status, $block->meta['subagent_progress']->agentRunId, $block->meta['subagent_final']];
+            }
+        }
+        $this->assertSame(['call-1' => ['subagent', 'completed', $child, true], 'call-2' => ['agent_resume', 'failed', $child, true]], $cards);
     }
 
     public function testStillCancellingChildIsNotPresentedAsCancelled(): void
@@ -332,7 +344,10 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->systemClock = Clock::get();
         Clock::set($this->time = new MockClock());
         SubagentPathHarness::writeAgentDefinition($this->isolatedCwd());
-        $this->path = new SubagentPathHarness(self::getContainer());
+        $this->path = new SubagentPathHarness($c = self::getContainer());
+        $c->set(DeferredSubagentBatchProgressDeliveryService::class, new DeferredSubagentBatchProgressDeliveryService(
+            $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true,
+        ));
         $this->parent = $this->path->startParent();
     }
 
@@ -384,7 +399,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
     /** @return list<string> child statuses shown on the parent's cards */
     private function shownStatuses(): array
     {
-        return array_column(array_column($this->path->payloads($this->parent, 'tool_execution_update'), 'subagent_progress'), 'status');
+        return array_map(static fn (RuntimeEvent $event): string => $event->payload['subagent_progress']['status'], $this->shown->drain($this->parent));
     }
 
     private function launchStatus(): string

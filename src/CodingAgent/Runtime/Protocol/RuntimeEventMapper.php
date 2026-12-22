@@ -375,6 +375,9 @@ final class RuntimeEventMapper
         if (true === ($details['refused'] ?? false)) {
             $payload['refused'] = true;
         }
+        if (\is_array($details['subagent_progress'] ?? null)) {
+            $payload['subagent_progress'] = $details['subagent_progress'];
+        }
 
         if (isset($p['duration_ms']) && \is_int($p['duration_ms'])) {
             $payload['duration_ms'] = $p['duration_ms'];

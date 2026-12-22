@@ -32,7 +32,8 @@ final readonly class DeferredSubagentBatchCompletionService
     ) {
     }
 
-    public function completeIfTerminal(DeferredSubagentBatchProjectionDTO $batch): void
+    /** @param array<string, mixed> $progress */
+    public function completeIfTerminal(DeferredSubagentBatchProjectionDTO $batch, array $progress): void
     {
         $projection = $batch->child()->childLifecycleProjection;
         if (null === $projection || !$projection->childStatus->isTerminal()) {
@@ -65,10 +66,12 @@ final readonly class DeferredSubagentBatchCompletionService
             presentation: $presentation,
             isError: false,
             errorEnvelope: null,
+            progress: $progress,
         );
     }
 
-    public function completeInterrupted(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind): void
+    /** @param array<string, mixed> $progress */
+    public function completeInterrupted(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind, array $progress): void
     {
         $identity = $this->identity($batch);
         // Interruption can precede the child's reservation; it then has no agent_id.
@@ -106,6 +109,7 @@ final readonly class DeferredSubagentBatchCompletionService
                 'error' => ['type' => ToolCallException::class, 'message' => $presentation, 'retryable' => false, 'hint' => null, ...$cancelled],
                 'details' => ['error_type' => ToolCallException::class, 'retryable' => false, 'hint' => null, ...$cancelled],
             ],
+            progress: $progress,
         );
     }
 

@@ -516,10 +516,9 @@ final class AcpSession
             $this->promptSubmitted = true;
         }
 
-        if (RuntimeEventTypeEnum::ToolExecutionOutputDelta->value === $event->type) {
-            // The subagent behind a call of the session may wait for a human: its run is read from here on.
-            $this->trackSubagent($event->payload['subagent_progress'] ?? null);
-        }
+        // The subagent behind a call of the session may wait for a human: its run is read from here on. The result
+        // of the call carries its last state.
+        $this->trackSubagent($event->payload['subagent_progress'] ?? null);
 
         if (RuntimeEventTypeEnum::HumanInputRequested->value === $event->type) {
             $this->ask($event);

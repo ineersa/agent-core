@@ -443,10 +443,8 @@ services:
   Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface:
     alias: Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink
 
-  Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Progress\SubagentProgressEventAppender:
+  Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService:
     arguments:
-      $commandBus: '@agent.command.bus'
-      $transientSink: '@Ineersa\CodingAgent\Runtime\Stream\StdoutRuntimeEventSink'
       $streamCommittedEventsToStdout: '%env(bool:HATFIELD_CONSUMER_STDOUT_EVENTS)%'
 
   # extension_agent permanent failures write transient JSONL via STDOUT from the
@@ -1108,8 +1106,7 @@ services:
   # messenger.yaml wires it on agent.execution.bus.
 
   # Subagent child-run stack: inherited agents context comes from owner-prepared
-  # immutable ExecuteToolCall launch context. Canonical parent progress is submitted
-  # to run_control; controller nonterminal progress remains transient.
+  # immutable ExecuteToolCall launch context.
   # SubagentChildLaunchInputFactory is resource-discovered / autowired.
 
   # ─── AGENT-05 Subagent tool storage routing ─────────────────────────
