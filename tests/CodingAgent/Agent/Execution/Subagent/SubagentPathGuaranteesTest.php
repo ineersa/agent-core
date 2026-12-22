@@ -411,6 +411,32 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-4', 'Report B');
     }
 
+    /** The repeated call failed after the child had started, and the wake-ups that would have said so are lost. */
+    public function testReservationWhoseChildAlreadyRunsIsNotMarkedFailed(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        while (!$this->path->awaitsModel($child)) {
+            $this->assertTrue($this->path->handleNext());
+            $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+        }
+        $this->path->failStatement('SELECT', 'WHERE parent_run_id = ? AND parent_tool_call_id = ?');
+        $this->path->redeliverTool();
+        $this->assertDelivered('call-2', 'database is locked', true);
+
+        $this->resume('call-3', $agentId, 'next task');
+        $this->assertDelivered('call-3', 'already in flight', true);
+        $this->path->modelSays($child, 'Report B');
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertStringContainsString('Report B', $this->retrieve('call-4', $agentId));
+
+        $this->resume('call-5', $agentId, 'next task');
+        $this->assertSame(['continue', 'next task'], $this->tasksGivenTo($child));
+    }
+
     public function testResumeCancelledBeforeItReachedTheChildLeavesTheChildAsItWas(): void
     {
         $child = $this->launch();

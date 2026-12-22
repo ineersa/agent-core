@@ -111,6 +111,13 @@ final readonly class DeferredSubagentBatchLifecycleService
             || null !== $this->deferredToolCompletionRepository->status($batch->lifecycleId) || $this->awaitsRegistration($batch)) {
             return false;
         }
+        // The message can have been sent before the call failed. A child that already works keeps its invocation, whose
+        // launch its next wake-up records. A continuation that still waits in the mailbox is refused after the failure.
+        $child = $batch->child();
+        $state = $this->childState($child);
+        if ($state->lastCommittedSeq > $child->childEventCursor && RunStatus::Queued !== $state->childStatus) {
+            return false;
+        }
         $this->batchRepository->applyLaunchFailure($batch->lifecycleId);
 
         return true;
