@@ -18,6 +18,7 @@ use Symfony\Component\Process\Process;
 use function Castor\run;
 
 require_once __DIR__.'/OwnedTemporaryDirectory.php';
+require_once __DIR__.'/qa_tmux.php';
 
 const REPORTS_DIR = __DIR__.'/../var/reports';
 
@@ -220,92 +221,129 @@ function maybe_reexec_castor_task_under_pi_bwrap(string $taskName): void
     exit($exitCode);
 }
 
+/** Peak use of a full check is documented in docs/test-artifacts.md; keep this above it. */
+const QA_CHECK_MIN_FREE_MIB = 1024;
+const QA_STANDALONE_MIN_FREE_MIB = 256;
+
+/** The system temporary base, or a clear failure: disposable QA files never fall back to the checkout. */
+function qa_system_temporary_base(string $projectRoot): string
+{
+    $configured = sys_get_temp_dir();
+    $base = realpath($configured);
+    if (false === $base || !is_dir($base) || !is_writable($base)) {
+        throw new \RuntimeException(\sprintf('The system temporary directory "%s" is missing or not writable. Set TMPDIR to a writable directory outside the checkout.', $configured));
+    }
+    if (Path::isBasePath($projectRoot, $base)) {
+        throw new \RuntimeException('QA system temporary directories must be outside the checkout.');
+    }
+
+    return $base;
+}
+
+function assert_qa_temporary_space(string $base, int $requiredMib): void
+{
+    $free = disk_free_space($base);
+    if (false !== $free && $free < $requiredMib * 1024 * 1024) {
+        throw new \RuntimeException(\sprintf('Not enough space for QA temporary files in "%s": %d MiB free, %d MiB needed. Free some space or set TMPDIR to a larger directory outside the checkout.', $base, (int) ($free / 1024 / 1024), $requiredMib));
+    }
+}
+
 /**
  * Initialize per-invocation QA resources for castor check().
  *
- * Sets process env via putenv() so command builders and child shells inherit
- * run-scoped report/tmp/cache/DB paths.  Returns the generated run id.
+ * Everything disposable lives in one private directory under the system
+ * temporary base; only reports stay in the checkout. Sets process env via
+ * putenv() so command builders and child shells inherit the run-scoped paths.
+ * Returns the generated run id.
  */
 function initialize_qa_check_run(bool $keepOverrides = false): string
 {
     $random = bin2hex(random_bytes(4));
     $id = sanitize_qa_run_id_segment(\sprintf('qa-%s-%d-%s', date('Ymd-His'), getmypid(), $random));
-
-    $reportsRel = 'var/reports/'.$id;
-    $tmpRel = 'var/tmp/'.$id;
-    $cacheRel = '.hatfield/cache-'.$id;
-    $dbFile = 'app_test-'.$id.'.sqlite';
-
-    $vars = [
-        'HATFIELD_QA_RUN_ID' => $id,
-        'HATFIELD_QA_REPORTS_DIR' => $reportsRel,
-        'HATFIELD_QA_TMP_DIR' => $tmpRel,
-        'HATFIELD_CACHE_DIR' => $cacheRel,
-        'HATFIELD_TEST_DATABASE_PATH' => $dbFile,
-    ];
-
-    if ($keepOverrides) {
-        // Preserve standalone shared/explicit DBs; only full check namespaces them.
-        unset($vars['HATFIELD_TEST_DATABASE_PATH']);
-    }
-    foreach ($vars as $name => $value) {
-        $existing = getenv($name);
-        if ($keepOverrides && 'HATFIELD_QA_RUN_ID' !== $name && false !== $existing && '' !== $existing) {
-            $value = $existing;
-        }
-        putenv($name.'='.$value);
-        $_ENV[$name] = $value;
-        $_SERVER[$name] = $value;
-    }
-
     $projectRoot = project_root_dir();
-    foreach ([$reportsRel, $tmpRel, $cacheRel, 'var/test'] as $relative) {
-        $path = $projectRoot.'/'.$relative;
-        if (!is_dir($path) && !mkdir($path, 0777, true) && !is_dir($path)) {
-            throw new \RuntimeException(\sprintf('Unable to create QA directory "%s".', $path));
-        }
+    $base = qa_system_temporary_base($projectRoot);
+
+    // Reclaim killed runs first: on a RAM-backed base they hold the space this run needs.
+    prune_completed_qa_reports($projectRoot);
+    // A nested run lives in the scope of the outer one, which already checked.
+    if (!getenv('HATFIELD_QA_RUN_ID')) {
+        assert_qa_temporary_space($base, $keepOverrides ? QA_STANDALONE_MIN_FREE_MIB : QA_CHECK_MIN_FREE_MIB);
     }
 
-    // The temporary scope consumes this allocation list on cleanup, not report expiry.
-    $allocations = $projectRoot.'/'.$tmpRel.'/.sqlite-databases';
-    if (realpath(\dirname($allocations)) !== \dirname($allocations) || is_link($allocations)) {
-        throw new \RuntimeException('Invalid QA database allocation scope.');
-    }
-    (new Filesystem())->dumpFile($allocations, $keepOverrides ? '' : $dbFile."\n");
-
-    if (Path::isBasePath($projectRoot, (string) realpath(sys_get_temp_dir()))) {
-        throw new \RuntimeException('QA system temporary directories must be outside the checkout.');
-    }
-    $anchor = (string) realpath((new Filesystem())->tempnam(sys_get_temp_dir(), $id.'-'));
-    if (file_exists($anchor.'.d') || is_link($anchor.'.d')) {
-        (new Filesystem())->remove($anchor);
+    $filesystem = new Filesystem();
+    $reports = $projectRoot.'/var/reports/'.$id;
+    $filesystem->mkdir($reports);
+    // Short on purpose: Unix socket paths below this directory are limited to 107 bytes.
+    $anchor = (string) realpath($filesystem->tempnam($base, 'qa-'.$random.'-'));
+    $os = $anchor.'.d';
+    if (file_exists($os) || is_link($os)) {
+        $filesystem->remove($anchor);
         throw new \RuntimeException('QA system temporary scope already exists.');
     }
-    (new Filesystem())->mkdir($anchor.'.d');
-    (new Filesystem())->dumpFile($projectRoot.'/'.$reportsRel.'/.os-temp', json_encode([$projectRoot, $anchor], \JSON_THROW_ON_ERROR));
+    $filesystem->mkdir($os, 0o700);
+    $filesystem->dumpFile($reports.'/.os-temp', json_encode([$projectRoot, $anchor, qa_pid_namespace(), (bool) getenv('HATFIELD_KEEP_TMP')], \JSON_THROW_ON_ERROR));
 
     // The allocator owns shutdown on exceptions and exit(), including full-check preflight.
-    register_shutdown_function(static function () use ($id, $projectRoot, $reportsRel): void {
-        if (!is_file($projectRoot.'/'.$reportsRel.'/.completed')) {
+    register_shutdown_function(static function () use ($id, $projectRoot, $reports): void {
+        if (!is_file($reports.'/.completed')) {
             complete_qa_run($id, $projectRoot);
         }
     });
 
+    $vars = [
+        'HATFIELD_QA_RUN_ID' => $id,
+        'HATFIELD_QA_REPORTS_DIR' => 'var/reports/'.$id,
+        'HATFIELD_CACHE_DIR' => $os.'/cache',
+        'HATFIELD_TEST_DATABASE_PATH' => $os.'/db/app_test.sqlite',
+    ];
+    if ($keepOverrides) {
+        // Caller paths are used, never owned. Children run in other directories, so resolve relative ones here.
+        foreach (['HATFIELD_QA_REPORTS_DIR' => null, 'HATFIELD_CACHE_DIR' => $projectRoot, 'HATFIELD_TEST_DATABASE_PATH' => $projectRoot.'/var/test'] as $name => $relativeTo) {
+            $existing = getenv($name);
+            if (false !== $existing && '' !== $existing) {
+                $vars[$name] = null === $relativeTo ? $existing : Path::makeAbsolute($existing, $relativeTo);
+            }
+        }
+    }
+    foreach ($vars as $name => $value) {
+        putenv($name.'='.$value);
+        $_ENV[$name] = $value;
+        $_SERVER[$name] = $value;
+    }
+    $filesystem->mkdir([$vars['HATFIELD_CACHE_DIR'], \dirname($vars['HATFIELD_TEST_DATABASE_PATH'])]);
+
     return $id;
+}
+
+/** Process ids only mean something inside one pid namespace; null when it cannot be read. */
+function qa_pid_namespace(): ?string
+{
+    $namespace = @readlink('/proc/self/ns/pid');
+
+    return false === $namespace ? null : $namespace;
+}
+
+/** @return array<array-key, mixed>|null */
+function qa_os_temporary_record(string $id, string $root): ?array
+{
+    $marker = $root.'/var/reports/'.$id.'/.os-temp';
+    $data = is_file($marker) && !is_link($marker) ? json_decode((string) file_get_contents($marker), true) : null;
+
+    return \is_array($data) ? $data : null;
 }
 
 /** Only allocation records from this worktree authorize an outside temporary scope. */
 function qa_os_temporary_directory(string $id, string $root): ?string
 {
-    $marker = $root.'/var/reports/'.$id.'/.os-temp';
-    $data = is_file($marker) && !is_link($marker) ? json_decode((string) file_get_contents($marker), true) : null;
-    if (!\is_array($data) || 2 !== \count($data) || ($data[0] ?? null) !== $root || !\is_string($data[1] ?? null)
-        || str_contains($data[1], "\0") || Path::canonicalize($data[1]) !== $data[1] || !Path::isAbsolute($data[1]) || Path::isBasePath($root, $data[1])
-        || !str_starts_with(basename($data[1]), $id.'-') || (file_exists($data[1]) && (!is_file($data[1]) || realpath($data[1]) !== $data[1])) || is_link($data[1])) {
+    $data = qa_os_temporary_record($id, $root);
+    $anchor = $data[1] ?? null;
+    if (($data[0] ?? null) !== $root || !\is_string($anchor)
+        || str_contains($anchor, "\0") || Path::canonicalize($anchor) !== $anchor || !Path::isAbsolute($anchor) || Path::isBasePath($root, $anchor)
+        || !str_contains(basename($anchor), substr($id, -8).'-') || (file_exists($anchor) && (!is_file($anchor) || realpath($anchor) !== $anchor)) || is_link($anchor)) {
         return null;
     }
-    $os = $data[1].'.d';
-    if ((file_exists($os) && (!is_file($data[1]) || !is_dir($os) || realpath($os) !== $os)) || is_link($os)) {
+    $os = $anchor.'.d';
+    if ((file_exists($os) && (!is_file($anchor) || !is_dir($os) || realpath($os) !== $os)) || is_link($os)) {
         return null;
     }
 
@@ -316,52 +354,68 @@ function qa_os_temporary_directory(string $id, string $root): ?string
 function complete_qa_run(string $id, string $root): void
 {
     assert_castor_check_run_no_process_leaks($id);
-    foreach ([$root.'/var/tmp/'.$id, qa_os_temporary_directory($id, $root)] as $temporary) {
-        if (!getenv('HATFIELD_KEEP_TMP') || null === $temporary || !is_dir($temporary)) {
-            continue;
-        }
-        // FIFOs and sockets are coordination resources, not persisted diagnostics.
-        $entries = (new Finder())->in($temporary)->ignoreDotFiles(false)->ignoreVCS(false)
-            ->filter(static fn (\SplFileInfo $entry): bool => $entry->isFile() || $entry->isDir() || $entry->isLink());
-        (new Filesystem())->mirror($temporary, $root.'/var/reports/'.$id.'/diagnostics/'.basename($temporary), iterator: $entries);
-    }
     (new Filesystem())->dumpFile($root.'/var/reports/'.$id.'/.completed', json_encode([$id, microtime(true)], \JSON_THROW_ON_ERROR));
-    prune_completed_qa_reports($root);
+    prune_completed_qa_reports($root, $id);
 }
 
-/** Only consume allocations from the completed scope, never enumerate shared var/test. */
-function cleanup_exact_qa_run_databases(string $id, string $root): void
+/**
+ * True only when a run that never completed is provably over.
+ *
+ * A sandboxed run shares the temporary base but sees other process ids, so a
+ * different or unknown pid namespace proves nothing. An existing owner pid may
+ * be reused; that is uncertain too, and the run is kept.
+ */
+function qa_run_was_interrupted(string $id, string $root): bool
 {
-    $allocations = $root.'/var/tmp/'.$id.'/.sqlite-databases';
-    $test = $root.'/var/test';
-    if (!is_file($allocations) || realpath($allocations) !== $allocations || realpath($test) !== $test) {
+    $namespace = qa_pid_namespace();
+    if (null === $namespace || (qa_os_temporary_record($id, $root)[2] ?? null) !== $namespace) {
+        return false;
+    }
+    // The leak check skips this process and its ancestors, but here they can be the run's surviving workers.
+    foreach (qa_check_run_protected_pids() as $pid) {
+        if (process_environ_has_qa_run_id($pid, $id)) {
+            return false;
+        }
+    }
+
+    return !file_exists('/proc/'.explode('-', $id)[3])
+        && [] === collect_qa_check_run_leaked_processes($id)
+        && [] === collect_qa_check_run_leaked_tmux_sessions($id);
+}
+
+/** Remove the recorded scope of a finished run, keeping a copy in its report when that run was asked to. */
+function reclaim_qa_os_temporary_directory(string $id, string $root): void
+{
+    $os = qa_os_temporary_directory($id, $root);
+    if (null === $os) {
         return;
     }
-
     $filesystem = new Filesystem();
-    foreach (explode("\n", $filesystem->readFile($allocations)) as $db) {
-        $worker = 1 === preg_match('/^app_test-'.$id.'(-(unit|tui))?-T\d+-P\d+\.sqlite$/D', $db);
-        if (!$worker && 'app_test-'.$id.'.sqlite' !== $db) {
-            continue;
-        }
-        if (is_link($test.'/'.$db)) {
-            continue;
-        }
-        $files = [$db, $db.'-wal', $db.'-shm', $db.'-journal'];
-        if ($worker) {
-            $files[] = '.bootstrap-migrate-'.hash('sha256', $db).'.lock';
-        }
-        foreach ($files as $file) {
-            $path = $test.'/'.$file;
-            if (!is_link($path) && is_file($path)) {
-                $filesystem->remove($path);
-            }
+    // Recorded by the run itself: any later run may be the one that reclaims it.
+    if (true === (qa_os_temporary_record($id, $root)[3] ?? null) && is_dir($os)) {
+        // FIFOs and sockets are coordination resources, not persisted diagnostics.
+        $entries = (new Finder())->in($os)->ignoreDotFiles(false)->ignoreVCS(false)
+            ->filter(static fn (\SplFileInfo $entry): bool => $entry->isFile() || $entry->isDir() || $entry->isLink());
+        $filesystem->mirror($os, $root.'/var/reports/'.$id.'/diagnostics/'.basename($os), iterator: $entries);
+    }
+    // Filesystem::remove() renames a directory away before emptying it. Empty this one in place, and remove
+    // the anchor that proves ownership last, so a later run can finish an interrupted removal.
+    if (is_dir($os)) {
+        $filesystem->remove(new \FilesystemIterator($os, \FilesystemIterator::CURRENT_AS_PATHNAME | \FilesystemIterator::SKIP_DOTS));
+    }
+    foreach ([$os, substr($os, 0, -2)] as $path) {
+        if (realpath($path) === $path) {
+            $filesystem->remove($path);
         }
     }
 }
 
-/** Recover completed-run residue and retain ten completed reports; unknown runs stay. */
-function prune_completed_qa_reports(string $root): void
+/**
+ * Reclaim completed and interrupted runs and retain ten completed reports; unknown runs stay.
+ *
+ * Only a failure to reclaim $currentId is thrown: another run must not fail this one.
+ */
+function prune_completed_qa_reports(string $root, ?string $currentId = null): void
 {
     $reports = $root.'/var/reports';
     if (realpath($reports) !== $reports) {
@@ -371,30 +425,38 @@ function prune_completed_qa_reports(string $root): void
     $lock->acquire(blocking: true);
     try {
         $completed = [];
-        foreach ((new Finder())->files()->in($reports)->depth(1)->ignoreDotFiles(false)->name('.completed') as $marker) {
-            $directory = $marker->getPath();
+        foreach ((new Finder())->directories()->in($reports)->depth(0)->name('/^qa-\d{8}-\d{6}-\d+-[a-f0-9]{8}$/D') as $entry) {
+            $directory = $entry->getPathname();
             $id = basename($directory);
-            if (realpath($directory) !== $directory || $marker->isLink()
-                || 1 !== preg_match('/^qa-\d{8}-\d{6}-\d+-[a-f0-9]{8}$/D', $id)) {
+            if (realpath($directory) !== $directory) {
                 continue;
             }
-            $data = json_decode((string) file_get_contents($marker->getPathname()), true);
-            if (!\is_array($data) || !array_is_list($data) || 2 !== \count($data) || $data[0] !== $id
-                || (!\is_int($data[1]) && !\is_float($data[1])) || !is_finite((float) $data[1])) {
+            $marker = $directory.'/.completed';
+            $finished = is_file($marker) && !is_link($marker);
+            $data = $finished ? json_decode((string) file_get_contents($marker), true) : null;
+            if ($finished && (!\is_array($data) || !array_is_list($data) || 2 !== \count($data) || $data[0] !== $id
+                || (!\is_int($data[1]) && !\is_float($data[1])) || !is_finite((float) $data[1]))) {
                 continue;
             }
             $os = qa_os_temporary_directory($id, $root);
             if ((file_exists($directory.'/.os-temp') || is_link($directory.'/.os-temp')) && null === $os) {
                 continue;
             }
-            cleanup_exact_qa_run_databases($id, $root);
-            cleanup_exact_qa_run_cache_roots($id, $root);
-            foreach ([$root.'/var/tmp/'.$id, $os, null === $os ? null : substr($os, 0, -2)] as $temporary) {
-                if (null !== $temporary && realpath($temporary) === $temporary) {
-                    (new Filesystem())->remove($temporary);
-                }
+            if (!$finished && (file_exists($marker) || is_link($marker) || null === $os || !is_file(substr($os, 0, -2)) || !qa_run_was_interrupted($id, $root))) {
+                continue;
             }
-            $completed[$directory] = $data[1];
+            try {
+                reclaim_qa_os_temporary_directory($id, $root);
+            } catch (\Throwable $e) {
+                if ($id === $currentId) {
+                    throw $e;
+                }
+                fwrite(\STDERR, \sprintf("QA run %s could not be reclaimed: %s\n", $id, $e->getMessage()));
+                continue;
+            }
+            if ($finished) {
+                $completed[$directory] = $data[1];
+            }
         }
         arsort($completed, \SORT_NUMERIC);
         (new Filesystem())->remove(\array_slice(array_keys($completed), 10));
@@ -425,33 +487,37 @@ function qa_test_home_settings_contents(): string
 }
 
 /**
- * Absolute path to an isolated HOME directory for this Castor invocation or check run.
+ * Private directory for disposable files: the scope of the current QA run, or one owned by this invocation.
  */
-function qa_test_home_dir(): string
+function qa_private_directory(): string
 {
-    static $resolved = null;
-    if (null !== $resolved) {
-        return $resolved;
+    $scope = qa_os_temporary_directory((string) getenv('HATFIELD_QA_RUN_ID'), project_root_dir());
+    if (null !== $scope) {
+        return $scope;
     }
 
-    $projectRoot = project_root_dir();
-    $runId = getenv('HATFIELD_QA_RUN_ID');
-    if (false !== $runId && '' !== trim((string) $runId)) {
-        $segment = sanitize_qa_run_id_segment((string) $runId);
-        $resolved = $projectRoot.'/var/tmp/'.$segment.'/qa-home';
-    } else {
-        // Outside a QA run nothing else removes this HOME, so the invocation owns it.
-        $owned = OwnedTemporaryDirectory::allocate($projectRoot.'/var/tmp/qa-home', 'pid-'.getmypid().'-'.bin2hex(random_bytes(8)), 0777);
+    // Outside a QA run nothing else removes this directory, so the invocation owns it.
+    static $owned = null;
+    if (null === $owned) {
+        $owned = OwnedTemporaryDirectory::allocate(qa_system_temporary_base(project_root_dir()), 'qa-pid-'.getmypid().'-'.bin2hex(random_bytes(8)), 0o700);
         register_shutdown_function(static function () use ($owned): void {
             try {
                 $owned->remove();
             } catch (\Throwable $e) {
-                fwrite(\STDERR, 'Standalone test HOME cleanup failed: '.$e->getMessage()."\n");
+                fwrite(\STDERR, 'Standalone QA directory cleanup failed: '.$e->getMessage()."\n");
             }
         });
-        $resolved = $owned->path;
     }
 
+    return $owned->path;
+}
+
+/**
+ * Absolute path to an isolated HOME directory for this Castor invocation or check run.
+ */
+function qa_test_home_dir(): string
+{
+    $resolved = qa_private_directory().'/home';
     $hatfieldDir = $resolved.'/.hatfield';
     if (!is_dir($hatfieldDir) && !mkdir($hatfieldDir, 0777, true) && !is_dir($hatfieldDir)) {
         throw new \RuntimeException(\sprintf('Unable to create QA test HOME directory "%s".', $hatfieldDir));
@@ -469,11 +535,10 @@ function qa_test_home_dir(): string
 }
 
 /**
- * Invocation-scoped Symfony cache root for standalone Castor test/migrate.
+ * Symfony cache root for Castor QA commands.
  *
- * Avoids shared `.hatfield/cache/test` when HATFIELD_CACHE_DIR is unset.
- * Reuses an already-set HATFIELD_CACHE_DIR (castor check run-scoped cache,
- * ParaTest worker override, or explicit caller) without allocating a new one.
+ * Reuses an already-set HATFIELD_CACHE_DIR (the QA run's own cache, ParaTest
+ * worker override, or explicit caller) without allocating a new one.
  */
 function qa_standalone_test_cache_dir(): string
 {
@@ -482,38 +547,24 @@ function qa_standalone_test_cache_dir(): string
         return (string) $existing;
     }
 
-    $projectRoot = project_root_dir();
-    $runId = getenv('HATFIELD_QA_RUN_ID');
-    if (false !== $runId && '' !== trim((string) $runId)) {
-        $segment = sanitize_qa_run_id_segment((string) $runId);
-        $resolved = '.hatfield/cache-'.$segment;
-    } else {
-        $resolved = '.hatfield/cache-test-pid-'.getmypid().'-'.bin2hex(random_bytes(8));
-    }
-
-    $path = $projectRoot.'/'.$resolved;
-    $standalone = false === $runId || '' === trim($runId);
-    if ($standalone && realpath($projectRoot.'/.hatfield') !== $projectRoot.'/.hatfield') {
-        throw new \RuntimeException('Standalone test cache requires a project-local .hatfield directory.');
-    }
-    if ($standalone) {
-        $owned = OwnedTemporaryDirectory::allocate(\dirname($path), basename($path), 0777);
-        register_shutdown_function(static function () use ($owned): void {
-            try {
-                $owned->remove();
-            } catch (\Throwable $e) {
-                fwrite(\STDERR, 'Standalone test cache cleanup failed: '.$e->getMessage()."\n");
-            }
-        });
-    } elseif (!is_dir($path) && !mkdir($path, 0777, true) && !is_dir($path)) {
-        throw new \RuntimeException(\sprintf('Unable to create standalone test cache directory "%s".', $path));
-    }
-
+    $resolved = qa_private_directory().'/cache';
+    (new Filesystem())->mkdir($resolved);
     putenv('HATFIELD_CACHE_DIR='.$resolved);
     $_ENV['HATFIELD_CACHE_DIR'] = $resolved;
     $_SERVER['HATFIELD_CACHE_DIR'] = $resolved;
 
     return $resolved;
+}
+
+/**
+ * bin/console for QA setup steps, started in the private directory.
+ *
+ * Booting it in the checkout would create logs, locks and caches in the
+ * developer's real .hatfield directory.
+ */
+function qa_console_command(string $arguments): string
+{
+    return 'env -C '.escapeshellarg(qa_private_directory()).' '.escapeshellarg(\PHP_BINARY).' '.escapeshellarg(project_root_dir().'/bin/console').' '.$arguments;
 }
 
 /**
@@ -2444,104 +2495,6 @@ function assert_castor_check_run_no_process_leaks(string $runId): void
 }
 
 /**
- * Delete only the exact-run Symfony/QA cache roots for this castor check.
- *
- * Removes `.hatfield/cache-$qaRunId`, legacy sibling worker roots
- * `.hatfield/cache-$qaRunId-paraT*`, and lane-scoped worker roots
- * `.hatfield/cache-$qaRunId-<lane>-T*` under the project root. Preserves the
- * persistent `.hatfield/cache`, generic `.hatfield/cache-paraT*`, other QA
- * run ids, absolute/external HATFIELD_CACHE_DIR values, and anything whose
- * basename is not an exact match for this run.
- *
- * Must only be called after exact-run process/tmux leak assertion succeeds.
- *
- * @return list<string> absolute paths that were removed
- */
-function cleanup_exact_qa_run_cache_roots(string $qaRunId, ?string $projectRoot = null): array
-{
-    $segment = sanitize_qa_run_id_segment($qaRunId);
-    // Refuse empty/collapsed ids that would match too broadly.
-    if ('' === $segment || ('qa-run' === $segment && 'qa-run' !== $qaRunId)) {
-        return [];
-    }
-
-    $root = $projectRoot ?? project_root_dir();
-    $rootReal = realpath($root);
-    if (false === $rootReal || !is_dir($rootReal)) {
-        return [];
-    }
-
-    $hatfieldDir = $rootReal.'/.hatfield';
-    if (!is_dir($hatfieldDir)) {
-        return [];
-    }
-
-    // Resolve once — loop-invariant parent guard for every candidate.
-    $hatfieldReal = realpath($hatfieldDir);
-    if (false === $hatfieldReal) {
-        return [];
-    }
-
-    $primaryBase = 'cache-'.$segment;
-    $legacyWorkerPattern = '/^'.preg_quote($primaryBase, '/').'-paraT[A-Za-z0-9._-]+$/';
-    $laneWorkerPattern = '/^'.preg_quote($primaryBase, '/').'-(?:unit|tui)-T[A-Za-z0-9._-]+$/';
-    $removed = [];
-
-    $entries = @scandir($hatfieldDir);
-    if (false === $entries) {
-        return [];
-    }
-
-    foreach ($entries as $entry) {
-        if ('.' === $entry || '..' === $entry) {
-            continue;
-        }
-
-        $isPrimary = $entry === $primaryBase;
-        $isWorker = 1 === preg_match($legacyWorkerPattern, $entry)
-            || 1 === preg_match($laneWorkerPattern, $entry);
-        if (!$isPrimary && !$isWorker) {
-            continue;
-        }
-
-        $candidate = $hatfieldDir.'/'.$entry;
-        if (!is_dir($candidate) && !is_link($candidate)) {
-            continue;
-        }
-
-        // Refuse paths that escape the project .hatfield tree (symlink escapes).
-        $candidateReal = realpath($candidate);
-        if (false === $candidateReal) {
-            // Dangling link or race — still only remove if basename-owned under .hatfield.
-            if (is_link($candidate)) {
-                remove_path_checked($candidate);
-                // Report absolute path consistently with real-dir removals.
-                $removed[] = $hatfieldReal.\DIRECTORY_SEPARATOR.$entry;
-            }
-
-            continue;
-        }
-
-        if (!str_starts_with($candidateReal, $hatfieldReal.\DIRECTORY_SEPARATOR)) {
-            continue;
-        }
-
-        if (basename($candidateReal) !== $entry) {
-            continue;
-        }
-
-        remove_path_checked($candidateReal);
-        $removed[] = $candidateReal;
-    }
-
-    if ([] !== $removed) {
-        echo 'QA run cache cleanup: removed '.\count($removed)." exact-run cache root(s) for HATFIELD_QA_RUN_ID={$segment}\n";
-    }
-
-    return $removed;
-}
-
-/**
  * ParaTest worker budget for check E2E lanes (conservative under parallel castor check).
  */
 function check_lane_paratest_processes(string $lane, int $default, int $max = 4): int
@@ -2625,7 +2578,6 @@ function dead_code_cache_root_dir(): string
  */
 function ensure_dead_code_symfony_container_xml(): string
 {
-    $root = project_root_dir();
     $cacheRoot = dead_code_cache_root_dir();
     $target = $cacheRoot.'/symfony-container.xml';
     // Kernel::getContainerClass() isolates generated classes by build directory.
@@ -2640,9 +2592,7 @@ function ensure_dead_code_symfony_container_xml(): string
     $cmd = qa_observability_env_command()
         .' HATFIELD_CACHE_DIR='.escapeshellarg($cacheRoot)
         .' APP_ENV=dev APP_DEBUG=1 '
-        .escapeshellarg(\PHP_BINARY).' '
-        .escapeshellarg($root.'/bin/console')
-        .' about --no-ansi --no-interaction';
+        .qa_console_command('about --no-ansi --no-interaction');
     $about = run_quiet_command($cmd);
     if (0 !== $about->getExitCode()) {
         $detail = trim($about->getErrorOutput()."\n".$about->getOutput());

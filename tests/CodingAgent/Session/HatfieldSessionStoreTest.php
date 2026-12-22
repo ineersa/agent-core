@@ -287,7 +287,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $id = $this->store->createSession('scratch', temporary: $temporary);
         $scratch = $this->store->resolveScratchDirectory($id);
         // The QA run's TMPDIR scope, never the user's temp directory.
-        $this->assertStringStartsWith((string) getenv('HATFIELD_QA_RUN_ID').'-', basename(\dirname($scratch)));
+        $this->assertStringStartsWith('qa-'.substr((string) getenv('HATFIELD_QA_RUN_ID'), -8).'-', basename(\dirname($scratch)));
         (new Filesystem())->dumpFile($scratch.'/kept.txt', 'kept');
         try {
             $this->store->deleteSession($id);

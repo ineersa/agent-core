@@ -11,7 +11,7 @@ declare(strict_types=1);
  * token to isolate:
  *
  *   1. The compiled Symfony cache directory (per worker).
- *   2. The SQLite test database (per worker).
+ *   2. The SQLite test database (per process, inside its HOME).
  *   3. HOME, whose built-in skills are replaced during discovery (per process).
  *
  * WHY PER-WORKER DBs ARE REQUIRED (not just WAL + DAMA):
@@ -35,7 +35,6 @@ require_once dirname(__DIR__).'/vendor/autoload.php';
 require_once __DIR__.'/CodingAgent/Support/ParaTestWorkerIsolation.php';
 
 use Ineersa\CodingAgent\Tests\Support\ParaTestWorkerIsolation;
-use Symfony\Component\Filesystem\Filesystem;
 
 // PHPUnit subprocesses inherit TEST_TOKEN, but cannot share the parent's
 // active DAMA transaction. Namespace the paired DBs and cache by process too.
@@ -45,16 +44,6 @@ $lane = getenv('HATFIELD_QA_LANE') ?: '';
 
 $root = dirname(__DIR__);
 
-// ── Per-worker (+ per-lane) DB path ──
-$dbPath = ParaTestWorkerIsolation::appDatabaseFilename($qaRunId, $lane, $token);
-// Register before creating even the migration lock. Concurrent lanes share the list.
-$allocations = $root.'/var/tmp/'.$qaRunId.'/.sqlite-databases';
-if ('' !== $qaRunId && is_file($allocations) && realpath($allocations) === $allocations) {
-    (new Filesystem())->appendToFile($allocations, $dbPath."\n", lock: true);
-}
-putenv("HATFIELD_TEST_DATABASE_PATH={$dbPath}");
-$_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
-
 // ── Isolated HOME for Symfony kernel (never use developer ~/.hatfield) ──
 $qaTestHome = ParaTestWorkerIsolation::createHome(getenv('HATFIELD_QA_TEST_HOME') ?: '');
 foreach (['HOME', 'HATFIELD_QA_TEST_HOME'] as $name) {
@@ -62,6 +51,12 @@ foreach (['HOME', 'HATFIELD_QA_TEST_HOME'] as $name) {
     $_ENV[$name] = $qaTestHome;
     $_SERVER[$name] = $qaTestHome;
 }
+
+// ── Per-process DB path ──
+// Absolute and inside the disposable HOME, so it is removed with the QA run.
+$dbPath = $qaTestHome.'/'.ParaTestWorkerIsolation::appDatabaseFilename($qaRunId, $lane, $token);
+putenv("HATFIELD_TEST_DATABASE_PATH={$dbPath}");
+$_ENV['HATFIELD_TEST_DATABASE_PATH'] = $dbPath;
 
 // ── Per-process container cache ──
 // Must be absolute: Kernel resolves a relative cache root against the runtime
@@ -78,47 +73,22 @@ $homeShell = 'HOME='.escapeshellarg($qaTestHome).' HATFIELD_QA_TEST_HOME='.escap
 // any test boots the Symfony kernel.  Failures here are fatal: a
 // worker with a missing schema will produce confusing errors.
 $phpBin = \PHP_BINARY;
-@mkdir($root.'/var/test', 0755, true);
 $cmd = sprintf(
-    '%s APP_ENV=test HATFIELD_TEST_DATABASE_PATH=%s HATFIELD_CACHE_DIR=%s %s %s/bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration 2>&1',
+    '%s APP_ENV=test HATFIELD_TEST_DATABASE_PATH=%s HATFIELD_CACHE_DIR=%s env -C %s %s %s/bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration 2>&1',
     $homeShell,
     escapeshellarg($dbPath),
     escapeshellarg($cacheDir),
+    // Booting in the checkout would write logs and locks to the developer's real .hatfield.
+    escapeshellarg($qaTestHome),
     $phpBin,
     escapeshellarg($root),
 );
-
-$lockPath = $root.'/var/test/.bootstrap-migrate-'.hash('sha256', $dbPath).'.lock';
-$lock = fopen($lockPath, 'c+b');
-if (false === $lock) {
-    fwrite(\STDERR, "ParaTest bootstrap (token={$token}): unable to open migrate lock\n");
-    exit(1);
-}
-
-// Bound lock wait and migrate subprocess independently of the outer 180s runner.
-// flock(LOCK_NB) + poll avoids indefinite wait if another worker dies mid-migrate.
-$lockDeadline = microtime(true) + 60.0;
-$gotLock = false;
-while (microtime(true) < $lockDeadline) {
-    if (flock($lock, \LOCK_EX | \LOCK_NB)) {
-        $gotLock = true;
-        break;
-    }
-    usleep(50_000);
-}
-if (!$gotLock) {
-    fclose($lock);
-    fwrite(\STDERR, "ParaTest bootstrap (token={$token}): migrate lock acquire timed out after 60s\n");
-    exit(1);
-}
 
 // Coreutils timeout bounds the migrate child independently of the test runner.
 $boundedCmd = 'timeout --kill-after=5s 60s sh -lc '.escapeshellarg($cmd);
 $output = [];
 $exitCode = 1;
 exec($boundedCmd, $output, $exitCode);
-flock($lock, \LOCK_UN);
-fclose($lock);
 
 if (0 !== $exitCode) {
     $detail = implode("\n", $output);

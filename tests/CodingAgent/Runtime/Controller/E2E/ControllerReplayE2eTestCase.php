@@ -107,8 +107,7 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
             'HOME' => $this->tempDir,
             // Give the subprocess its own isolated SQLite DB so
             // migrations run fresh (the parent PHPUnit migrated the
-            // shared test DB already).  The path is relative to
-            // %kernel.project_dir%/var/test/ per config/packages/test/doctrine.yaml.
+            // shared test DB already).
             'HATFIELD_CONTROLLER_TEST_DATABASE_PATH' => $this->tempDir.'/app_test-replay-'.$this->sessionId.'.sqlite',
             // The test wrapper sets $_SERVER identity without tagging signal-owned PIDs.
             'HATFIELD_REPLAY_SESSION_ID' => $this->sessionId,

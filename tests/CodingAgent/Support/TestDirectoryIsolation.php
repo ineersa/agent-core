@@ -10,8 +10,8 @@ use Symfony\Component\Filesystem\Path;
 /**
  * Shared temporary-directory creation and cleanup for tests.
  *
- * Provides static methods to create temporary directories under project
- * var/tmp/ or OS temp, scaffold .hatfield trees, and recursively remove
+ * Provides static methods to create temporary directories under the system
+ * temporary directory (the QA run's private scope), scaffold .hatfield trees, and recursively remove
  * trees with permission normalization for robust cleanup.
  *
  * All methods are static and safe to use from setUp/tearDown, try/finally
@@ -23,7 +23,9 @@ final class TestDirectoryIsolation
     private static array $owned = [];
 
     /**
-     * Create a temporary directory under the project's var/tmp/.
+     * Create a disposable project directory for a test.
+     *
+     * It lives in the QA run's system temporary scope, never in the checkout.
      *
      * Returns the full path, created with the given permissions.
      *
@@ -32,13 +34,7 @@ final class TestDirectoryIsolation
      */
     public static function createProjectTempDir(string $prefix = 'test', int $permissions = 0o750): string
     {
-        $projectDir = ProjectDir::get();
-        $temporary = Path::canonicalize('var/tmp/'.(getenv('HATFIELD_QA_RUN_ID') ?: ''));
-        if (!Path::isBasePath('var/tmp', $temporary)) {
-            throw new \InvalidArgumentException('QA temporary root must be project-local.');
-        }
-
-        return self::allocate($projectDir.'/'.$temporary, $prefix, $permissions);
+        return self::createOsTempDir($prefix, $permissions);
     }
 
     /**

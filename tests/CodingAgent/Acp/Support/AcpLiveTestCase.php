@@ -17,7 +17,6 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Tests\Support\ExtensionAgentCassetteConnection;
-use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\AssertionFailedError;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\HttpClient;
@@ -100,7 +99,7 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
             $connection['base_url'],
             'The task exported no connection of the operator (connection.yaml): run the scenarios with `castor test:acp-live`.',
         );
-        $this->assertConnectionIsPrivateToTheRun($capture, $runId);
+        $this->assertConnectionIsPrivateToTheRun($capture);
 
         // Set before the project of the scenario is created: its settings take the provider from here.
         $this->extraSettings['ai']['providers']['llama_cpp'] = $connection;
@@ -108,7 +107,7 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
         parent::setUp();
 
         // The project of the scenario, with the connection in its settings, is inside the run directory of this run.
-        $this->assertStringStartsWith(ProjectDir::get().'/var/tmp/'.$runId.'/', (string) realpath($this->tempDir));
+        $this->assertStringStartsWith(sys_get_temp_dir().'/', (string) realpath($this->tempDir));
     }
 
     protected function tearDown(): void
@@ -514,12 +513,12 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
     }
 
     /**
-     * The connection is a file of this run under var/, reached through no link: what the settings of a scenario
+     * The connection is a file in the private directory of this run (TMPDIR), reached through no link: what the settings of a scenario
      * carry never comes from, and never goes to, the settings of the operator.
      */
-    private function assertConnectionIsPrivateToTheRun(string $capture, string $runId): void
+    private function assertConnectionIsPrivateToTheRun(string $capture): void
     {
-        $this->assertStringStartsWith(ProjectDir::get().'/var/tmp/'.$runId.'/', $capture, 'The connection of the operator must be inside the directory of this run.');
+        $this->assertStringStartsWith(sys_get_temp_dir().'/', $capture, 'The connection of the operator must be inside the directory of this run.');
         $this->assertDirectoryExists($capture);
         $this->assertSame($capture, realpath($capture), 'The directory of the connection is not where it says.');
         $this->assertFileExists($capture.'/connection.yaml');

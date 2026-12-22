@@ -30,4 +30,4 @@
 
 `castor test:tui` ensures a PHAR for `TuiArtifactBootE2eTest`, but behavioral cases remain source-based. Run `castor phar:ensure` before snapshot updates when artifact boot is needed. Use `castor test --filter=PharSmokeTest` for focused packaged boot.
 
-Save ANSI snapshots with `saveAnsiSnapshot` under `var/reports/qa-*/diagnostics/`. Keep the latest 10 completed QA runs, regardless of result; unproved interrupted runs remain protected. Inspect collected events, session artifacts, controller stderr, and transport queues on failure.
+Save ANSI snapshots with `saveAnsiSnapshot` under `var/reports/qa-*/diagnostics/`. Keep the latest 10 completed QA runs, regardless of result; an interrupted run keeps its report, and its temporary directory until it is provably over. Inspect collected events, session artifacts, controller stderr, and transport queues on failure.

@@ -29,15 +29,21 @@ use Symfony\Component\Lock\Store\FlockStore;
 final class ExportCommandHandlerTest extends TestCase
 {
     private string $projectDir;
+    private string $previousCwd;
 
     protected function setUp(): void
     {
         $this->projectDir = sys_get_temp_dir().'/export-handler-test-'.bin2hex(random_bytes(8));
         mkdir($this->projectDir, 0777, true);
+
+        // Relative paths resolve against the working directory, which must not be the checkout.
+        $this->previousCwd = (string) getcwd();
+        chdir($this->projectDir);
     }
 
     protected function tearDown(): void
     {
+        chdir($this->previousCwd);
         $this->removeDir($this->projectDir);
     }
 

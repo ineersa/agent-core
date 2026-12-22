@@ -114,14 +114,20 @@ abstract class ControllerE2eTestCase extends TestCase
         // and the session-owned sqlite-queue paths.
         $qaCacheDir = getenv('HATFIELD_CACHE_DIR');
         if (false !== $qaCacheDir && '' !== trim($qaCacheDir)) {
-            // Castor initialize_qa_check_run / qa_standalone_test_cache_dir emit
-            // project-relative roots (e.g. .hatfield/cache-<id>). Kernel resolves
-            // relative HATFIELD_CACHE_DIR against runtime cwd, and controller
+            // Castor exports an absolute root, but a direct PHPUnit caller may set
+            // a project-relative one. Kernel resolves a relative
+            // HATFIELD_CACHE_DIR against runtime cwd, and controller
             // children use --cwd=<tempDir>, so forward an absolute path rooted at
             // the checkout that already owns the prewarmed cache.
             $env['HATFIELD_CACHE_DIR'] = Path::isAbsolute($qaCacheDir)
                 ? $qaCacheDir
                 : Path::makeAbsolute($qaCacheDir, $this->projectDir);
+        }
+
+        // Tags the controller tree as work of the Castor run, whose directory is kept while such a process lives.
+        $qaRunId = getenv('HATFIELD_QA_RUN_ID');
+        if (false !== $qaRunId && '' !== $qaRunId) {
+            $env['HATFIELD_QA_RUN_ID'] = $qaRunId;
         }
 
         return $env;

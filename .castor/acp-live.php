@@ -41,11 +41,7 @@ function test_acp_live(): void
 
     initialize_standalone_qa_run();
     // Inside the directory of this run: its finalizer removes that with the run, whatever ends the task.
-    $runId = getenv('HATFIELD_QA_RUN_ID');
-    if (!is_string($runId) || '' === $runId) {
-        throw new RuntimeException('The QA run of this task has no id.');
-    }
-    $private = OwnedTemporaryDirectory::allocate($root.'/var/tmp/'.$runId, 'acp-live-'.bin2hex(random_bytes(8)), 0700);
+    $private = OwnedTemporaryDirectory::allocate(\CastorTasks\qa_private_directory(), 'acp-live-'.bin2hex(random_bytes(8)), 0700);
     $private->assertOwned();
     $settings = $private->path.'/connection.yaml';
     file_put_contents($settings, Yaml::dump($connection));
@@ -57,7 +53,7 @@ function test_acp_live(): void
     try {
         // umask 077: the connection, the settings of every scenario and what they record stay private to the run.
         $prefix = 'umask 077; '.qa_observability_env_command().' APP_ENV=test ';
-        $migrate = run_test_db_migrate_bounded($prefix.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration');
+        $migrate = run_test_db_migrate_bounded($prefix.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration'));
         if (0 !== $migrate['exitCode']) {
             $failure = 'acp-live test database migration failed: '.$migrate['output'];
         }

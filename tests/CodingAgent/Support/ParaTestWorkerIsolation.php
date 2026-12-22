@@ -39,10 +39,10 @@ final class ParaTestWorkerIsolation
     public static function createHome(string $templateHome): string
     {
         $home = TestDirectoryIsolation::createProjectTempDir('qa-worker-home');
-        $temporaryRoot = realpath(ProjectDir::get().'/var/tmp');
+        $temporaryRoot = realpath(sys_get_temp_dir());
         $resolvedHome = realpath($home);
         if (false === $temporaryRoot || false === $resolvedHome || !str_starts_with($resolvedHome, $temporaryRoot.'/')) {
-            throw new \RuntimeException('Worker HOME must resolve inside the disposable project temporary directory.');
+            throw new \RuntimeException('Worker HOME must resolve inside the disposable system temporary directory.');
         }
         TestDirectoryIsolation::createHatfieldTree($resolvedHome);
         $template = $templateHome.'/.hatfield/settings.yaml';

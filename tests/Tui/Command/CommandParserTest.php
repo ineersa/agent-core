@@ -75,7 +75,8 @@ final class CommandParserTest extends TestCase
             $result = $this->parser->parse($path.' details');
 
             $this->assertInstanceOf(SlashCommand::class, $result);
-            $this->assertSame(substr($path, 1), $result->name);
+            // Command names are lower-cased; the system temporary path may not be.
+            $this->assertSame(strtolower(substr($path, 1)), $result->name);
             $this->assertSame('details', $result->args);
         } finally {
             TestDirectoryIsolation::removeDirectory($directory);

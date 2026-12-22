@@ -40,6 +40,7 @@ final class ReadFileToolTest extends TestCase
     private StackToolExecutionContextAccessor $contextAccessor;
     private ToolRuntime $toolRuntime;
     private string $tmpDir;
+    private string $previousCwd;
     private ReadFileTool $readFileTool;
 
     protected function setUp(): void
@@ -51,10 +52,15 @@ final class ReadFileToolTest extends TestCase
 
         // Output capping is handled centrally by tool-result processors.
         $this->readFileTool = new ReadFileTool($this->toolRuntime, $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir.'/output-cap')), $this->contextAccessor, static fn () => throw new \LogicException('Unused retention capability.'));
+
+        // Relative paths resolve against the working directory, which must not be the checkout.
+        $this->previousCwd = (string) getcwd();
+        chdir($this->tmpDir);
     }
 
     protected function tearDown(): void
     {
+        chdir($this->previousCwd);
         $this->rmDir($this->tmpDir);
     }
 

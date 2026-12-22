@@ -34,7 +34,7 @@ final class SessionScratchDirectoryTest extends IsolatedKernelTestCase
         // TMPDIR at a scope it allocated for this QA run; never run against the
         // real temp directory a user's sessions use.
         $run = (string) getenv('HATFIELD_QA_RUN_ID');
-        if ('' === $run || !str_starts_with(basename(sys_get_temp_dir()), $run.'-')) {
+        if ('' === $run || !str_starts_with(basename(sys_get_temp_dir()), 'qa-'.substr($run, -8).'-')) {
             $this->fail('The system temp directory is not the QA run scope: '.sys_get_temp_dir());
         }
 

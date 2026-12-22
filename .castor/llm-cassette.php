@@ -31,7 +31,7 @@ function llm_cassette_record(bool $mcp = false, bool $reasoning = false): void
     chmod($settings, 0600);
     try {
         $prefix = 'umask 077; '.qa_observability_env_command().' APP_ENV=test ';
-        $migrate = run_test_db_migrate_bounded($prefix.\PHP_BINARY.' bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration');
+        $migrate = run_test_db_migrate_bounded($prefix.\CastorTasks\qa_console_command('doctrine:migrations:migrate --no-interaction --allow-no-migration'));
         if (0 !== $migrate['exitCode']) {
             throw new RuntimeException('Cassette test database migration failed: '.$migrate['output']);
         }

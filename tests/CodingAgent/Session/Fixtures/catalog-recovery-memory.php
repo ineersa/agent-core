@@ -17,9 +17,9 @@ require dirname(__DIR__, 4).'/vendor/autoload.php';
 $count = (int) $argv[2];
 $directory = $argv[1].'/'.$count;
 TestDirectoryIsolation::createHatfieldTree($directory);
-$paths = TuiE2eDatabaseEnv::allocateIsolatedPaths(dirname(__DIR__, 4), $directory, 'catalog');
+$paths = TuiE2eDatabaseEnv::allocateIsolatedPaths($directory, 'catalog');
 foreach (['HATFIELD_CWD' => $directory, 'APP_SECRET' => 'test-secret',
-    'HATFIELD_TEST_DATABASE_PATH' => $paths['appEnv']] as $key => $value) {
+    'HATFIELD_TEST_DATABASE_PATH' => $paths['appAbsolute']] as $key => $value) {
     $_ENV[$key] = $value;
     putenv($key.'='.$value);
 }
