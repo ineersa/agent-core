@@ -164,8 +164,6 @@ final class ExecuteShellToolCallWorkerTest extends TestCase
                 $this->store->remember(
                     $toolCall->runId ?? 'missing-run',
                     $toolCall->toolCallId,
-                    'bash',
-                    null,
                     $result,
                 );
 

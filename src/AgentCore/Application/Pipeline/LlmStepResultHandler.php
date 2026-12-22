@@ -271,7 +271,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                 toolName: $toolCall['name'],
                 args: $toolCall['args'],
                 orderIndex: $toolCall['order_index'],
-                toolIdempotencyKey: $toolCall['tool_idempotency_key'],
                 mode: $policy['mode']->value,
                 timeoutSeconds: $policy['timeout_seconds'],
                 argSchema: $toolSchemas[$toolCall['name']] ?? null,

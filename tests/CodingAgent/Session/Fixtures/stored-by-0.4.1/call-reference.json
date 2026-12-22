@@ -1,0 +1,1 @@
+{"kind":"call","run_id":"3","turn_no":2,"step_id":"start-follow-up-39954521178667","attempt":1,"idempotency_key":"378debb920106e1dedc931bbc19b15b0d0d4cd53608190dff8aad33363d6e46a","tool_call_id":"chatcmpl-tool-9cf23cbe2bce6d0d","order_index":0,"tool_name":"bash","sha256":"3e5a518f75b5a300ed76d998d33f481e5e54dfe890b3c76bc62cd901432fa99d","bytes":1250}

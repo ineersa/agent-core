@@ -20,7 +20,6 @@ final readonly class ToolCall
         public ?string $runId = null,
         public ?ToolExecutionMode $mode = null,
         public ?int $timeoutSeconds = null,
-        public ?string $toolIdempotencyKey = null,
         public array $context = [],
     ) {
     }

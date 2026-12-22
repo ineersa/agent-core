@@ -24,7 +24,6 @@ final readonly class DeferredToolCompletionCorrelation
         public string $toolName,
         public array $arguments,
         public int $orderIndex,
-        public ?string $toolIdempotencyKey = null,
         public ?string $mode = null,
         public ?int $timeoutSeconds = null,
         public ?array $argSchema = null,

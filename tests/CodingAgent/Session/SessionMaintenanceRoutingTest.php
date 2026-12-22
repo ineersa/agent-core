@@ -1536,7 +1536,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $call = $this->executionMessage($container->get('messenger.transport.agent')->getSent()[$i]);
             $container->get(DeferredToolCompletionRepositoryInterface::class)->registerPending(new DeferredToolCompletionCorrelation(
                 $lifecycle, $run, $call->turnNo(), $call->stepId(), $call->attempt(), $call->idempotencyKey(), $call->toolCallId, $call->toolName, $call->args, $call->orderIndex,
-                $call->toolIdempotencyKey, $call->mode, $call->timeoutSeconds, argSchema: $call->argSchema, toolsRef: $call->toolsRef,
+                $call->mode, $call->timeoutSeconds, argSchema: $call->argSchema, toolsRef: $call->toolsRef,
             ));
             $identity = $factory->childIdentity($run, $toolId, 1);
             $childIds[] = $child = $identity['childRunId'];
