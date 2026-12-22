@@ -690,6 +690,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $resume = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue'));
         // The log can be read before the new follow-up or after its own completion.
         if ($completed) {
+            PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 2, 'agent_command_applied', ['kind' => 'follow_up', 'idempotency_key' => AgentResumeCommandReader::commandKey($child, $resume->deferredId)]));
             $end = PreparedEventStoreSeeder::append($store, RunEvent::forAppend($child, 2, 'agent_end', ['reason' => 'completed']));
         }
         $lifecycle->advance($resume->deferredId);

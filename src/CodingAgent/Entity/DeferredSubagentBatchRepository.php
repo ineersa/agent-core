@@ -162,7 +162,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     }
 
     /**
-     * Atomically applies the lifecycle projection of the invocation's child up to its last committed event.
+     * Atomically applies the lifecycle projection of the invocation's child up to its last committed event. Only the
+     * child's latest invocation may: a resume that is reserved meanwhile starts from the row as it is then.
      */
     public function applyBatchChildLifecycleProjection(
         string $batchLifecycleId,
@@ -175,11 +176,12 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         $terminal = $projection->childStatus->isTerminal();
         $em->getConnection()->transactional(function (Connection $conn) use ($batchLifecycleId, $projection, $expectedChildProjectionVersion, $expectedBatchProjectionVersion, $now, $terminal): void {
             $childAffected = $conn->executeStatement(
-                'UPDATE deferred_subagent_child SET child_lifecycle_projection = :projection, child_event_cursor = :cursor,
+                'UPDATE deferred_subagent_child AS child SET child_lifecycle_projection = :projection, child_event_cursor = :cursor,
                     terminal_completed_at = :terminal_at, terminal_status = :terminal_status,
                     updated_at = :now, projection_version = projection_version + 1
                  WHERE projection_version = :child_version
-                    AND (batch_lifecycle_id = :batch OR child_run_id = (SELECT resumed_child_run_id FROM deferred_subagent_batch WHERE lifecycle_id = :batch))',
+                    AND (batch_lifecycle_id = :batch OR child_run_id = (SELECT resumed_child_run_id FROM deferred_subagent_batch WHERE lifecycle_id = :batch))
+                    AND :batch = '.DeferredSubagentChildRepository::LATEST_INVOCATION,
                 [
                     'projection' => $this->serializer->serialize($projection, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
                     'cursor' => $projection->lastCommittedSeq,
@@ -294,6 +296,10 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         try {
             $conn->beginTransaction();
             $this->assertParentWaitsForCall($conn, $parentRunId, $parentTurnNo, $parentToolCallId);
+            // The call before this one can have written the row since its caller read the child's log. From here on it
+            // no longer writes it.
+            $resumeAfter = null === $childIntent->resumeAfterSequence ? null : max($childIntent->resumeAfterSequence,
+                (int) $conn->fetchOne('SELECT child_event_cursor FROM deferred_subagent_child WHERE child_run_id = ?', [$childIntent->childRunId]));
             $conn->insert('deferred_subagent_batch', [
                 'lifecycle_id' => $lifecycleId,
                 'parent_run_id' => $parentRunId,
@@ -306,7 +312,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                 'started_at' => null,
                 'resumed_child_run_id' => null === $childIntent->resumeAfterSequence ? null : $childIntent->childRunId,
                 'resume_task' => null === $childIntent->resumeAfterSequence ? '' : $childIntent->task,
-                'resume_after_sequence' => $childIntent->resumeAfterSequence,
+                'resume_after_sequence' => $resumeAfter,
                 'deadline_at' => $deadlineAt->format('Y-m-d H:i:s'),
                 'created_at' => $now,
                 'updated_at' => $now,

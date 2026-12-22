@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
@@ -748,6 +749,62 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('completed', $this->storedChildStatus());
     }
 
+    /**
+     * The resume has read the child's log when the late cancel of the timed-out call adds its refusal to it. The wake-up
+     * of that call then writes the ended child with a newer position than the resume knows.
+     */
+    #[TestWith([false], 'before the resume is reserved')]
+    #[TestWith([true], 'checked before the reservation, written after it')]
+    public function testResumeNeverTakesTheEndThatAnEarlierCallWritesLate(bool $writesAfterReservation): void
+    {
+        [$child, $cancel] = $this->childThatEndedBeforeTheCancelOfItsTimeout();
+        $worker = $this->resumeUpToItsReservation('call-2', $this->agentId('call-1'));
+
+        $bus = self::getContainer()->get('agent.command.bus');
+        $bus->dispatch(new Envelope($cancel, [new ReceivedStamp('run_control')]));
+        $this->assertCount(1, $this->path->payloads($child, 'agent_command_rejected'));
+        $wakeUp = $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+        $owner = new \Fiber(static fn () => $bus->dispatch(new Envelope($wakeUp, [new ReceivedStamp('run_control')])));
+        if ($writesAfterReservation) {
+            $this->path->runUntil($owner, 'ORDER BY resume.id DESC', 'Beginning transaction');
+            $this->path->runUntil($worker);
+            try {
+                $this->path->runUntil($owner);
+                $this->fail('The write of a call that is no longer the current one is refused.');
+            } catch (HandlerFailedException $refused) {
+                $this->assertInstanceOf(OptimisticLockException::class, $refused->getPrevious());
+            }
+            $bus->dispatch(new Envelope($wakeUp, [new ReceivedStamp('run_control')]));
+        } else {
+            $this->path->runUntil($owner);
+            $this->path->runUntil($worker);
+        }
+        $this->path->pump();
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-2', 'Report B');
+    }
+
+    /** The user can write to an ended child. What it does then, before it takes the task of the resume, is not the resume's. */
+    public function testResumeNeverTakesWhatTheChildDidBeforeItTookTheTask(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $worker = $this->resumeUpToItsReservation('call-2', $this->agentId('call-1'));
+        $this->path->runUntil($worker, 'INSERT INTO deferred_subagent_batch', 'FROM deferred_subagent_batch WHERE lifecycle_id');
+
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($child, new AgentMessage('user', [['type' => 'text', 'text' => 'a question of the user']]));
+        $this->path->pump();
+        $this->path->modelSays($child, 'Answer for the user');
+        $this->path->runUntil($worker);
+        $this->path->pump();
+        $this->assertSame([], $this->path->results($this->parent, 'call-2'));
+
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-2', 'Report B');
+    }
+
     public function testResumeThatArrivesWhileTheChildRunsTheNextOneIsRefused(): void
     {
         $child = $this->launch();
@@ -1108,9 +1165,34 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
     /**
      * The controller dies with everything it had queued or loaded, and a new one opens the session.
-     *
-     * @param \Closure(): void|null $first what another consumer does before the owner handles what is queued
      */
+    /** @return array{string, ApplyCommand} the child of `call-1`, and the cancel it has not received yet */
+    private function childThatEndedBeforeTheCancelOfItsTimeout(): array
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->assertTrue($this->path->handleNext());
+        $cancel = $this->path->takeOwnerMessage(ApplyCommand::class);
+        $this->path->pump();
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->path->modelSays($child, 'Report A', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        // The row stays behind the log: the wake-up of the child's last commit is lost.
+        $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+
+        return [$child, $cancel];
+    }
+
+    /** @return \Fiber<mixed, mixed, mixed, mixed> the tool worker, which has read the child's log and reserves next */
+    private function resumeUpToItsReservation(string $callId, string $agentId): \Fiber
+    {
+        $this->path->modelCalls($this->parent, [$callId => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $worker = $this->path->toolWorker();
+        $this->path->runUntil($worker, 'SELECT * FROM deferred_subagent_child WHERE child_run_id', 'FROM deferred_subagent_batch WHERE parent_run_id = ? AND parent_tool_call_id');
+
+        return $worker;
+    }
+
     private function restart(?\Closure $first = null): void
     {
         $_ENV['HATFIELD_SESSION_ID'] = $this->parent;

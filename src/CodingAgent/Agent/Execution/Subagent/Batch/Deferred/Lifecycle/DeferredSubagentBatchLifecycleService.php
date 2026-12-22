@@ -7,8 +7,10 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
@@ -119,7 +121,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         // The message can have been sent before the call failed. A child that already works keeps its invocation, whose
         // launch its next wake-up records. A continuation that still waits in the mailbox is refused after the failure.
         $child = $batch->child();
-        $state = $this->childState($child);
+        $state = $this->childState($child, $batch->lifecycleId);
         if ($state->lastCommittedSeq > $child->childEventCursor && RunStatus::Queued !== $state->childStatus) {
             return false;
         }
@@ -128,8 +130,12 @@ final readonly class DeferredSubagentBatchLifecycleService
         return true;
     }
 
-    /** The state of the child at the end of its event log: the stored one plus the events after it. Only reads. */
-    public function childState(DeferredSubagentChildProjectionDTO $child): DeferredChildRunLifecycleProjectionDTO
+    /**
+     * The state of the child at the end of its event log: the stored one plus the events after it. Only reads.
+     *
+     * For an invocation the child has not started, what it did before it took that task does not count.
+     */
+    public function childState(DeferredSubagentChildProjectionDTO $child, ?string $lifecycleId = null): DeferredChildRunLifecycleProjectionDTO
     {
         $stored = $child->childLifecycleProjection ?? new DeferredChildRunLifecycleProjectionDTO(
             childStatus: RunStatus::Running,
@@ -140,6 +146,13 @@ final readonly class DeferredSubagentBatchLifecycleService
             cacheInputTokens: 0 === $child->childEventCursor ? 0 : null,
         );
         $events = $this->eventStore->readAfterSeq($child->childRunId, $child->childEventCursor);
+        if (null !== $lifecycleId && RunStatus::Queued === $stored->childStatus) {
+            $task = AgentResumeCommandReader::commandKey($child->childRunId, $lifecycleId);
+            while ([] !== $events && RunEventTypeEnum::RunStarted->value !== $events[0]->type
+                && (RunEventTypeEnum::AgentCommandApplied->value !== $events[0]->type || $task !== ($events[0]->payload['idempotency_key'] ?? null))) {
+                array_shift($events);
+            }
+        }
 
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
     }
@@ -193,7 +206,7 @@ final readonly class DeferredSubagentBatchLifecycleService
             return $batch;
         }
         try {
-            $projection = $this->childState($child);
+            $projection = $this->childState($child, $batchLifecycleId);
         } catch (\Throwable $exception) {
             if (null !== $batch->terminalCompletionEnqueuedAt || (null === $batch->interruptionKind && !$this->isOverdue($batch))) {
                 throw $exception;
@@ -217,7 +230,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         if ($projection->lastCommittedSeq === $child->childEventCursor || RunStatus::Queued === $projection->childStatus) {
             return $batch;
         }
-        // The child belongs to its latest invocation. Checked after the read, which then holds nothing of a later one.
+        // The child belongs to its latest invocation. The write checks that too; an earlier one stops here on its retry.
         if ($batchLifecycleId !== $this->childRepository->findLatestLifecycleId($child->childRunId)) {
             return $batch;
         }
