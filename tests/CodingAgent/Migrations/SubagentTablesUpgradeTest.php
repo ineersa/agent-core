@@ -8,11 +8,16 @@ use DoctrineMigrations\Version20261222185225;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\AgentResumeConsumptionPolicy;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -55,6 +60,16 @@ final class SubagentTablesUpgradeTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame([[$resumedChild['task'], $resumedChild['child_run_id']]], array_map(
             static fn (array $row): array => [$row['task'], $row['child_run_id']], $batches->findOwnedChildStatuses('1', includeHistory: true),
         ));
+
+        // A continuation that waits in a child's mailbox during the upgrade runs, unless its call was interrupted.
+        $continuation = static fn (string $child, string $lifecycleId): PendingCommand => new PendingCommand(
+            $child, CoreCommandKind::FollowUp, hash('sha256', $child.'|agent-resume-'.$lifecycleId),
+            ['message' => ['role' => 'user', 'content' => [], 'metadata' => ['agent_task' => ['artifact_id' => 'agent']]]],
+        );
+        $policy = self::getContainer()->get(AgentResumeConsumptionPolicy::class);
+        $running = $runningChild['child_run_id'];
+        $this->assertNull($policy->prepare(new RunState($running, RunStatus::Completed), $continuation($running, $unfinished)));
+        $this->assertNotNull($policy->prepare(new RunState($resumedChild['child_run_id'], RunStatus::Completed), $continuation($resumedChild['child_run_id'], $resume)));
 
         // Old children have no agent_id. The unfinished call, whose deadline passed, still gets its one result.
         $children = self::getContainer()->get(DeferredSubagentChildRepository::class);
