@@ -3,6 +3,15 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.4.2 (2026-12-21)
+
+### Fixed
+
+- **Hatfield 360:** when a background job ends after its turn, the script count is
+  reported as unknown for five seconds or until the next turn starts, so a lead
+  does not get an idle notice with the interim reply before the job's result is
+  handled.
+
 ## 0.4.1 (2026-12-21)
 
 ### Added

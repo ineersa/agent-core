@@ -187,7 +187,7 @@ final class Hatfield360ExtensionTest extends TestCase
         $clock->modify('+4 seconds');
         $this->jobs = 0;
         $extension->onBackgroundJob(new BackgroundJobEndedEvent('42', '42', 'bash:1'));
-        $this->assertSame(0, $this->snapshot($extension)['backgroundScripts']);
+        $this->assertNull($this->snapshot($extension)['backgroundScripts']);
         $this->poll($extension, 0, 0);
         $this->assertNull($this->snapshot($extension)['activeSubagents']);
         $clock->modify('+1 second');
@@ -207,6 +207,41 @@ final class Hatfield360ExtensionTest extends TestCase
         $clock->modify('+5 seconds');
         $this->poll($extension, 0, 0);
         $this->assertSame(0, $this->snapshot($extension)['activeSubagents']);
+    }
+
+    public function testFinishedScriptIsUnknownUntilItsResultStartsATurnOrTheWindowEnds(): void
+    {
+        $clock = new MockClock();
+        $extension = $this->extension($clock);
+        $counts = fn (): array => array_intersect_key($this->snapshot($extension), ['activeSubagents' => true, 'backgroundScripts' => true]);
+        $this->jobs = 2;
+        $extension->onTurnStarted(new TurnStartedEvent('42', 1, null));
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 2));
+        $this->assertSame(['activeSubagents' => null, 'backgroundScripts' => 2], $counts());
+        $clock->modify('+5 seconds');
+        $this->poll($extension, 0, 2);
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => 2], $counts());
+        $this->poll($extension, 0, 1);
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => 1], $counts(), 'A running script is always reported.');
+
+        // The job's end event and an idle poll both observe the drop.
+        $this->jobs = 0;
+        $extension->onBackgroundJob(new BackgroundJobEndedEvent('42', '42', 'bash:1'));
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => null], $counts());
+        $clock->modify('+4999 milliseconds');
+        $this->poll($extension, 0, 0);
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => null], $counts());
+        $clock->modify('+1 millisecond');
+        $this->poll($extension, 0, 0);
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => 0], $counts(), 'Without a new turn the zero count follows the window.');
+
+        $this->poll($extension, 0, 1);
+        $this->poll($extension, 0, 0);
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => null], $counts());
+        $extension->onTurnStarted(new TurnStartedEvent('42', 3, null));
+        $this->assertSame(['activeSubagents' => 0, 'backgroundScripts' => 0], $counts());
+        $extension->onTurnCompleted(new TurnCompletedEvent('42', 4));
+        $this->assertSame(['activeSubagents' => null, 'backgroundScripts' => 0], $counts(), 'The new turn cancelled the window.');
     }
 
     public function testPollsAreThrottledToTheIdleSampleInterval(): void
