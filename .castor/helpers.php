@@ -604,7 +604,9 @@ function qa_test_home_shell_prefix(): string
 //   HATFIELD_PHAR_PATH        — Override the PHAR output file path
 //                                (absolute, or project-root-relative).
 //   HATFIELD_PHAR_STAGING_DIR — Override the production Composer staging
-//                                parent (absolute path).
+//                                parent (absolute path). Defaults to the
+//                                private directory of the QA run or of this
+//                                invocation, in the system temporary directory.
 //   HATFIELD_PHAR_BOX_BIN     — Override the Box binary (defaults to
 //                                tools/phar/vendor/bin/box when the isolated
 //                                toolchain is present).
@@ -612,8 +614,8 @@ function qa_test_home_shell_prefix(): string
 /** Default project-root-relative PHAR output path. */
 const HATFIELD_PHAR_PATH_DEFAULT = 'var/tmp/phar/hatfield.phar';
 
-/** Default project-root-relative staging directory. */
-const HATFIELD_PHAR_STAGING_DIR_DEFAULT = 'var/tmp/phar-build';
+/** Peak use of one build is documented in docs/phar-packaging.md; keep this above it. */
+const HATFIELD_PHAR_STAGING_MIN_FREE_MIB = 320;
 
 /** Default project-root-relative directory for session-owned PHAR copies. */
 const HATFIELD_PHAR_SESSION_COPIES_DIR_DEFAULT = 'var/tmp/phar/sessions';
@@ -652,9 +654,14 @@ function hatfield_phar_path(): string
 }
 
 /** Allocate a disposable child; the configured parent is never cleanup authority. */
-function allocate_phar_staging(string $root, ?string $override): OwnedTemporaryDirectory
+function allocate_phar_staging(?string $override): OwnedTemporaryDirectory
 {
-    $parent = null !== $override && '' !== $override ? $override : $root.'/'.HATFIELD_PHAR_STAGING_DIR_DEFAULT;
+    if (null !== $override && '' !== $override) {
+        $parent = $override;
+    } else {
+        $parent = qa_private_directory();
+        assert_qa_temporary_space($parent, HATFIELD_PHAR_STAGING_MIN_FREE_MIB);
+    }
 
     return OwnedTemporaryDirectory::allocate($parent, 'source-'.bin2hex(random_bytes(8)));
 }
@@ -2011,7 +2018,7 @@ function phar_compile(string $root): string
     }
 
     $override = getenv('HATFIELD_PHAR_STAGING_DIR');
-    $staging = allocate_phar_staging($root, false === $override ? null : $override);
+    $staging = allocate_phar_staging(false === $override ? null : $override);
     try {
         // An unsuccessful compile must not leave a stale successful-looking PHAR.
         phar_remove_artifact_and_marker($pharPath);
