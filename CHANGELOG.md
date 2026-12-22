@@ -3,6 +3,16 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Upgrade notes
+
+- Before upgrading, stop every running Hatfield session in the project and back
+  up `.hatfield/state.sqlite`. The first start migrates this database. Hatfield
+  0.4.2 and older cannot open it afterwards: they exit with a `no such column` or
+  `has no column named` error, and a session left open in an older version loses
+  its next prompt. To downgrade, restore the backup.
+
 ## 0.4.2 (2026-12-21)
 
 ### Fixed
