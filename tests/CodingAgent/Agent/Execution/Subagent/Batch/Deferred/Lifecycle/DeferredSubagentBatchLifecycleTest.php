@@ -252,7 +252,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             runState: new RunState($parent, RunStatus::Cancelling, turnNo: 1),
         ));
         $this->assertCount(2, $actions);
-        $this->assertEquals(new ClaimParentCancellationDTO($lifecycle), $actions[0]->message);
+        $this->assertEquals(new ClaimParentCancellationDTO($parent), $actions[0]->message);
         $this->assertEquals(new DeliverDeferredSubagentBatchLifecycleMessage($lifecycle), $actions[1]);
 
         // Non-cancelling status does not dispatch

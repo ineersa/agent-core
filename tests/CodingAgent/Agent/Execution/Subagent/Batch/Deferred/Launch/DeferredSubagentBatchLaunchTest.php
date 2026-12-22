@@ -40,9 +40,11 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReader;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Cli\HatfieldToolsContextBuilder;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
@@ -63,7 +65,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 {
     public function testRetryConvergesOnSameIdentitiesWithoutSecondStartAndRejectsMismatchedIntent(): void
     {
-        $parentRunId = 'parent-batch-4a-2';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-4a-2');
         $toolCallId = 'call-batch-4a-2';
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
         $lifecycleId = $identityFactory->batchLifecycleId($parentRunId, $toolCallId);
@@ -103,7 +105,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testRedeliveryKeepsTheReservedModelAndLevelWhenResolutionWouldNowDiffer(): void
     {
-        $parentRunId = 'parent-batch-redelivery-identity';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-redelivery-identity');
         $toolCallId = 'call-batch-redelivery-identity';
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->once())->method('start')->willReturnCallback(static fn ($input) => $input->runId);
@@ -124,7 +126,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testRuntimeStartFailureCancelsItsRunningChildAndBlocksDuplicateRetry(): void
     {
-        $parentRunId = 'parent-batch-runtime-failure';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-runtime-failure');
         $toolCallId = 'call-batch-runtime-failure';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
@@ -159,7 +161,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testSingleInvocationLaunchesExactlyOneChild(): void
     {
-        $parentRunId = 'parent-batch-single-4d1';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-single-4d1');
         $toolCallId = 'call-batch-single-4d1';
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
 
@@ -188,7 +190,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testToolModelAndReasoningAreRecordedOnTheChildAndItsStartedRun(): void
     {
-        $parentRunId = 'parent-batch-override';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-override');
         $toolCallId = 'call-batch-override';
         $definition = new AgentDefinitionDTO(
             name: 'pinned',
@@ -224,7 +226,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testRuntimeStartFailureDoesNotCancelAnEndedChild(): void
     {
-        $parentRunId = 'parent-batch-terminal-guard';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-terminal-guard');
         $toolCallId = 'call-batch-terminal-guard';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
@@ -246,7 +248,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testAFailingAbortIsLoggedAndTheLaunchFailureIsStillReported(): void
     {
-        $parentRunId = 'parent-batch-abort-failure';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-abort-failure');
         $toolCallId = 'call-batch-abort-failure';
         $child = (new DeferredSubagentBatchIdentityFactory())->childIdentity($parentRunId, $toolCallId);
         $states = self::getContainer()->get(RunOperationalProjectionRepository::class);
@@ -274,7 +276,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
     #[DataProvider('launchFailuresWithABrokenLogger')]
     public function testAFailingAbortLoggerDoesNotHideTheLaunchFailure(string $phase, string $extension, string $expectedMessage): void
     {
-        $parentRunId = 'parent-abort-logger-'.$phase;
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-abort-logger-'.$phase);
         $toolCallId = 'call-abort-logger-'.$phase;
         $agentRunner = $this->createStub(AgentRunnerInterface::class);
         $agentRunner->method('start')->willThrowException(new \RuntimeException('original start failure'));
@@ -323,7 +325,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testPreparationFailureLeavesFailedInvocationAndNoStarts(): void
     {
-        $parentRunId = 'parent-batch-prep';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-prep');
         $toolCallId = 'call-batch-prep';
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->never())->method('start');
@@ -373,7 +375,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
     public function testLaunchSkipsPrepareAndStartWhenInterruptionIntentAlreadyPersisted(): void
     {
-        $parentRunId = 'parent-batch-interrupt-before-launch';
+        $parentRunId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('parent-batch-interrupt-before-launch');
         $toolCallId = 'call-batch-interrupt-before-launch';
         $identityFactory = new DeferredSubagentBatchIdentityFactory();
         $lifecycleId = $identityFactory->batchLifecycleId($parentRunId, $toolCallId);
@@ -435,7 +437,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('Agent "nonexistent-agent" is not available');
-        $this->withToolContext('parent-unknown-agent', 'call-missing', static fn () => $service->launch('nonexistent-agent', 'Do something'));
+        $this->withToolContext(self::getContainer()->get(HatfieldSessionStore::class)->createSession('unknown agent'), 'call-missing', static fn () => $service->launch('nonexistent-agent', 'Do something'));
     }
 
     /**
@@ -508,6 +510,7 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
         self::getContainer()->get(RunOperationalProjectionRepository::class)->replace(
             new RunState($parentRunId, RunStatus::Running),
         );
+        ChildRunFixture::registeredCall(self::getContainer(), $parentRunId, $toolCallId, 2);
         $accessor = self::getContainer()->get(StackToolExecutionContextAccessor::class);
         $context = new ToolContext(
             runId: $parentRunId,

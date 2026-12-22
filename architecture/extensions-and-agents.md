@@ -212,6 +212,13 @@ neither alone nor together with the next resume.
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.
 
+The claim runs inside the transaction that commits the parent's cancel and selects the
+waiting invocations itself, except those whose child had already ended. A tool worker
+that passed its cancellation check earlier can still be about to reserve one. The
+reservation therefore checks in its own transaction that the parent is not cancelled
+and that the call's tool batch is still open. SQLite serializes the two transactions,
+so an invocation is either claimed by the cancel or never reserved.
+
 A call whose worker died can get a result without ever registering, for example the
 ordinary cancelled result of its parent. Once the call is no longer part of the
 parent's current step, the invocation only records its outcome, so the child can be

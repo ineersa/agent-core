@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Support;
 
+use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
+use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
@@ -40,6 +44,16 @@ final class ChildRunFixture
         PreparedEventStoreSeeder::appendMany($container->get(SessionRunEventStore::class), [
             RunEvent::forAppend($parentRunId, $turnNo, 'turn_advanced', ['turn_no' => $turnNo, 'step_id' => 'step']),
             RunEvent::forAppend($parentRunId, $turnNo, 'llm_step_completed', ['assistant_message' => ['role' => 'assistant', 'tool_calls' => [['id' => $toolCallId]]]]),
+        ]);
+    }
+
+    /** The parent's step has a registered batch, in which this call has no result yet. */
+    public static function registeredCall(ContainerInterface $container, string $parentRunId, string $toolCallId, int $turnNo = 1): void
+    {
+        $batches = $container->get(ToolBatchStoreInterface::class);
+        $stepId = 'step-'.$toolCallId;
+        TestToolBatchRegistration::register(new ToolBatchCollector($batches), $batches, $parentRunId, $turnNo, $stepId, [
+            new ExecuteToolCall($parentRunId, $turnNo, $stepId, 1, $toolCallId, $toolCallId, 'subagent', [], 0),
         ]);
     }
 

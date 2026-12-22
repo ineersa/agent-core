@@ -33,7 +33,7 @@ final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements 
             return [];
         }
 
-        $actions = [];
+        $ended = $wakeUps = [];
         foreach ($this->batchRepository->findUnfinishedHeadersByParentRunId($context->runId) as $header) {
             if (null !== $header->backgroundedAt) {
                 // Its call already has a result. The child keeps running under its own deadline.
@@ -42,7 +42,9 @@ final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements 
             // Read before the parent's transaction opens. A child that ended before this commit keeps its own
             // outcome, also when its wake-up was lost or still waits in the queue behind this one.
             try {
-                $ended = $this->lifecycle->childEnded($header->lifecycleId);
+                if ($this->lifecycle->childEnded($header->lifecycleId)) {
+                    $ended[] = $header->lifecycleId;
+                }
             } catch (\Throwable $exception) {
                 // Intentional local degradation: a child log that cannot be read must not stop the parent's own
                 // cancellation. Without a readable outcome the child counts as running and is cancelled.
@@ -55,14 +57,12 @@ final readonly class DeferredSubagentBatchParentCancelHookSubscriber implements 
                     'exception_class' => $exception::class,
                     'error' => $exception->getMessage(),
                 ]);
-                $ended = false;
             }
-            if (!$ended) {
-                $actions[] = new DispatchLocalMetadataMessageDTO(new ClaimParentCancellationDTO($header->lifecycleId));
-            }
-            $actions[] = new DeliverDeferredSubagentBatchLifecycleMessage($header->lifecycleId);
+            $wakeUps[] = new DeliverDeferredSubagentBatchLifecycleMessage($header->lifecycleId);
         }
 
-        return $actions;
+        // The claim selects the invocations itself, inside the transaction. A tool worker can reserve one after the
+        // look above; it needs no wake-up here, because its registration or the parent's next cancel commit sends one.
+        return [new DispatchLocalMetadataMessageDTO(new ClaimParentCancellationDTO($context->runId, $ended)), ...$wakeUps];
     }
 }

@@ -32,7 +32,7 @@ final class CoordinationActionSerializationTest extends IsolatedKernelTestCase
             new MarkCommandAppliedDTO('run', 'source-key'),
             new RegisterToolBatchDTO('run', 7, 'step', [$call], ['call' => 0], [], ['call' => true]),
             new DeliverDeferredSubagentBatchLifecycleMessage('lifecycle'),
-            new DispatchLocalMetadataMessageDTO(new ClaimParentCancellationDTO('lifecycle')),
+            new DispatchLocalMetadataMessageDTO(new ClaimParentCancellationDTO('parent', ['ended'])),
         ];
         foreach ($actions as $action) {
             $encoded = $serializer->encode(new Envelope($action));

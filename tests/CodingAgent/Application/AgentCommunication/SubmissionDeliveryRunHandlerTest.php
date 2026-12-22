@@ -36,6 +36,7 @@ use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
@@ -176,6 +177,7 @@ final class SubmissionDeliveryRunHandlerTest extends IsolatedKernelTestCase
         $delivery = $this->accept($f);
         $result = $c->get(SubmissionDeliveryRunHandler::class)->handle($delivery, $f->childState);
         $this->commit($f->childState, $result);
+        ChildRunFixture::registeredCall($c, $f->parent, 'resume');
         $c->get(DeferredSubagentBatchRepository::class)->reserveBatch('later-resume', $f->parent, 1, 'resume', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'new task', 'model', 'medium', resumeAfterSequence: 1));
         $boundary = $c->get(CommandMailboxPolicy::class)->applyPendingTurnStartCommands($result->nextState);
         Assert::assertSame('agent_command_rejected', $boundary->eventSpecs[0]['type']);

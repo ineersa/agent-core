@@ -101,6 +101,7 @@ use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
@@ -712,6 +713,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
             $row = $c->get(DeferredSubagentChildRepository::class)->findByChildRunId($child);
             $intent = new DeferredSubagentBatchChildIntentDTO($child, $row->artifactId, 'scout', 'New work.', 'llama_cpp_test/test', 'medium', resumeAfterSequence: 1);
             $batches = $c->get(DeferredSubagentBatchRepository::class);
+            ChildRunFixture::registeredCall($c, $run, 'resume', 2);
             $batches->reserveBatch($next, $run, 2, 'resume', 0, Clock::get()->now()->modify('+1 hour'), $intent);
             $batches->applyLaunchSuccessState($next, Clock::get()->now());
         });

@@ -13,6 +13,7 @@ use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use PHPUnit\Framework\Assert;
+use Psr\Log\AbstractLogger;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -42,6 +43,7 @@ final class SubagentPathHarness
     private array $toolDeliveries = [];
 
     private OwnerQueueTransport $owner;
+    private SqlBreakpoint $sql;
 
     public function __construct(private ContainerInterface $container)
     {
@@ -155,14 +157,49 @@ final class SubagentPathHarness
             }
         };
         $queued ? $this->owner->afterSend = $hook : $this->owner->beforeSend = $hook;
-        $envelope = $this->receive('tool') ?? Assert::fail('No tool call is queued.');
-        $this->toolDeliveries[] = $delivery = $envelope->with(new ReceivedStamp('tool'));
-        $worker = new \Fiber(fn () => $this->container->get('agent.execution.bus')->dispatch($delivery));
+        $worker = $this->toolWorker();
         $worker->start();
         Assert::assertTrue($worker->isSuspended(), 'The tool worker never sent '.$message.'.');
         $this->owner->beforeSend = $this->owner->afterSend = null;
         unset($worker);
         gc_collect_cycles();
+    }
+
+    /** The queued tool call in its worker, not started yet. */
+    public function toolWorker(): \Fiber
+    {
+        $envelope = $this->receive('tool') ?? Assert::fail('No tool call is queued.');
+        $this->toolDeliveries[] = $delivery = $envelope->with(new ReceivedStamp('tool'));
+
+        return new \Fiber(fn () => $this->container->get('agent.execution.bus')->dispatch($delivery));
+    }
+
+    /**
+     * Runs a process of the session up to the moment just before it sends these SQL statements, in this order, or
+     * just after it queues an owner message of these classes. Without one it runs to its end.
+     *
+     * The other processes can commit meanwhile, unless the process has an open transaction: all of them share one
+     * connection. The test needs the {@see SqlLoggingKernel}.
+     *
+     * @param \Fiber<mixed, mixed, mixed, mixed> $process
+     */
+    public function runUntil(\Fiber $process, string ...$moments): void
+    {
+        foreach ($moments as $moment) {
+            $this->sql->breakpoint = $moment;
+            $this->owner->afterSend = static function (object $sent) use ($moment): void {
+                if ($sent instanceof $moment) {
+                    \Fiber::suspend();
+                }
+            };
+            $process->isStarted() ? $process->resume() : $process->start();
+            $this->sql->breakpoint = $this->owner->afterSend = null;
+            Assert::assertTrue($process->isSuspended(), 'The process never reached '.$moment.'.');
+        }
+        if ([] === $moments) {
+            $process->isStarted() ? $process->resume() : $process->start();
+            Assert::assertTrue($process->isTerminated());
+        }
     }
 
     /**
@@ -218,6 +255,10 @@ final class SubagentPathHarness
         $this->container = $container;
         // The application binds ClockInterface to the native clock, so Clock::set() alone does not reach its services.
         $container->set(NativeClock::class, Clock::get());
+        $this->sql = new SqlBreakpoint();
+        if ($container->has('test.sql_logger')) {
+            $container->set('test.sql_logger', $this->sql);
+        }
         $container->set('messenger.transport.run_control', $this->owner = new OwnerQueueTransport(null, Clock::get()));
     }
 
@@ -273,5 +314,19 @@ final class OwnerQueueTransport extends InMemoryTransport
         null === $this->afterSend || ($this->afterSend)($envelope->getMessage());
 
         return $sent;
+    }
+}
+
+/** @internal Suspends the current fiber just before it sends a statement that contains the text. */
+final class SqlBreakpoint extends AbstractLogger
+{
+    public ?string $breakpoint = null;
+
+    public function log($level, \Stringable|string $message, array $context = []): void
+    {
+        if (null !== $this->breakpoint && null !== \Fiber::getCurrent() && str_contains($context['sql'] ?? $message, $this->breakpoint)) {
+            $this->breakpoint = null;
+            \Fiber::suspend();
+        }
     }
 }

@@ -6,12 +6,14 @@ namespace Ineersa\CodingAgent\Application\Message\DTO;
 
 use Symfony\Component\Validator\Constraints as Assert;
 
-/** The cancelled parent run no longer waits for this invocation. Written with the parent's own commit. */
+/** The cancelled parent run no longer waits for its foreground children. Written with the parent's own commit. */
 final readonly class ClaimParentCancellationDTO
 {
     public function __construct(
         #[Assert\NotBlank]
-        public string $lifecycleId,
+        public string $parentRunId,
+        /** @var list<string> invocations whose child ended before this commit, so its own outcome is delivered */
+        public array $endedLifecycleIds = [],
     ) {
     }
 }

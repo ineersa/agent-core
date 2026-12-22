@@ -15,12 +15,14 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Delive
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
+use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -469,6 +471,73 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report C');
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function lateReservations(): iterable
+    {
+        foreach (['subagent', 'agent_resume'] as $tool) {
+            foreach (['while the parent commits its cancel', 'after that commit', 'in the next turn'] as $moment) {
+                yield $tool.' '.$moment => [$tool, $moment];
+            }
+        }
+    }
+
+    /** The worker passed its cancellation checkpoint before the cancel, and reserves the invocation later. */
+    #[DataProvider('lateReservations')]
+    public function testParentCancelCatchesACallThatIsReservedLate(string $tool, string $moment): void
+    {
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        $call = ['subagent', ['agent' => 'scout', 'task' => 'inspect']];
+        if ('agent_resume' === $tool) {
+            $this->path->modelSays($this->launch(), 'Report A');
+            $call = ['agent_resume', ['agent_id' => $this->agentId('call-1'), 'task' => 'continue']];
+        }
+        $this->path->modelCalls($this->parent, ['call-2' => $call]);
+        $worker = $this->path->toolWorker();
+        // The second lookup belongs to the reservation, just before its transaction.
+        $lookup = 'WHERE parent_run_id = ? AND parent_tool_call_id = ?';
+        $this->path->runUntil($worker, $lookup, $lookup);
+        $reservations = static fn (): array => $db->fetchAllAssociative("SELECT interruption_kind, outcome FROM deferred_subagent_batch WHERE parent_tool_call_id = 'call-2'");
+        $this->assertSame([], $reservations());
+
+        $runner->cancel($this->parent);
+        if ('while the parent commits its cancel' === $moment) {
+            $parentCommit = new \Fiber(fn () => $this->path->handleNext());
+            // Between the look for waiting calls and the transaction.
+            $this->path->runUntil($parentCommit, 'terminal_completion_enqueued_at IS NULL', 'FROM run_operational_state');
+            $this->path->runUntil($worker, 'subagent' === $tool ? StartRun::class : ApplyCommand::class);
+            $this->path->runUntil($parentCommit);
+            $this->assertSame([['interruption_kind' => 'parent_cancelled', 'outcome' => null]], $reservations(), 'The commit of the cancel claims the call.');
+        } else {
+            $this->path->pump();
+            if ('in the next turn' === $moment) {
+                // The queue gives the call of the slow worker to another one, which ends the cancelled turn.
+                $this->path->redeliverTool();
+                $runner->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+                $this->path->pump();
+                $this->assertTrue($this->path->awaitsModel($this->parent));
+            }
+        }
+        $this->path->runUntil($worker);
+        $this->path->pump();
+        $this->assertDelivered('call-2', 'cancel', true);
+
+        if ('while the parent commits its cancel' === $moment) {
+            $child = $this->childRunId();
+            if ('subagent' === $tool) {
+                $this->assertStopRequested($child);
+                $this->path->modelSays($child, 'Too late');
+            }
+            $this->assertFalse($this->path->awaitsModel($child));
+            $this->assertSame('subagent' === $tool ? 'cancelled' : 'completed', $this->storedChildStatus(), 'A claimed continuation never starts.');
+            $this->assertSame([['interruption_kind' => 'parent_cancelled', 'outcome' => 'cancelled']], $reservations());
+        } else {
+            $this->assertSame([], $reservations(), 'Nothing is reserved for a call that nobody waits for.');
+            $this->assertSame('subagent' === $tool ? 0 : 1, (int) $db->fetchOne('SELECT COUNT(*) FROM run_operational_state WHERE parent_run_id = ?', [$this->parent]), 'No child starts.');
+            $this->assertSame('subagent' === $tool ? [] : ['completed'], $db->fetchFirstColumn('SELECT terminal_status FROM deferred_subagent_child'));
+        }
+    }
+
     /** The redelivered call cannot tell whether the child has the continuation. The child does, so it must stay supervised. */
     #[DataProvider('abandonments')]
     public function testResumeSentBeforeACrashStaysSupervisedWhenItsEvidenceIsUnreadable(bool $parentCancel): void
@@ -586,6 +655,11 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
             $c->get(DeferredSubagentBatchProgressSnapshotFactory::class), $c->get(NormalizerInterface::class), $this->shown = new RecordingRuntimeEventSink(), true,
         ));
         $this->parent = $this->path->startParent();
+    }
+
+    protected static function createKernel(array $options = []): Kernel
+    {
+        return new SqlLoggingKernel('test', false);
     }
 
     /**

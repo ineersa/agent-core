@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
@@ -30,6 +31,7 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
         Assert::assertSame($first->identity, $outcome->deferredId);
         Assert::assertEquals($first, $f->prepare());
         Assert::assertNotSame($first->identity, $f->prepare(text: 'Different guidance')->identity);
+        ChildRunFixture::registeredCall(self::getContainer(), $f->parent, 'resume-call');
         self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('new-resume', $f->parent, 1, 'resume-call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'new task', 'model', 'medium', resumeAfterSequence: 1));
         $f->append($f->parent, 4, 1, 'llm_step_completed', ['assistant_message' => ['tool_calls' => [['id' => 'resume-call'], ['id' => 'steer']]]]);
         // The resume is the child's current invocation; no run generation is invented.

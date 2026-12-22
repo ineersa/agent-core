@@ -286,6 +286,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
 
         try {
             $conn->beginTransaction();
+            $this->assertParentWaitsForCall($conn, $parentRunId, $parentTurnNo, $parentToolCallId);
             $conn->insert('deferred_subagent_batch', [
                 'lifecycle_id' => $lifecycleId,
                 'parent_run_id' => $parentRunId,
@@ -408,6 +409,22 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /**
+     * Every foreground invocation the parent still waits for, whether or not its commit knew it. Runs in the
+     * transaction that makes the parent's cancel durable; {@see reserveBatch()} adds none after it.
+     *
+     * @param list<string> $endedLifecycleIds
+     */
+    public function claimParentCancellation(string $parentRunId, array $endedLifecycleIds): void
+    {
+        $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_batch SET interruption_kind = ?, updated_at = ?, projection_version = projection_version + 1
+             WHERE parent_run_id = ? AND interruption_kind IS NULL AND terminal_completion_enqueued_at IS NULL
+                AND backgrounded_at IS NULL AND launch_status <> ? AND lifecycle_id NOT IN (SELECT value FROM json_each(?))',
+            [DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $this->clock->now()->format('Y-m-d H:i:s'), $parentRunId, DeferredSubagentBatchLaunchStatusEnum::Failed->value, json_encode($endedLifecycleIds, \JSON_THROW_ON_ERROR)],
+        );
+    }
+
     /** First claim wins. A settled invocation cannot be interrupted any more. */
     public function claimInterruption(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
     {
@@ -515,5 +532,23 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             parentModel: $row['parent_model'],
             backgroundedAt: null === $row['backgrounded_at'] ? null : new \DateTimeImmutable($row['backgrounded_at']),
         );
+    }
+
+    /**
+     * The tool checked for a cancel before it prepared this call. The parent can have been cancelled since, or even
+     * have gone on to another turn. Write transactions are serialized, so the answer holds until this one commits.
+     */
+    private function assertParentWaitsForCall(Connection $conn, string $parentRunId, int $parentTurnNo, string $parentToolCallId): void
+    {
+        $gone = $conn->fetchOne(
+            'SELECT 1 FROM run_operational_state parent WHERE parent.run_id = :run AND (parent.status IN (:cancelled) OR NOT EXISTS (
+                SELECT 1 FROM tool_batch_call c JOIN tool_batch b ON b.run_id = c.run_id AND b.turn_no = c.turn_no AND b.step_id = c.step_id
+                WHERE c.run_id = :run AND c.turn_no = :turn AND c.tool_call_id = :call AND b.finalized = 0))',
+            ['run' => $parentRunId, 'turn' => $parentTurnNo, 'call' => $parentToolCallId, 'cancelled' => [RunStatus::Cancelling->value, RunStatus::Cancelled->value]],
+            ['cancelled' => ArrayParameterType::STRING],
+        );
+        if (false !== $gone) {
+            throw new ToolCallException('The parent run no longer waits for this call. It was cancelled.', retryable: false);
+        }
     }
 }
