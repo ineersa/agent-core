@@ -52,8 +52,13 @@ completion waits for at least five seconds with no new main turn, zero unsettled
 children, and no observed attention request. During that delay the snapshot
 withholds the zero-child count; on the first poll at or after the deadline,
 Hatfield refreshes child inventory before reporting completion. Observed new
-work, attention, or unknown child inventory invalidates the delay. Scripts remain
-informational, and selecting a session does not replay past completions.
+work, attention, or unknown child inventory invalidates the delay. Running scripts
+do not extend it, and selecting a session does not replay past completions.
+
+A finished job's result usually starts the next turn. When the last known running
+script of a completed turn ends, the snapshot therefore reports an unknown script
+count (`null`) for five seconds or until a new turn starts, then 0. Running scripts
+are always reported, and the subagent count is not affected.
 
 The extension API does not expose queued handoffs or steering intent. The delay
 covers handoffs that become observable during the window, but a handoff taking

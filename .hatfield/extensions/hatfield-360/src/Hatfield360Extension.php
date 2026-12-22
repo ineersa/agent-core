@@ -85,6 +85,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
     private ?array $schedules = null;
     private ?\DateTimeImmutable $completionDue = null;
     private bool $completionReleased = false;
+    private ?\DateTimeImmutable $scriptsDue = null;
     /** @var list<array{request: string, id: string, reason: string}> */
     private array $waits = [];
     /** Overflow cannot be resolved by uncorrelated input; keep it until the response ends or the selection changes.
@@ -627,6 +628,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         $session = $this->session;
         $due = $this->completionDue;
         $confirm = $polled && null !== $due && $this->clock->now() >= $due;
+        $previousScripts = $this->background?->backgroundScripts;
         if (null !== $session) {
             if ($session->getSessionId() !== $sessionId) {
                 $this->background = null;
@@ -684,6 +686,18 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
             } else {
                 $this->completionDue ??= $this->clock->now()->modify('+5 seconds');
             }
+        }
+        // A finished job's result usually starts the next turn. Until it does, a zero
+        // script count would settle the completed turn with its interim reply.
+        if (!$completed || $scripts > 0) {
+            $this->scriptsDue = null;
+        } elseif ($previousScripts > 0) {
+            $this->scriptsDue = $this->clock->now()->modify('+5 seconds');
+        } elseif (null !== $this->scriptsDue && $this->clock->now() >= $this->scriptsDue) {
+            $this->scriptsDue = null;
+        }
+        if (null !== $this->scriptsDue) {
+            $scripts = null;
         }
         // Desktop completion is inferred from the snapshot itself, not a separate notice.
         if ($completed && 0 === $children && !$this->completionReleased) {
