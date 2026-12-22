@@ -99,10 +99,18 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
         assert.equal(r4.code, 0, r4.stderr);
         assert.equal(r4.stdout, '');
 
+        // A message sent into the running turn is first visible at its Stop.
+        const sentDuringTurn = [
+            JSON.stringify({ type: 'USER_INPUT', content: 'Build it' }),
+            JSON.stringify({ type: 'PLANNER_RESPONSE', content: '' }),
+            JSON.stringify({ type: 'USER_INPUT', content: 'Also lint' }),
+        ];
+        writeFileSync(transcript, sentDuringTurn.join('\n') + '\n');
         const r5 = await runHook(env, JSON.stringify({
             hookEventName: 'Stop',
             conversationId: CONV_ID,
             rootConversationId: CONV_ID,
+            lastUserInput: 'Also lint',
             terminationReason: 'NO_TOOL_CALL',
             fullyIdle: true,
             error: '',
@@ -117,7 +125,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
 
         // Simulated agentapi wake-up: PLANNER_RESPONSE was appended, no new USER_INPUT.
         writeFileSync(transcript, [
-            JSON.stringify({ type: 'USER_INPUT', content: 'Build it' }),
+            ...sentDuringTurn,
             JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Done!' }),
         ].join('\n') + '\n');
         const r7 = await runHook(env, JSON.stringify({
@@ -125,7 +133,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             conversationId: CONV_ID,
             rootConversationId: CONV_ID,
             invocationNum: 0,
-            lastUserInput: 'Build it',
+            lastUserInput: 'Also lint',
             modelName: 'gemini-4-neon-high',
             transcriptPath: transcript,
         }));
@@ -143,6 +151,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
             'input.requested',
             'session.snapshot',
             'input.resolved',
+            'prompt.submitted',
             'turn.ended',
             'session.snapshot',
             'notification',
@@ -156,7 +165,7 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
         }
         const firstSnap = received[0];
         assert.equal('reasoning' in firstSnap, false, 'First snapshot before negotiation must omit reasoning');
-        const finalSnap = received[10];
+        const finalSnap = received[11];
         assert.equal(finalSnap.provider, 'agy');
         assert.equal(finalSnap.turn.status, 'completed');
         assert.equal(finalSnap.turn.response, 'Done!');
@@ -166,12 +175,13 @@ test('hook.mjs sends ordered v1 status and worker events over Unix socket and em
         assert.equal(finalSnap.reasoning, null);
         assert.deepEqual(finalSnap.context, { usedTokens: 2000, windowTokens: null });
 
-        const turnEnded = received[9];
+        assert.equal(received[9].text.text, 'Also lint');
+        const turnEnded = received[10];
         assert.equal(turnEnded.reason, 'completed');
         assert.equal(turnEnded.response.text, 'Done!');
         assert.equal(turnEnded.pendingWork, false);
 
-        const notif = received[11];
+        const notif = received[12];
         assert.equal(notif.title, 'Build done');
         assert.equal(notif.body, 'All green');
     } finally {

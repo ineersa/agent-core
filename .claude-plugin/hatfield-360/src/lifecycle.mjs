@@ -80,7 +80,6 @@ function select(previous, hook, sequence) {
 
 function startTurn(state, id, trigger = {}) {
     state.turn = { id, status: 'working', ...trigger };
-    state.midTurnPrompt = false;
     state.scripts = null;
     state.waits = {};
     state.tools = {};
@@ -101,7 +100,10 @@ export function observe(previous, hook, secret) {
     // Claude runs UserPromptSubmit once per message. One queued until the turn ended then
     // starts its own turn, whose first hook here is a tool call or the end of the turn.
     if (state?.session === session && !state.ended && state.midTurnPrompt === true && state.turn.status !== 'working' &&
-        hook.agent_id == null && uuid(prompt) && prompt !== state.turn.id && ['PreToolUse', 'Stop', 'StopFailure'].includes(event)) startTurn(state, prompt);
+        hook.agent_id == null && uuid(prompt) && prompt !== state.turn.id && ['PreToolUse', 'Stop', 'StopFailure'].includes(event)) {
+        startTurn(state, prompt);
+        state.midTurnPrompt = false;
+    }
     if (event === 'SessionStart' && hook.agent_id == null) {
         state = select(previous, hook, sequence);
         if (!state) return null;
@@ -131,13 +133,15 @@ export function observe(previous, hook, secret) {
     } else if (!uuid(prompt)) return null;
     else if (event === 'UserPromptSubmit') {
         if (prompt === state.turn?.id) {
-            if (state.turn.status !== 'working') return null;
-            // A message that arrives during a turn carries that turn's prompt ID. It is
-            // only reported: the turn, its waits, tools and schedules stay as they are.
+            // A message that arrives during a turn, or while its Stop hooks run, carries that
+            // turn's prompt ID. It is only reported: the turn, even a completed one, its
+            // waits, tools and schedules stay as they are.
             state.midTurnPrompt = true;
             state.sequence = sequence;
             return { state, kind, refreshTitle, registrySampled };
         }
+        // Keeps midTurnPrompt: a new ID here can also be a message sent during a queued
+        // message's turn that no hook has reported yet, and it can start one more turn.
         startTurn(state, prompt, scheduledRun(state, hook, secret, now) ? { trigger: 'schedule' } : {});
         refreshTitle = true;
     } else if (state.turn?.id !== prompt || state.turn.status !== 'working') return null;
