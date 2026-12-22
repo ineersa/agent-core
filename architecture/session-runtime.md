@@ -104,9 +104,10 @@ Output-cap artifacts live under `<cwd>/.hatfield/tmp/output-cap/run-<sha256(run_
 on every controller start (including resume) and shutdown; ordinary turn
 completion/cancellation does not. Replay never reads these artifacts. A
 first-use stale sweep older than the internal 24-hour retention
-is a crash fallback, not archival storage. It removes only hashed run scopes and
-legacy `YYYYMMDD-<hex>.txt` files; unknown root entries and symlinks are left for
-operator review.
+is a crash fallback, not archival storage. It removes only hashed run scopes;
+unknown root entries and symlinks are left for operator review. Saved text is
+named by its content and reused within a run, because the LLM-boundary hook caps
+the same stored message again on every request. Streamed captures get random names.
 
 Sources: [RunCommit](../src/AgentCore/Application/Pipeline/RunCommit.php),
 [session store](../src/CodingAgent/Session/HatfieldSessionStore.php),

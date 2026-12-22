@@ -17,6 +17,7 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\OutputCap;
 use Ineersa\CodingAgent\Tool\OutputCapToolResultProcessor;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Lock\LockFactory;
@@ -69,6 +70,41 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertStringNotContainsString($rawBinary, $saved);
         $this->assertStringContainsString('"path":"'.$this->tmpDir.'/audio.wav"', $saved);
         $this->assertStringContainsString('audio/wav, 800 bytes', $saved);
+    }
+
+    /** @param array<string, mixed> $raw */
+    #[DataProvider('mcpEnvelopeCases')]
+    public function testOversizedMcpTextIsSavedOnceUnlessTheEnvelopeAddsData(array $raw, string $text, bool $savedOnce): void
+    {
+        $payloads = $this->createStub(ToolPayloadStoreInterface::class);
+        $processor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads);
+        $mapped = McpResultMapperFixture::create($payloads)->map($raw, new ToolContext('test-run', 1, 'call-1', 'mcp_fixture', new NullCancellationToken(), null));
+
+        $processed = $processor->process($mapped, new ToolCall('call-1', 'mcp_fixture', [], 0, runId: 'test-run'));
+
+        $this->assertNull($processed->structuredContent);
+        $envelope = json_encode($mapped->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
+        $this->assertStringEqualsFile($processed->details['output_cap']['saved_path'], $savedOnce ? $text : $text."\n".$envelope);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string, bool}> */
+    public static function mcpEnvelopeCases(): iterable
+    {
+        $long = str_repeat('m', 200);
+        $block = ['type' => 'text', 'text' => $long];
+        $value = ['payload' => $long];
+        $json = json_encode($value, \JSON_THROW_ON_ERROR);
+
+        yield 'text only' => [['content' => [$block], 'isError' => false], $long, true];
+        yield 'several text blocks' => [['content' => [$block, ['type' => 'text', 'text' => 'end']], 'isError' => false], $long."\nend", true];
+        yield 'error text' => [['content' => [$block], 'isError' => true], $long, true];
+        yield 'structured value repeated as text' => [['content' => [['type' => 'text', 'text' => $json]], 'isError' => false, 'structuredContent' => $value], $json, true];
+        yield 'structured value only' => [['content' => [], 'isError' => false, 'structuredContent' => $value], $json, true];
+        yield 'different structured value' => [['content' => [$block], 'isError' => false, 'structuredContent' => ['id' => 'abc']], $long, false];
+        yield 'annotated block' => [['content' => [$block + ['annotations' => ['audience' => ['user']]]], 'isError' => false], $long, false];
+        // The text fits, but its envelope does not: the result is still capped.
+        $short = str_repeat('s', 90);
+        yield 'only the envelope is oversized' => [['content' => [['type' => 'text', 'text' => $short]], 'isError' => false], $short, false];
     }
 
     public function testStructuredOnlyOverflowRetainsArtifactAndDropsCanonicalMap(): void

@@ -59,7 +59,9 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             if ('' === $text) {
                 $text = $structured;
             } elseif (!$this->mirrors($text, $result->structuredContent)
-                && (!$this->outputCap->fits($structured, $path) || !$this->outputCap->fits($text, $path))) {
+                && (!$this->outputCap->fits($text, $path)
+                    ? !$this->envelopeRepeats($text, $result->structuredContent)
+                    : !$this->outputCap->fits($structured, $path))) {
                 $text .= "\n".$structured;
             }
         }
@@ -170,6 +172,29 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
     private function mirrors(string $text, mixed $structuredContent): bool
     {
         return json_validate($text) && json_decode($text, true) === $structuredContent;
+    }
+
+    /**
+     * Whether an MCP result envelope holds nothing beyond the model-facing text:
+     * plain text blocks, and at most a structured value that is the same JSON.
+     */
+    private function envelopeRepeats(string $text, mixed $envelope): bool
+    {
+        if (!\is_array($envelope) || !\is_array($envelope['content'] ?? null)
+            || [] !== array_diff_key($envelope, ['content' => true, 'isError' => true, 'structuredContent' => true])) {
+            return false;
+        }
+        foreach ($envelope['content'] as $block) {
+            if (!\is_array($block) || 'text' !== ($block['type'] ?? null) || [] !== array_diff_key($block, ['type' => true, 'text' => true])) {
+                return false;
+            }
+        }
+        $blocks = MessageContentText::join($envelope['content'], textPartsOnly: true);
+
+        // Without text blocks, the text was made from the structured value.
+        return \array_key_exists('structuredContent', $envelope)
+            ? \in_array($blocks, ['', $text], true) && $this->mirrors($text, $envelope['structuredContent'])
+            : $blocks === $text;
     }
 
     /**

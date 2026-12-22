@@ -166,7 +166,7 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
         // Stable ID from tool_call_id + cap + original content hash so repeated
         // transforms of the same oversized message share a content identity.
         // TUI projection uses event seq to show each occurrence. The ID does NOT
-        // include savedPath or noticeText, both of which vary per invocation.
+        // include savedPath or noticeText, both of which depend on the storage location.
         $notificationId = hash('sha256', implode('|', [
             $toolCallId,
             'output_cap',
