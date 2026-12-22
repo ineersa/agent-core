@@ -110,9 +110,8 @@ end. The call awaits a future that the terminal runtime event completes:
 | `run.cancelled` | `stopReason: cancelled` |
 | `run.failed` | A JSON-RPC error carrying the original message; the runtime of the session stops and the session refuses further prompts until `session/load` replaces it |
 
-`turn.completed` and `turn.failed` have no producer in the runtime, and
 `turn.cancelled` only reports the aborted LLM step before `run.cancelled`, so
-none of them ends a turn.
+it does not end a turn.
 
 The prompt is answered with an error the same way by every event after which
 no end of the turn can come:

@@ -411,7 +411,7 @@ final class TranscriptProjectionState
     {
         foreach ($this->blocks as $id => $block) {
             if ($block->runId === $runId
-                && \in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
+                && TranscriptBlockKindEnum::Question === $block->kind
                 && 'pending' === ($block->meta['status'] ?? null)) {
                 $meta = $block->meta;
                 $meta['status'] = 'cancelled';

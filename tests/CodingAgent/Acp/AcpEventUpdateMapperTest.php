@@ -581,21 +581,17 @@ final class AcpEventUpdateMapperTest extends TestCase
     /** @return iterable<string, array{RuntimeEventTypeEnum}> */
     public static function eventsOfNoAcpConcern(): iterable
     {
-        // turn.completed and turn.failed have no producer; turn.cancelled only precedes run.cancelled.
+        // turn.cancelled only precedes run.cancelled.
         foreach ([
             RuntimeEventTypeEnum::TurnStarted,
-            RuntimeEventTypeEnum::TurnCompleted,
-            RuntimeEventTypeEnum::TurnFailed,
             RuntimeEventTypeEnum::TurnCancelled,
             RuntimeEventTypeEnum::RunStarted,
             RuntimeEventTypeEnum::AssistantMessageStarted,
             RuntimeEventTypeEnum::AssistantThinkingStarted,
             RuntimeEventTypeEnum::ToolCallArgumentsDelta,
             RuntimeEventTypeEnum::CancellationRequested,
-            RuntimeEventTypeEnum::OperationCancelled,
             RuntimeEventTypeEnum::CommandAck,
             RuntimeEventTypeEnum::HumanInputAnswered,
-            RuntimeEventTypeEnum::ApprovalRequested,
             RuntimeEventTypeEnum::CompactionStarted,
             RuntimeEventTypeEnum::CompactionCompleted,
             RuntimeEventTypeEnum::CompactionFailed,

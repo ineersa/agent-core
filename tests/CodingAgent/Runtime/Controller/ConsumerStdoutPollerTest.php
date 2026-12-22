@@ -201,7 +201,7 @@ final class ConsumerStdoutPollerTest extends TestCase
         );
 
         $source->chunks = [
-            'llm#0' => $suffix.$this->line('turn.completed', ['turn' => 1], seq: 13),
+            'llm#0' => $suffix.$this->line('run.completed', ['turn' => 1], seq: 13),
         ];
         $poller->pollOnce();
 
@@ -211,7 +211,7 @@ final class ConsumerStdoutPollerTest extends TestCase
             'tool_execution.started',
             'tool_execution.completed',
             $type,
-            'turn.completed',
+            'run.completed',
         ], array_map(static fn (RuntimeEvent $event): string => $event->type, $events));
         $this->assertSame($seq, $events[3]->seq);
         $this->assertSame($payload, $events[3]->payload);

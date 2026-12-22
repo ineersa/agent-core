@@ -48,7 +48,7 @@ final class ExtensionSessionEventPublisherTest extends TestCase
             new RuntimeEvent(Type::AssistantMessageCompleted->value, 's', 4, ['text' => 'Flat', 'content' => [['type' => 'text', 'text' => 'Ignored']]]),
             new RuntimeEvent(Type::HumanInputRequested->value, 's', 5, ['question_id' => 'q']),
             new RuntimeEvent(Type::HumanInputRequested->value, 's', 6, ['request_id' => 'r', 'question_id' => 'q', 'approval_context' => []]),
-            new RuntimeEvent(Type::ApprovalApproved->value, 's', 7, ['request_id' => 'r']),
+            new RuntimeEvent(Type::HumanInputAnswered->value, 's', 7, ['request_id' => 'r']),
             new RuntimeEvent(Type::ToolExecutionStarted->value, 's', 8, ['tool_call_id' => 'call', 'tool_name' => 'bash', 'arguments' => 'private']),
             new RuntimeEvent(Type::ToolExecutionFailed->value, 's', 9, ['tool_call_id' => 'call']),
             new RuntimeEvent(Type::ToolExecutionFailed->value, 's', 10),
@@ -121,12 +121,12 @@ final class ExtensionSessionEventPublisherTest extends TestCase
         $publisher->select('s', false);
         $choices = [['label' => 'Yes', 'description' => 'Proceed']];
         $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 1, ['question_id' => 'q', 'prompt' => 'Continue?', 'choices' => $choices]));
-        $publisher->publish(new RuntimeEvent(Type::ApprovalRequested->value, 's', 2, ['request_id' => 'a', 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3]]));
+        $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 2, ['request_id' => 'a', 'approval_context' => [], 'tool_name' => 'test_tool', 'arguments' => ['foo' => 3]]));
         $publisher->publish(new RuntimeEvent(Type::ChildInputObserved->value, 's', 0, ['child_run_id' => 'c', 'child_sequence' => 9, 'phase' => 'question', 'request_id' => 'cq', 'prompt' => 'Child?', 'choices' => $choices]));
         $publisher->publish(new RuntimeEvent(Type::UserMessageSubmitted->value, 's', 3, ['text' => 'Injected by extension', 'metadata' => ['extension_message' => ['source' => 'mail']]]));
         $publisher->publish(new RuntimeEvent(Type::UserMessageSubmitted->value, 's', 4, ['text' => 'Injected without provenance']));
         $publisher->promptSubmitted('s', 'Actual input');
-        $publisher->publish(new RuntimeEvent(Type::TurnFailed->value, 's', 5, ['error' => " Provider: bad request\n"]));
+        $publisher->publish(new RuntimeEvent(Type::RunFailed->value, 's', 5, ['error' => " Provider: bad request\n"]));
         $publisher->publish(new RuntimeEvent(Type::RunFailed->value, 's', 6, ['error' => 'Original runtime error']));
         $publisher->publish(new RuntimeEvent(Type::HumanInputRequested->value, 's', 7, ['question_id' => 'confirm', 'prompt' => 'Yes or no?', 'schema' => ['type' => 'boolean']]));
         $publisher->publish(new RuntimeEvent(Type::ChildInputObserved->value, 's', 0, ['child_run_id' => 'c', 'child_sequence' => 10, 'phase' => 'question', 'request_id' => 'confirm-child', 'prompt' => 'Allow?', 'schema' => ['type' => 'boolean']]));

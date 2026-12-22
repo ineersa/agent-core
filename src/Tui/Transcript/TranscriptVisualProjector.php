@@ -103,7 +103,7 @@ final class TranscriptVisualProjector
                 && true !== ($block->meta[TranscriptProjectionState::MESSAGE_COMPLETED_META_KEY] ?? false)) {
                 return false;
             }
-            if (\in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
+            if (TranscriptBlockKindEnum::Question === $block->kind
                 && 'pending' === ($block->meta['status'] ?? 'pending')) {
                 return false;
             }

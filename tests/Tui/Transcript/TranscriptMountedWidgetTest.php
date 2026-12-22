@@ -63,10 +63,8 @@ final class TranscriptMountedWidgetTest extends TestCase
         foreach (['is_error' => false, 'cancelled' => true, 'timed_out' => true, 'backgrounded' => true] as $key => $value) {
             yield 'terminal '.$key => [Kind::ToolResult, ['tool_name' => 'bash', $key => $value], false, true];
         }
-        foreach ([Kind::Question, Kind::Approval] as $kind) {
-            yield $kind->value.' pending' => [$kind, ['status' => 'pending'], false, false];
-            yield $kind->value.' answered' => [$kind, ['status' => 'answered'], false, true];
-        }
+        yield 'question pending' => [Kind::Question, ['status' => 'pending'], false, false];
+        yield 'question answered' => [Kind::Question, ['status' => 'answered'], false, true];
         foreach ([Kind::UserMessage, Kind::System, Kind::Error, Kind::Cancelled, Kind::Progress] as $kind) {
             yield $kind->value => [$kind, [], false, true];
             yield $kind->value.' streaming' => [$kind, [], true, false];

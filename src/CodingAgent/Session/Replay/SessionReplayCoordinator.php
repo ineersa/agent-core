@@ -205,7 +205,7 @@ final readonly class SessionReplayCoordinator
             $boundary = null;
             foreach ($blocks as $index => $block) {
                 $previous = $blocks[$index - 1] ?? null;
-                $endsExchange = null !== $previous && \in_array($previous->kind, [TranscriptBlockKindEnum::ToolResult, TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true);
+                $endsExchange = null !== $previous && \in_array($previous->kind, [TranscriptBlockKindEnum::ToolResult, TranscriptBlockKindEnum::Question], true);
                 if ($index > 0 && (TranscriptBlockKindEnum::UserMessage === $block->kind || $endsExchange) && $this->isClosedPrefix($blocks, $index)) {
                     $boundary = $index;
                     break;
@@ -236,8 +236,8 @@ final readonly class SessionReplayCoordinator
                     return false;
                 }
                 unset($calls[$id]);
-            } elseif ($block->streaming || (\in_array($block->kind, [TranscriptBlockKindEnum::Question, TranscriptBlockKindEnum::Approval], true)
-                && !\in_array($block->meta['status'] ?? null, ['answered', 'approved', 'rejected', 'cancelled'], true))) {
+            } elseif ($block->streaming || (TranscriptBlockKindEnum::Question === $block->kind
+                && !\in_array($block->meta['status'] ?? null, ['answered', 'cancelled'], true))) {
                 return false;
             }
         }

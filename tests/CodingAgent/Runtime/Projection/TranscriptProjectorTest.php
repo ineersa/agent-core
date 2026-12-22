@@ -1660,69 +1660,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertCount(0, $this->projector->blocks());
     }
 
-    public function testHumanInputRejectedUpdatesBlock(): void
-    {
-        $this->accept('human_input.requested', [
-            'request_id' => 'req_01', 'question_id' => 'q_01',
-            'kind' => 'text', 'prompt' => 'Name?',
-        ]);
-        $this->accept('human_input.rejected', ['question_id' => 'q_01']);
-
-        $block = $this->projector->blocks()[0];
-        $this->assertSame('rejected', $block->meta['status']);
-        $this->assertStringContainsString('(rejected)', $block->text);
-    }
-
-    // ── Approval ─────────────────────────────────────────────────────────────
-
-    public function testApprovalRequestedCreatesApprovalBlock(): void
-    {
-        $this->accept('approval.requested', [
-            'request_id' => 'appr_01', 'prompt' => 'Delete all files?',
-            'tool_call_id' => 'tc_99',
-        ]);
-
-        $blocks = $this->projector->blocks();
-        $this->assertCount(1, $blocks);
-        $block = $blocks[0];
-        $this->assertSame('approval_appr_01', $block->id);
-        $this->assertSame(TranscriptBlockKindEnum::Approval, $block->kind);
-        $this->assertStringContainsString('Delete all files?', $block->text);
-        $this->assertSame('pending', $block->meta['status']);
-        $this->assertSame('tc_99', $block->meta['tool_call_id']);
-    }
-
-    public function testApprovalApprovedUpdatesBlock(): void
-    {
-        $this->accept('approval.requested', [
-            'request_id' => 'appr_01', 'prompt' => 'Delete files?',
-        ]);
-        $this->accept('approval.approved', ['request_id' => 'appr_01']);
-
-        $block = $this->projector->blocks()[0];
-        $this->assertSame('approved', $block->meta['status']);
-        $this->assertStringEndsWith('✓', $block->text);
-    }
-
-    public function testApprovalRejectedUpdatesBlock(): void
-    {
-        $this->accept('approval.requested', [
-            'request_id' => 'appr_01', 'prompt' => 'Delete files?',
-        ]);
-        $this->accept('approval.rejected', ['request_id' => 'appr_01']);
-
-        $block = $this->projector->blocks()[0];
-        $this->assertSame('rejected', $block->meta['status']);
-        $this->assertStringEndsWith('✗', $block->text);
-    }
-
-    public function testApprovalApprovedIgnoresUnknownRequest(): void
-    {
-        $this->accept('approval.approved', ['request_id' => 'nosuch']);
-
-        $this->assertCount(0, $this->projector->blocks());
-    }
-
     // ── Cancellation ─────────────────────────────────────────────────────────
 
     public function testCancellationRequestedDoesNotCreateBlock(): void
@@ -1730,22 +1667,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->accept('cancellation.requested', ['reason' => 'user_cancelled']);
 
         $this->assertCount(0, $this->projector->blocks());
-    }
-
-    public function testOperationCancelledCreatesCancelledBlock(): void
-    {
-        $this->accept('operation.cancelled', [
-            'reason' => 'timeout', 'operation_id' => 'op_42', 'operation_type' => 'tool',
-        ]);
-
-        $blocks = $this->projector->blocks();
-        $this->assertCount(1, $blocks);
-        $block = $blocks[0];
-        $this->assertSame(TranscriptBlockKindEnum::Cancelled, $block->kind);
-        $this->assertStringContainsString('tool', $block->text);
-        $this->assertStringContainsString('op_42', $block->text);
-        $this->assertSame('timeout', $block->meta['reason']);
-        $this->assertFalse($block->streaming);
     }
 
     public function testTurnCancelledSettlesStreamingToolResultAndCreatesCancelledBlock(): void
@@ -1820,24 +1741,15 @@ final class TranscriptProjectorTest extends TestCase
             $this->accept('human_input.requested', ['question_id' => 'other'], 'other-run');
             $this->accept('human_input.requested', ['question_id' => 'answered']);
             $this->accept('human_input.answered', ['question_id' => 'answered', 'answer' => 'yes']);
-            $this->accept('approval.requested', ['request_id' => 'approved']);
-            $this->accept('approval.approved', ['request_id' => 'approved']);
-            $this->accept('approval.requested', ['request_id' => 'rejected']);
-            $this->accept('approval.rejected', ['request_id' => 'rejected']);
-            $this->accept('approval.requested', ['request_id' => 'pending-approval']);
-            $this->accept('operation.cancelled', ['operation_id' => 'unrelated']);
             $this->accept('turn.cancelled');
             $blocks = array_column($this->projector->blocks(), null, 'id');
             $this->assertSame('pending', $blocks['hitl_pending']->meta['status']);
             $this->accept($terminal);
             $blocks = array_column($this->projector->blocks(), null, 'id');
             $this->assertSame('cancelled', $blocks['hitl_pending']->meta['status']);
-            $this->assertSame('cancelled', $blocks['approval_pending-approval']->meta['status']);
             $this->assertSame('Wait? (cancelled)', $blocks['hitl_pending']->text);
             $this->assertSame('pending', $blocks['hitl_other']->meta['status']);
-            foreach (['hitl_answered' => 'answered', 'approval_approved' => 'approved', 'approval_rejected' => 'rejected'] as $id => $status) {
-                $this->assertSame($status, $blocks[$id]->meta['status']);
-            }
+            $this->assertSame('answered', $blocks['hitl_answered']->meta['status']);
             $this->accept($terminal);
             $blocks = array_column($this->projector->blocks(), null, 'id');
             $this->assertSame('Wait? (cancelled)', $blocks['hitl_pending']->text, 'Repeated closure does not rewrite history again.');
@@ -1885,15 +1797,11 @@ final class TranscriptProjectorTest extends TestCase
             'request_id' => 'req_01', 'question_id' => 'q_01',
             'kind' => 'text', 'prompt' => 'test?',
         ]);
-        $this->accept('approval.requested', [
-            'request_id' => 'appr_01', 'prompt' => 'ok?',
-        ]);
 
         $blocks = $this->projector->blocks();
-        $this->assertCount(3, $blocks);
+        $this->assertCount(2, $blocks);
         $this->assertSame(TranscriptBlockKindEnum::ToolCall, $blocks[0]->kind);
         $this->assertSame(TranscriptBlockKindEnum::Question, $blocks[1]->kind);
-        $this->assertSame(TranscriptBlockKindEnum::Approval, $blocks[2]->kind);
     }
 
     public function testBlockUpdatesPreservePosition(): void
@@ -1999,23 +1907,6 @@ final class TranscriptProjectorTest extends TestCase
         $blocks = $this->projector->blocks();
         $this->assertCount(1, $blocks);
         $this->assertSame('answered', $blocks[0]->meta['status']);
-    }
-
-    public function testFullApprovalRoundTrip(): void
-    {
-        $this->accept('approval.requested', [
-            'request_id' => 'appr_01', 'prompt' => 'Delete generated files?',
-        ]);
-
-        $blocks = $this->projector->blocks();
-        $this->assertCount(1, $blocks);
-        $this->assertSame('pending', $blocks[0]->meta['status']);
-
-        $this->accept('approval.approved', ['request_id' => 'appr_01']);
-
-        $blocks = $this->projector->blocks();
-        $this->assertSame('approved', $blocks[0]->meta['status']);
-        $this->assertStringEndsWith('✓', $blocks[0]->text);
     }
 
     public function testMultipleToolCallsAreIndependent(): void

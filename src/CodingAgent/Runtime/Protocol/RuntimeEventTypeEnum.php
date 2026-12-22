@@ -19,8 +19,6 @@ enum RuntimeEventTypeEnum: string
 
     case RunStarted = 'run.started';
     case TurnStarted = 'turn.started';
-    case TurnCompleted = 'turn.completed';
-    case TurnFailed = 'turn.failed';
     case TurnCancelled = 'turn.cancelled';
     case RunCompleted = 'run.completed';
     case RunFailed = 'run.failed';
@@ -72,10 +70,6 @@ enum RuntimeEventTypeEnum: string
 
     case HumanInputRequested = 'human_input.requested';
     case HumanInputAnswered = 'human_input.answered';
-    case HumanInputRejected = 'human_input.rejected';
-    case ApprovalRequested = 'approval.requested';
-    case ApprovalApproved = 'approval.approved';
-    case ApprovalRejected = 'approval.rejected';
 
     // ── Cancellation / interruption ─────────────────────────────────────
     //
@@ -83,7 +77,6 @@ enum RuntimeEventTypeEnum: string
     // lifecycle above; the same string values serve both families.
 
     case CancellationRequested = 'cancellation.requested';
-    case OperationCancelled = 'operation.cancelled';
 
     // ── Command protocol (controller <-> TUI) ───────────────────────────────
 

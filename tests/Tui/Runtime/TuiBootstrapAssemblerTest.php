@@ -309,7 +309,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         yield 'compaction failure suffix' => ['compacting', 'compaction.failed', false, false];
         yield 'compact request rejected' => ['completed', 'command.rejected', false, false];
         yield 'failure suffix supersedes cancelled snapshot' => ['cancelled', 'run.failed', true, false];
-        yield 'turn failure suffix restores input' => ['running', 'turn.failed', true, false];
+        yield 'failure suffix restores input' => ['running', 'run.failed', true, false];
         yield 'cancel suffix supersedes running snapshot' => ['running', 'run.cancelled', false, false];
         yield 'turn cancellation suffix settles input' => ['running', 'turn.cancelled', false, false];
         yield 'ongoing cancellation' => ['cancelling', null, false, true];

@@ -141,7 +141,6 @@ final class AcpHistoryReplayerTest extends TestCase
 
     #[TestWith([TranscriptBlockKindEnum::Progress])]
     #[TestWith([TranscriptBlockKindEnum::Question])]
-    #[TestWith([TranscriptBlockKindEnum::Approval])]
     #[TestWith([TranscriptBlockKindEnum::Cancelled])]
     #[TestWith([TranscriptBlockKindEnum::Error])]
     #[TestWith([TranscriptBlockKindEnum::System])]

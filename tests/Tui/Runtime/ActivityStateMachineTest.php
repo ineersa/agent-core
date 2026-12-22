@@ -24,7 +24,6 @@ final class ActivityStateMachineTest extends TestCase
         $eventTypes = [
             RuntimeEventTypeEnum::RunStarted,
             RuntimeEventTypeEnum::TurnStarted,
-            RuntimeEventTypeEnum::TurnCompleted,
             RuntimeEventTypeEnum::AssistantMessageStarted,
             RuntimeEventTypeEnum::AssistantTextStarted,
             RuntimeEventTypeEnum::AssistantTextDelta,
@@ -42,9 +41,6 @@ final class ActivityStateMachineTest extends TestCase
             RuntimeEventTypeEnum::ToolExecutionFailed,
             RuntimeEventTypeEnum::UserMessageSubmitted,
             RuntimeEventTypeEnum::HumanInputAnswered,
-            RuntimeEventTypeEnum::ApprovalApproved,
-            RuntimeEventTypeEnum::ApprovalRejected,
-            RuntimeEventTypeEnum::HumanInputRejected,
         ];
 
         foreach ($eventTypes as $eventType) {
@@ -64,11 +60,6 @@ final class ActivityStateMachineTest extends TestCase
             RunActivityStateEnum::Running,
             RunActivityStateEnum::WaitingHuman,
         ];
-        yield 'ApprovalRequested' => [
-            RuntimeEventTypeEnum::ApprovalRequested->value,
-            RunActivityStateEnum::Running,
-            RunActivityStateEnum::WaitingHuman,
-        ];
     }
 
     /** @return iterable<array{string, RunActivityStateEnum, RunActivityStateEnum}> */
@@ -76,11 +67,6 @@ final class ActivityStateMachineTest extends TestCase
     {
         yield 'CancellationRequested' => [
             RuntimeEventTypeEnum::CancellationRequested->value,
-            RunActivityStateEnum::Running,
-            RunActivityStateEnum::Cancelling,
-        ];
-        yield 'OperationCancelled' => [
-            RuntimeEventTypeEnum::OperationCancelled->value,
             RunActivityStateEnum::Running,
             RunActivityStateEnum::Cancelling,
         ];
@@ -101,11 +87,6 @@ final class ActivityStateMachineTest extends TestCase
         ];
         yield 'RunFailed' => [
             RuntimeEventTypeEnum::RunFailed->value,
-            RunActivityStateEnum::Running,
-            RunActivityStateEnum::Failed,
-        ];
-        yield 'TurnFailed' => [
-            RuntimeEventTypeEnum::TurnFailed->value,
             RunActivityStateEnum::Running,
             RunActivityStateEnum::Failed,
         ];
@@ -325,7 +306,6 @@ final class ActivityStateMachineTest extends TestCase
             'ToolCallStarted' => RuntimeEventTypeEnum::ToolCallStarted->value,
             'ToolExecutionOutputDelta' => RuntimeEventTypeEnum::ToolExecutionOutputDelta->value,
             'TurnStarted' => RuntimeEventTypeEnum::TurnStarted->value,
-            'TurnCompleted' => RuntimeEventTypeEnum::TurnCompleted->value,
             'AssistantTextCompleted' => RuntimeEventTypeEnum::AssistantTextCompleted->value,
         ];
 
@@ -368,11 +348,6 @@ final class ActivityStateMachineTest extends TestCase
         ];
         yield 'RunFailed' => [
             RuntimeEventTypeEnum::RunFailed->value,
-            RunActivityStateEnum::Cancelling,
-            RunActivityStateEnum::Failed,
-        ];
-        yield 'TurnFailed' => [
-            RuntimeEventTypeEnum::TurnFailed->value,
             RunActivityStateEnum::Cancelling,
             RunActivityStateEnum::Failed,
         ];

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
-use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
@@ -19,7 +17,6 @@ final readonly class CancellationProjectionSubscriber implements EventSubscriber
     {
         return [
             RuntimeEventTypeEnum::CancellationRequested->value => 'onCancellationRequested',
-            RuntimeEventTypeEnum::OperationCancelled->value => 'onOperationCancelled',
             RuntimeEventTypeEnum::TurnCancelled->value => 'onTurnCancelled',
             RuntimeEventTypeEnum::RunCancelled->value => 'onRunCancelled',
         ];
@@ -27,39 +24,11 @@ final readonly class CancellationProjectionSubscriber implements EventSubscriber
 
     /**
      * Accepted run cancellation drops the execution human-input queue.
-     * No cancellation block until the operation/turn/run settles.
+     * No cancellation block until the turn/run settles.
      */
     public function onCancellationRequested(TranscriptProjectionEvent $event): void
     {
         $event->state->cancelPendingQuestions($event->runId());
-    }
-
-    public function onOperationCancelled(TranscriptProjectionEvent $event): void
-    {
-        $p = $event->payload();
-        $state = $event->state;
-        $operationId = (string) ($p['operation_id'] ?? '');
-        $operationType = (string) ($p['operation_type'] ?? '');
-        $reason = (string) ($p['reason'] ?? 'user_cancelled');
-
-        $desc = '' !== $operationType ? "{$operationType} " : '';
-        $text = "Cancelled: {$desc}operation".('' !== $operationId ? " {$operationId}" : '');
-
-        $blockId = 'cancel_op_'.('' !== $operationId ? $operationId : $state->nextSeq());
-
-        $state->addBlock(new TranscriptBlock(
-            id: $blockId,
-            kind: TranscriptBlockKindEnum::Cancelled,
-            runId: $event->runId(),
-            seq: $state->nextSeq(),
-            text: $text,
-            meta: [
-                'reason' => $reason,
-                'operation_id' => $operationId,
-                'operation_type' => $operationType,
-            ],
-            streaming: false,
-        ));
     }
 
     public function onTurnCancelled(TranscriptProjectionEvent $event): void

@@ -31,11 +31,8 @@ enum TranscriptBlockKindEnum: string
     /** A progress/status indicator. */
     case Progress = 'progress';
 
-    /** A question requiring human input (AgentCore HITL). */
+    /** A question or approval requiring human input (AgentCore HITL). */
     case Question = 'question';
-
-    /** An approval request (AgentCore HITL). */
-    case Approval = 'approval';
 
     /** A cancelled operation marker. */
     case Cancelled = 'cancelled';

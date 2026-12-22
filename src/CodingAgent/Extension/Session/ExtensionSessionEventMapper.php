@@ -35,14 +35,13 @@ final class ExtensionSessionEventMapper
         return match ($event->type) {
             RuntimeEventTypeEnum::TurnStarted->value => new TurnStartedEvent($session, $event->seq, self::id($payload['trigger'] ?? null)),
             RuntimeEventTypeEnum::RunCompleted->value => new TurnCompletedEvent($session, $event->seq),
-            RuntimeEventTypeEnum::RunFailed->value, RuntimeEventTypeEnum::TurnFailed->value => new TurnFailedEvent($session, $event->seq, self::string($payload['error'] ?? null)),
+            RuntimeEventTypeEnum::RunFailed->value => new TurnFailedEvent($session, $event->seq, self::string($payload['error'] ?? null)),
             RuntimeEventTypeEnum::RunCancelled->value, RuntimeEventTypeEnum::TurnCancelled->value => new TurnCancelledEvent($session, $event->seq),
             RuntimeEventTypeEnum::AssistantMessageCompleted->value => new AssistantMessageCompletedEvent($session, $event->seq, self::text($payload)),
             RuntimeEventTypeEnum::HumanInputRequested->value => isset($payload['approval_context'])
                 ? self::requested($event, self::id($payload['request_id'] ?? $payload['question_id'] ?? null), InputRequestTypeEnum::Approval)
                 : self::requested($event, self::id($payload['question_id'] ?? null), InputRequestTypeEnum::Question),
-            RuntimeEventTypeEnum::ApprovalRequested->value => self::requested($event, self::id($payload['request_id'] ?? $payload['question_id'] ?? null), InputRequestTypeEnum::Approval),
-            RuntimeEventTypeEnum::HumanInputAnswered->value, RuntimeEventTypeEnum::ApprovalApproved->value, RuntimeEventTypeEnum::ApprovalRejected->value => null === ($request = self::id($payload['request_id'] ?? $payload['question_id'] ?? null))
+            RuntimeEventTypeEnum::HumanInputAnswered->value => null === ($request = self::id($payload['request_id'] ?? $payload['question_id'] ?? null))
                 ? null : new InputResolvedEvent($session, $event->seq, $request),
             RuntimeEventTypeEnum::ToolExecutionStarted->value => null === ($call = self::id($payload['tool_call_id'] ?? null))
                 ? null : new ToolStartedEvent($session, $event->seq, $call, \is_string($payload['tool_name'] ?? null) ? $payload['tool_name'] : null),

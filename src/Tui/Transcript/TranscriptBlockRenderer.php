@@ -221,7 +221,6 @@ final readonly class TranscriptBlockRenderer
             TranscriptBlockKindEnum::ToolResult => TranscriptGlyphs::GLYPH_TOOL,
             TranscriptBlockKindEnum::Progress => TranscriptGlyphs::GLYPH_PROGRESS,
             TranscriptBlockKindEnum::Question => TranscriptGlyphs::GLYPH_QUESTION,
-            TranscriptBlockKindEnum::Approval => TranscriptGlyphs::GLYPH_APPROVAL,
             TranscriptBlockKindEnum::Cancelled => TranscriptGlyphs::GLYPH_CANCELLED,
             TranscriptBlockKindEnum::Error => TranscriptGlyphs::GLYPH_ERROR,
             default => throw new \LogicException(\sprintf('Flat prefix path does not handle kind %s', $block->kind->value)),
@@ -240,7 +239,6 @@ final readonly class TranscriptBlockRenderer
             TranscriptBlockKindEnum::Progress,
             TranscriptBlockKindEnum::Cancelled => ThemeColorEnum::Muted,
             TranscriptBlockKindEnum::Question => ThemeColorEnum::Accent,
-            TranscriptBlockKindEnum::Approval => ThemeColorEnum::Warning,
             TranscriptBlockKindEnum::Error => ThemeColorEnum::Error,
             default => throw new \LogicException(\sprintf('Flat color path does not handle kind %s', $block->kind->value)),
         };
@@ -259,7 +257,6 @@ final readonly class TranscriptBlockRenderer
             TranscriptBlockKindEnum::AssistantMessage => '[assistant]',
             TranscriptBlockKindEnum::AssistantThinking => '[thinking]',
             TranscriptBlockKindEnum::Question => '[question]',
-            TranscriptBlockKindEnum::Approval => '[approval]',
             TranscriptBlockKindEnum::Cancelled => '[cancelled]',
             TranscriptBlockKindEnum::Error => '[error]',
             TranscriptBlockKindEnum::Progress => '[progress]',

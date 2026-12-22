@@ -941,27 +941,6 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
     }
 
     #[Test]
-    public function testApprovalBlockShowsGlyph(): void
-    {
-        $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
-        $harness->screen()->setTranscriptBlocks([
-            new TranscriptBlock(
-                id: 'ap',
-                kind: TranscriptBlockKindEnum::Approval,
-                runId: self::SESSION_ID,
-                seq: 1,
-                text: 'Approve?',
-            ),
-        ]);
-        $harness->screen()->setWorkingVisible(false);
-
-        $text = $harness->plainScreenText();
-
-        $this->assertStringContainsString('🔐', $text, 'Approval glyph missing');
-        $this->assertStringContainsString('Approve?', $text, 'Approval text missing');
-    }
-
-    #[Test]
     public function testQuestionBlockShowsGlyph(): void
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
@@ -1810,20 +1789,12 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
                 seq: 2,
                 text: 'working on it',
             ),
-            new TranscriptBlock(
-                id: 'approval-align',
-                kind: TranscriptBlockKindEnum::Approval,
-                runId: self::SESSION_ID,
-                seq: 3,
-                text: 'needs approval',
-            ),
         ]);
         $harness->screen()->setWorkingVisible(false);
 
         $lines = preg_split("/\n/", $harness->plainScreenText()) ?: [];
         $toolLine = null;
         $progressLine = null;
-        $approvalLine = null;
         foreach ($lines as $line) {
             if (null === $toolLine && str_contains($line, '●') && str_contains($line, 'bash')) {
                 $toolLine = $line;
@@ -1831,19 +1802,13 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
             if (null === $progressLine && str_contains($line, '⏳') && str_contains($line, 'working on it')) {
                 $progressLine = $line;
             }
-            if (null === $approvalLine && str_contains($line, '🔐') && str_contains($line, 'needs approval')) {
-                $approvalLine = $line;
-            }
         }
 
         $this->assertNotNull($toolLine, 'Tool marker line missing');
         $this->assertNotNull($progressLine, 'Progress marker line missing');
-        $this->assertNotNull($approvalLine, 'Approval marker line missing');
 
         $toolTextCol = AnsiUtils::visibleWidth(mb_substr($toolLine, 0, (int) mb_strpos($toolLine, 'bash')));
         $progressTextCol = AnsiUtils::visibleWidth(mb_substr($progressLine, 0, (int) mb_strpos($progressLine, 'working on it')));
-        $approvalTextCol = AnsiUtils::visibleWidth(mb_substr($approvalLine, 0, (int) mb_strpos($approvalLine, 'needs approval')));
         $this->assertSame($toolTextCol, $progressTextCol, 'Progress text should share tool text column: '.$progressLine);
-        $this->assertSame($toolTextCol, $approvalTextCol, 'Approval text should share tool text column: '.$approvalLine);
     }
 }
