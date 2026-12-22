@@ -248,10 +248,6 @@ Start-up also wakes a settled invocation whose child was not seen to end. An int
 call gets its result before its child stops, and the cancel or the last wake-up can be
 lost.
 
-A launched call without a registration lost its tool worker in between. The tool queue
-delivers it again, except a call that a release up to 0.4.4 had put in its separate
-agent queue. Start-up registers such a call from the stored tool batch.
-
 Queued deadlines survive a restart in the session queue. Start-up sends them again,
 because a release before this one queued them as a message that no longer exists.
 

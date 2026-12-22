@@ -9,6 +9,10 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 - This upgrade is one way. Before upgrading, stop every running Hatfield session
   in the project: the first start migrates the project database.
+- Let running `subagent` and `agent_resume` calls finish, or cancel them, before
+  upgrading. A call that was still running normally continues when the session is
+  opened again, until its child finishes or it times out. If it stays running,
+  press Esc, and if the session then stays on cancelling, run `/repair`.
 - Children launched before the upgrade have no `agent_id` any more. Sessions with
   such children open and continue as before, but `agent_resume`, `agent_retrieve`,
   `agent_steer` and `agent_cancel` cannot address them.
@@ -41,8 +45,6 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 - A subagent launch interrupted by a crash now continues with one running child.
   Before, the repeated launch could fail while its child kept running.
-- A `subagent` or `agent_resume` call that an earlier release left unfinished in a
-  crash gets its result when the session is opened again.
 - An `agent_resume` that cannot start leaves the child as it was, so it can be
   resumed again.
 - An `agent_resume` that failed because the project database could not be read or

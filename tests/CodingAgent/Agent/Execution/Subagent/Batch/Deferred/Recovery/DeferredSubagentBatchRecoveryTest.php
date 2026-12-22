@@ -11,7 +11,6 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
-use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
@@ -233,16 +232,12 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         );
         $batchRepo->applyLaunchSuccessState($otherLifecycle, new \DateTimeImmutable());
 
-        $c = self::getContainer();
-        ChildRunFixture::parentCall($c, $sessionId, 'another-call');
-        $recoverySources = [$c->get(CanonicalToolInvocationReader::class), $c->get(ToolBatchStoreInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), new TestLogger()];
         $wrongTransportBus = new TestMessageBus();
         $wrongTransportSubscriber = new DeferredSubagentBatchRunControlWorkerStartedSubscriber(
             $batchRepo,
             $wrongTransportBus,
             $sessionId,
             $this->lifecycleOn($wrongTransportBus, new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00'))),
-            ...$recoverySources,
         );
         $wrongWorker = new Worker(['tool' => new InMemoryTransport()], $wrongTransportBus);
         $wrongWorker->getMetadata()->set(['transportNames' => ['tool']]);
@@ -255,7 +250,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $unknownSessionBus,
             'unknown',
             $this->lifecycleOn($unknownSessionBus, new MockClock(new \DateTimeImmutable('2026-01-01 00:00:00'))),
-            ...$recoverySources,
         );
         $unknownWorker = new Worker(['run_control' => new InMemoryTransport()], $unknownSessionBus);
         $unknownWorker->getMetadata()->set(['transportNames' => ['run_control']]);
@@ -269,7 +263,6 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             $stampBus,
             $sessionId,
             $this->lifecycleOn($stampBus, $clock),
-            ...$recoverySources,
         );
         $worker = new Worker(['run_control' => new InMemoryTransport()], $stampBus);
         $worker->getMetadata()->set(['transportNames' => ['run_control']]);
