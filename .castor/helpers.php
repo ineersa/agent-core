@@ -281,7 +281,7 @@ function initialize_qa_check_run(bool $keepOverrides = false): string
         throw new \RuntimeException('QA system temporary scope already exists.');
     }
     $filesystem->mkdir($os, 0o700);
-    $filesystem->dumpFile($reports.'/.os-temp', json_encode([$projectRoot, $anchor, qa_pid_namespace()], \JSON_THROW_ON_ERROR));
+    $filesystem->dumpFile($reports.'/.os-temp', json_encode([$projectRoot, $anchor, qa_pid_namespace(), (bool) getenv('HATFIELD_KEEP_TMP')], \JSON_THROW_ON_ERROR));
 
     // The allocator owns shutdown on exceptions and exit(), including full-check preflight.
     register_shutdown_function(static function () use ($id, $projectRoot, $reports): void {
@@ -371,13 +371,19 @@ function qa_run_was_interrupted(string $id, string $root): bool
     if (null === $namespace || (qa_os_temporary_record($id, $root)[2] ?? null) !== $namespace) {
         return false;
     }
+    // The leak check skips this process and its ancestors, but here they can be the run's surviving workers.
+    foreach (qa_check_run_protected_pids() as $pid) {
+        if (process_environ_has_qa_run_id($pid, $id)) {
+            return false;
+        }
+    }
 
     return !file_exists('/proc/'.explode('-', $id)[3])
         && [] === collect_qa_check_run_leaked_processes($id)
         && [] === collect_qa_check_run_leaked_tmux_sessions($id);
 }
 
-/** Remove the recorded scope of a finished run, keeping a copy in its report when asked. */
+/** Remove the recorded scope of a finished run, keeping a copy in its report when that run was asked to. */
 function reclaim_qa_os_temporary_directory(string $id, string $root): void
 {
     $os = qa_os_temporary_directory($id, $root);
@@ -385,13 +391,18 @@ function reclaim_qa_os_temporary_directory(string $id, string $root): void
         return;
     }
     $filesystem = new Filesystem();
-    if (getenv('HATFIELD_KEEP_TMP') && is_dir($os)) {
+    // Recorded by the run itself: any later run may be the one that reclaims it.
+    if (true === (qa_os_temporary_record($id, $root)[3] ?? null) && is_dir($os)) {
         // FIFOs and sockets are coordination resources, not persisted diagnostics.
         $entries = (new Finder())->in($os)->ignoreDotFiles(false)->ignoreVCS(false)
             ->filter(static fn (\SplFileInfo $entry): bool => $entry->isFile() || $entry->isDir() || $entry->isLink());
         $filesystem->mirror($os, $root.'/var/reports/'.$id.'/diagnostics/'.basename($os), iterator: $entries);
     }
-    // The anchor goes last: it proves ownership if removing the directory fails halfway.
+    // Filesystem::remove() renames a directory away before emptying it. Empty this one in place, and remove
+    // the anchor that proves ownership last, so a later run can finish an interrupted removal.
+    if (is_dir($os)) {
+        $filesystem->remove(new \FilesystemIterator($os, \FilesystemIterator::CURRENT_AS_PATHNAME | \FilesystemIterator::SKIP_DOTS));
+    }
     foreach ([$os, substr($os, 0, -2)] as $path) {
         if (realpath($path) === $path) {
             $filesystem->remove($path);
@@ -431,7 +442,7 @@ function prune_completed_qa_reports(string $root, ?string $currentId = null): vo
             if ((file_exists($directory.'/.os-temp') || is_link($directory.'/.os-temp')) && null === $os) {
                 continue;
             }
-            if (!$finished && (file_exists($marker) || is_link($marker) || null === $os || !is_dir($os) || !qa_run_was_interrupted($id, $root))) {
+            if (!$finished && (file_exists($marker) || is_link($marker) || null === $os || !is_file(substr($os, 0, -2)) || !qa_run_was_interrupted($id, $root))) {
                 continue;
             }
             try {

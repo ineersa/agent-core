@@ -17,7 +17,7 @@ QA tasks outside a run (`cs-fix`, `phpstan`, `deptrac` and similar) use one `qa-
 
 ## Temporary directory and overrides
 
-The system temporary directory is `TMPDIR`, or `/tmp`. It may be on disk or RAM-backed, but must exist, be writable and be outside the checkout. Castor stops before starting tests when it has less than 1 GiB free for `castor check`, or 256 MiB for a standalone test task. It never falls back to the checkout. Avoid locations under `/dev`: the `read` tool rejects them.
+The system temporary directory is `TMPDIR`, or `/tmp`. It may be on disk or RAM-backed, but must exist, be writable and be outside the checkout. Castor stops before starting tests when it has less than 1 GiB free for `castor check`, or 256 MiB for a standalone test task. A full check with cold tool caches peaked at about 700 MiB. It never falls back to the checkout. Avoid locations under `/dev`: the `read` tool rejects them.
 
 Standalone tasks keep caller-provided `HATFIELD_QA_REPORTS_DIR`, `HATFIELD_CACHE_DIR` and `HATFIELD_TEST_DATABASE_PATH`; `castor check` always uses its own. A relative cache path is resolved against the checkout and a relative database path against `var/test/`. These paths are used but never removed. When PHPUnit or `bin/console` runs directly with `APP_ENV=test`, without Castor, the database defaults to `var/test/app_test.sqlite`.
 
@@ -29,7 +29,7 @@ Starting a run, completing a run and `castor clean:cleanup` reclaim the recorded
 
 Run directories whose checkout was deleted have no record left. They stay until the system temporary directory is emptied, for example at restart when it is RAM-backed.
 
-ANSI snapshots and failure diagnostics saved by the tmux harness are written to `var/reports/<run-id>/diagnostics/`. Set `HATFIELD_KEEP_TMP=1` to copy the whole run directory there before it is reclaimed; after a full check this can be several hundred MiB.
+ANSI snapshots and failure diagnostics saved by the tmux harness are written to `var/reports/<run-id>/diagnostics/`. Start a run with `HATFIELD_KEEP_TMP=1` to have its whole run directory copied there before it is reclaimed, by whichever run reclaims it; after a full check this can be several hundred MiB.
 
 ## What stays in the checkout
 

@@ -137,6 +137,47 @@ final class QaRunCleanupTest extends TestCase
         $this->assertDirectoryDoesNotExist($kept['surviving worker'], 'Reclaimed once its worker stopped.');
     }
 
+    public function testRunIsKeptWhenItsOnlySurvivorIsThePruningProcess(): void
+    {
+        $id = \sprintf(self::ID, $this->deadPid(), 1);
+        $scope = $this->allocate($id, $this->namespace());
+        $prune = 'require $argv[1]."/vendor/autoload.php"; require $argv[1]."/.castor/shared.php"; CastorTasks\prune_completed_qa_reports($argv[2]);';
+
+        (new Process([\PHP_BINARY, '-r', $prune, ProjectDir::get(), $this->work], null, ['HATFIELD_QA_RUN_ID' => $id]))->mustRun();
+        $this->assertFileExists($scope.'/data');
+
+        (new Process([\PHP_BINARY, '-r', $prune, ProjectDir::get(), $this->work]))->mustRun();
+        $this->assertDirectoryDoesNotExist($scope);
+    }
+
+    public function testInterruptedRemovalIsFinishedByALaterRun(): void
+    {
+        $id = \sprintf(self::ID, $this->deadPid(), 1);
+        $scope = $this->allocate($id, $this->namespace());
+        $this->fs->remove($scope);
+
+        \CastorTasks\prune_completed_qa_reports($this->work);
+
+        $this->assertFileDoesNotExist(substr($scope, 0, -2));
+    }
+
+    public function testAnyRunThatReclaimsKeepsTheCopyTheOwnerAskedFor(): void
+    {
+        $asked = \sprintf(self::ID, 1, 1);
+        $other = \sprintf(self::ID, 2, 2);
+        $askedScope = $this->allocate($asked, keep: true);
+        $otherScope = $this->allocate($other);
+        $this->complete($asked, 1);
+        $this->complete($other, 2);
+
+        \CastorTasks\prune_completed_qa_reports($this->work, $other);
+
+        $this->assertFileExists($this->report($asked).'/diagnostics/'.basename($askedScope).'/data');
+        $this->assertDirectoryDoesNotExist($askedScope);
+        $this->assertDirectoryDoesNotExist($this->report($other).'/diagnostics');
+        $this->assertDirectoryDoesNotExist($otherScope);
+    }
+
     public function testAnotherRunThatCannotBeReclaimedDoesNotFailThisOne(): void
     {
         if (0 === posix_getuid()) {
@@ -275,12 +316,12 @@ final class QaRunCleanupTest extends TestCase
         return $this->work.'/var/reports/'.$id;
     }
 
-    private function allocate(string $id, ?string $namespace = null): string
+    private function allocate(string $id, ?string $namespace = null, bool $keep = false): string
     {
         $anchor = $this->base.'/qa-'.substr($id, -8).'-random';
         $this->fs->dumpFile($anchor, '');
         $this->fs->dumpFile($anchor.'.d/data', 'fixture');
-        $this->fs->dumpFile($this->report($id).'/.os-temp', json_encode([$this->work, $anchor, $namespace], \JSON_THROW_ON_ERROR));
+        $this->fs->dumpFile($this->report($id).'/.os-temp', json_encode([$this->work, $anchor, $namespace, $keep], \JSON_THROW_ON_ERROR));
 
         return $anchor.'.d';
     }

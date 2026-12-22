@@ -124,6 +124,12 @@ abstract class ControllerE2eTestCase extends TestCase
                 : Path::makeAbsolute($qaCacheDir, $this->projectDir);
         }
 
+        // Tags the controller tree as work of the Castor run, whose directory is kept while such a process lives.
+        $qaRunId = getenv('HATFIELD_QA_RUN_ID');
+        if (false !== $qaRunId && '' !== $qaRunId) {
+            $env['HATFIELD_QA_RUN_ID'] = $qaRunId;
+        }
+
         return $env;
     }
 

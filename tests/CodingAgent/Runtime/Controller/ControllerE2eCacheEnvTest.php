@@ -26,7 +26,7 @@ final class ControllerE2eCacheEnvTest extends TestCase
         try {
             $this->put('HATFIELD_CACHE_DIR', $qaCache);
             $env = $this->harness()->exposeControllerSubprocessEnv();
-            $this->assertSame(['HATFIELD_CACHE_DIR' => $qaCache], $env);
+            $this->assertSame($qaCache, $env['HATFIELD_CACHE_DIR'] ?? null);
         } finally {
             $this->restore('HATFIELD_CACHE_DIR', $previous);
         }
@@ -51,7 +51,7 @@ final class ControllerE2eCacheEnvTest extends TestCase
             }
 
             $expected = Path::makeAbsolute($relative, $projectDir);
-            $this->assertSame(['HATFIELD_CACHE_DIR' => $expected], $env);
+            $this->assertSame($expected, $env['HATFIELD_CACHE_DIR'] ?? null);
             $this->assertStringStartsWith($projectDir.'/', $env['HATFIELD_CACHE_DIR']);
             $this->assertStringNotContainsString($childCwd, $env['HATFIELD_CACHE_DIR']);
         } finally {
@@ -67,7 +67,7 @@ final class ControllerE2eCacheEnvTest extends TestCase
         try {
             $this->clear('HATFIELD_CACHE_DIR');
             $env = $this->harness()->exposeControllerSubprocessEnv();
-            $this->assertSame([], $env);
+            $this->assertArrayNotHasKey('HATFIELD_CACHE_DIR', $env);
         } finally {
             $this->restore('HATFIELD_CACHE_DIR', $previous);
         }
@@ -80,9 +80,23 @@ final class ControllerE2eCacheEnvTest extends TestCase
         try {
             $this->put('HATFIELD_CACHE_DIR', '   ');
             $env = $this->harness()->exposeControllerSubprocessEnv();
-            $this->assertSame([], $env);
+            $this->assertArrayNotHasKey('HATFIELD_CACHE_DIR', $env);
         } finally {
             $this->restore('HATFIELD_CACHE_DIR', $previous);
+        }
+    }
+
+    public function testTagsTheControllerWithTheQaRun(): void
+    {
+        $previous = $this->snapshot('HATFIELD_QA_RUN_ID');
+
+        try {
+            $this->put('HATFIELD_QA_RUN_ID', 'qa-controller-e2e-env');
+            $this->assertSame('qa-controller-e2e-env', $this->harness()->exposeControllerSubprocessEnv()['HATFIELD_QA_RUN_ID'] ?? null);
+            $this->clear('HATFIELD_QA_RUN_ID');
+            $this->assertArrayNotHasKey('HATFIELD_QA_RUN_ID', $this->harness()->exposeControllerSubprocessEnv());
+        } finally {
+            $this->restore('HATFIELD_QA_RUN_ID', $previous);
         }
     }
 
