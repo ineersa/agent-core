@@ -10,7 +10,7 @@ use Doctrine\Migrations\AbstractMigration;
 /**
  * Auto-generated Migration: Please modify to your needs!
  */
-final class Version20261222162508 extends AbstractMigration
+final class Version20261222185225 extends AbstractMigration
 {
     public function getDescription(): string
     {
@@ -28,6 +28,7 @@ final class Version20261222162508 extends AbstractMigration
         $this->addSql('CREATE UNIQUE INDEX uniq_deferred_subagent_batch_parent_tool ON deferred_subagent_batch (parent_run_id, parent_tool_call_id)');
         $this->addSql('CREATE UNIQUE INDEX uniq_deferred_subagent_batch_lifecycle ON deferred_subagent_batch (lifecycle_id)');
         $this->addSql('CREATE INDEX idx_batch_resumed_child ON deferred_subagent_batch (resumed_child_run_id)');
+        $this->addSql('CREATE INDEX idx_batch_unfinished ON deferred_subagent_batch (parent_run_id, terminal_completion_enqueued_at)');
         $this->addSql('CREATE TEMPORARY TABLE __temp__deferred_subagent_child AS SELECT id, batch_lifecycle_id, child_run_id, artifact_id, agent_name, task, child_event_cursor, child_lifecycle_projection, projection_version, terminal_completed_at, terminal_status, created_at, updated_at, launch_model, launch_reasoning, provider_cache_key FROM deferred_subagent_child');
         $this->addSql('DROP TABLE deferred_subagent_child');
         $this->addSql('CREATE TABLE deferred_subagent_child (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, batch_lifecycle_id VARCHAR(36) NOT NULL, child_run_id VARCHAR(36) NOT NULL, artifact_id VARCHAR(64) NOT NULL, agent_name VARCHAR(255) NOT NULL, task CLOB NOT NULL, child_event_cursor INTEGER NOT NULL, child_lifecycle_projection CLOB DEFAULT NULL, projection_version INTEGER DEFAULT 1 NOT NULL, terminal_completed_at DATETIME DEFAULT NULL, terminal_status VARCHAR(32) DEFAULT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, launch_model VARCHAR(255) NOT NULL, launch_reasoning VARCHAR(64) NOT NULL, provider_cache_key VARCHAR(36) DEFAULT NULL, agent_id VARCHAR(32) DEFAULT NULL)');

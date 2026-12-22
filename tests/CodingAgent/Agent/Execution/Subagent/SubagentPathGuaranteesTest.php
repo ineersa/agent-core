@@ -16,7 +16,9 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\Deferre
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Kernel;
+use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
+use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
@@ -384,6 +386,26 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-3', 'Report B');
     }
 
+    public function testResumeIsListedAsRunningBeforeItsChildStarts(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $listed = fn (): array => array_map(
+            static fn (BackgroundChildStatusDTO $row): array => [$row->runId, $row->task, $row->status],
+            self::getContainer()->get(BackgroundWorkSnapshotProvider::class)->snapshot($this->parent)->children,
+        );
+        $this->assertSame([], $listed());
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+
+        $this->assertSame([[$child, 'continue', 'running']], $listed());
+        $this->path->redeliverTool();
+        $this->assertSame([[$child, 'continue', 'running']], $listed());
+        $this->path->modelSays($child, 'Report B');
+        $this->assertSame([], $listed());
+    }
+
     public function testResumeStillQueuedWhenItsCallTimesOutNeverStarts(): void
     {
         $child = $this->launch();
@@ -548,7 +570,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         }
         $this->path->runUntil($worker);
         $this->path->pump();
-        $this->assertDelivered('call-2', 'cancel', true);
+        $this->assertDelivered('call-2', 'after that commit' === $moment ? 'no longer waits for this call' : 'cancel', true);
 
         if ('while the parent commits its cancel' === $moment) {
             $child = $this->childRunId();

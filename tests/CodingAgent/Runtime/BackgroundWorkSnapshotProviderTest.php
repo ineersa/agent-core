@@ -128,6 +128,8 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $plan = $db->fetchAllAssociative('EXPLAIN QUERY PLAN '.$query['context']['sql'], $query['context']['params'] ?? []);
         $detail = implode("\n", array_column($plan, 'detail'));
         $this->assertStringContainsString('SEARCH active USING COVERING INDEX idx_child_active', $detail);
+        $this->assertStringContainsString('SEARCH resume USING INDEX idx_batch_unfinished (parent_run_id=? AND terminal_completion_enqueued_at=?)', $detail);
+        $this->assertStringContainsString('SEARCH waiting USING INDEX uniq_deferred_subagent_child_run', $detail);
         $this->assertStringContainsString('SEARCH child USING INTEGER PRIMARY KEY', $detail);
         $this->assertStringContainsString('SEARCH batch USING INDEX uniq_deferred_subagent_batch_lifecycle', $detail);
         $this->assertStringNotContainsString('SEARCH batch USING INDEX uniq_deferred_subagent_batch_parent_tool', $detail);

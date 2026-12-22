@@ -95,6 +95,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             // may walk every owner batch before applying the active identity set.
             $from = 'deferred_subagent_child child CROSS JOIN deferred_subagent_batch launch ON launch.lifecycle_id = child.batch_lifecycle_id';
             // Start from the indexed unfinished range, not historical owner batches.
+            // A resume leaves the ended child's row as it is until the child starts, so it is found by its own range.
             // Questions and final terminal updates use exact observed identities.
             $selection = <<<'SQL'
                 AND child.id IN (
@@ -102,6 +103,12 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                     CROSS JOIN deferred_subagent_batch owner ON owner.lifecycle_id = active.batch_lifecycle_id
                     WHERE active.terminal_status IS NULL AND active.terminal_completed_at IS NULL
                         AND owner.parent_run_id = :root AND owner.launch_status <> 'failed'
+                    UNION
+                    SELECT waiting.id FROM deferred_subagent_batch resume INDEXED BY idx_batch_unfinished
+                    CROSS JOIN deferred_subagent_child waiting ON waiting.child_run_id = resume.resumed_child_run_id
+                    WHERE resume.parent_run_id = :root AND resume.terminal_completion_enqueued_at IS NULL
+                        AND resume.launch_status <> 'failed' AND resume.interruption_kind IS NULL
+                        AND waiting.child_event_cursor <= resume.resume_after_sequence
                 SQL;
             if ([] !== $observedChildRunIds) {
                 $selection .= ' UNION SELECT observed.id FROM deferred_subagent_child observed JOIN deferred_subagent_batch observed_owner ON observed_owner.lifecycle_id = observed.batch_lifecycle_id WHERE observed.child_run_id IN (:observed) AND observed_owner.parent_run_id = :root';
@@ -548,7 +555,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ['cancelled' => ArrayParameterType::STRING],
         );
         if (false !== $gone) {
-            throw new ToolCallException('The parent run no longer waits for this call. It was cancelled.', retryable: false);
+            throw new ToolCallException('The parent run no longer waits for this call.', retryable: false);
         }
     }
 }

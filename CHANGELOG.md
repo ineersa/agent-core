@@ -51,6 +51,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   parent is then cancelled, the child can be resumed again.
 - A child stopped by a timeout is recorded as finished without `/repair`, also when
   Hatfield was closed before the child stopped.
+- `/agents-live` and the background work list show an `agent_resume` child from the
+  start of the call, not only after its first event.
 - A child that is still stopping is shown as cancelling, not as cancelled, and
   progress of an `agent_resume` call names that tool.
 - The card of a finished foreground subagent shows its status, usage and model

@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 #[ORM\UniqueConstraint(name: 'uniq_deferred_subagent_batch_lifecycle', columns: ['lifecycle_id'])]
 #[ORM\UniqueConstraint(name: 'uniq_deferred_subagent_batch_parent_tool', columns: ['parent_run_id', 'parent_tool_call_id'])]
 #[ORM\Index(name: 'idx_batch_resumed_child', columns: ['resumed_child_run_id'])]
+#[ORM\Index(name: 'idx_batch_unfinished', columns: ['parent_run_id', 'terminal_completion_enqueued_at'])]
 #[ORM\HasLifecycleCallbacks]
 class DeferredSubagentBatch
 {
