@@ -15,7 +15,6 @@ final class DeferredSubagentBatchProjectionDTOTest extends TestCase
     public function testChildIsTheReservedChild(): void
     {
         $child = new DeferredSubagentChildProjectionDTO(
-            batchLifecycleId: 'batch',
             childRunId: 'child',
             artifactId: 'agent_1',
             agentName: 'scout',

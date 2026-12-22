@@ -11,7 +11,6 @@ use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Tool\DTO\AgentCancelArgumentsDTO;
@@ -29,7 +28,6 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
         private ToolRuntime $runtime,
         private RunRelationshipReaderInterface $relationships,
         private AgentArtifactRegistry $artifacts,
-        private DeferredSubagentChildRepository $children,
         private DeferredSubagentBatchRepository $batches,
         private CanonicalToolInvocationReader $invocations,
         private RunOperationalStatusReaderInterface $statuses,
@@ -72,8 +70,7 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
             throw new ToolCallException('Unknown direct child in the current parent lifetime.', retryable: false);
         }
 
-        $child = $this->children->findByChildRunId($entry->agentRunId);
-        $batch = null === $child ? null : $this->batches->findByLifecycleId($child->batchLifecycleId);
+        $batch = $this->batches->findLatestOfChild($entry->agentRunId);
         if (null === $batch || $batch->parentRunId !== $parent) {
             throw new ToolCallException('Unknown direct child in the current parent lifetime.', retryable: false);
         }

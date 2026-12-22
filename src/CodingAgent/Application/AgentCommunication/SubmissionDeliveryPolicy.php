@@ -16,14 +16,12 @@ use Ineersa\CodingAgent\Agent\Tool\NotifyParentTool;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionProvenanceDTO;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\SubmissionReceiptDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 
 final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolicyInterface
 {
     public function __construct(
         private SubmissionReceiptRepository $receipts,
-        private DeferredSubagentChildRepository $children,
         private DeferredSubagentBatchRepository $batches,
         private AgentArtifactRegistry $artifacts,
         private RunOperationalStatusReaderInterface $statuses,
@@ -41,10 +39,9 @@ final readonly class SubmissionDeliveryPolicy implements CommandConsumptionPolic
         if ($state->runId !== $this->destination($receipt)) {
             return 'Agent submission addressed to another recipient.';
         }
-        $child = $this->children->findByChildRunId($receipt->childRunId);
-        $batch = null === $child ? null : $this->batches->findByLifecycleId($child->batchLifecycleId);
+        $batch = $this->batches->findLatestOfChild($receipt->childRunId);
         if (null === $batch || $batch->lifecycleId !== $receipt->lifecycleId || $batch->parentRunId !== $receipt->parentRunId
-            || null !== $batch->interruptionKind || !$this->artifacts->belongsToCurrentParentLifetime($receipt->parentRunId, $child->artifactId)) {
+            || null !== $batch->interruptionKind || !$this->artifacts->belongsToCurrentParentLifetime($receipt->parentRunId, $batch->child()->artifactId)) {
             return 'Agent submission activity was superseded or interrupted.';
         }
         $origin = $this->invocations->find($receipt->parentRunId, $batch->parentToolCallId, requireCurrentStep: false);

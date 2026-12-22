@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection;
 
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 
@@ -30,11 +29,10 @@ final readonly class DeferredSubagentBatchProjectionDTO
         public ?DeferredSubagentInterruptionKindEnum $interruptionKind = null,
         public ?string $parentModel = null,
         public ?\DateTimeImmutable $backgroundedAt = null,
-        public ?DeferredSubagentCompletionSourceDTO $completionSource = null,
     ) {
     }
 
-    /** The child this invocation started. A settled invocation has none left after a resume took its child over. */
+    /** The child of this invocation. Only a settled invocation of 0.4.3 has none, when a resume took its child over. */
     public function child(): DeferredSubagentChildProjectionDTO
     {
         return $this->child ?? throw new ToolCallException('Deferred invocation requires its reserved child.', retryable: false);

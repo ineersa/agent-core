@@ -8,6 +8,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
+use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
@@ -20,10 +21,12 @@ use Ineersa\CodingAgent\Tests\Support\SubagentPathHarness;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
 /** What the subagent path promises its parent, whatever the path looks like inside. */
@@ -215,6 +218,34 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-1', 'moved to background');
     }
 
+    public function testCrashBetweenPublicationAndDeliveryKeepsOneHandoffAndOneResult(): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->beforeOwnerSend(static function (object $message): void {
+            if ($message instanceof ToolPayloadMessage) {
+                throw new \RuntimeException('process died');
+            }
+        });
+        try {
+            $this->path->pump();
+            $this->fail('The result must not be sent.');
+        } catch (HandlerFailedException) {
+        }
+        $this->path->beforeOwnerSend(null);
+        $handoffs = fn (): array => array_map(file_get_contents(...), glob($this->isolatedCwd().'/.hatfield/sessions/'.$this->parent.'/artifacts/agents/*/handoffs/*.md'));
+        $published = $handoffs();
+        $this->assertCount(1, $published);
+
+        // The child goes on until it stops, so its context is no longer what the handoff says.
+        $this->path->modelSays($child, 'Report A');
+        $this->restart();
+
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->assertSame($published, $handoffs());
+        $this->assertSame($published[0], $this->path->results($this->parent, 'call-1')[0]['result']['structuredContent']['handoff']);
+    }
+
     /** @return iterable<string, array{bool, string}> */
     public static function launchCrashes(): iterable
     {
@@ -259,17 +290,23 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('launched', $this->launchStatus());
     }
 
-    public function testFailedResumeLeavesTheChildAsItWas(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testFailedResumeLeavesTheChildAsItWas(bool $redelivered): void
     {
         $child = $this->launch();
         $this->path->modelSays($child, 'Report A');
         $agentId = $this->agentId('call-1');
+        if ($redelivered) {
+            $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+            $this->path->killToolWorkerAt(ApplyCommand::class, false);
+        }
         $this->path->beforeOwnerSend(static function (object $message) use ($child): void {
             if ($message instanceof ApplyCommand && $child === $message->runId()) {
                 throw new \RuntimeException('queue is read-only');
             }
         });
-        $this->resume('call-2', $agentId);
+        $redelivered ? $this->path->redeliverTool() : $this->resume('call-2', $agentId);
         $this->path->beforeOwnerSend(null);
 
         $this->assertDelivered('call-2', 'failed to follow_up the child', true);

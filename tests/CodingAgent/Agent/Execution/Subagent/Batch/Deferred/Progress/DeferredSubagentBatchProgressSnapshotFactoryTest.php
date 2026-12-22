@@ -265,7 +265,6 @@ final class DeferredSubagentBatchProgressSnapshotFactoryTest extends IsolatedKer
         string $agentName = 'scout',
     ): DeferredSubagentChildProjectionDTO {
         return new DeferredSubagentChildProjectionDTO(
-            batchLifecycleId: 'batch-1',
             childRunId: $runId,
             artifactId: $artifactId,
             agentName: $agentName,

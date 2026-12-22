@@ -7,12 +7,11 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 
 /**
- * Durable child row within a deferred subagent batch (Piece 4A/4B).
+ * A child as one invocation sees it.
  */
 final readonly class DeferredSubagentChildProjectionDTO
 {
     public function __construct(
-        public string $batchLifecycleId,
         public string $childRunId,
         public string $artifactId,
         public string $agentName,

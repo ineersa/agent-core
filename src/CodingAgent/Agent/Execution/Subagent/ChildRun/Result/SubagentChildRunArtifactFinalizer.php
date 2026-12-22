@@ -27,36 +27,27 @@ final class SubagentChildRunArtifactFinalizer
         $this->publish($this->preparePublication($outcome));
     }
 
+    /** @param string|null $sourceId the invocation; it has one handoff, so a repeated publication reuses the one written before */
     public function preparePublication(ChildRunTerminalOutcomeDTO $outcome, ?string $sourceId = null): SubagentChildRunArtifactPublicationDTO
     {
         $identity = $outcome->identity;
-
-        $handoff = $this->handoffRenderer->buildHandoffMarkdown(
-            status: $outcome->status,
-            summary: $outcome->summary,
-            failureReason: $outcome->failureReason,
-            agentId: $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId),
-            agentName: $identity->displayName,
-            childPresentation: $outcome->childPresentation,
-        );
-
-        $reference = [
-            $identity->childRunId, $outcome->terminalEventCursor, $outcome->status->value,
-            $outcome->summary, $outcome->failureReason, $handoff,
-        ];
-        if (null !== $sourceId) {
-            $reference[] = $sourceId;
-        }
+        $handoffId = null === $sourceId ? null : Uuid::v5(Uuid::fromString(Uuid::NAMESPACE_URL), $sourceId)->toRfc4122();
 
         return new SubagentChildRunArtifactPublicationDTO(
             identity: $identity,
             status: $outcome->status,
             summary: $outcome->summary,
             failureReason: $outcome->failureReason,
-            handoffContent: $handoff,
-            handoffId: null === $sourceId && null === $outcome->terminalEventCursor ? null : Uuid::v5(
-                Uuid::fromString(Uuid::NAMESPACE_URL), json_encode($reference, \JSON_THROW_ON_ERROR),
-            )->toRfc4122(),
+            handoffContent: (null === $handoffId ? null : $this->artifactRegistry->findHandoff($identity->parentRunId, $identity->artifactId, $handoffId))
+                ?? $this->handoffRenderer->buildHandoffMarkdown(
+                    status: $outcome->status,
+                    summary: $outcome->summary,
+                    failureReason: $outcome->failureReason,
+                    agentId: $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId),
+                    agentName: $identity->displayName,
+                    childPresentation: $outcome->childPresentation,
+                ),
+            handoffId: $handoffId,
         );
     }
 

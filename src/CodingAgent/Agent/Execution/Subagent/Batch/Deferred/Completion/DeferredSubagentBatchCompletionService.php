@@ -54,7 +54,6 @@ final readonly class DeferredSubagentBatchCompletionService
                     status: AgentArtifactStatusEnum::Cancelled,
                     summary: 'Child run was cancelled.',
                     childPresentation: $this->childPresentation($identity),
-                    terminalEventCursor: $projection->lastCommittedSeq,
                 ),
                 $this->handoffRenderer->formatChildCancelledMessage($identity->displayName, $agentId),
             ],
@@ -124,7 +123,6 @@ final readonly class DeferredSubagentBatchCompletionService
                 identity: $identity,
                 status: AgentArtifactStatusEnum::Completed,
                 summary: $summary,
-                terminalEventCursor: $projection->lastCommittedSeq,
             ),
             $this->handoffRenderer->formatCompletedResult($identity->displayName, $agentId, $projection->model, $projection->reasoning, $summary),
         ];
@@ -142,7 +140,6 @@ final readonly class DeferredSubagentBatchCompletionService
                 failureReason: $reason,
                 summary: $reason,
                 childPresentation: $this->childPresentation($identity),
-                terminalEventCursor: $projection->lastCommittedSeq,
             ),
             $this->handoffRenderer->formatFailedResult($identity->displayName, $agentId, $projection->model, $projection->reasoning, $reason),
         ];

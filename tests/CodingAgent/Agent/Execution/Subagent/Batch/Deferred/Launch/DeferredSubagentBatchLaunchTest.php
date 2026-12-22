@@ -29,7 +29,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchPreparationService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
@@ -38,8 +37,6 @@ use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReader;
@@ -56,8 +53,6 @@ use PHPUnit\Framework\Attributes\Group;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
-use Symfony\Component\Serializer\SerializerInterface;
 
 /**
  * Deferred single-child launch, durable retries, and failure recovery.
@@ -428,85 +423,6 @@ final class DeferredSubagentBatchLaunchTest extends IsolatedKernelTestCase
             $batch->interruptionKind,
         );
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Reserved, $batch->launchStatus);
-    }
-
-    public function testInsertReservedChildRebindsExistingTerminalChildOntoNewInvocation(): void
-    {
-        $childRunId = 'child-resume-rebind-01';
-        $oldBatchLifecycleId = 'batch-old-resume-rebind-01';
-        $newBatchLifecycleId = 'batch-new-resume-rebind-01';
-        $oldArtifactId = 'agent_old_rebind_01';
-        $newArtifactId = 'agent_new_rebind_01';
-
-        /** @var SerializerInterface $serializer */
-        $serializer = self::getContainer()->get(SerializerInterface::class);
-        $completedProjection = new DeferredChildRunLifecycleProjectionDTO(
-            childStatus: RunStatus::Completed,
-            childTurnNo: 2,
-            lastCommittedSeq: 5,
-            model: 'old/model',
-            reasoning: 'medium',
-            latestInputTokens: 12345,
-            contextWindow: 200000,
-        );
-        $projectionArray = $serializer->normalize(
-            $completedProjection,
-            null,
-            [AbstractObjectNormalizer::SKIP_NULL_VALUES => true],
-        );
-        if (!\is_array($projectionArray)) {
-            throw new \RuntimeException('Expected normalized lifecycle projection array.');
-        }
-
-        $em = self::getContainer()->get('doctrine')->getManager();
-        $seed = new DeferredSubagentChild();
-        $seed->batchLifecycleId = $oldBatchLifecycleId;
-        $seed->childRunId = $childRunId;
-        $seed->artifactId = $oldArtifactId;
-        $seed->agentName = 'scout';
-        $seed->task = 'old task';
-        $seed->launchModel = 'old/model';
-        $seed->launchReasoning = 'medium';
-        $seed->childEventCursor = 5;
-        $seed->childLifecycleProjection = $projectionArray;
-        $seed->terminalCompletedAt = new \DateTimeImmutable('2026-08-21T00:01:00Z');
-        $seed->terminalStatus = 'completed';
-        $em->persist($seed);
-        $em->flush();
-
-        /** @var DeferredSubagentChildRepository $childRepo */
-        $childRepo = self::getContainer()->get(DeferredSubagentChildRepository::class);
-        $intent = new DeferredSubagentBatchChildIntentDTO($childRunId, $newArtifactId, 'scout', 'continue after handoff', 'new/model', 'high');
-        $childRepo->insertReservedChild($newBatchLifecycleId, $intent);
-        $em->clear();
-
-        $rebound = $childRepo->findByChildRunId($childRunId);
-        $this->assertNotNull($rebound);
-        $this->assertSame($newBatchLifecycleId, $rebound->batchLifecycleId);
-        $this->assertSame($newArtifactId, $rebound->artifactId);
-        $this->assertSame('continue after handoff', $rebound->task);
-        $this->assertSame('new/model', $rebound->launchModel);
-        $this->assertSame('high', $rebound->launchReasoning);
-        $this->assertSame(5, $rebound->childEventCursor);
-        $this->assertNull($rebound->terminalCompletedAt);
-        $this->assertNull($rebound->terminalStatus);
-
-        $projection = $rebound->childLifecycleProjection;
-        $this->assertNotNull($projection);
-        $this->assertSame(RunStatus::Running, $projection->childStatus);
-        $this->assertSame(5, $projection->lastCommittedSeq);
-        $this->assertSame(12345, $projection->latestInputTokens);
-        $this->assertSame(200000, $projection->contextWindow);
-        $this->assertSame('new/model', $projection->model);
-        $this->assertSame('high', $projection->reasoning);
-
-        // Second reserve against the same new batch/index converges without another unique conflict.
-        $childRepo->insertReservedChild($newBatchLifecycleId, $intent);
-        $em->clear();
-        $again = $childRepo->findByChildRunId($childRunId);
-        $this->assertNotNull($again);
-        $this->assertSame($newBatchLifecycleId, $again->batchLifecycleId);
-        $this->assertSame(5, $again->childEventCursor);
     }
 
     public function testAChildCannotLaunchAnotherChild(): void

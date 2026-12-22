@@ -19,7 +19,6 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
 use Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionDispatcher;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -82,7 +81,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         );
         $batchRepo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
 
-        $child1Entity = $childRepo->findByBatchLifecycleId($lifecycle);
+        $child1Entity = $batchRepo->findByLifecycleId($lifecycle)?->child;
         $this->assertNotNull($child1Entity);
         $batchRepo->applyBatchChildLifecycleProjection(
             batchLifecycleId: $lifecycle,
@@ -116,7 +115,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
             } catch (\RuntimeException $error) {
                 $this->assertStringContainsString('requires coordination recovery', $error->getMessage());
             }
-            $this->assertSame(1, $childRepo->findByBatchLifecycleId($lifecycle)->childEventCursor);
+            $this->assertSame(1, $batchRepo->findByLifecycleId($lifecycle)?->child->childEventCursor);
         }
         $startup = new PendingTransitionRecoverySubscriber($events, $c->get(PendingTransitionRecovery::class), $c->get(RunLockManager::class), $ownership, $parent, new TestLogger());
         $startup->onStarted(new WorkerStartedEvent(new Worker(['run_control' => new InMemoryTransport()], new TestMessageBus())));
@@ -127,7 +126,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $childReads = array_filter($sql->records, static fn (array $row): bool => str_starts_with($row['context']['sql'] ?? '', 'SELECT') && str_contains($row['context']['sql'], 'deferred_subagent_child'));
         $this->assertCount(2, $childReads, 'One fresh cursor read and one read of the stored result.');
 
-        $child1Recovered = $childRepo->findByBatchLifecycleId($lifecycle);
+        $child1Recovered = $batchRepo->findByLifecycleId($lifecycle)?->child;
         $this->assertSame($endSeq, $child1Recovered?->childEventCursor);
         $this->assertSame($reason, $child1Recovered?->childLifecycleProjection?->childStatus->value);
         $this->assertSame($reason, $child1Recovered?->terminalStatus);
@@ -138,7 +137,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         $this->assertSame($parentSettled, null !== $batchBeforeRecovery->terminalCompletionEnqueuedAt);
 
         $service->advance($lifecycle);
-        $child1Dup = $childRepo->findByBatchLifecycleId($lifecycle);
+        $child1Dup = $batchRepo->findByLifecycleId($lifecycle)?->child;
         $this->assertSame($endSeq, $child1Dup?->childEventCursor);
     }
 
@@ -288,7 +287,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $c->get(AgentChildRunEventStoreFactory::class), $c->get(DeferredChildRunEventProjector::class),
             $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
-            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(DeferredSubagentBatchCompletionDispatcher::class), $bus, $clock,
+            $c->get(DeferredSubagentBatchCompletionService::class), $bus, $clock,
         );
     }
 

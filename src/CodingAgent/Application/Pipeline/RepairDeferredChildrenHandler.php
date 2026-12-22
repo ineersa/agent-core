@@ -61,9 +61,9 @@ final readonly class RepairDeferredChildrenHandler implements CoordinationAction
                 continue;
             }
             $this->locks->synchronized($childRunId, function () use ($childRunId, $action, $obligation): void {
-                // A resume can rebind the run while the old batch header survives.
-                // Check current membership at the same locked admission as cancellation.
-                if ($this->children->findByChildRunId($childRunId)?->batchLifecycleId !== $obligation->lifecycleId) {
+                // A resume can take the child on while the old invocation survives.
+                // Check the current one at the same locked admission as cancellation.
+                if ($this->children->findLatestLifecycleId($childRunId) !== $obligation->lifecycleId) {
                     return;
                 }
                 $childCommand = new RepairSession($childRunId, true, $action->commandId, null);

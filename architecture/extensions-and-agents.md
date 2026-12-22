@@ -192,7 +192,14 @@ Launch is idempotent. Every identity derives from the parent run and tool call, 
 artifact reservation accepts the same child again, and the child ignores a second
 `StartRun`. A redelivered call therefore continues where the first attempt died. A
 committed child event also proves the launch when the tool worker could not record it.
-A resume that cannot reach its child fails its own invocation and restores the child row.
+
+The child keeps one database row, owned by the call that launched it. An `agent_resume`
+adds an invocation that names the child, its own task and the event sequence it starts
+after; the child row changes only when the child's log does. A child's current
+invocation is its latest resume that did not fail, or its launch. A resume that cannot
+reach its child therefore only marks its own invocation as failed. A child cannot be
+resumed until the result of its current invocation is sent, because that result is
+built from the child row.
 
 Parent cancellation interrupts only the children whose calls still wait. A backgrounded
 child's call already has its result, so the child keeps its own deadline.

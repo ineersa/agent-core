@@ -8,7 +8,6 @@ use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionDispatcher;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
@@ -39,7 +38,6 @@ final readonly class DeferredSubagentBatchLifecycleService
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
         private DeferredSubagentBatchProgressDeliveryService $progressDelivery,
         private DeferredSubagentBatchCompletionService $completion,
-        private DeferredSubagentBatchCompletionDispatcher $completionDispatcher,
         private MessageBusInterface $commandBus,
         private ClockInterface $clock,
     ) {
@@ -60,12 +58,12 @@ final readonly class DeferredSubagentBatchLifecycleService
     public function advance(string $batchLifecycleId): void
     {
         $batch = $this->readChildLog($batchLifecycleId);
-        if (null === $batch || null !== $batch->terminalCompletionEnqueuedAt || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
+        // Up to 0.4.3 a resume took over the child's row, so an invocation of that time can be without one.
+        if (null === $batch?->child || null !== $batch->terminalCompletionEnqueuedAt || DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
             return;
         }
 
-        // A frozen outcome is final, and a resume may already have taken over the child row.
-        if (null === $batch->completionSource && true !== $batch->child()->childLifecycleProjection?->childStatus->isTerminal()) {
+        if (true !== $batch->child()->childLifecycleProjection?->childStatus->isTerminal()) {
             if (null === $batch->interruptionKind && null !== $batch->deadlineAt && $batch->deadlineAt->getTimestamp() <= $this->clock->now()->getTimestamp()) {
                 $this->batchRepository->claimInterruption($batchLifecycleId, DeferredSubagentInterruptionKindEnum::Timeout);
                 $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId)
@@ -81,8 +79,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         }
 
         // Nothing can be delivered to an unregistered call. Its registration sends the next wake-up.
-        if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)
-            || $this->completionDispatcher->retryFrozenCompletion($batch)) {
+        if (null === $this->deferredToolCompletionRepository->status($batchLifecycleId)) {
             return;
         }
 

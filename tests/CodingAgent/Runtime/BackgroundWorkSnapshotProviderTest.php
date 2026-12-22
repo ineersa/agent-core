@@ -12,10 +12,10 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
 use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
@@ -134,13 +134,10 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $this->assertSame('completed', $final->children[0]->status);
         $this->assertSame([], $provider->snapshot($root)->children, 'After terminal catalog settlement no history is returned.');
         $this->assertCount(1, $provider->snapshot($root, includeChildHistory: true)->children);
-        // Resume rebind clears the durable terminal checkpoint; discovery must
-        // not depend on the catalog already knowing the resumed child is active.
-        $this->reserveChild($root, 'resume');
-        $factory = new DeferredSubagentBatchIdentityFactory();
-        $container->get(DeferredSubagentChildRepository::class)->insertReservedChild(
-            $factory->batchLifecycleId($root, 'resume'), new DeferredSubagentBatchChildIntentDTO($child, 'resumed', 'fork', 'resume task', 'provider/model', 'low'),
-        );
+        // Discovery must not depend on the catalog already knowing that the resumed child is active.
+        $batches = $container->get(DeferredSubagentBatchRepository::class);
+        $resume = $batches->reserveBatch('resume', $root, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($child, 'resumed', 'fork', 'resume task', 'provider/model', 'low', resumeAfterSequence: 5));
+        $batches->applyBatchChildLifecycleProjection('resume', new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 6, 'provider/model', 'low'), $resume->child()->projectionVersion, $resume->projectionVersion);
         $this->assertContains($child, array_column($provider->snapshot($root)->children, 'runId'));
     }
 

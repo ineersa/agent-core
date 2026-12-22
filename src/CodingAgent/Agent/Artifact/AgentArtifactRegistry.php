@@ -612,6 +612,14 @@ final class AgentArtifactRegistry
         throw new \InvalidArgumentException(\sprintf('No handoff "%s" for artifact "%s".', $handoffId, $artifactId));
     }
 
+    /** Null when this handoff is not written yet. */
+    public function findHandoff(string $parentRunId, string $artifactId, string $handoffId): ?string
+    {
+        $path = $this->pathResolver->absolutePath($parentRunId, AgentArtifactPathsDTO::forArtifactId($artifactId)->artifactDir."/handoffs/{$handoffId}.md");
+
+        return is_file($path) ? $this->readHandoffFile($parentRunId, $artifactId, $handoffId) : null;
+    }
+
     /** The parent's registry lock, held on return. */
     private function lock(string $parentRunId): LockInterface
     {

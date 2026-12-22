@@ -22,13 +22,14 @@ class DeferredSubagentChild
     #[ORM\Column(type: 'integer')]
     public int $id = 0;
 
+    /** The invocation that launched this child. A resume refers to the child and never changes this. */
     #[ORM\Column(name: 'batch_lifecycle_id', type: 'string', length: 36)]
     public string $batchLifecycleId = '';
 
     #[ORM\Column(name: 'child_run_id', type: 'string', length: 36, unique: true)]
     public string $childRunId = '';
 
-    // Stable provider identity survives turns, worker recreation, and resume rebinds.
+    // Stable provider identity survives turns, worker recreation, and resumes.
     #[ORM\Column(name: 'provider_cache_key', type: 'string', length: 36, nullable: true)]
     public ?string $providerCacheKey = null;
 

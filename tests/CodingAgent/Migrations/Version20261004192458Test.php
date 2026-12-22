@@ -101,7 +101,11 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
             'child_event_cursor' => $terminal->seq,
             'child_lifecycle_projection' => $container->get(SerializerInterface::class)->serialize($legacy, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
         ], ['child_run_id' => $childId]);
-        $repository->insertReservedChild('resume-batch', new DeferredSubagentBatchChildIntentDTO($childId, 'agent_resume', 'fork', 'resume task', 'test/model', 'medium'));
+        // Releases with this migration moved the row to the resume.
+        $connection->update('deferred_subagent_child', [
+            'batch_lifecycle_id' => 'resume-batch', 'terminal_status' => null, 'terminal_completed_at' => null,
+            'child_lifecycle_projection' => '{"child_status":"running","child_turn_no":0,"last_committed_seq":'.$terminal->seq.',"model":"test\/model","reasoning":"medium","latest_input_tokens":100}',
+        ], ['child_run_id' => $childId]);
         $recovery = $container->get(DeferredSubagentBatchLifecycleService::class);
         if ($resultCommitted) {
             PreparedEventStoreSeeder::append($store, RunEvent::forAppend($childId, 2, 'agent_command_queued', ['kind' => CoreCommandKind::FollowUp]));

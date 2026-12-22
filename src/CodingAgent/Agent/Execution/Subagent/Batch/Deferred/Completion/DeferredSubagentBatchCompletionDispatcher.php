@@ -11,7 +11,6 @@ use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\DTO\SubagentChildRunArtifactPublicationDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
@@ -53,60 +52,17 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         ?array $errorEnvelope,
         array $progress,
     ): void {
-        // Persist the original invocation result before the artifact permits resume.
-        // Only rendered handoff content is retained, not a second child transcript.
-        $batch = $this->batchRepository->freezeCompletionSource(
-            $batch->lifecycleId,
-            new DeferredSubagentCompletionSourceDTO(
-                $this->artifactFinalizer->preparePublication($artifactOutcome, $batch->lifecycleId),
-                $presentation, $isError, $errorEnvelope, $progress,
-            ),
-            $batch->projectionVersion,
-        );
-        $this->retryFrozenCompletion($batch);
-    }
-
-    public function retryFrozenCompletion(DeferredSubagentBatchProjectionDTO $batch): bool
-    {
-        $source = $batch->completionSource;
-        if (null === $source) {
-            return false;
-        }
-        if (null !== $batch->terminalCompletionEnqueuedAt) {
-            return true;
-        }
-
-        $publication = $source->artifactPublication;
+        // Repeating this after a crash is harmless: the outcome follows from the stored interruption or the ended child,
+        // the publication reuses the handoff of this invocation, and the child cannot be resumed before the mark below.
+        $publication = $this->artifactFinalizer->preparePublication($artifactOutcome, $batch->lifecycleId);
         if (AgentArtifactStatusEnum::Cancelled === $publication->status) {
             $this->artifactFinalizer->logChildCancelled($publication->identity);
         }
-        // Exact immutable publication is idempotent even after resume. Never rebuild
-        // this source from the artifact's latest handoff or the rebound child row.
         $this->artifactFinalizer->publish($publication);
-        $this->dispatchCompletion(
-            $batch->lifecycleId, $batch->parentRunId, $batch->parentToolCallId,
-            $batch->projectionVersion, $source->presentation, $source->isError, $source->errorEnvelope,
-            $publication, $source->progress,
-        );
 
-        return true;
-    }
-
-    /**
-     * @param array{error: array<string, mixed>, details: array<string, mixed>}|null $errorEnvelope
-     * @param array<string, mixed>|null                                              $progress
-     */
-    private function dispatchCompletion(
-        string $lifecycleId,
-        string $parentRunId,
-        string $parentToolCallId,
-        int $expectedProjectionVersion,
-        string $presentation,
-        bool $isError,
-        ?array $errorEnvelope,
-        SubagentChildRunArtifactPublicationDTO $publication,
-        ?array $progress,
-    ): void {
+        $lifecycleId = $batch->lifecycleId;
+        $parentRunId = $batch->parentRunId;
+        $parentToolCallId = $batch->parentToolCallId;
         $identity = $publication->identity;
         $agentId = $this->artifactRegistry->agentIdOf($identity->parentRunId, $identity->artifactId);
         $map = $this->completionMap($publication, $agentId);
@@ -118,7 +74,6 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         }
         $deferredStatus = $this->deferredToolCompletionRepository->status($lifecycleId);
         // Registration makes execution redelivery independent of launch input.
-        // Single-child completion is retained on the original batch before publication.
         try {
             $this->launchInputStore->delete($parentRunId, $parentToolCallId);
         } catch (\Throwable $exception) {
@@ -133,10 +88,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
             ]);
         }
 
-        $batch = $this->batchRepository->findByLifecycleId($lifecycleId);
-        if (null !== $batch?->backgroundedAt) {
-            // Resume can rebind the live child row after artifact publication.
-            // Retried handoffs retain the frozen invocation's child identity.
+        if (null !== $batch->backgroundedAt) {
             $this->commandBus->dispatch(new DeliverBackgroundCompletionDTO(
                 $parentRunId, 'background-child-result-'.$lifecycleId, $presentation,
                 origin: [
@@ -149,22 +101,19 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                     ]],
                 ],
             ));
-            $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
+            $this->markTerminalEnqueued($batch);
 
             return;
         }
 
         if (DeferredToolCompletionStatusEnum::Completed === $deferredStatus) {
-            $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
+            $this->markTerminalEnqueued($batch);
 
             return;
         }
 
-        $details = $errorEnvelope['details'] ?? [];
-        if (null !== $progress) {
-            // The card takes its final state from here.
-            $details['subagent_progress'] = $progress;
-        }
+        // The card takes its final state from the snapshot.
+        $details = [...$errorEnvelope['details'] ?? [], 'subagent_progress' => $progress];
         if (\is_string($map['handoff'])) {
             $details['handoff_markdown'] = $map['handoff'];
             if (!$isError && AgentArtifactStatusEnum::Completed === $publication->status) {
@@ -174,13 +123,13 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         $this->commandBus->dispatch(new CompleteDeferredToolCall(
             deferredId: $lifecycleId,
             content: [['type' => 'text', 'text' => $presentation]],
-            details: [] === $details ? null : $details,
+            details: $details,
             isError: $isError,
             error: $errorEnvelope['error'] ?? null,
             structuredContent: $map,
         ));
 
-        $this->markTerminalEnqueued($lifecycleId, $expectedProjectionVersion);
+        $this->markTerminalEnqueued($batch);
     }
 
     /** @return array<string, mixed> */
@@ -208,12 +157,12 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
         return $map;
     }
 
-    private function markTerminalEnqueued(string $lifecycleId, int $expectedProjectionVersion): void
+    private function markTerminalEnqueued(DeferredSubagentBatchProjectionDTO $batch): void
     {
         $this->batchRepository->markTerminalCompletionEnqueued(
-            batchLifecycleId: $lifecycleId,
+            batchLifecycleId: $batch->lifecycleId,
             enqueuedAt: $this->clock->now(),
-            expectedProjectionVersion: $expectedProjectionVersion,
+            expectedProjectionVersion: $batch->projectionVersion,
         );
     }
 }

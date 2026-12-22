@@ -12,7 +12,6 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Serializer\Exception\ExceptionInterface as SerializerExceptionInterface;
-use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Uid\UuidV7;
 use Symfony\Component\Validator\Exception\ValidationFailedException;
@@ -23,6 +22,10 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  */
 final class DeferredSubagentChildRepository extends ServiceEntityRepository
 {
+    /** SQL for the invocation a `child` row works for: its latest resume that reached it, else its launch. */
+    public const string LATEST_INVOCATION = "COALESCE((SELECT resume.lifecycle_id FROM deferred_subagent_batch resume
+        WHERE resume.resumed_child_run_id = child.child_run_id AND resume.launch_status <> 'failed' ORDER BY resume.id DESC LIMIT 1), child.batch_lifecycle_id)";
+
     public function __construct(
         ManagerRegistry $registry,
         private readonly SerializerInterface $serializer,
@@ -42,14 +45,14 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     }
 
     /** Runs on every commit of every run, so it reads no projection. */
-    public function findLifecycleId(string $childRunId): ?string
+    public function findLatestLifecycleId(string $childRunId): ?string
     {
-        $lifecycleId = $this->getEntityManager()->getConnection()->fetchOne('SELECT batch_lifecycle_id FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId]);
+        $lifecycleId = $this->getEntityManager()->getConnection()->fetchOne('SELECT '.self::LATEST_INVOCATION.' FROM deferred_subagent_child child WHERE child.child_run_id = ?', [$childRunId]);
 
         return false === $lifecycleId ? null : (string) $lifecycleId;
     }
 
-    /** Every child run is reserved here before its artifact exists; agent_resume rebinds the same row. */
+    /** Every child run is reserved here before its artifact exists. */
     public function findParentRunId(string $childRunId): ?string
     {
         $parent = $this->getEntityManager()->getConnection()->fetchOne(
@@ -60,16 +63,6 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         );
 
         return false === $parent ? null : (string) $parent;
-    }
-
-    /** @return array<string, mixed>|null the stored columns, to restore them after a failed resume */
-    public function findRow(string $childRunId): ?array
-    {
-        $row = $this->getEntityManager()->getConnection()->fetchAssociative(
-            'SELECT * FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId],
-        );
-
-        return false === $row ? null : $row;
     }
 
     public function findProviderCacheKey(string $childRunId): ?string
@@ -89,69 +82,68 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
         return $key;
     }
 
-    /** An older batch lost its child row once a resume took the child over. */
-    public function findByBatchLifecycleId(string $batchLifecycleId): ?DeferredSubagentChildProjectionDTO
+    /**
+     * The child as one invocation sees it. A resume starts from a fresh projection: until the child commits an event
+     * after the resume, its row still describes the invocation before.
+     *
+     * @param array<string, mixed> $batch the row of the invocation; one of 0.4.3 has no child left after a resume
+     */
+    public function findOfInvocation(array $batch): ?DeferredSubagentChildProjectionDTO
     {
+        $resumed = $batch['resumed_child_run_id'];
         $row = $this->getEntityManager()->getConnection()->fetchAssociative(
-            'SELECT * FROM deferred_subagent_child WHERE batch_lifecycle_id = ?', [$batchLifecycleId],
+            \sprintf('SELECT * FROM deferred_subagent_child WHERE %s = ?', null === $resumed ? 'batch_lifecycle_id' : 'child_run_id'), [$resumed ?? $batch['lifecycle_id']],
         );
+        if (false === $row) {
+            return null;
+        }
+        if (null === $resumed) {
+            return $this->snapshot($row);
+        }
 
-        return false === $row ? null : $this->snapshot($row);
+        $row['task'] = $batch['resume_task'];
+        $child = $this->snapshot($row);
+        $after = (int) $batch['resume_after_sequence'];
+        if ($child->childEventCursor > $after) {
+            return $child;
+        }
+        $previous = $child->childLifecycleProjection;
+
+        return new DeferredSubagentChildProjectionDTO(...[...get_object_vars($child),
+            'childEventCursor' => $after,
+            'terminalCompletedAt' => null,
+            'terminalStatus' => null,
+            'childLifecycleProjection' => new DeferredChildRunLifecycleProjectionDTO(
+                childStatus: RunStatus::Running,
+                childTurnNo: 0,
+                lastCommittedSeq: $after,
+                model: $child->launchModel,
+                reasoning: $child->launchReasoning,
+                latestInputTokens: null === $previous ? 0 : $previous->latestInputTokens,
+                contextWindow: $previous?->contextWindow,
+                cacheReadTokens: $previous?->cacheReadTokens,
+                cacheInputTokens: $previous?->cacheInputTokens,
+            ),
+        ]);
     }
 
-    /**
-     * Reserve the child of one invocation. agent_resume takes over the row its child already has.
-     *
-     * A taken-over row starts at the verified terminal cut so only post-resume events are observed,
-     * loses its terminal markers, and gets a Running lifecycle projection.
-     */
     public function insertReservedChild(string $batchLifecycleId, DeferredSubagentBatchChildIntentDTO $intent): void
     {
-        $conn = $this->getEntityManager()->getConnection();
         $now = $this->clock->now()->format('Y-m-d H:i:s');
-        $existing = $this->findByChildRunId($intent->childRunId);
-        // A settled timeout ignores late observations. Resume admission already
-        // verified the terminal sequence against the actual canonical tail.
-        $cursor = $intent->resumeAfterSequence ?? $existing->childEventCursor ?? 0;
-        $reservation = [
+        $this->getEntityManager()->getConnection()->insert('deferred_subagent_child', [
             'batch_lifecycle_id' => $batchLifecycleId,
+            'child_run_id' => $intent->childRunId,
             'artifact_id' => $intent->artifactId,
             'agent_name' => $intent->agentName,
             'task' => $intent->task,
             'launch_model' => $intent->launchModel,
             'launch_reasoning' => $intent->launchReasoning,
-            'child_event_cursor' => $cursor,
+            'child_event_cursor' => 0,
+            'provider_cache_key' => UuidV7::v7()->toRfc4122(),
+            'projection_version' => 1,
+            'created_at' => $now,
             'updated_at' => $now,
-        ];
-
-        if (null === $existing) {
-            $conn->insert('deferred_subagent_child', $reservation + [
-                'child_run_id' => $intent->childRunId,
-                'provider_cache_key' => UuidV7::v7()->toRfc4122(),
-                'projection_version' => 1,
-                'created_at' => $now,
-            ]);
-
-            return;
-        }
-
-        $previous = $existing->childLifecycleProjection;
-        $projection = new DeferredChildRunLifecycleProjectionDTO(
-            childStatus: RunStatus::Running,
-            childTurnNo: 0,
-            lastCommittedSeq: $cursor,
-            model: $intent->launchModel,
-            reasoning: $intent->launchReasoning,
-            latestInputTokens: null === $previous ? 0 : $previous->latestInputTokens,
-            contextWindow: $previous?->contextWindow,
-            cacheReadTokens: $previous?->cacheReadTokens,
-            cacheInputTokens: $previous?->cacheInputTokens,
-        );
-        $conn->update('deferred_subagent_child', $reservation + [
-            'child_lifecycle_projection' => $this->serializer->serialize($projection, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
-            'terminal_completed_at' => null,
-            'terminal_status' => null,
-        ], ['child_run_id' => $intent->childRunId]);
+        ]);
     }
 
     /**
@@ -186,7 +178,6 @@ final class DeferredSubagentChildRepository extends ServiceEntityRepository
     private function snapshot(array $row): DeferredSubagentChildProjectionDTO
     {
         return new DeferredSubagentChildProjectionDTO(
-            batchLifecycleId: $row['batch_lifecycle_id'],
             childRunId: $row['child_run_id'],
             artifactId: $row['artifact_id'],
             agentName: $row['agent_name'],

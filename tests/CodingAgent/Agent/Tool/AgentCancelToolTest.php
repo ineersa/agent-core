@@ -63,7 +63,7 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
         $f = new SubmissionFixture($c);
         $c->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             $f->lifecycle.'-resume', $f->parent, 2, 'resume', 0, new \DateTimeImmutable('+1 hour'),
-            new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'resume task', 'model', 'medium'),
+            new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'resume task', 'model', 'medium', resumeAfterSequence: 1),
         );
 
         $this->assertRefused($f->parent, $f->agentId, 'current branch');

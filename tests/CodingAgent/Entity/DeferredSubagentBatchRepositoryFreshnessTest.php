@@ -12,6 +12,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -152,18 +153,20 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $child = $this->factory->childIdentity($parent, 'original');
         $projection = self::getContainer()->get(RunOperationalProjectionRepository::class);
         $snapshot = self::getContainer()->get(BackgroundWorkSnapshotProvider::class);
-        $markCompleted = fn (string $lifecycle): int => $this->connection->update('deferred_subagent_child', [
+        $markCompleted = fn (): int => $this->connection->update('deferred_subagent_child', [
             'terminal_status' => RunStatus::Completed->value,
             'terminal_completed_at' => '2026-09-16 13:00:00',
-        ], ['batch_lifecycle_id' => $lifecycle]);
+        ], ['batch_lifecycle_id' => $first]);
         $projection->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 10, parentRunId: $parent));
-        $this->assertSame(1, $markCompleted($first));
+        $this->assertSame(1, $markCompleted());
         $this->assertSame([], $snapshot->snapshot($parent)->children);
 
-        // agent_resume reserves a new batch using the same run and artifact IDs.
-        $resumed = $this->reserveOneChild($parent, 'resume', $child);
-        $this->assertSame('running', $snapshot->snapshot($parent)->children[0]->status);
+        // agent_resume reserves a new invocation of the same child. The end before it is history.
+        $resumed = $this->reserveOneChild($parent, 'resume', $child, resumeAfterSequence: 10);
+        $this->assertSame('running', $snapshot->snapshot($parent, observedChildRunIds: [$child['childRunId']])->children[0]->status);
         $this->repository->applyLaunchSuccessState($resumed, new \DateTimeImmutable('2026-09-16 13:00:01'));
+        $resume = $this->repository->findByLifecycleId($resumed);
+        $this->repository->applyBatchChildLifecycleProjection($resumed, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 11, 'test/model', 'medium'), $resume->child()->projectionVersion, $resume->projectionVersion);
         $children = $snapshot->snapshot($parent)->children;
         $this->assertCount(1, $children);
         $this->assertSame($child['childRunId'], $children[0]->runId);
@@ -171,15 +174,15 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
         $this->assertSame('running', $children[0]->status);
         $this->connection->update('deferred_subagent_child', [
             'child_lifecycle_projection' => '{"child_status":"cancelling"}',
-            'child_event_cursor' => 10,
-        ], ['batch_lifecycle_id' => $resumed]);
+            'child_event_cursor' => 11,
+        ], ['batch_lifecycle_id' => $first]);
         $this->assertSame('cancelling', $snapshot->snapshot($parent)->children[0]->status);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Running, lastSeq: 11, parentRunId: $parent));
+        $projection->replace(new RunState($child['childRunId'], RunStatus::Running, lastSeq: 12, parentRunId: $parent));
         $this->assertSame('running', $snapshot->snapshot($parent)->children[0]->status);
-        $this->connection->update('deferred_subagent_child', ['child_lifecycle_projection' => '{"child_status":"running"}'], ['batch_lifecycle_id' => $resumed]);
-        $projection->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 12, parentRunId: $parent));
-        $this->assertNotSame('completed', $snapshot->snapshot($parent)->children[0]->status);
-        $this->assertSame(1, $markCompleted($resumed));
+        // The later reading of the child's log decides.
+        $projection->replace(new RunState($child['childRunId'], RunStatus::Completed, lastSeq: 13, parentRunId: $parent));
+        $this->assertSame('completed', $snapshot->snapshot($parent)->children[0]->status);
+        $this->assertSame(1, $markCompleted());
         $this->assertSame([], $snapshot->snapshot($parent)->children);
     }
 
@@ -298,7 +301,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
     }
 
     /** @param array{childRunId: string, artifactId: string}|null $child */
-    private function reserveOneChild(string $parent, string $tool, ?array $child = null): string
+    private function reserveOneChild(string $parent, string $tool, ?array $child = null, ?int $resumeAfterSequence = null): string
     {
         $lifecycle = $this->factory->batchLifecycleId($parent, $tool);
         $child ??= $this->factory->childIdentity($parent, $tool);
@@ -316,6 +319,7 @@ final class DeferredSubagentBatchRepositoryFreshnessTest extends IsolatedKernelT
                 task: 'fresh task',
                 launchModel: 'deepseek/deepseek-v4-flash',
                 launchReasoning: 'medium',
+                resumeAfterSequence: $resumeAfterSequence,
             ),
         );
 

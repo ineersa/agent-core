@@ -489,7 +489,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $toolCallId = 'tc-followup-fail';
         $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
 
-        $childRow = self::getContainer()->get(DeferredSubagentChildRepository::class)->findRow($childRunId);
+        $childRow = self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($childRunId);
         $this->assertNotNull($childRow);
 
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
@@ -515,7 +515,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             ->findByParentRunAndToolCall($parent, $toolCallId);
         $this->assertNotNull($batch);
         $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Failed, $batch->launchStatus);
-        $this->assertSame($childRow, self::getContainer()->get(DeferredSubagentChildRepository::class)->findRow($childRunId));
+        $this->assertEquals($childRow, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($childRunId));
 
         $entry = $this->registry()->get($parent, $artifactId);
         $this->assertNotNull($entry);
@@ -1122,7 +1122,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
             static fn () => $service->resume(new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue')),
         );
         $this->assertSame(1, $followUps);
-        $this->assertSame($first->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)?->batchLifecycleId);
+        $this->assertSame($first->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findLatestLifecycleId($child));
 
         $otherCall = new ExecuteToolCall($parent, 1, $stepId, 1, hash('sha256', 'other'), 'resume-other', 'agent_resume', [
             'agent_id' => self::agentId($parent, 'agent_other'),
@@ -1147,10 +1147,20 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Duplicate agent_resume', $replay->getMessage());
         $this->assertSame(2, $followUps);
 
+        // The ended child stays in flight until its result is sent.
+        $again = fn () => $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'later batch'), agentRunner: $runner, toolCallId: 'resume-later');
+        try {
+            $again();
+            $this->fail('The result of the running invocation is not sent yet.');
+        } catch (ToolCallException $error) {
+            $this->assertStringContainsString('is already in flight', $error->getMessage());
+        }
         // A later tool batch may resume the same child again.
-        $later = $this->resume($parent, new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'later batch'), agentRunner: $runner, toolCallId: 'resume-later');
+        $batches = self::getContainer()->get(DeferredSubagentBatchRepository::class);
+        $batches->markTerminalCompletionEnqueued($first->deferredId, new \DateTimeImmutable(), $batches->findByLifecycleId($first->deferredId)->projectionVersion);
+        $later = $again();
         $this->assertSame(3, $followUps);
-        $this->assertSame($later->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)?->batchLifecycleId);
+        $this->assertSame($later->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findLatestLifecycleId($child));
     }
 
     public function testQueuedFollowUpDoesNotAdmitSameBatchDuplicate(): void
@@ -1216,7 +1226,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         }
         $this->assertInstanceOf(ToolCallException::class, $duplicate);
         $this->assertStringContainsString('Duplicate agent_resume', $duplicate->getMessage());
-        $this->assertSame($winner->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId($child)?->batchLifecycleId);
+        $this->assertSame($winner->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findLatestLifecycleId($child));
         $this->assertNull(self::getContainer()->get(DeferredSubagentBatchRepository::class)->findByParentRunAndToolCall($parent, 'resume-q2'));
         $this->assertCount(1, $commandBus->messages);
     }
@@ -1308,6 +1318,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertCount(2, $commands->messages);
 
         $this->registry()->update($parent, $artifact, AgentArtifactStatusEnum::Completed);
+        $batches->markTerminalCompletionEnqueued($first->deferredId, new \DateTimeImmutable(), $batches->findByLifecycleId($first->deferredId)->projectionVersion);
         $later = new ExecuteToolCall($parent, 1, 'later-resume-step', 1, 'later-key', 'resume-later', 'agent_resume', ['agent_id' => self::agentId($parent, $artifact), 'task' => 'continue later'], 0, parentModel: 'test/model');
         TestToolBatchRegistration::register(new ToolBatchCollector(self::getContainer()->get(ToolBatchStoreInterface::class)), self::getContainer()->get(ToolBatchStoreInterface::class), $parent, 1, 'later-resume-step', [$later]);
         $laterOutcome = $context->with(new ToolContext($parent, 1, 'resume-later', 'agent_resume', new NullCancellationToken(), 30, 0, stepId: 'later-resume-step', parentModel: 'test/model'), static fn () => $service->resume(new AgentResumeArgumentsDTO(agent_id: self::agentId($parent, $artifact), task: 'continue later')));
@@ -1416,7 +1427,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertCount(\count($soloReads), $mixedReads, "One sibling:\n".implode("\n", $soloReads)."\n\nMixed siblings:\n".implode("\n", $mixedReads));
         $this->assertSame([], preg_grep('/SELECT \*[^;]*FROM tool_batch_result|body_reference_json[^;]*FROM tool_batch_result/', $mixedReads));
         $this->assertSame(['child-solo', 'child-mixed'], $followUps);
-        $this->assertSame($launched->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findByChildRunId('child-mixed')?->batchLifecycleId);
+        $this->assertSame($launched->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findLatestLifecycleId('child-mixed'));
 
         // The duplicate stays refused after the winner launched, and redelivery never relaunches.
         $replayed = $this->invokeBatchCall($service, $context, $alias);
@@ -1728,15 +1739,10 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     private function seedCompletedChildRun(string $parent, string $artifactId, string $childRunId, string $gap = ''): void
     {
         $this->seedTerminalChild($parent, $artifactId, $childRunId, latestInputTokens: 10, contextWindow: 200_000);
-        $batch = new DeferredSubagentBatch();
-        $batch->lifecycleId = 'batch-'.$childRunId;
-        $batch->parentRunId = 'foreign batch parent' === $gap ? $this->parentSession('foreign-batch-parent') : $parent;
-        $batch->parentToolCallId = 'tc-launch-'.$childRunId;
-        $em = self::getContainer()->get('doctrine')->getManager();
-        $em->persist($batch);
-        $em->flush();
-
-        $connection = $em->getConnection();
+        $connection = self::getContainer()->get('doctrine')->getConnection();
+        if ('foreign batch parent' === $gap) {
+            $connection->update('deferred_subagent_batch', ['parent_run_id' => $this->parentSession('foreign-batch-parent')], ['lifecycle_id' => 'batch-'.$childRunId]);
+        }
         $projection = (array) json_decode((string) $connection->fetchOne(
             'SELECT child_lifecycle_projection FROM deferred_subagent_child WHERE child_run_id = ?', [$childRunId],
         ), true, flags: \JSON_THROW_ON_ERROR);
@@ -1802,8 +1808,15 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         }
 
         $em = self::getContainer()->get('doctrine')->getManager();
+        $launch = new DeferredSubagentBatch();
+        $launch->lifecycleId = 'batch-'.$childRunId;
+        $launch->parentRunId = $parent;
+        $launch->parentToolCallId = 'launch-'.$childRunId;
+        $launch->launchStatus = DeferredSubagentBatchLaunchStatusEnum::Launched;
+        $launch->terminalCompletionEnqueuedAt = new \DateTimeImmutable('2026-08-21T00:01:00Z');
+        $em->persist($launch);
         $row = new DeferredSubagentChild();
-        $row->batchLifecycleId = 'batch-'.$childRunId;
+        $row->batchLifecycleId = $launch->lifecycleId;
         $row->childRunId = $childRunId;
         $row->artifactId = $artifactId;
         $row->agentName = $agentName;

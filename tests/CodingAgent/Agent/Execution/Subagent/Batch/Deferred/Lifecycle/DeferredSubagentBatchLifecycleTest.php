@@ -59,7 +59,6 @@ use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionDispatcher;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Interruption\DeferredSubagentBatchParentCancelHookSubscriber;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
@@ -138,7 +137,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $service->advance($lifecycle);
             $repo->markTerminalCompletionEnqueued($lifecycle, new \DateTimeImmutable(), $repo->findByLifecycleId($lifecycle)->projectionVersion);
             $lifecycle = $factory->batchLifecycleId($parent, 'resume');
-            $repo->reserveBatch($lifecycle, $parent, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), $intent);
+            $repo->reserveBatch($lifecycle, $parent, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($run, $identity['artifactId'], 'scout', 'inspect more', 'llama_cpp_test/test', 'medium', resumeAfterSequence: 2));
             $repo->applyLaunchSuccessState($lifecycle, new \DateTimeImmutable());
         }
         if ($timeout) {
@@ -1064,8 +1063,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
     #[TestWith(['subagent'])]
     #[TestWith(['agent_resume'])]
     #[TestWith(['subagent', true])]
-    #[TestWith(['subagent', false, true])]
-    public function testModelLaunchAcknowledgesRegisteredChildAndDeliversLateHandoff(string $toolName, bool $terminalFirst = false, bool $rebound = false): void
+    public function testModelLaunchAcknowledgesRegisteredChildAndDeliversLateHandoff(string $toolName, bool $terminalFirst = false): void
     {
         $container = self::getContainer();
         $parent = $container->get(HatfieldSessionStore::class)->createSession('model child launch');
@@ -1125,21 +1123,10 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $late = new TestMessageBus();
         $dispatcher = new DeferredSubagentBatchCompletionDispatcher($container->get(DeferredToolCompletionRepositoryInterface::class), $repo, $late, new TestLogger(), $container->get(ToolLaunchInputStoreInterface::class), $container->get(SubagentChildRunArtifactFinalizer::class), $container->get(OutputCap::class), $container->get(AgentArtifactRegistry::class), $container->get(ClockInterface::class));
         $outcome = new ChildRunTerminalOutcomeDTO(new ChildRunIdentityDTO($parent, $child['childRunId'], $child['artifactId'], 'scout', 'inspect'), AgentArtifactStatusEnum::Completed, summary: 'HANDOFF');
-        if ($rebound) {
-            // A real resume can rebind only after the old invocation has a
-            // committed terminal observation, not merely a publication body.
-            $current = $repo->findByLifecycleId($id);
-            $repo->applyBatchChildLifecycleProjection($id, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Completed, 1, 1, 'deepseek/deepseek-v4-flash', 'medium'), $current->child->projectionVersion, $current->projectionVersion);
-            $repo->freezeCompletionSource($id, new DeferredSubagentCompletionSourceDTO(
-                $container->get(SubagentChildRunArtifactFinalizer::class)->preparePublication($outcome, $id), 'HANDOFF', false, null,
-            ), $repo->findByLifecycleId($id)->projectionVersion);
-            $repo->reserveBatch($id.'-resume', $parent, 2, 'resumed-call', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'new task', 'deepseek/deepseek-v4-flash', 'medium'));
-            $this->assertNull($repo->findByLifecycleId($id)->child);
-        }
         $dispatcher->dispatchSingleCompletion(
             $repo->findByLifecycleId($id),
             $outcome,
-            $rebound ? 'Newer resume body' : 'HANDOFF', false, null, [],
+            'HANDOFF', false, null, [],
         );
         $this->assertCount(1, $late->messages);
         $this->assertInstanceOf(DeliverBackgroundCompletionDTO::class, $late->messages[0]);
@@ -1243,7 +1230,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $repo, $c->get(AgentChildRunEventStoreFactory::class), $c->get(DeferredChildRunEventProjector::class),
             $agentRunner ?? $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class),
-            $progress, $completion, $completionDispatcher, $commandBus, $clock ?? $c->get(ClockInterface::class),
+            $progress, $completion, $commandBus, $clock ?? $c->get(ClockInterface::class),
         );
     }
 

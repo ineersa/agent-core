@@ -24,7 +24,7 @@ final class BackgroundProcessRepository extends ServiceEntityRepository
     {
         // Finished history is not loaded into the picker. A pending UI action
         // may additionally observe its exact retained row until native settlement.
-        // child_run_id is unique, including resume rebinds. Resolve ownership
+        // child_run_id is unique: a resume adds no child row. Resolve ownership
         // and its attribution in this statement without duplicating process rows.
         return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<'SQL'
             SELECT process.id, process.pid, process.command, process.session_id,

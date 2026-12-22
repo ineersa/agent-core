@@ -6,9 +6,10 @@ namespace Ineersa\CodingAgent\Tests\Entity;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -17,8 +18,8 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
- * Child mutable cursor/status reads and resume rebind must use committed values,
- * then detach only the rebound child after DBAL update.
+ * Child cursor and status reads must use committed values. A resume reads the child
+ * row through its own invocation and does not change it.
  */
 #[Group('db')]
 final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelTestCase
@@ -81,7 +82,7 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
         $this->assertSame(0, $managed->childEventCursor);
         $this->assertTrue($this->entityManager->contains($managed));
 
-        $this->assertSame(17, $this->childRepository->findByBatchLifecycleId($lifecycle)?->childEventCursor);
+        $this->assertSame(17, $this->batchRepository->findByLifecycleId($lifecycle)?->child?->childEventCursor);
     }
 
     #[Test]
@@ -93,94 +94,54 @@ final class DeferredSubagentChildRepositoryFreshnessTest extends IsolatedKernelT
         for ($round = 0; $round < 128; ++$round) {
             $child = $this->childRepository->findByChildRunId($childRunId);
             $this->assertNotNull($child);
-            $this->assertEquals($child, $this->childRepository->findByBatchLifecycleId($lifecycle));
+            $this->assertEquals($child, $this->batchRepository->findByLifecycleId($lifecycle)?->child);
             $this->assertNotNull($this->childRepository->findProviderCacheKey($childRunId));
             $this->assertSame([], $this->entityManager->getUnitOfWork()->getIdentityMap());
         }
 
         $this->assertNull($this->childRepository->findByChildRunId('missing-child'));
-        $this->assertNull($this->childRepository->findByBatchLifecycleId('missing-lifecycle'));
         $this->assertNull($this->childRepository->findProviderCacheKey('missing-child'));
     }
 
     #[Test]
-    public function failedPreparationReleasesTheChildClaimForANewInvocation(): void
+    public function resumeStartsAFreshProjectionAndLeavesTheChildRowToItsNextEvent(): void
     {
-        [$lifecycle, $childRunId] = $this->reserveOneChild('failed-parent', 'failed-tool');
-        $this->batchRepository->applyLaunchFailure($lifecycle);
-        $replacement = $this->factory->batchLifecycleId('failed-parent', 'replacement-tool');
-        $this->batchRepository->reserveBatch(
-            $replacement, 'failed-parent', 2, 'replacement-tool', 0, new \DateTimeImmutable('+1 minute'),
-            new DeferredSubagentBatchChildIntentDTO($childRunId, 'replacement-artifact', 'fresh-agent', 'retry', 'test/model', 'medium'),
-        );
-        $this->assertSame($replacement, $this->childRepository->findByChildRunId($childRunId)?->batchLifecycleId);
-        $this->assertSame(DeferredSubagentBatchLaunchStatusEnum::Reserved, $this->batchRepository->findByLifecycleId($replacement)?->launchStatus);
-    }
-
-    #[Test]
-    public function resumeReservationTakesOverTheChildRowAtItsFreshCursor(): void
-    {
-        [$oldLifecycle, $childRunId] = $this->reserveOneChild('parent-child-fresh-rebind', 'tool-child-fresh-rebind');
-        unset($oldLifecycle);
-        $cacheKey = $this->childRepository->findProviderCacheKey($childRunId);
-        $this->assertNotNull($cacheKey);
-
+        [$launch, $childRunId] = $this->reserveOneChild('parent-resume', 'tool-launch');
+        $projection = [
+            'child_status' => 'completed', 'child_turn_no' => 7, 'last_committed_seq' => 42, 'model' => 'deepseek/deepseek-v4-flash', 'reasoning' => 'medium',
+            'input_tokens' => 30, 'latest_input_tokens' => 12345, 'context_window' => 200000, 'cache_input_tokens' => 30, 'cache_read_tokens' => 18, 'assistant_result_text' => 'Report A',
+        ];
         $this->connection->update('deferred_subagent_child', [
-            'child_lifecycle_projection' => json_encode([
-                'child_status' => 'completed', 'child_turn_no' => 7, 'last_committed_seq' => 42,
-                'model' => 'deepseek/deepseek-v4-flash', 'reasoning' => 'medium',
-                'input_tokens' => 30, 'cache_input_tokens' => 30, 'cache_read_tokens' => 18,
-            ], \JSON_THROW_ON_ERROR),
+            'child_lifecycle_projection' => json_encode($projection, \JSON_THROW_ON_ERROR), 'child_event_cursor' => 42,
+            'terminal_status' => 'completed', 'terminal_completed_at' => '2026-09-16 14:01:00',
         ], ['child_run_id' => $childRunId]);
+        $stored = fn (): array|false => $this->connection->fetchAssociative('SELECT * FROM deferred_subagent_child');
+        $before = $stored();
+        $artifact = $this->factory->childIdentity('parent-resume', 'tool-launch')['artifactId'];
+        $intent = new DeferredSubagentBatchChildIntentDTO($childRunId, $artifact, 'fresh-agent', 'resume task', 'deepseek/deepseek-v4-flash', 'medium', resumeAfterSequence: 43);
+        $reserve = fn (string $tool) => $this->batchRepository->reserveBatch($this->factory->batchLifecycleId('parent-resume', $tool), 'parent-resume', 2, $tool, 0, new \DateTimeImmutable('+600 seconds'), $intent);
 
-        $managed = $this->entityManager->getRepository(DeferredSubagentChild::class)->findOneBy([
-            'childRunId' => $childRunId,
+        $resume = $reserve('tool-resume');
+        $this->assertEquals($resume, $reserve('tool-resume'), 'A repeated reservation is the same invocation.');
+        $child = $resume->child();
+        $this->assertSame(['resume task', 43, null, null], [$child->task, $child->childEventCursor, $child->terminalStatus, $child->terminalCompletedAt]);
+        $fresh = $child->childLifecycleProjection;
+        $this->assertSame([RunStatus::Running, 43, 12345, 200000, 0, 30, 18, null], [
+            $fresh->childStatus, $fresh->lastCommittedSeq, $fresh->latestInputTokens, $fresh->contextWindow, $fresh->inputTokens, $fresh->cacheInputTokens, $fresh->cacheReadTokens, $fresh->assistantResultText,
         ]);
-        $this->assertInstanceOf(DeferredSubagentChild::class, $managed);
-        $this->assertSame(0, $managed->childEventCursor);
+        $this->assertSame($before, $stored(), 'The row still describes the invocation before.');
+        $this->assertSame($resume->lifecycleId, $this->childRepository->findLatestLifecycleId($childRunId));
 
-        $this->connection->executeStatement(
-            'UPDATE deferred_subagent_child
-             SET child_event_cursor = :cursor,
-                 terminal_status = :terminal,
-                 terminal_completed_at = :completed_at,
-                 updated_at = :now,
-                 projection_version = projection_version + 1
-             WHERE child_run_id = :child_run_id',
-            [
-                'cursor' => 42,
-                'terminal' => 'completed',
-                'completed_at' => '2026-09-16 14:01:00',
-                'now' => '2026-09-16 14:01:00',
-                'child_run_id' => $childRunId,
-            ],
-        );
+        // A resume that failed is not the child's current invocation; the next one is.
+        $this->batchRepository->applyLaunchFailure($resume->lifecycleId);
+        $this->assertSame($launch, $this->childRepository->findLatestLifecycleId($childRunId));
+        $next = $reserve('tool-resume-again');
+        $this->assertSame($next->lifecycleId, $this->childRepository->findLatestLifecycleId($childRunId));
 
-        $resumeParent = 'parent-child-fresh-rebind-resume';
-        $resumeTool = 'tool-child-fresh-rebind-resume';
-        $resumeLifecycle = $this->factory->batchLifecycleId($resumeParent, $resumeTool);
-        $resumeIdentity = $this->factory->childIdentity($resumeParent, $resumeTool);
-
-        $this->childRepository->insertReservedChild($resumeLifecycle, new DeferredSubagentBatchChildIntentDTO($childRunId, $resumeIdentity['artifactId'], 'fresh-agent', 'resume task', 'deepseek/deepseek-v4-flash', 'medium'));
-
-        $row = $this->connection->fetchAssociative(
-            'SELECT batch_lifecycle_id, child_event_cursor, terminal_status, terminal_completed_at
-             FROM deferred_subagent_child WHERE child_run_id = :child_run_id',
-            ['child_run_id' => $childRunId],
-        );
-        $this->assertIsArray($row);
-        $this->assertSame($resumeLifecycle, $row['batch_lifecycle_id']);
-        // Rebind preserves the existing child event cursor so only post-resume
-        // events are observed.
-        $this->assertSame(42, (int) $row['child_event_cursor']);
-        $this->assertNull($row['terminal_status']);
-        $this->assertNull($row['terminal_completed_at']);
-        $this->assertSame($cacheKey, $this->childRepository->findProviderCacheKey($childRunId));
-        $resumed = $this->childRepository->findByChildRunId($childRunId)?->childLifecycleProjection;
-        $this->assertNotNull($resumed);
-        $this->assertSame(0, $resumed->inputTokens);
-        $this->assertSame(30, $resumed->cacheInputTokens);
-        $this->assertSame(18, $resumed->cacheReadTokens);
+        // The first event after the resume moves the row on, for the launch too.
+        $this->batchRepository->applyBatchChildLifecycleProjection($next->lifecycleId, new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 8, 44, 'test/model', 'medium'), $next->child()->projectionVersion, $next->projectionVersion);
+        $row = $stored();
+        $this->assertSame([$launch, 'fresh task', 44, null, null], [$row['batch_lifecycle_id'], $row['task'], (int) $row['child_event_cursor'], $row['terminal_status'], $row['terminal_completed_at']]);
     }
 
     /**
