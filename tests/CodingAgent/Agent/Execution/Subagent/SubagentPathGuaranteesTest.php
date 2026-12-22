@@ -324,6 +324,26 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-1', 'moved to background');
     }
 
+    /** The registered call proves that the continuation was sent; the child has not started it yet. */
+    public function testBackgroundResumeStaysInTheBackgroundWhenItsLaunchCouldNotBeRecorded(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $db = self::getContainer()->get('doctrine')->getConnection();
+        $db->executeStatement("CREATE TEMP TRIGGER refuse_launched BEFORE UPDATE ON deferred_subagent_batch WHEN NEW.launch_status = 'launched' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue', 'backgrounded' => true]]]);
+        $this->path->runUntil($this->path->toolWorker());
+        $db->executeStatement('DROP TRIGGER refuse_launched');
+        $this->path->pump();
+
+        $this->assertDelivered('call-2', 'moved to background');
+        $this->path->modelSays($this->parent, 'Waiting.');
+        $this->path->modelSays($child, 'Report B');
+        $this->assertSame(1, $this->noticesOf('Report B'));
+        $this->assertDelivered('call-2', 'moved to background');
+    }
+
     public function testCrashBetweenPublicationAndDeliveryKeepsOneHandoffAndOneResult(): void
     {
         $child = $this->launch();

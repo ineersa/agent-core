@@ -457,7 +457,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->innerJoin(DeferredToolCompletion::class, 'completion', Join::WITH,
                 'completion.deferredId = batch.lifecycleId AND completion.runId = batch.parentRunId AND completion.toolCallId = batch.parentToolCallId AND completion.turnNo = batch.parentTurnNo')
             ->where('batch.parentRunId = :parentRunId')
-            ->andWhere('batch.launchStatus = :launched')
+            // A registered call counts as launched, also when that could not be recorded.
+            ->andWhere('batch.launchStatus <> :failed')
             ->andWhere('batch.backgroundedAt IS NULL')
             ->andWhere('batch.interruptionKind IS NULL')
             ->andWhere('batch.terminalCompletionEnqueuedAt IS NULL')
@@ -465,7 +466,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->andWhere('completion.toolName IN (:tools)')
             ->andWhere('EXISTS ('.$activeChild->getDQL().')')
             ->setParameter('parentRunId', $parentRunId)
-            ->setParameter('launched', DeferredSubagentBatchLaunchStatusEnum::Launched)
+            ->setParameter('failed', DeferredSubagentBatchLaunchStatusEnum::Failed)
             ->setParameter('pending', 'pending')
             ->setParameter('tools', [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME])
             ->orderBy('batch.id', 'ASC');
