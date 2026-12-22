@@ -122,6 +122,20 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertSame($handoff, file_get_contents($files[0]));
     }
 
+    public function testRepeatedRequestsReuseOneFileAndKeepTheMessageStable(): void
+    {
+        $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50);
+        $hook = new OutputCapLlmTransformHook($this->outputCap($cfg), AttributeSerializerValidatorTestFactory::denormalizer());
+        $message = new AgentMessage('tool', [['type' => 'text', 'text' => str_repeat('x', 100)]], toolCallId: 'call', toolName: 'fixture');
+
+        // The stored history keeps the full text, so every request caps it again.
+        $first = $hook->transformContext([$message], null, 'test-run');
+        $second = $hook->transformContext([$message], null, 'test-run');
+
+        $this->assertEquals($first, $second);
+        $this->assertCount(1, glob($cfg->storageDir.'/run-'.hash('sha256', 'test-run').'/*.txt') ?: []);
+    }
+
     public function testStructuredOnlyToolMessageIsCappedWithoutLeakingTheMap(): void
     {
         $cap = $this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 50));
@@ -402,15 +416,15 @@ final class OutputCapLlmTransformHookTest extends TestCase
     /**
      * Test thesis: repeated late-hook transforms of the same oversized
      * AgentMessage must produce the same model_notification ID.  The previous
-     * code hashed noticeText (which includes a random saved path), causing
-     * every transform to create a new ID and duplicate TUI notification
-     * blocks / events.  The fix uses original content hash instead.
+     * code hashed noticeText (which includes the saved path), so a new path
+     * created a new ID and duplicate TUI notification blocks / events.
+     * The fix uses original content hash instead.
      */
     public function testLateHookProducesStableNotificationIdOnRepeatTransform(): void
     {
-        $cfg = new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100);
-        $cap = $this->outputCap($cfg);
-        $hook = new OutputCapLlmTransformHook($cap, AttributeSerializerValidatorTestFactory::denormalizer());
+        $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
+        $hook = new OutputCapLlmTransformHook($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir.'/a', defaultCap: 100)), $serializer);
+        $relocated = new OutputCapLlmTransformHook($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir.'/b', defaultCap: 100)), $serializer);
 
         $largeText = str_repeat('X', 500);
 
@@ -422,7 +436,7 @@ final class OutputCapLlmTransformHookTest extends TestCase
         );
 
         $first = $hook->transformContext([$message], null, 'test-run');
-        $second = $hook->transformContext([$message], null, 'test-run');
+        $second = $relocated->transformContext([$message], null, 'test-run');
 
         $this->assertCount(1, $first);
         $this->assertCount(1, $second);
@@ -440,12 +454,11 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertSame($notifsA[0]['id'], $notifsB[0]['id'],
             'Repeated late-hook transforms must produce the same notification ID');
 
-        // Saved paths differ (each invocation persists to a new random file)
-        // but the notification identity is stable.
+        // The notification identity does not depend on where the text is saved.
         $this->assertNotSame(
             $notifsA[0]['metadata']['saved_path'] ?? null,
             $notifsB[0]['metadata']['saved_path'] ?? null,
-            'Sanity: saved paths should differ across invocations',
+            'Sanity: saved paths should differ across storage directories',
         );
     }
 

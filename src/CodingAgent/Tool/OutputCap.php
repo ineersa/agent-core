@@ -241,6 +241,9 @@ STRING;
 
     /**
      * Persist full text unconditionally in the hashed scope owned by the run.
+     * Identical text of one run shares a file: the LLM-boundary hook caps the same
+     * stored message again on every request, and must neither add a copy each time
+     * nor change the path inside an old message.
      *
      * The first-use stale fallback runs before persistence, while lifecycle hooks own
      * normal cleanup. Throws when safe scope creation or writing fails.
@@ -253,7 +256,7 @@ STRING;
             if (\strlen($text) !== fwrite($handle, $text)) {
                 throw new \RuntimeException('Failed to write output cap file.');
             }
-        });
+        }, $text);
     }
 
     /**
@@ -301,8 +304,8 @@ STRING;
     }
 
     /**
-     * First-use crash/orphan fallback. It only considers exact legacy files and
-     * exact hashed run scopes, never unknown root entries or symlinks.
+     * First-use crash/orphan fallback. It only considers exact hashed run
+     * scopes, never unknown root entries or symlinks.
      */
     public function cleanup(): void
     {
@@ -319,14 +322,6 @@ STRING;
                 }
 
                 $name = $entry->getFilename();
-                if ($entry->isFile() && 1 === preg_match('/^\d{8}-[a-f0-9]{16}\.txt$/', $name)) {
-                    if (!@unlink($entry->getPathname())) {
-                        $this->logCleanupFailure('stale_fallback', new \RuntimeException('Failed to remove stale legacy output cap artifact.'));
-                    }
-
-                    continue;
-                }
-
                 if (!$entry->isDir() || 1 !== preg_match('/^run-[a-f0-9]{64}$/', $name)) {
                     continue;
                 }
@@ -425,8 +420,11 @@ STRING;
         return $count > $cap ? $count : null;
     }
 
-    /** @param callable(resource): void $write */
-    private function persistUsing(string $runId, callable $write): string
+    /**
+     * @param callable(resource): void $write
+     * @param string|null              $text  complete content when known, which names the file; streams get a random name
+     */
+    private function persistUsing(string $runId, callable $write, ?string $text = null): string
     {
         $this->maybeCleanup();
         $canonicalRoot = $this->ensureStorageDirectory();
@@ -447,7 +445,18 @@ STRING;
                 $this->toolRuntime->checkpoint();
             }
             $canonicalScope = $this->ensureScopeDirectory($canonicalRoot, $scopeName);
-            $filePath = $canonicalScope.'/'.bin2hex(random_bytes(16)).'.txt';
+            $name = null === $text ? bin2hex(random_bytes(16)) : substr(hash('sha256', $text), 0, 32);
+            $filePath = $canonicalScope.'/'.$name.'.txt';
+            if (null !== $text) {
+                if (is_file($filePath) && !is_link($filePath) && @file_get_contents($filePath) === $text) {
+                    // The stale sweep reads the scope's age, which only a new file would refresh.
+                    @touch($canonicalScope);
+
+                    return $filePath;
+                }
+                // An interrupted write, an edit or a symlink occupies the name; the exclusive open needs it free.
+                @unlink($filePath);
+            }
             $handle = @fopen($filePath, 'xb');
             if (false === $handle) {
                 throw new \RuntimeException('Failed to write output cap file.');
