@@ -337,6 +337,56 @@ test('agentapi wake-up does not emit prompt.submitted while real user prompts (e
     }
 });
 
+test('a message sent into a running turn is reported once', () => {
+    // Transcript and hook order recorded from AGY 1.6.2 with "send immediately" (alt+m) during a command.
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-mid-turn-'));
+    try {
+        const tx = join(dir, 'transcript.jsonl');
+        const entries = [];
+        const add = (...types) => { entries.push(...types); writeFileSync(tx, entries.map(type => JSON.stringify({ type })).join('\n') + '\n'); };
+        let state = null;
+        const send = (hookEventName, lastUserInput, fields = {}) => {
+            const hook = { hookEventName, conversationId: CONV_A, rootConversationId: CONV_A, lastUserInput, transcriptPath: tx, ...fields };
+            const before = state;
+            const result = observe(state, hook, { transcriptUserInput: inspectTranscriptUserInput(tx), assistantText: 'reply' });
+            if (!result) return null;
+            state = result.state;
+            state.capabilitiesReported = true;
+            state.transcriptReported = tx;
+            return workerEvents(before, state, hook, snapshot(state), { userPromptSubmitted: result.userPromptSubmitted, assistantText: 'reply' })
+                .filter(event => ['prompt.submitted', 'turn.ended'].includes(event.kind))
+                .map(event => event.kind === 'turn.ended' ? event.kind : event.fields.text.text);
+        };
+        const stop = { terminationReason: 'NO_TOOL_CALL', fullyIdle: true };
+        add('USER_INPUT');
+        send('SessionStart', 'first');
+        assert.deepEqual(send('PreInvocation', 'first', { invocationNum: 0 }), ['first']);
+        const { turn } = state;
+        add('PLANNER_RESPONSE', 'GENERIC');
+        assert.equal(send('PreInvocation', 'first', { invocationNum: 1 }), null);
+        add('USER_INPUT', 'PLANNER_RESPONSE');
+        // Seen first at Stop when the turn makes no further model call.
+        assert.deepEqual(send('Stop', 'sent now', stop), ['sent now', 'turn.ended']);
+        assert.equal(state.turn.id, turn.id);
+        // An internal wake-up must not report it again.
+        add('SYSTEM_MESSAGE');
+        assert.deepEqual(send('PreInvocation', 'sent now', { invocationNum: 0 }), []);
+        // Seen first at a later model call of the same turn.
+        add('PLANNER_RESPONSE', 'GENERIC', 'USER_INPUT');
+        assert.deepEqual(send('PreInvocation', 'sent again', { invocationNum: 1 }), ['sent again']);
+        assert.equal(send('PreInvocation', 'sent again', { invocationNum: 2 }), null);
+        // Agent mail that hooks or the wake daemon deliver is a SYSTEM_MESSAGE entry, never USER_INPUT.
+        add('SYSTEM_MESSAGE', 'PLANNER_RESPONSE', 'GENERIC');
+        assert.equal(send('PreInvocation', 'sent again', { invocationNum: 3 }), null);
+        add('SYSTEM_MESSAGE', 'PLANNER_RESPONSE');
+        assert.deepEqual(send('Stop', 'sent again', stop), ['turn.ended']);
+        add('USER_INPUT');
+        assert.deepEqual(send('PreInvocation', 'next', { invocationNum: 0 }), ['next']);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('Stop sets activeSubagents=0 when fullyIdle=true and null when fullyIdle=false', () => {
     const start = observe(null, { hookEventName: 'PreInvocation', conversationId: CONV_A, invocationNum: 0, lastUserInput: 'go' });
     const idleStop = observe(start.state, { hookEventName: 'Stop', conversationId: CONV_A, terminationReason: 'NO_TOOL_CALL', fullyIdle: true });

@@ -47,6 +47,7 @@ function read(path) {
             (s.reasoning != null && (!text(s.reasoning, 64) || s.reasoning.trim() === '' || /\p{Surrogate}/u.test(s.reasoning))) ||
             (s.workerEventsUnsupported !== undefined && typeof s.workerEventsUnsupported !== 'boolean') ||
             (s.snapshotReported !== undefined && typeof s.snapshotReported !== 'boolean') ||
+            (s.midTurnPrompt !== undefined && typeof s.midTurnPrompt !== 'boolean') ||
             (s.scheduleInventoryKnown !== undefined && typeof s.scheduleInventoryKnown !== 'boolean') ||
             (s.transcriptReported !== undefined && (!text(s.transcriptReported, 4096) || !s.transcriptReported.startsWith('/') || s.transcriptReported.includes('\0'))) ||
             (s.transcriptPath !== undefined && (!text(s.transcriptPath, 4096) || !s.transcriptPath.startsWith('/') || s.transcriptPath.includes('\0'))) ||

@@ -231,6 +231,46 @@ final class QaRunCleanupTest extends TestCase
         }
     }
 
+    public function testPharStagingUsesTheRunScopeOrTheGivenParent(): void
+    {
+        $this->fs->dumpFile($this->base.'/source-other/kept', 'kept');
+        $scope = \CastorTasks\qa_os_temporary_directory((string) getenv('HATFIELD_QA_RUN_ID'), ProjectDir::get());
+        foreach ([[null, $scope], ['', $scope], [$this->base, $this->base]] as [$override, $parent]) {
+            $staging = \CastorTasks\allocate_phar_staging($override);
+            $this->assertSame($parent, \dirname($staging->path));
+            $this->fs->dumpFile($staging->path.'/data', 'data');
+            $staging->remove();
+            $this->assertDirectoryDoesNotExist($staging->path);
+        }
+        $this->assertStringEqualsFile($this->base.'/source-other/kept', 'kept');
+    }
+
+    /** The system temporary directory is behind a symlink here, as on macOS. */
+    public function testFailedPharBuildOutsideARunLeavesNeitherStagingNorArtifact(): void
+    {
+        $temporary = $this->base.'/temporary';
+        $this->fs->dumpFile($temporary.'/unrelated', 'kept');
+        $this->fs->symlink($temporary, $this->base.'/link');
+        $artifact = $this->base.'/hatfield.phar';
+        $this->fs->dumpFile($artifact, 'previous build');
+        $this->fs->dumpFile(\CastorTasks\phar_freshness_marker_path($artifact), 'previous marker');
+        $composer = $this->base.'/composer';
+        $this->fs->dumpFile($composer, "#!/bin/sh\npwd -P > ".escapeshellarg($this->base.'/staging')."\necho 'controlled composer failure'\nexit 1\n");
+        $this->fs->chmod($composer, 0o700);
+
+        $process = new Process([\PHP_BINARY, '-r', 'require $argv[1]."/vendor/autoload.php"; require $argv[1]."/.castor/helpers.php"; CastorTasks\phar_compile($argv[1]);', ProjectDir::get()], null, [
+            'TMPDIR' => $this->base.'/link', 'HATFIELD_QA_RUN_ID' => false, 'HATFIELD_PHAR_STAGING_DIR' => false,
+            'HATFIELD_PHAR_PATH' => $artifact, 'HATFIELD_PHAR_BOX_BIN' => $composer, 'COMPOSER_BIN' => $composer,
+        ]);
+
+        $this->assertNotSame(0, $process->run());
+        $this->assertStringContainsString('controlled composer failure', $process->getOutput().$process->getErrorOutput());
+        $this->assertMatchesRegularExpression('#^'.preg_quote($temporary, '#').'/qa-pid-\d+-[a-f0-9]{16}/source-[a-f0-9]{16}\n$#D', (string) file_get_contents($this->base.'/staging'));
+        $this->assertSame(['.', '..', 'unrelated'], scandir($temporary));
+        $this->assertFileDoesNotExist($artifact);
+        $this->assertFileDoesNotExist(\CastorTasks\phar_freshness_marker_path($artifact));
+    }
+
     #[TestWith(['standalone'])]
     #[TestWith(['exit'])]
     #[TestWith(['exception'])]
