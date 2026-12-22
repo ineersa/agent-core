@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -133,7 +134,7 @@ final readonly class DeferredSubagentBatchLifecycleService
     /**
      * The state of the child at the end of its event log: the stored one plus the events after it. Only reads.
      *
-     * For an invocation the child has not started, what it did before it took that task does not count.
+     * For a resume the child has not started, what it did before it took that task does not count.
      */
     public function childState(DeferredSubagentChildProjectionDTO $child, ?string $lifecycleId = null): DeferredChildRunLifecycleProjectionDTO
     {
@@ -148,10 +149,8 @@ final readonly class DeferredSubagentBatchLifecycleService
         $events = $this->eventStore->readAfterSeq($child->childRunId, $child->childEventCursor);
         if (null !== $lifecycleId && RunStatus::Queued === $stored->childStatus) {
             $task = AgentResumeCommandReader::commandKey($child->childRunId, $lifecycleId);
-            while ([] !== $events && RunEventTypeEnum::RunStarted->value !== $events[0]->type
-                && (RunEventTypeEnum::AgentCommandApplied->value !== $events[0]->type || $task !== ($events[0]->payload['idempotency_key'] ?? null))) {
-                array_shift($events);
-            }
+            $start = array_find_key($events, static fn (RunEvent $event): bool => RunEventTypeEnum::AgentCommandApplied->value === $event->type && $task === ($event->payload['idempotency_key'] ?? null));
+            $events = null === $start ? [] : \array_slice($events, $start);
         }
 
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
