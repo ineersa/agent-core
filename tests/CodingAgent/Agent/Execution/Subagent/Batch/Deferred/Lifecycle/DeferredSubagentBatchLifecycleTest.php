@@ -733,8 +733,16 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertEquals($before, $repo->findByLifecycleId($lifecycle), 'Preparing the commit writes nothing, so it cannot lose a version conflict.');
         $this->assertCount(1, $logger->records);
         $this->assertSame('deferred_subagent_batch.parent_cancel_child_log_unreadable', $logger->records[0]['message']);
+        $this->registerCorrelation(new DeferredToolCompletionCorrelation($lifecycle, $parent, 1, 'step', 1, 'key', 'call', 'subagent', [], 0));
         PreparedEventStoreSeeder::commitBeforePublication(self::getContainer(), $parent, 0, [RunEvent::forAppend($parent, 1, 'agent_end', ['reason' => 'cancelled'])], $actions);
         $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $repo->findByLifecycleId($lifecycle)->interruptionKind);
+
+        $logger->records = [];
+        $this->buildLifecycle($bus = new TestMessageBus(), logger: $logger)->advance($lifecycle);
+        $this->assertCount(1, $bus->messages);
+        $this->assertInstanceOf(CompleteDeferredToolCall::class, $bus->messages[0]);
+        $this->assertSame(['deferred_subagent_batch.interrupted_child_log_unreadable'], array_column($logger->records, 'message'));
+        $this->assertStringContainsString('Corrupt event JSONL line', $logger->records[0]['context']['error']);
     }
 
     public function testParentCancelWhileChildStillReservedCancelsChildAndCompletesAfterRegistration(): void
@@ -1191,7 +1199,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertStringContainsString($diagnostic, $retrieved['handoff']);
     }
 
-    private function buildLifecycle(TestMessageBus $commandBus, ?RuntimeEventSinkInterface $sink = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null, ?RunPresentationReader $presentationReader = null, ?AgentRunnerInterface $agentRunner = null, ?ClockInterface $clock = null): DeferredSubagentBatchLifecycleService
+    private function buildLifecycle(TestMessageBus $commandBus, ?RuntimeEventSinkInterface $sink = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null, ?RunPresentationReader $presentationReader = null, ?AgentRunnerInterface $agentRunner = null, ?ClockInterface $clock = null, ?TestLogger $logger = null): DeferredSubagentBatchLifecycleService
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $progress = new DeferredSubagentBatchProgressDeliveryService(
@@ -1224,7 +1232,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         return new DeferredSubagentBatchLifecycleService(
             $repo, $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
             $agentRunner ?? $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class),
-            $progress, $completion, $c->get(CanonicalToolInvocationReader::class), $commandBus, $clock ?? $c->get(ClockInterface::class),
+            $progress, $completion, $c->get(CanonicalToolInvocationReader::class), $commandBus, $clock ?? $c->get(ClockInterface::class), $logger ?? new TestLogger(),
         );
     }
 

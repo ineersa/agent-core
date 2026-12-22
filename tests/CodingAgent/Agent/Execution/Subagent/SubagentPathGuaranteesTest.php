@@ -156,6 +156,25 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertCount(1, $this->path->results($this->parent, 'call-1'));
     }
 
+    #[DataProvider('abandonments')]
+    public function testAbandonedCallEndsWhenTheChildLogCannotBeRead(bool $parentCancel): void
+    {
+        $child = $this->launch();
+        file_put_contents(self::getContainer()->get(RunHistorySourceProviderInterface::class)->historySource($child)->path, "not an event\n");
+        $parentCancel ? self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent) : $this->time->sleep(self::PAST_DEADLINE);
+        try {
+            $this->path->pump();
+        } catch (HandlerFailedException $failure) {
+            $refused = $failure->getEnvelope()->getMessage();
+            $this->assertInstanceOf(ApplyCommand::class, $refused, $failure->getMessage());
+            $this->assertSame($child, $refused->runId(), 'Only the broken child itself can fail, when it is told to stop.');
+        }
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', $parentCancel ? 'cancel' : 'timed out', true);
+        $this->assertCount(1, $this->path->results($this->parent, 'call-1'));
+    }
+
     public function testParentCancelSurvivesALostWakeUp(): void
     {
         $child = $this->launch();

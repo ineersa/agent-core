@@ -1432,7 +1432,7 @@ final class SessionMaintenanceRoutingTest extends PerMethodIsolatedKernelTestCas
         $c->set(DeferredSubagentBatchLifecycleService::class, new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $eventStore, $c->get(DeferredChildRunEventProjector::class),
             $c->get(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
-            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class),
+            $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $c->get('agent.command.bus'), $c->get(ClockInterface::class), new TestLogger(),
         ));
         $other = $c->get(HatfieldSessionStore::class)->createSession('unrelated repair');
         $store = $c->get(PreparedTransitionEventStoreInterface::class);

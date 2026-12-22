@@ -18,6 +18,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -42,6 +43,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         private CanonicalToolInvocationReader $invocations,
         private MessageBusInterface $commandBus,
         private ClockInterface $clock,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -73,7 +75,7 @@ final readonly class DeferredSubagentBatchLifecycleService
         }
 
         if (true !== $batch->child()->childLifecycleProjection?->childStatus->isTerminal()) {
-            if (null === $batch->interruptionKind && null !== $batch->deadlineAt && $batch->deadlineAt->getTimestamp() <= $this->clock->now()->getTimestamp()) {
+            if (null === $batch->interruptionKind && $this->isOverdue($batch)) {
                 $this->batchRepository->claimInterruption($batchLifecycleId, DeferredSubagentInterruptionKindEnum::Timeout);
                 $batch = $this->batchRepository->findByLifecycleId($batchLifecycleId)
                     ?? throw new \RuntimeException('Deferred subagent invocation disappeared while it was interrupted.');
@@ -123,6 +125,11 @@ final readonly class DeferredSubagentBatchLifecycleService
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
     }
 
+    private function isOverdue(DeferredSubagentBatchProjectionDTO $batch): bool
+    {
+        return null !== $batch->deadlineAt && $batch->deadlineAt->getTimestamp() <= $this->clock->now()->getTimestamp();
+    }
+
     private function cancelInterrupted(DeferredSubagentBatchProjectionDTO $batch): void
     {
         $status = $batch->child()->childLifecycleProjection?->childStatus;
@@ -153,7 +160,27 @@ final readonly class DeferredSubagentBatchLifecycleService
         if (null === $child || null !== $child->terminalStatus) {
             return $batch;
         }
-        $projection = $this->childState($child);
+        try {
+            $projection = $this->childState($child);
+        } catch (\Throwable $exception) {
+            if (null !== $batch->terminalCompletionEnqueuedAt || (null === $batch->interruptionKind && !$this->isOverdue($batch))) {
+                throw $exception;
+            }
+            // Intentional local degradation: the call ends by its interruption, whatever the child did. The stored
+            // projection is enough for that, and a log that stays unreadable must not keep the parent waiting.
+            $this->logger->error('deferred_subagent_batch.interrupted_child_log_unreadable', [
+                'batch_lifecycle_id' => $batchLifecycleId,
+                'run_id' => $batch->parentRunId,
+                'session_id' => $batch->parentRunId,
+                'child_run_id' => $child->childRunId,
+                'component' => 'agent.execution',
+                'event_type' => 'deferred_subagent_batch.interrupted_child_log_unreadable',
+                'exception_class' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return $batch;
+        }
         // Until a resume starts, the row keeps what the child ended with, also when the child refused a command.
         if ($projection->lastCommittedSeq === $child->childEventCursor || RunStatus::Queued === $projection->childStatus) {
             return $batch;

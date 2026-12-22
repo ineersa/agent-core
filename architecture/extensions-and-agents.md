@@ -219,6 +219,10 @@ reservation therefore checks in its own transaction that the parent is not cance
 and that the call's tool batch is still open. SQLite serializes the two transactions,
 so an invocation is either claimed by the cancel or never reserved.
 
+When the child's event log cannot be read, a call that is interrupted or past its
+deadline ends from the stored projection, and the read error is logged. Without an
+interruption the error is raised, because the log may still say that the child ended.
+
 A call whose worker died can get a result without ever registering, for example the
 ordinary cancelled result of its parent. Once the call is no longer part of the
 parent's current step, the invocation only records its outcome, so the child can be

@@ -49,6 +49,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   starting. Its child could keep running unnoticed.
 - When a tool worker crashes during a `subagent` or `agent_resume` call and the
   parent is then cancelled, the child can be resumed again.
+- A `subagent` or `agent_resume` call ends when it is cancelled or times out, also
+  when the event log of its child is damaged.
 - A child stopped by a timeout is recorded as finished without `/repair`, also when
   Hatfield was closed before the child stopped.
 - `/agents-live` and the background work list show an `agent_resume` child from the
