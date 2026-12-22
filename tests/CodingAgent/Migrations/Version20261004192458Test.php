@@ -14,7 +14,9 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\Deferr
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -72,10 +74,13 @@ final class Version20261004192458Test extends IsolatedKernelTestCase
         $container = static::getContainer();
         $em = $container->get('doctrine.orm.default_entity_manager');
         $connection = $em->getConnection();
+        $parent = $container->get(HatfieldSessionStore::class)->createSession('migration parent');
+        ChildRunFixture::parentCall($container, $parent, 'resume-batch');
         foreach (['old-batch', 'resume-batch'] as $lifecycle) {
             $batch = new DeferredSubagentBatch();
             $batch->lifecycleId = $lifecycle;
-            $batch->parentRunId = 'migration-parent';
+            $batch->parentRunId = $parent;
+            $batch->parentTurnNo = 1;
             $batch->parentToolCallId = $lifecycle;
             $batch->terminalCompletionEnqueuedAt = 'old-batch' === $lifecycle ? new \DateTimeImmutable('2026-10-04') : null;
             $em->persist($batch);
