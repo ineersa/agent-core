@@ -8,7 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
-use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -290,7 +289,7 @@ final class DeferredSubagentBatchRecoveryTest extends IsolatedKernelTestCase
 
         return new DeferredSubagentBatchLifecycleService(
             $c->get(DeferredSubagentBatchRepository::class), $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
-            $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
+            $c->get(DeferredToolCompletionRepositoryInterface::class), $c->get(DeferredSubagentBatchProgressDeliveryService::class),
             $c->get(DeferredSubagentBatchCompletionService::class), $c->get(CanonicalToolInvocationReader::class), $bus, $clock, new TestLogger(),
         );
     }

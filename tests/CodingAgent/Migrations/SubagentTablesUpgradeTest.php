@@ -17,9 +17,9 @@ use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\AgentResumeConsumptionPolicy;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeferredSubagentBatchLifecycleService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -66,7 +66,7 @@ final class SubagentTablesUpgradeTest extends PerMethodIsolatedKernelTestCase
             $child, CoreCommandKind::FollowUp, hash('sha256', $child.'|agent-resume-'.$lifecycleId),
             ['message' => ['role' => 'user', 'content' => [], 'metadata' => ['agent_task' => ['artifact_id' => 'agent']]]],
         );
-        $policy = self::getContainer()->get(AgentResumeConsumptionPolicy::class);
+        $policy = self::getContainer()->get(SubagentCommandPolicy::class);
         $running = $runningChild['child_run_id'];
         $this->assertNull($policy->prepare(new RunState($running, RunStatus::Completed), $continuation($running, $unfinished)));
         $this->assertNotNull($policy->prepare(new RunState($resumedChild['child_run_id'], RunStatus::Completed), $continuation($resumedChild['child_run_id'], $resume)));

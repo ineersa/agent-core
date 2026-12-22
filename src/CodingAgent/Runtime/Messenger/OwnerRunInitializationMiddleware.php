@@ -19,6 +19,7 @@ use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Application\AgentCommunication\DTO\CompleteSubmissionDTO;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\RepairSession;
@@ -44,6 +45,7 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
         private PendingTransitionRecovery $transitionRecovery,
         private RunOperationalStatusReaderInterface $operationalStatus,
         private AgentResumeCommandReader $resumeCommands,
+        private SubagentCommandPolicy $childCommands,
         private ?RunTracer $tracer = null,
     ) {
     }
@@ -75,6 +77,21 @@ final readonly class OwnerRunInitializationMiddleware implements MiddlewareInter
             // boundary as application. Stop duplicates before history-tail discard.
             if ($message instanceof ApplyCommand && $this->resumeCommands->isResumeCommand($message)
                 && null !== $this->resumeCommands->find($runId, $message->idempotencyKey())) {
+                $this->releaseTerminalChild($runId);
+
+                return $envelope;
+            }
+
+            // A cancel takes effect on receipt and passes no mailbox policy, so a late one is dropped here.
+            if ($message instanceof ApplyCommand && null !== $reason = $this->childCommands->refuseCancel($message)) {
+                $this->logger->info('subagent.late_cancel_dropped', [
+                    'run_id' => $runId,
+                    'session_id' => $runId,
+                    'batch_lifecycle_id' => $message->payload[SubagentCommandPolicy::INVOCATION],
+                    'component' => 'run_control',
+                    'event_type' => 'subagent.late_cancel_dropped',
+                    'reason' => $reason,
+                ]);
                 $this->releaseTerminalChild($runId);
 
                 return $envelope;

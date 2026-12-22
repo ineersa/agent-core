@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
@@ -587,6 +588,30 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->path->modelSays($child, 'Report B');
         $this->assertDelivered('call-3', 'Report B');
         $this->assertSame('completed', $this->storedChildStatus());
+    }
+
+    /** The timed-out child ended by itself before it took the cancel, and the parent has resumed it since. */
+    public function testCancelOfAnEarlierCallDoesNotStopTheNextResume(): void
+    {
+        $child = $this->launch();
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->assertTrue($this->path->handleNext());
+        $late = $this->path->takeOwnerMessage(ApplyCommand::class);
+        $this->path->modelSays($child, 'Report A');
+        $this->assertDelivered('call-1', 'timed out', true);
+        $this->assertSame('completed', $this->storedChildStatus());
+
+        $this->resume('call-2', $this->agentId('call-1'));
+        $events = \count([...self::getContainer()->get(EventStoreInterface::class)->allFor($child)]);
+        self::getContainer()->get('agent.command.bus')->dispatch($late);
+        $this->assertTrue($this->path->handleNext());
+        $this->assertFalse($this->path->handleNext(), 'A dropped cancel wakes nobody.');
+        $this->assertCount($events, [...self::getContainer()->get(EventStoreInterface::class)->allFor($child)]);
+
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-2', 'Report B');
+        $this->assertSame('completed', $this->storedChildStatus());
+        $this->assertNotContains('cancel', array_column([...$this->path->payloads($child, 'agent_command_applied'), ...$this->path->payloads($child, 'agent_command_rejected')], 'kind'));
     }
 
     public function testResumeThatArrivesWhileTheChildRunsTheNextOneIsRefused(): void

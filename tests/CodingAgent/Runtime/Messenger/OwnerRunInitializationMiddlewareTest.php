@@ -25,11 +25,13 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
@@ -260,6 +262,35 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertSame($parent, $projection->ownerSessionId);
     }
 
+    public function testLateCancelOfAChildCallIsDroppedAndLogged(): void
+    {
+        $c = self::getContainer();
+        $parent = $this->reserve();
+        $run = $this->childId();
+        ChildRunFixture::create($c, $parent, 'agent_cancel_target', $run);
+        $middleware = new OwnerRunInitializationMiddleware($this->registry(), $c->get(EventStoreInterface::class), $c->get(RunStateRebuilderInterface::class),
+            $c->get(HatfieldSessionStore::class), $c->get(AgentChildRunDirectory::class), $c->get(RunLockManager::class),
+            $logger = new TestLogger(), $c->get(PendingTransitionRecovery::class), $c->get(RunOperationalStatusReaderInterface::class),
+            $c->get(AgentResumeCommandReader::class), $c->get(SubagentCommandPolicy::class));
+        $latest = $c->get(DeferredSubagentBatchRepository::class)->findLatestOfChild($run)->lifecycleId;
+        $passed = [];
+        foreach (['earlier call' => 'earlier', 'current call, not interrupted' => $latest, 'user' => null] as $sender => $invocation) {
+            $downstream = $this->createStub(MiddlewareInterface::class);
+            $downstream->method('handle')->willReturnCallback(static function (Envelope $envelope) use (&$passed, $sender): Envelope {
+                $passed[] = $sender;
+
+                return $envelope;
+            });
+            $payload = null === $invocation ? [] : [SubagentCommandPolicy::INVOCATION => $invocation];
+            $middleware->handle(new Envelope(new ApplyCommand($run, 0, $sender, 1, $sender, 'cancel', $payload), [new ReceivedStamp('run_control')]), new StackMiddleware($downstream));
+        }
+
+        $this->assertSame(['user'], $passed);
+        $dropped = array_values(array_filter($logger->records, static fn (array $record): bool => 'subagent.late_cancel_dropped' === $record['message']));
+        $this->assertSame([[$run, 'earlier'], [$run, $latest]], array_map(static fn (array $record): array => [$record['context']['run_id'], $record['context']['batch_lifecycle_id']], $dropped));
+        $this->assertNotSame('', $dropped[0]['context']['reason']);
+    }
+
     public function testRecoveryOccursOnceUntilExplicitRelease(): void
     {
         $run = $this->reserve();
@@ -310,7 +341,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             self::getContainer()->get(HatfieldSessionStore::class),
             self::getContainer()->get(AgentChildRunDirectory::class),
             self::getContainer()->get(RunLockManager::class),
-            new NullLogger(), self::getContainer()->get(PendingTransitionRecovery::class), self::getContainer()->get(RunOperationalStatusReaderInterface::class), self::getContainer()->get(AgentResumeCommandReader::class));
+            new NullLogger(), self::getContainer()->get(PendingTransitionRecovery::class), self::getContainer()->get(RunOperationalStatusReaderInterface::class), self::getContainer()->get(AgentResumeCommandReader::class), self::getContainer()->get(SubagentCommandPolicy::class));
         try {
             $middleware->handle(new Envelope($this->start($run), [new ReceivedStamp('run_control')]), new StackMiddleware());
             $this->fail('Empty recovery must not admit queued state.');

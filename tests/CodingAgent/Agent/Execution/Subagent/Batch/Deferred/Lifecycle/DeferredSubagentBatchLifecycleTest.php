@@ -20,7 +20,6 @@ use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
-use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\PreparedTransitionEventStoreInterface;
@@ -33,14 +32,13 @@ use Ineersa\AgentCore\Domain\Event\DeferredToolCompletionRegisteredEvent;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionCorrelation;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
@@ -71,6 +69,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChild
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunHandoffRenderer;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\ClaimParentCancellationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
@@ -438,56 +437,16 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
         $appended = [];
         $commandBus = new TestMessageBus();
-        $cancelCalls = [];
-        $agentRunner = new class($cancelCalls) implements AgentRunnerInterface {
-            public function __construct(private array &$calls)
-            {
-            }
-
-            public function start(StartRunInput $input): string
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function steer(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function followUp(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function appendMessage(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function cancel(string $runId, ?string $reason = null): void
-            {
-                $this->calls[] = ['runId' => $runId, 'reason' => $reason];
-            }
-
-            public function answerHuman(string $runId, string $questionId, mixed $answer): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function compact(string $runId, ?string $customInstructions = null): void
-            {
-                throw new \RuntimeException('not used');
-            }
-        };
         $clock = new MockClock();
         $intentKind = DeferredSubagentInterruptionKindEnum::from($kind);
-        $lifecycleService = $this->buildLifecycle($commandBus, $this->spySink($appended), docCap: 'timeout' === $kind ? 160 : null, agentRunner: $agentRunner, clock: $clock);
+        $lifecycleService = $this->buildLifecycle($commandBus, $this->spySink($appended), docCap: 'timeout' === $kind ? 160 : null, clock: $clock);
         if (DeferredSubagentInterruptionKindEnum::ParentCancelled === $intentKind) {
             $repo->claimInterruption($lifecycle, $intentKind);
         }
         // From here on every wake-up is also past the deadline.
         $clock->sleep(10);
         $lifecycleService->advance($lifecycle);
+        $cancelCalls = $this->takeCancels($commandBus);
         if ('natural_terminal' === $variant) {
             $this->appendChildEvents($c1['childRunId'],
                 [RunEventTypeEnum::LlmStepCompleted->value, [
@@ -505,6 +464,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             : DeferredSubagentInterruptionKindEnum::Timeout;
         $repo->claimInterruption($lifecycle, $oppositeKind);
         $lifecycleService->advance($lifecycle);
+        $cancelCalls = [...$cancelCalls, ...$this->takeCancels($commandBus)];
         $batch = $repo->findByLifecycleId($lifecycle);
         $this->assertSame($intentKind, $batch->interruptionKind, 'Opposite kind before registration does not override first-wins');
         if ('natural_terminal' === $variant) {
@@ -532,6 +492,8 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         ));
 
         $lifecycleService->advance($lifecycle);
+        $cancelCalls = [...$cancelCalls, ...$this->takeCancels($commandBus)];
+        $this->assertSame([$lifecycle], array_values(array_unique(array_column($cancelCalls, 'invocation'))), 'Every cancel names its call.');
 
         if ($expectCancel) {
             $this->assertCount(3, $cancelCalls, 'Active child cancelled again after registration');
@@ -674,6 +636,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertSame(DeferredSubagentInterruptionKindEnum::ParentCancelled, $repo->findByLifecycleId($lifecycle)->interruptionKind);
 
         $this->buildLifecycle($bus = new TestMessageBus(), logger: $logger)->advance($lifecycle);
+        $this->assertCount(1, $this->takeCancels($bus));
         $this->assertCount(1, $bus->messages);
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $bus->messages[0]);
         $this->assertSame(['deferred_subagent_batch.interrupted_child_log_unreadable'], array_column($logger->records, 'message'));
@@ -703,53 +666,12 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $batch = $repo->findByLifecycleId($lifecycle);
         $this->assertNotNull($batch);
 
-        $cancelCalls = [];
-        $agentRunner = new class($cancelCalls) implements AgentRunnerInterface {
-            public function __construct(private array &$calls)
-            {
-            }
-
-            public function start(StartRunInput $input): string
-            {
-                throw new \RuntimeException('Reserved child must not start after parent cancel.');
-            }
-
-            public function steer(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function followUp(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function appendMessage(string $runId, AgentMessage $message): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function cancel(string $runId, ?string $reason = null): void
-            {
-                $this->calls[] = ['runId' => $runId, 'reason' => $reason];
-            }
-
-            public function answerHuman(string $runId, string $questionId, mixed $answer): void
-            {
-                throw new \RuntimeException('not used');
-            }
-
-            public function compact(string $runId, ?string $customInstructions = null): void
-            {
-                throw new \RuntimeException('not used');
-            }
-        };
-
         $commandBus = new TestMessageBus();
-        $service = $this->buildLifecycle($commandBus, agentRunner: $agentRunner);
+        $service = $this->buildLifecycle($commandBus);
         $repo->claimInterruption($lifecycle, DeferredSubagentInterruptionKindEnum::ParentCancelled);
         $service->advance($lifecycle);
 
+        $cancelCalls = $this->takeCancels($commandBus);
         $this->assertCount(1, $cancelCalls, 'Reserved children must receive cancel before they can start later');
         $this->assertSame($c1['childRunId'], $cancelCalls[0]['runId']);
         $this->assertSame('Parent run cancelled subagent tool.', $cancelCalls[0]['reason']);
@@ -774,6 +696,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
         $service->advance($lifecycle);
 
+        $this->assertCount(1, $this->takeCancels($commandBus));
         $this->assertCount(1, $commandBus->messages);
         $complete = $commandBus->messages[0];
         $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
@@ -1134,7 +1057,21 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertStringContainsString($diagnostic, $retrieved['handoff']);
     }
 
-    private function buildLifecycle(TestMessageBus $commandBus, ?RuntimeEventSinkInterface $sink = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null, ?RunPresentationReader $presentationReader = null, ?AgentRunnerInterface $agentRunner = null, ?ClockInterface $clock = null, ?TestLogger $logger = null): DeferredSubagentBatchLifecycleService
+    /** @return list<array{runId: string, reason: string, invocation: string}> the cancels sent to children, taken from the bus */
+    private function takeCancels(TestMessageBus $bus): array
+    {
+        $cancels = [];
+        foreach ($bus->messages as $message) {
+            if ($message instanceof ApplyCommand) {
+                $cancels[] = ['runId' => $message->runId(), 'reason' => $message->payload['reason'], 'invocation' => $message->payload[SubagentCommandPolicy::INVOCATION]];
+            }
+        }
+        $bus->messages = array_values(array_filter($bus->messages, static fn (object $message): bool => !$message instanceof ApplyCommand));
+
+        return $cancels;
+    }
+
+    private function buildLifecycle(TestMessageBus $commandBus, ?RuntimeEventSinkInterface $sink = null, ?ToolLaunchInputStoreInterface $launchInputStore = null, ?TestLogger $completionLogger = null, ?int $docCap = null, ?RunPresentationReader $presentationReader = null, ?ClockInterface $clock = null, ?TestLogger $logger = null): DeferredSubagentBatchLifecycleService
     {
         $repo = self::getContainer()->get(DeferredSubagentBatchRepository::class);
         $progress = new DeferredSubagentBatchProgressDeliveryService(
@@ -1166,7 +1103,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
 
         return new DeferredSubagentBatchLifecycleService(
             $repo, $c->get(SessionRunEventStore::class), $c->get(DeferredChildRunEventProjector::class),
-            $agentRunner ?? $this->createStub(AgentRunnerInterface::class), $c->get(DeferredToolCompletionRepositoryInterface::class),
+            $c->get(DeferredToolCompletionRepositoryInterface::class),
             $progress, $completion, $c->get(CanonicalToolInvocationReader::class), $commandBus, $clock ?? $c->get(ClockInterface::class), $logger ?? new TestLogger(),
         );
     }

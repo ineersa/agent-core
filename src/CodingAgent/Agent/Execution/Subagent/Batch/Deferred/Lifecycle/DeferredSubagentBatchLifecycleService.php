@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle;
 
-use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
@@ -15,6 +16,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\Defer
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
@@ -36,7 +38,6 @@ final readonly class DeferredSubagentBatchLifecycleService
         private DeferredSubagentBatchRepository $batchRepository,
         private SessionRunEventStore $eventStore,
         private DeferredChildRunEventProjector $projector,
-        private AgentRunnerInterface $agentRunner,
         private DeferredToolCompletionRepositoryInterface $deferredToolCompletionRepository,
         private DeferredSubagentBatchProgressDeliveryService $progressDelivery,
         private DeferredSubagentBatchCompletionService $completion,
@@ -158,14 +159,15 @@ final readonly class DeferredSubagentBatchLifecycleService
         if (null === $batch->interruptionKind || true === $status?->isTerminal() || \in_array($status, [RunStatus::Queued, RunStatus::Cancelling], true)) {
             return;
         }
-        // A later invocation is not ours to stop.
-        if ($batch->lifecycleId !== $this->batchRepository->findLatestOfChild($batch->child()->childRunId)?->lifecycleId) {
-            return;
-        }
-        $this->agentRunner->cancel($batch->child()->childRunId, match ($batch->interruptionKind) {
-            DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
-            DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
-        });
+        $childRunId = $batch->child()->childRunId;
+        $stepId = \sprintf('cancel-%s-%d', $batch->lifecycleId, hrtime(true));
+        $this->commandBus->dispatch(new ApplyCommand($childRunId, 0, $stepId, 1, hash('sha256', $childRunId.'|'.$stepId), CoreCommandKind::Cancel, [
+            'reason' => match ($batch->interruptionKind) {
+                DeferredSubagentInterruptionKindEnum::Timeout => 'Subagent timed out.',
+                DeferredSubagentInterruptionKindEnum::ParentCancelled => 'Parent run cancelled subagent tool.',
+            },
+            SubagentCommandPolicy::INVOCATION => $batch->lifecycleId,
+        ]));
     }
 
     /**

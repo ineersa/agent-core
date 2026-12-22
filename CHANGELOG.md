@@ -50,7 +50,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - An `agent_resume` that failed because the project database could not be read or
   written no longer blocks the next attempt.
 - The task of an `agent_resume` that timed out or was cancelled before the child
-  started it no longer runs together with the next resume.
+  started it no longer runs together with the next resume, and a late cancel of an
+  earlier call no longer stops that resume.
 - Cancelling a run also stops a `subagent` or `agent_resume` call that was just
   starting. Its child could keep running unnoticed.
 - When a tool worker crashes during a `subagent` or `agent_resume` call and the
