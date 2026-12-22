@@ -24,7 +24,9 @@ use Ineersa\CodingAgent\Kernel;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\ChildRunTranscriptSnapshotProvider;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\BackgroundChildStatusDTO;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -1001,6 +1003,34 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->resume('call-4', $agentId, 'next task');
         $this->path->modelSays($children['call-1'], 'Report C');
         $this->assertDelivered('call-4', 'Report C');
+    }
+
+    /** The parent has the error of the failed registration, and the child still sends its progress to that card. */
+    #[TestWith([false], 'live')]
+    #[TestWith([true], 'reopened')]
+    public function testLateProgressLeavesTheCardOfAFinishedCallAsItIs(bool $reopened): void
+    {
+        $this->path->failStatement('INSERT INTO deferred_subagent_batch', 'INSERT INTO tool_deferred_completion');
+        $children = $this->launchTwo();
+        $this->assertDelivered('call-1', 'database is locked', true);
+        $transcripts = self::getContainer()->get(ChildRunTranscriptSnapshotProvider::class);
+        $projector = new TranscriptProjector(self::getContainer()->get('event_dispatcher'));
+        $card = static fn (): TranscriptBlock => array_values(array_filter($projector->blocks(), static fn (TranscriptBlock $block): bool => 'tool_result_call-1' === $block->id))[0];
+        if ($reopened) {
+            $projector->replaceProjectedBlocks($transcripts->snapshot($this->parent)->transcriptBlocks);
+        } else {
+            array_map($projector->accept(...), $transcripts->snapshot($this->parent)->replayEvents);
+        }
+        $final = $card();
+        $this->assertStringContainsString('database is locked', $final->text);
+        $this->assertFalse($final->streaming);
+
+        $this->shown->drain('');
+        $this->path->modelSays($children['call-1'], 'Report A');
+        $late = array_filter($this->shown->drain($this->parent), static fn (RuntimeEvent $event): bool => 'call-1' === ($event->payload['tool_call_id'] ?? null));
+        $this->assertNotSame([], $late);
+        array_map($projector->accept(...), $late);
+        $this->assertEquals($final, $card());
     }
 
     public function testParentCancelLeavesABackgroundedChildRunning(): void

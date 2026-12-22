@@ -223,6 +223,10 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
         }
 
         if (\array_key_exists('subagent_progress', $p)) {
+            // A child can outlive its call, whose card then already shows the result.
+            if (!$block->streaming) {
+                return;
+            }
             $progress = $this->denormalizeProgress($p['subagent_progress']);
             $meta = $block->meta;
             $meta['subagent_progress'] = $progress;
