@@ -15,8 +15,8 @@ use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjectorFactory;
 use Ineersa\CodingAgent\Session\JsonlAppendJournal;
-use Ineersa\CodingAgent\Session\JsonlPhysicalReadObservation;
 use Ineersa\CodingAgent\Session\JsonlRunEventLog;
+use Ineersa\CodingAgent\Session\JsonlRunEventReader;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Psr\Log\LoggerInterface;
@@ -45,9 +45,9 @@ use Symfony\Component\Lock\LockFactory;
  * {@see SessionAgentArtifactPathResolver}.
  *
  * Append/sequence/bootstrap mechanics and the decode/denormalize/schema/sort
- * primitives are delegated to {@see JsonlRunEventLog}; this class owns the
- * bound-run validation, child artifact path, streaming reads, and child-specific
- * diagnostics.
+ * primitives are delegated to {@see JsonlRunEventLog} and
+ * {@see JsonlRunEventReader}; this class owns the bound-run validation, the child
+ * artifact path and the locked recovery read.
  */
 final class AgentChildRunEventStore implements PreparedTransitionEventStoreInterface
 {
@@ -86,26 +86,13 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
             // A failed startup reconciliation must not consume the only cursor
             // wakeup against an old cut. Let Messenger retry the existing message.
             (new JsonlAppendJournal())->assertReady($path);
-            $observation = new JsonlPhysicalReadObservation();
-            $decodedEventCount = 0;
             $events = [];
-
-            try {
-                foreach ($this->eventLog->reverseLines($path, $observation) as $line) {
-                    $event = $this->eventFromLine($line);
-                    if (null === $event) {
-                        continue;
-                    }
-
-                    ++$decodedEventCount;
-                    if ($event->seq <= $cursor) {
-                        break;
-                    }
-
-                    $events[] = $event;
+            foreach ($this->reader()->reverse('readAfterSeq') as $event) {
+                if ($event->seq <= $cursor) {
+                    break;
                 }
-            } finally {
-                $this->logPhysicalRead('readAfterSeq', $observation, $decodedEventCount);
+
+                $events[] = $event;
             }
 
             return array_reverse($events);
@@ -175,24 +162,12 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
 
     public function latestSequenceFor(string $runId): ?int
     {
-        foreach ($this->reverseFor($runId) as $event) {
-            return $event->seq;
-        }
-
-        return null;
+        return $runId === $this->agentRunId ? $this->reader()->latestSequence() : null;
     }
 
     public function firstFor(string $runId): ?RunEvent
     {
-        if ($runId !== $this->agentRunId) {
-            return null;
-        }
-
-        foreach ($this->streamDecodedEvents('firstFor') as $event) {
-            return $event;
-        }
-
-        return null;
+        return $runId === $this->agentRunId ? $this->reader()->first() : null;
     }
 
     /**
@@ -200,15 +175,8 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
      */
     public function rangeFor(string $runId, int $startSeq, int $endSeq): iterable
     {
-        if ($runId !== $this->agentRunId || $startSeq < 1 || $endSeq < $startSeq) {
-            return;
-        }
-
-        foreach ($this->eventLog->indexedLines($this->eventsPath(), $runId, $startSeq, $endSeq) as $line) {
-            $event = $this->eventFromLine($line);
-            if (null !== $event) {
-                yield $event;
-            }
+        if ($runId === $this->agentRunId) {
+            yield from $this->reader()->range($startSeq, $endSeq);
         }
     }
 
@@ -217,26 +185,8 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
      */
     public function reverseFor(string $runId): iterable
     {
-        if ($runId !== $this->agentRunId) {
-            return;
-        }
-
-        $path = $this->eventsPath();
-        $observation = new JsonlPhysicalReadObservation();
-        $decodedEventCount = 0;
-
-        try {
-            foreach ($this->eventLog->reverseLines($path, $observation) as $line) {
-                $event = $this->eventFromLine($line);
-                if (null === $event) {
-                    continue;
-                }
-
-                ++$decodedEventCount;
-                yield $event;
-            }
-        } finally {
-            $this->logPhysicalRead('reverseFor', $observation, $decodedEventCount);
+        if ($runId === $this->agentRunId) {
+            yield from $this->reader()->reverse();
         }
     }
 
@@ -245,110 +195,26 @@ final class AgentChildRunEventStore implements PreparedTransitionEventStoreInter
      */
     public function allFor(string $runId): array
     {
-        if ($runId !== $this->agentRunId) {
-            return [];
-        }
-
-        $events = [];
-        foreach ($this->streamDecodedEvents('allFor') as $event) {
-            $events[] = $event;
-        }
-
-        return $this->eventLog->sortBySeq($events);
+        return $runId === $this->agentRunId ? $this->reader()->all() : [];
     }
 
-    /**
-     * @return \Generator<int, RunEvent>
-     */
-    private function streamDecodedEvents(string $method): \Generator
+    private function reader(): JsonlRunEventReader
     {
-        $path = $this->eventsPath();
-        $observation = new JsonlPhysicalReadObservation();
-        $decodedEventCount = 0;
-
-        try {
-            foreach ($this->eventLog->forwardLines($path, $observation) as $line) {
-                $event = $this->eventFromLine($line);
-                if (null === $event) {
-                    continue;
-                }
-
-                ++$decodedEventCount;
-                yield $event;
-            }
-        } finally {
-            $this->logPhysicalRead($method, $observation, $decodedEventCount);
-        }
-    }
-
-    /**
-     * @param non-empty-string $method
-     */
-    private function logPhysicalRead(
-        string $method,
-        JsonlPhysicalReadObservation $observation,
-        int $decodedEventCount,
-    ): void {
-        $this->logger->debug('Child event store physical JSONL read', [
-            'run_id' => $this->agentRunId,
-            'parent_run_id' => $this->parentRunId,
-            'artifact_id' => $this->artifactId,
-            'component' => 'agent.artifact',
-            'event_type' => 'child_event_store.physical_read',
-            'method' => $method,
-            'archive_bytes_read' => $observation->archiveBytesRead(),
-            'lines_yielded' => $observation->linesYielded(),
-            'decoded_event_count' => $decodedEventCount,
-            'full_scan' => $observation->fullScan(),
-            'early_exit' => $observation->earlyExit(),
-            'reached_eof' => $observation->reachedEof(),
-        ]);
-    }
-
-    private function eventFromLine(string $line): ?RunEvent
-    {
-        $trimmedLine = trim($line);
-        if ('' === $trimmedLine) {
-            return null;
-        }
-
-        try {
-            $payload = $this->eventLog->decodeLine($trimmedLine);
-        } catch (\JsonException $e) {
-            throw new \RuntimeException(\sprintf('Corrupt event JSONL line for child run "%s": %s', $this->agentRunId, $e->getMessage()), previous: $e);
-        }
-
-        if (!\is_array($payload)) {
-            $this->logger->warning('AgentChildRunEventStore skipped non-associative JSONL line', [
+        return new JsonlRunEventReader(
+            $this->eventLog,
+            $this->logger,
+            $this->eventsPath(),
+            $this->agentRunId,
+            runLabel: 'child run',
+            eventPrefix: 'child_event_store',
+            incompatibleSchemaEvent: 'child_event_store.incompatible_schema',
+            logContext: [
                 'run_id' => $this->agentRunId,
+                'parent_run_id' => $this->parentRunId,
+                'artifact_id' => $this->artifactId,
                 'component' => 'agent.artifact',
-                'event_type' => 'child_event_store.non_associative_line',
-            ]);
-
-            return null;
-        }
-
-        $event = $this->eventLog->denormalizeRunEvent($payload);
-        if (null === $event) {
-            if (!$this->eventLog->isIncompatibleSchemaVersion($payload)) {
-                throw new \RuntimeException(\sprintf('Corrupt event JSONL for child run "%s": denormalization returned null for compatible or missing schema', $this->agentRunId));
-            }
-
-            $this->logger->warning('Skipping incompatible schema version in child event JSONL', [
-                'run_id' => $this->agentRunId,
-                'schema_version' => $payload['schema_version'] ?? null,
-                'component' => 'agent.artifact',
-                'event_type' => 'child_event_store.incompatible_schema',
-            ]);
-
-            return null;
-        }
-
-        if ($event->runId !== $this->agentRunId) {
-            throw new \RuntimeException(\sprintf('RunEvent integrity error at seq %d: embedded runId "%s" does not match bound agentRunId "%s".', $event->seq, $event->runId, $this->agentRunId));
-        }
-
-        return $event;
+            ],
+        );
     }
 
     private function eventsPath(): string
