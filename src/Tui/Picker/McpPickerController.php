@@ -15,7 +15,6 @@ use Ineersa\Tui\Utility\ThrowableMessage;
 use Ineersa\Tui\Widget\SelectListKeybindings;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Symfony\Component\Clock\Clock;
 use Symfony\Component\Tui\Event\SelectEvent;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\SelectListWidget;
@@ -52,7 +51,7 @@ final class McpPickerController
     public function open(): void
     {
         if (!$this->overlay->isOpen()) {
-            $this->lastBuildAt = (float) Clock::get()->now()->format('U.u');
+            $this->lastBuildAt = hrtime(true) / 1_000_000_000;
             $this->snapshot = $this->buildSnapshot();
             $this->show();
         }
@@ -149,7 +148,7 @@ final class McpPickerController
             return null;
         }
 
-        $now = (float) Clock::get()->now()->format('U.u');
+        $now = hrtime(true) / 1_000_000_000;
         if ($now - $this->lastBuildAt < self::REFRESH_INTERVAL_SECONDS) {
             return null;
         }

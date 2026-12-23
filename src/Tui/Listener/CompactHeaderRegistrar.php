@@ -49,7 +49,7 @@ final class CompactHeaderRegistrar implements TuiListenerRegistrar
                 $initialSnap = $provider->build($state->sessionId);
                 $screen->compactHeaderWidget()->setSnapshot($initialSnap);
                 $lastSnapshot = $initialSnap;
-                $lastBuildAt = microtime(true);
+                $lastBuildAt = hrtime(true) / 1_000_000_000;
                 $registered = true;
             } catch (\Throwable $e) {
                 $logger->warning('Compact header snapshot failed', ['exception' => $e]);
@@ -57,7 +57,7 @@ final class CompactHeaderRegistrar implements TuiListenerRegistrar
         }
 
         $context->ticks->add(static function (TickEvent $event) use ($screen, $tui, $state, $provider, $logger, &$registered, &$lastSnapshot, &$lastBuildAt): ?bool {
-            $now = microtime(true);
+            $now = hrtime(true) / 1_000_000_000;
 
             if ($state->subagentLiveView->active) {
                 if ($registered) {

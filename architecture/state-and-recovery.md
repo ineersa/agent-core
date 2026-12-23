@@ -267,7 +267,8 @@ Protocol-only runtime events cover attachment and transport: `runtime.ready`,
 Successful compaction replaces eligible older model context while retaining a raw
 tail and canonical history. A failed summary keeps original messages. If the run
 is cancelling, cancellation wins; otherwise an interrupted active turn continues,
-or a maintenance compaction completes without another model turn.
+or a maintenance compaction completes without another model turn. A run that ends
+this way is woken once, so messages queued during compaction are handled.
 
 A cancelled `agent_end` clears pending tool calls in execution replay and history
 presentation, and clears current tool calls in execution state. It does not drop

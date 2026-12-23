@@ -222,6 +222,37 @@ final class ConsumerSupervisorTest extends TestCase
         }
     }
 
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testOutputOfAnExitedConsumerIsDeliveredOnce(bool $superviseFirst): void
+    {
+        $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-argv-');
+        $this->assertNotFalse($argvFile);
+
+        try {
+            $supervisor = $this->createSupervisor($argvFile);
+            $exited = new Process([\PHP_BINARY, '-r', 'echo "first\nlast\n";']);
+            $exited->run();
+            (new \ReflectionProperty(ConsumerSupervisor::class, 'consumers'))->setValue($supervisor, ['run_control#0' => $exited]);
+
+            if ($superviseFirst) {
+                $supervisor->supervise();
+                $this->getConsumerProcess($supervisor, 'run_control#0')->wait();
+            }
+
+            $delivered = [];
+            for ($poll = 0; $poll < 2; ++$poll) {
+                foreach ($supervisor->readIncrementalStdoutByConsumer() as $key => $chunk) {
+                    $delivered[] = [$key, $chunk];
+                }
+            }
+
+            $this->assertSame([['run_control#0', "first\nlast\n"]], $delivered);
+        } finally {
+            @unlink($argvFile);
+        }
+    }
+
     public function testAbnormalExitUsesCrashRestartPath(): void
     {
         $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-argv-');

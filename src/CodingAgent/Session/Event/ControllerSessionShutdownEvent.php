@@ -18,6 +18,8 @@ final class ControllerSessionShutdownEvent extends Event
     public function __construct(
         public readonly string $sessionId,
         public readonly bool $permanentDeletion = false,
+        /** microtime(true) at which listeners must stop waiting for processes; null keeps their own grace. */
+        public readonly ?float $deadline = null,
     ) {
         if ('' === $sessionId) {
             throw new \InvalidArgumentException('Controller session ID must not be empty.');

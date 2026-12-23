@@ -214,7 +214,7 @@ final class ProcessLifecycle
     }
 
     /** Caller holds the sidecar lock; every escalation revalidates native ownership. */
-    public function stopProcess(int $pid, ?int $pgid, string $statusPath, bool $waitForExit = true): StopResult
+    public function stopProcess(int $pid, ?int $pgid, string $statusPath, bool $waitForExit = true, ?int $deadlineNanoseconds = null): StopResult
     {
         if (null !== $this->readStatusFile($statusPath) || !$this->isAlive($pid)) {
             return new StopResult($pgid, true, 'none');
@@ -223,7 +223,7 @@ final class ProcessLifecycle
         if (!$waitForExit) {
             return new StopResult($pgid, false, 'TERM');
         }
-        $deadline = hrtime(true) + $this->config->stopGraceSeconds * 1_000_000_000;
+        $deadline = min(hrtime(true) + $this->config->stopGraceSeconds * 1_000_000_000, $deadlineNanoseconds ?? \PHP_INT_MAX);
         while (null === $this->readStatusFile($statusPath) && $this->isAlive($pid) && hrtime(true) < $deadline) {
             delay(0.05);
         }

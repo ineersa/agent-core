@@ -837,8 +837,25 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
 
         // Transport wrappers may drop previous exceptions; re-check the scoped token.
         $token = LlmInvocationCancelScope::current();
+        if (null === $token || !$token->isCancellationRequested()) {
+            return false;
+        }
 
-        return null !== $token && $token->isCancellationRequested();
+        // The requested cancel still wins, but the result carries no error, so
+        // an unrelated provider failure would otherwise leave no trace.
+        if (LlmStreamCancelledException::MESSAGE !== $exception->getMessage()) {
+            $runId = LlmInvocationCancelScope::currentRunId();
+            $this->logger->warning('llm.provider.error_during_cancel', [
+                'component' => 'llm_platform',
+                'event_type' => 'llm.provider.error_during_cancel',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'error_type' => $exception::class,
+                'error_message' => mb_substr($exception->getMessage(), 0, 500),
+            ]);
+        }
+
+        return true;
     }
 
     private function resolveStopReason(?AssistantMessage $assistantMessage, DeferredResult $deferredResult): ?string

@@ -124,7 +124,7 @@ final class SubagentLiveChildViewPoller
             return null;
         }
 
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
         if (($now - $live->childLastPoll) < self::POLL_INTERVAL) {
             return null;
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Application\Pipeline;
 
+use Ineersa\AgentCore\Application\Handler\AdvanceRunCoordinationFactory;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandlerLogComponentInterface;
@@ -193,7 +194,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // - maintenance (after-turn hook, manual): the run was already
         //   terminal before compaction → Completed.
         // - Cancelling: user cancelled while compaction was in flight.
-        //   Cancellation always wins → Cancelled with NO AdvanceRun.
+        //   Cancellation always wins → Cancelled; the held turn never resumes.
         $finalStatus = match (true) {
             RunStatus::Cancelling === $state->status => RunStatus::Cancelled,
             $message->continueAfterCompaction => RunStatus::Running,
@@ -244,7 +245,10 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // been requested.  After-turn maintenance and manual /compact must
         // NOT auto-continue — the run is already terminal and the user is
         // expected to follow-up manually.
+        // An ended run is still woken: a message queued during compaction has
+        // no other trigger, and the wake is a no-op when the mailbox is empty.
         $effects = [];
+        $postCommitActions = [];
         if (RunStatus::Cancelling !== $state->status && $message->continueAfterCompaction) {
             $continueStepId = \sprintf('advance-%d', hrtime(true));
             $effects[] = new AdvanceRun(
@@ -254,12 +258,15 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 attempt: 1,
                 idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
             );
+        } else {
+            $postCommitActions[] = AdvanceRunCoordinationFactory::create($runId, $state->turnNo, 'post-compaction-advance');
         }
 
         return new HandlerResult(
             nextState: $nextState,
             events: $events,
             effects: $effects,
+            postCommitActions: $postCommitActions,
         );
     }
 
@@ -296,8 +303,8 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // manual) returns to terminal.
         //
         // If cancel was accepted during compaction, the incoming state is
-        // Cancelling: no work remains, so it becomes Cancelled and never
-        // advances.
+        // Cancelling: the held turn is dropped and the run becomes Cancelled.
+        // A run that ends here is woken only to drain messages queued meanwhile.
         $effects = [];
         if (RunStatus::Cancelling === $state->status) {
             $finalStatus = RunStatus::Cancelled;
@@ -321,6 +328,9 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
 
         $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $specs);
 
+        $postCommitActions = RunStatus::Running === $finalStatus ? []
+            : [AdvanceRunCoordinationFactory::create($runId, $state->turnNo, 'post-compaction-advance')];
+
         return new HandlerResult(
             nextState: $state->with([
                 'status' => $finalStatus,
@@ -331,6 +341,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
             ]),
             events: $events,
             effects: $effects,
+            postCommitActions: $postCommitActions,
         );
     }
 }

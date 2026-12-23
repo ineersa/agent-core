@@ -36,10 +36,12 @@ final class BackgroundProcessControllerSessionLifecycleListener
     #[AsEventListener(event: ControllerSessionShutdownEvent::class)]
     public function onSessionShutdown(ControllerSessionShutdownEvent $event): void
     {
-        $this->cleanup($event->sessionId, 'shutdown', $event->permanentDeletion);
+        $deadlineNanoseconds = null === $event->deadline ? null
+            : hrtime(true) + (int) (max(0.0, $event->deadline - microtime(true)) * 1_000_000_000);
+        $this->cleanup($event->sessionId, 'shutdown', $event->permanentDeletion, $deadlineNanoseconds);
     }
 
-    private function cleanup(string $controllerSessionId, string $phase, bool $permanentDeletion = false): void
+    private function cleanup(string $controllerSessionId, string $phase, bool $permanentDeletion = false, ?int $deadlineNanoseconds = null): void
     {
         $startedAt = hrtime(true);
         $cleaned = 0;
@@ -59,41 +61,11 @@ final class BackgroundProcessControllerSessionLifecycleListener
             ]);
         }
 
+        $records = [];
         foreach ($sessionIds as $sessionId) {
             ++$scopeCount;
             try {
-                foreach ($this->store->sessionSnapshots($sessionId) as $entity) {
-                    try {
-                        if (null === $entity->finishedAt) {
-                            $this->manager->stopByRecordId($entity->id, $sessionId);
-                        }
-
-                        if ($permanentDeletion && !$this->manager->cleanupFinishedRecord($entity->id, $sessionId)) {
-                            ++$failed;
-                            $this->logger->warning('background_process.session_cleanup_row_failed', [
-                                'component' => 'tool.background_process',
-                                'event_type' => 'background_process.session_cleanup_row_failed',
-                                'lifecycle_phase' => $phase,
-                                'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
-                                'failure_kind' => 'sidecar_validation',
-                            ]);
-
-                            continue;
-                        }
-
-                        ++$cleaned;
-                    } catch (\Throwable $exception) {
-                        ++$failed;
-                        $this->logger->warning('background_process.session_cleanup_row_failed', [
-                            'component' => 'tool.background_process',
-                            'event_type' => 'background_process.session_cleanup_row_failed',
-                            'lifecycle_phase' => $phase,
-                            'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
-                            'failure_kind' => 'operation_exception',
-                            'exception_class' => $exception::class,
-                        ]);
-                    }
-                }
+                array_push($records, ...$this->store->sessionSnapshots($sessionId));
             } catch (\Throwable $exception) {
                 ++$failed;
                 $this->logger->warning('background_process.session_cleanup_scope_failed', [
@@ -106,8 +78,51 @@ final class BackgroundProcessControllerSessionLifecycleListener
             }
         }
 
+        // Signal every job before waiting for any: the manager keeps the grace
+        // deadline of each signalled job, so the second pass waits one shared grace.
+        foreach ([false, true] as $waitForExit) {
+            foreach ($records as $index => $entity) {
+                $sessionId = $entity->sessionId;
+                try {
+                    if (null === $entity->finishedAt) {
+                        $this->manager->stopByRecordId($entity->id, $sessionId, $waitForExit, $deadlineNanoseconds);
+                    }
+                    if (!$waitForExit) {
+                        continue;
+                    }
+
+                    if ($permanentDeletion && !$this->manager->cleanupFinishedRecord($entity->id, $sessionId)) {
+                        ++$failed;
+                        $this->logger->warning('background_process.session_cleanup_row_failed', [
+                            'component' => 'tool.background_process',
+                            'event_type' => 'background_process.session_cleanup_row_failed',
+                            'lifecycle_phase' => $phase,
+                            'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
+                            'failure_kind' => 'sidecar_validation',
+                        ]);
+
+                        continue;
+                    }
+
+                    ++$cleaned;
+                } catch (\Throwable $exception) {
+                    // A job that could not be signalled is reported once and not waited for.
+                    unset($records[$index]);
+                    ++$failed;
+                    $this->logger->warning('background_process.session_cleanup_row_failed', [
+                        'component' => 'tool.background_process',
+                        'event_type' => 'background_process.session_cleanup_row_failed',
+                        'lifecycle_phase' => $phase,
+                        'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
+                        'failure_kind' => 'operation_exception',
+                        'exception_class' => $exception::class,
+                    ]);
+                }
+            }
+        }
+
         try {
-            $failed += $this->manager->cleanupSessionSidecars($sessionIds, $permanentDeletion);
+            $failed += $this->manager->cleanupSessionSidecars($sessionIds, $permanentDeletion, $deadlineNanoseconds);
         } catch (\Throwable $exception) {
             ++$failed;
             $this->logger->warning('background_process.session_cleanup_scan_failed', [
