@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- A subagent call sent to the background with Ctrl+B keeps its deadline when the
+  tool worker crashed just before. Until now its child could run past the deadline
+  until the session was opened again.
+
 ## 0.5.1 (2026-12-23)
 
 ### Fixed
