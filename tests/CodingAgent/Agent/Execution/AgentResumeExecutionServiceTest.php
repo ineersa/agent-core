@@ -251,7 +251,7 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
     {
         $parent = $this->parentSession('lost-log');
         $this->seedTerminalChild($parent, 'agent_lost_log', 'child-lost-log', latestInputTokens: 10, contextWindow: 200_000);
-        unlink(self::getContainer()->get(SessionAgentArtifactPathResolver::class)->eventsPath($parent, 'agent_lost_log'));
+        file_put_contents(self::getContainer()->get(SessionAgentArtifactPathResolver::class)->eventsPath($parent, 'agent_lost_log'), '');
         $agentRunner = $this->createMock(AgentRunnerInterface::class);
         $agentRunner->expects($this->never())->method('followUp');
 

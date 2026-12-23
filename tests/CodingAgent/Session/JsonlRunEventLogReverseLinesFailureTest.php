@@ -305,6 +305,7 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
 
     /** The end of the run is read, but not what came before it. A caller that took it would not know what it misses. */
     #[TestWith(['late-short-events'], 'short read after the first complete lines')]
+    #[TestWith(['late-short-events-gone'], 'short read, and the path of the log fails as well')]
     #[TestWith(['failread'], 'failed read')]
     #[TestWith(['failopen'], 'failed open')]
     public function testEventsAfterACursorAreNotReturnedFromAnIncompleteScan(string $mode): void
@@ -405,7 +406,7 @@ final class JsonlReverseLinesFailureStreamWrapper
         }
         $host = parse_url($path, \PHP_URL_HOST);
         $mode = \is_string($host) && '' !== $host ? $host : 'empty';
-        if ('missing' === $mode) {
+        if ('missing' === $mode || 'late-short-events-gone' === $mode) {
             return false;
         }
 
@@ -488,7 +489,7 @@ final class JsonlReverseLinesFailureStreamWrapper
             'empty' => '',
             'failstat', 'failseek', 'failread' => "{\"seq\":1}\n{\"seq\":2}\n",
             'short4of8', 'zeroread' => str_repeat('a', 8),
-            'late-short-events' => $this->event(1, 'run_started', str_repeat('x', 65536)).$this->event(2, 'turn_advanced').$this->event(3, 'agent_end'),
+            'late-short-events', 'late-short-events-gone' => $this->event(1, 'run_started', str_repeat('x', 65536)).$this->event(2, 'turn_advanced').$this->event(3, 'agent_end'),
             'late-short' => str_repeat('x', 65536)."\n{\"seq\":2}\n",
             default => '',
         };

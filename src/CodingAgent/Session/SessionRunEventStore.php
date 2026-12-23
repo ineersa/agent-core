@@ -171,8 +171,8 @@ final class SessionRunEventStore implements PreparedTransitionEventStoreInterfac
 
                 $events[] = $event;
             }
-            // Without a log there is nothing to miss: a run that has not started has none yet.
-            if (!$tail->getReturn() && is_file($this->eventsPath($runId))) {
+            // Only a run that has not started has no log yet. It has no cursor either.
+            if (!$tail->getReturn() && (0 !== $cursor || [] !== $events || is_file($this->eventsPath($runId)))) {
                 throw new \RuntimeException(\sprintf('The event log of run "%s" could not be read back to event %d.', $runId, $cursor));
             }
 
