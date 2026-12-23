@@ -189,7 +189,7 @@ final class ApplyCommandHandlerTest extends TestCase
         // Steer should still be rejected when run is Cancelled
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
-        $this->assertSame('Run is already cancelled.', $result->nextState->errorMessage);
+        $this->assertSame('Run is already cancelled.', $result->events[0]->payload['reason'] ?? null);
         $this->assertCount(1, $result->events);
         $this->assertSame('agent_command_rejected', $result->events[0]->type);
     }
@@ -232,7 +232,7 @@ final class ApplyCommandHandlerTest extends TestCase
 
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelling, $result->nextState->status);
-        $this->assertStringContainsString('rejected because cancellation is in progress', $result->nextState->errorMessage ?? '');
+        $this->assertStringContainsString('rejected because cancellation is in progress', $result->events[0]->payload['reason'] ?? '');
         $this->assertCount(1, $result->events);
         $this->assertSame('agent_command_rejected', $result->events[0]->type);
         $this->assertSame($kind, $result->events[0]->payload['kind']);
@@ -335,7 +335,7 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertCount(1, $result->events);
         $this->assertSame('agent_command_rejected', $result->events[0]->type);
         $this->assertSame('response-key', $result->events[0]->payload['idempotency_key']);
-        $this->assertStringContainsString($reason, $result->nextState?->errorMessage ?? '');
+        $this->assertStringContainsString($reason, $result->events[0]->payload['reason'] ?? '');
         $this->assertCount(1, $result->postCommitActions);
         $this->assertInstanceOf(RejectCommandDTO::class, $result->postCommitActions[0]);
         $this->assertSame($result->events[0]->payload['reason'], $result->postCommitActions[0]->reason);
@@ -990,7 +990,7 @@ final class ApplyCommandHandlerTest extends TestCase
         );
         $this->assertStringContainsString(
             'terminal state',
-            $result->nextState->errorMessage ?? '',
+            $result->events[0]->payload['reason'] ?? '',
             'Rejection must mention terminal state.',
         );
 
@@ -1048,10 +1048,8 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertSame('agent_command_rejected', $result->events[0]->type);
 
         // Original error message must be preserved (not overwritten by cancel rejection).
-        $this->assertStringContainsString(
-            'terminal state',
-            $result->nextState->errorMessage ?? '',
-        );
+        $this->assertSame('Something went wrong.', $result->nextState->errorMessage);
+        $this->assertStringContainsString('terminal state', $result->events[0]->payload['reason'] ?? '');
     }
 
     public function testCompletedCompactCommandIdCanBeReused(): void

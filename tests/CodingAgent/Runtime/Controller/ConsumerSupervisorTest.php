@@ -47,7 +47,7 @@ final class ConsumerSupervisorTest extends TestCase
             'term_exit#0' => $exit,
         ]);
 
-        $supervisor->shutdownUntil(microtime(true));
+        $supervisor->shutdownUntil(hrtime(true));
 
         $this->assertSame([
             'running:hang',
@@ -81,7 +81,7 @@ final class ConsumerSupervisorTest extends TestCase
         ]);
 
         $started = microtime(true);
-        $supervisor->shutdownUntil($started - 1.0);
+        $supervisor->shutdownUntil(hrtime(true) - 1_000_000_000);
         $elapsed = microtime(true) - $started;
 
         $this->assertSame([
@@ -529,7 +529,7 @@ PHP;
                 }
             }
         } finally {
-            $supervisor->shutdownUntil(microtime(true));
+            $supervisor->shutdownUntil(hrtime(true));
             TestDirectoryIsolation::removeDirectory($directory);
         }
     }

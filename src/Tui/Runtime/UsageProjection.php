@@ -33,13 +33,13 @@ final class UsageProjection
     /** @var float Running cost estimate in dollars (accumulated from usage). */
     public float $totalCost = 0.0;
 
-    /** @var float Timestamp when the LLM response completes (reset per-turn). */
+    /** @var float hrtime seconds when the LLM response completes (reset per-turn). */
     public float $llmEndTime = 0.0;
 
     /** @var int Output tokens generated in the current turn (accumulated per-turn). */
     public int $turnOutputTokens = 0;
 
-    /** @var float Timestamp when the current turn started (set on TurnStarted). */
+    /** @var float hrtime seconds when the current turn started (set on TurnStarted). */
     public float $turnStartTime = 0.0;
 
     /** @var int Latest input_tokens from the most recent AssistantMessageCompleted (not accumulated). */
@@ -76,7 +76,7 @@ final class UsageProjection
     /**
      * Reset per-turn metrics during canonical event replay.
      *
-     * Wall-clock turn timing is not persisted in events.jsonl, so throughput
+     * Turn timing is not persisted in events.jsonl, so throughput
      * (t/s) is unavailable after resume until a new live turn streams.
      */
     public function resetTurnForReplay(): void
@@ -97,7 +97,7 @@ final class UsageProjection
     public function resetTurn(): void
     {
         $this->turnOutputTokens = 0;
-        $this->turnStartTime = microtime(true);
+        $this->turnStartTime = hrtime(true) / 1_000_000_000;
         $this->llmEndTime = 0.0;
         // Preserve latestInputTokens from the previous turn so the context
         // window percentage footer does not flicker to 0% during Working...
@@ -119,7 +119,7 @@ final class UsageProjection
         }
 
         // Record LLM end time when the response completes
-        $this->llmEndTime = microtime(true);
+        $this->llmEndTime = hrtime(true) / 1_000_000_000;
 
         $usage = $event->payload['usage'] ?? [];
         if (!\is_array($usage)) {

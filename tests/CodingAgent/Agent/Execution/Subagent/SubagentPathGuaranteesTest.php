@@ -1234,7 +1234,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
         // The cancelled model request ends, and with it the parent's turn.
         $this->path->modelSays($this->parent, 'Aborted.');
-        $this->assertSame([['reason' => 'cancelled']], $this->path->payloads($this->parent, 'agent_end'));
+        $this->assertSame([['reason' => 'cancelled', 'error_message' => 'Run cancelled by command.']], $this->path->payloads($this->parent, 'agent_end'));
         $this->assertSame([], $this->path->payloads($child, 'agent_end'));
         $this->restart();
         $this->assertSame([], $this->path->payloads($child, 'agent_end'));

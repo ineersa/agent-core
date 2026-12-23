@@ -20,6 +20,7 @@ final readonly class SubagentLiveChildDTO
         public string $agentName,
         public SubagentLiveStatusEnum $status,
         public string $taskSummary,
+        /** hrtime milliseconds, only for ordering rows inside this process. */
         public int $lastActivityAtMs,
         string $model,
         string $reasoning,

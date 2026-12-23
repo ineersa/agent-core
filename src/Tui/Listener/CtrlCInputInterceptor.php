@@ -65,7 +65,7 @@ final class CtrlCInputInterceptor implements TuiListenerRegistrar
                 if ($keys->matches($data, 'copy')) {
                     $event->stopPropagation();
 
-                    $now = microtime(true);
+                    $now = hrtime(true) / 1_000_000_000;
                     if ($ctrlCLast > 0.0 && ($now - $ctrlCLast) < 1.5) {
                         $tui->stop();
 

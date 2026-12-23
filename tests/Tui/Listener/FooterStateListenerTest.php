@@ -31,7 +31,7 @@ final class FooterStateListenerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: 'footer-coalesce');
         $state = new TuiSessionState('footer-coalesce');
         $state->footerModel = 'test-model';
-        $state->sessionStartTime = microtime(true) - 5.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 5.0;
 
         $context = $this->buildTuiContext()
             ->withTui($harness->tui())
@@ -61,7 +61,7 @@ final class FooterStateListenerTest extends TestCase
         $harness = new VirtualTuiHarness(sessionId: 'footer-change');
         $state = new TuiSessionState('footer-change');
         $state->footerModel = 'test-model';
-        $state->sessionStartTime = microtime(true) - 5.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 5.0;
 
         $context = $this->buildTuiContext()
             ->withTui($harness->tui())

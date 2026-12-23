@@ -315,7 +315,7 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
 
         $currentToolCalls = $outcome->complete
             ? []
-            : $this->withToolStatus($state->currentToolCalls, $message->toolCallId, RunOperationalToolCallStatusEnum::Completed);
+            : $this->withToolStatus($state->currentToolCalls, $message->toolCallId, $message->isError ? RunOperationalToolCallStatusEnum::Failed : RunOperationalToolCallStatusEnum::Completed);
 
         $nextState = $state->with([
             'status' => $status,

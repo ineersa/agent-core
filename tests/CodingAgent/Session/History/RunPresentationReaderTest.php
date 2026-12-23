@@ -55,8 +55,10 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $this->assertNotNull($product);
         $this->assertSame(5, $product->messageCount);
         $this->assertSame(3, $product->eligibleMessageCount);
-        $this->assertSame(1, $product->pendingToolCallCount);
-        $this->assertSame('call_current', $product->firstPendingToolCallId);
+        // A selected position carries no work over, as in execution replay.
+        $this->assertSame(RunStatus::Completed, $product->status);
+        $this->assertSame(0, $product->pendingToolCallCount);
+        $this->assertNull($product->firstPendingToolCallId);
         $this->assertSame(2, $product->turnNo);
         $this->assertSame($cut, $product->lastSeq);
         $this->assertCount(1, $product->historyRecords);

@@ -66,6 +66,9 @@ final class HeadlessController
     /** 5s consumer supervision interval. */
     private const float SUPERVISE_INTERVAL = 5.0;
 
+    /** One teardown budget for terminal output, consumers, background jobs and broker. */
+    private const int SHUTDOWN_GRACE_NANOSECONDS = 5_000_000_000;
+
     private bool $shuttingDown = false;
 
     /**
@@ -131,7 +134,7 @@ final class HeadlessController
             // cleanup uses the local metadata decisions.
             $this->dispatcher->dispatch(new ControllerSessionStartingEvent($this->sessionId));
         } catch (\Throwable $exception) {
-            $this->brokerSupervisor->shutdownUntil(microtime(true) + 5.0);
+            $this->brokerSupervisor->shutdownUntil(hrtime(true) + self::SHUTDOWN_GRACE_NANOSECONDS);
             $this->releaseSessionOwnerLock();
 
             throw $exception;
@@ -191,11 +194,11 @@ final class HeadlessController
                 $this->consumerSupervisor->launch('extension_agent');
             }
         } catch (\Throwable $exception) {
-            $deadline = microtime(true) + 5.0;
-            $this->consumerSupervisor->shutdownUntil($deadline);
-            $this->brokerSupervisor->shutdownUntil($deadline);
+            $deadlineNanoseconds = hrtime(true) + self::SHUTDOWN_GRACE_NANOSECONDS;
+            $this->consumerSupervisor->shutdownUntil($deadlineNanoseconds);
+            $this->brokerSupervisor->shutdownUntil($deadlineNanoseconds);
             try {
-                $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadline: $deadline));
+                $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadlineNanoseconds: $deadlineNanoseconds));
             } catch (\Throwable $lifecycleException) {
                 $this->logger->error('Controller session shutdown lifecycle failed after partial consumer launch', [
                     'component' => 'HeadlessController',
@@ -512,8 +515,8 @@ final class HeadlessController
         $this->shuttingDown = true;
 
         // Terminal output and owned-process teardown share the parent's budget.
-        $deadline = microtime(true) + 5.0;
-        $this->emitter->shutdown($deadline, $terminal);
+        $deadlineNanoseconds = hrtime(true) + self::SHUTDOWN_GRACE_NANOSECONDS;
+        $this->emitter->shutdown($deadlineNanoseconds, $terminal);
 
         $this->logger->info('Controller shutting down gracefully');
 
@@ -522,10 +525,10 @@ final class HeadlessController
         // 5s+5s grace cannot outlive that parent SIGKILL.
         // Stop every consumer, including run_control, before exclusive local
         // session cleanup. Shutdown listeners no longer need a live owner reply.
-        $this->consumerSupervisor->shutdownUntil($deadline);
+        $this->consumerSupervisor->shutdownUntil($deadlineNanoseconds);
 
         try {
-            $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadline: $deadline));
+            $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadlineNanoseconds: $deadlineNanoseconds));
         } catch (\Throwable $exception) {
             $this->logger->error('Controller session shutdown lifecycle failed', [
                 'component' => 'HeadlessController',
@@ -534,7 +537,7 @@ final class HeadlessController
                 'exception' => $exception,
             ]);
         } finally {
-            $this->brokerSupervisor->shutdownUntil($deadline);
+            $this->brokerSupervisor->shutdownUntil($deadlineNanoseconds);
             // Release only after consumers and lifecycle listeners finish so a
             // replacement controller cannot race against cleanup.
             $this->releaseSessionOwnerLock();

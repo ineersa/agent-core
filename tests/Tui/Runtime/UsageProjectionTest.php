@@ -47,9 +47,8 @@ final class UsageProjectionTest extends TestCase
         // Working... between TurnStarted and the next response.
         $this->assertSame(500, $this->usage->latestInputTokens);
 
-        // turnStartTime must be set to a recent timestamp
+        // turnStartTime must be set
         $this->assertGreaterThan(0.0, $this->usage->turnStartTime);
-        $this->assertGreaterThan(time() - 10, $this->usage->turnStartTime);
 
         // Session-level fields must NOT be reset
         $this->assertSame(999, $this->usage->inputTokens);

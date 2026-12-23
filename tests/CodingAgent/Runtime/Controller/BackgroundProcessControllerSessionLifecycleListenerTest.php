@@ -146,7 +146,7 @@ final class BackgroundProcessControllerSessionLifecycleListenerTest extends Isol
         $second = $this->startTrapped('second', '');
 
         $startedAt = hrtime(true);
-        $this->dispatcher->dispatch(new ControllerSessionShutdownEvent('trapped-run', deadline: microtime(true)));
+        $this->dispatcher->dispatch(new ControllerSessionShutdownEvent('trapped-run', deadlineNanoseconds: hrtime(true)));
         $elapsedSeconds = (hrtime(true) - $startedAt) / 1_000_000_000;
 
         $this->assertFalse($this->lifecycle->isAlive($first['pid']));

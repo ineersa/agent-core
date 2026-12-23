@@ -106,6 +106,7 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                 ];
             }
 
+            $cancelReason = $state->errorMessage ?? 'Run cancelled during LLM streaming.';
             $eventSpecs = [
                 [
                     'type' => RunEventTypeEnum::LlmStepAborted->value,
@@ -121,6 +122,7 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                     'type' => RunEventTypeEnum::AgentEnd->value,
                     'payload' => [
                         'reason' => 'cancelled',
+                        'error_message' => $cancelReason,
                     ],
                 ],
             ];
@@ -142,7 +144,7 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
                 'currentOperation' => null,
                 // Keep existing messages unchanged (no aborted assistant
                 // message appended).
-                'errorMessage' => $state->errorMessage ?? 'Run cancelled during LLM streaming.',
+                'errorMessage' => $cancelReason,
             ]);
 
             // Match ToolCallResultHandler / immediate-cancel: wake AdvanceRun so
@@ -346,6 +348,7 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
             // with() on it is equivalent to the previous mixed construction.
             $nextState = $stateAfterBoundary->with([
                 'status' => $shouldContinue ? RunStatus::Running : RunStatus::Completed,
+                'activeStepId' => $shouldContinue ? $stateAfterBoundary->activeStepId : null,
                 'lastSeq' => $state->lastSeq + \count($events),
                 'pendingToolCalls' => [],
                 'currentToolCalls' => [],

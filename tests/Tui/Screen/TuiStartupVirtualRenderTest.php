@@ -68,7 +68,7 @@ final class TuiStartupVirtualRenderTest extends TestCase
     {
         $harness = new VirtualTuiHarness(sessionId: self::SESSION_ID);
         $state = new TuiSessionState(self::SESSION_ID);
-        $state->sessionStartTime = microtime(true) - 125.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 125.0;
         $harness->screen()->setFooterSegments((new FooterStateSegmentProvider($state))->getSegments(...));
 
         $screen = $harness->plainScreenText();

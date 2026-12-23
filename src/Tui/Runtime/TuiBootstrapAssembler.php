@@ -68,7 +68,7 @@ final class TuiBootstrapAssembler
             $state->sessionReady = false;
             $state->bootstrapMounted = false;
             if (0.0 === $state->bootstrapStartedAt) {
-                $state->bootstrapStartedAt = microtime(true);
+                $state->bootstrapStartedAt = hrtime(true) / 1_000_000_000;
             }
 
             return null;

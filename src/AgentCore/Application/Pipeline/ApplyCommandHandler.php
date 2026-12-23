@@ -211,7 +211,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
 
         $nextState = $state->with([
             'lastSeq' => $state->lastSeq + 1,
-            'errorMessage' => $reason,
         ]);
 
         $event = $this->eventFactory->event(
@@ -264,6 +263,8 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             'payload' => [
                 'kind' => $message->kind,
                 'idempotency_key' => $message->idempotencyKey(),
+                // A repeated cancellation keeps the first reason.
+                ...(RunStatus::Cancelling === $state->status ? [] : ['reason' => $reason]),
             ],
         ]];
 

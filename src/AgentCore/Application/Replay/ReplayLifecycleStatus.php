@@ -24,6 +24,20 @@ final class ReplayLifecycleStatus
     }
 
     /**
+     * Only explicit deferred repair can revive an ended run without a message.
+     * Historical generic continue commands remain unsupported.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function resumesEndedRun(array $payload, RunStatus $status, bool $hasOpenWork): bool
+    {
+        return 'continue' === ($payload['kind'] ?? null)
+            && 'deferred_continuation' === ($payload['reason'] ?? null)
+            && \in_array($status, [RunStatus::Completed, RunStatus::Failed], true)
+            && !$hasOpenWork;
+    }
+
+    /**
      * @param array<string, mixed> $payload
      *
      * @return array{status: RunStatus, activeStep: ?string, terminal: bool}
