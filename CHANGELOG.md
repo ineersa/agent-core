@@ -32,6 +32,9 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A subagent call sent to the background with Ctrl+B keeps its deadline when the
   tool worker crashed just before. Until now its child could run past the deadline
   until the session was opened again.
+- The observational-memory plugin for Claude Code and AGY no longer stays broken
+  after it was installed with an Extension API that does not match it. It reports
+  the error, and the next start installs again.
 
 ## 0.5.1 (2026-12-23)
 

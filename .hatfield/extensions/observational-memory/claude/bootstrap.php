@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Ineersa\HatfieldExt\ObservationalMemory\Claude\ProcessExec;
 use Symfony\Component\Filesystem\Filesystem;
 
 /*
@@ -52,8 +53,8 @@ function observationalMemoryDependencies(string $pluginRoot, string $dataDir): s
         'type' => 'project',
         'require' => [
             'ineersa/hatfield-ext-observational-memory' => '*@dev',
-            // Track the Extension API mirror's main, which is split from the same
-            // monorepo commit as this plugin, not its latest (possibly older) tag.
+            // Track the Extension API mirror's main, not its latest tag. Only a release
+            // splits the mirror, so it can still lag this plugin; see the check below.
             'ineersa/hatfield-extension-api' => 'dev-main',
         ],
         'repositories' => [['type' => 'path', 'url' => $pluginRoot, 'options' => ['symlink' => true]]],
@@ -99,6 +100,22 @@ function observationalMemoryDependencies(string $pluginRoot, string $dataDir): s
     );
     if (!is_resource($process) || 0 !== proc_close($process) || !is_file($autoload)) {
         observationalMemoryFail('composer update failed; run it manually in '.$installDir);
+    }
+    // The Extension API mirror is split only by a release, so dev-main can lag
+    // this plugin's host. A host that no longer matches the installed interface
+    // is a fatal error when its class loads, which this process cannot catch:
+    // load it in a separate process and leave the installation incomplete, so
+    // the next start runs composer update again, until the mirror catches up.
+    $check = proc_open(
+        [\PHP_BINARY, '-d', 'display_errors=stderr', '-r', 'require $argv[1]; exit(class_exists($argv[2]) ? 0 : 1);', '--', $autoload, ProcessExec::class],
+        [0 => ['file', '/dev/null', 'r'], 1 => \STDERR, 2 => \STDERR],
+        $pipes,
+    );
+    if (!is_resource($check)) {
+        observationalMemoryFail('cannot start PHP to check the installation in '.$installDir);
+    }
+    if (0 !== proc_close($check)) {
+        observationalMemoryFail('the installed Extension API does not match this plugin version; the next start installs again');
     }
     file_put_contents($complete, '');
 
