@@ -1019,6 +1019,9 @@ services:
     arguments:
       $projectCwd: '%app.cwd%'
 
+  Ineersa\CodingAgent\Mcp\McpStartupPlatform:
+    decorates: Ineersa\AgentCore\Contract\Model\PlatformInterface
+
   # MCP session lifecycle dispatcher — injects the command bus
   # explicitly (not autowired to agent.execution.bus).
   Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher:
@@ -1076,11 +1079,9 @@ services:
       $locks: !service { class: Ineersa\AgentCore\Application\Handler\RunLockManager, factory: current, arguments: [['@Ineersa\AgentCore\Application\Handler\RunLockManager']], lazy: true }
       $ownership: !service { class: Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider, factory: current, arguments: [['@Ineersa\CodingAgent\Agent\Artifact\OwnedRunIdsProvider']], lazy: true }
 
-  # Inject MCP lifecycle dispatcher so start/resume both trigger MCP initialize.
   Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient:
     arguments:
       $commandBus: '@agent.command.bus'
-      $mcpDispatcher: '@Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher'
 
   # ─── MCP-04 / MCP-05 Dynamic MCP tool registration + invocation ────
 

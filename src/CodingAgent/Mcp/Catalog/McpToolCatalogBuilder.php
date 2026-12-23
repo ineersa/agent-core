@@ -40,6 +40,7 @@ final class McpToolCatalogBuilder
         int $generation = 1,
         array $unchangedServers = [],
         array $clientServers = [],
+        ?float $startupDeadline = null,
     ): McpToolCatalogDTO {
         $servers = [];
         $globalSeenNames = [];
@@ -86,6 +87,7 @@ final class McpToolCatalogBuilder
             runId: $runId,
             generation: max(1, $generation),
             servers: $servers,
+            startupDeadline: $startupDeadline,
         );
     }
 

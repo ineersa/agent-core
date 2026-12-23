@@ -8,8 +8,8 @@ use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\CodingAgent\Agent\Context\AgentsContextBuilder;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\McpSessionStartup;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -47,7 +47,7 @@ final class ControllerSessionClientFactory
             toolSets: $container->get(SubagentToolSetResolver::class),
             toolSurface: $container->get(ToolSurfaceToolSetResolver::class),
             scratch: $container->get(SessionScratchDirectory::class),
-            mcpClientServers: $container->get(McpClientServerCatalogPruner::class),
+            mcpStartup: $container->get(McpSessionStartup::class),
         );
     }
 }

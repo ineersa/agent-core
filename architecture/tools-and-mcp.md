@@ -132,6 +132,7 @@ sequenceDiagram
     participant Manager as McpConnectionManager
     participant Server as STDIO / HTTP server
     participant Catalog as Session MCP catalog
+    Runtime->>Catalog: Empty snapshot with startup deadline
     Runtime->>MCP: McpInitializeSessionCommand on start_run or attach
     MCP->>Manager: discover(runId)
     Manager->>Server: Connect, negotiate, list tools
@@ -151,6 +152,13 @@ sequenceDiagram
     Runtime->>MCP: Stop consumer
     MCP->>Manager: WorkerStoppedEvent: McpWorkerShutdownSubscriber disconnectAll
 ```
+
+`McpSessionStartup` publishes the deadline before dispatching the run. Each partial
+snapshot preserves it; the final snapshot, including an empty one on failure,
+clears it. Generation alone cannot distinguish those writes. `McpStartupPlatform`
+yields in the LLM worker before tool resolution until discovery finishes, the
+turn is cancelled or the deadline expires. The controller and the ACP loop stay
+responsive. A reconnect does not start a new wait.
 
 The `/mcp` overlay reads through `McpStatusSnapshotProvider` on opening and at
 most every 2.5 seconds while open, matching the compact header cadence. It compares

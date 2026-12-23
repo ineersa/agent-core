@@ -424,6 +424,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             reason: 'start_run',
             correlationId: 'corr-partial',
         );
+        $this->catalogStore->reads[$command->runId] = new McpToolCatalogDTO($command->runId, 1, startupDeadline: 123.0);
         ($handler)($command);
 
         // The catalog was written in order: partial(1 server) → partial(2 servers) → final(2 servers).
@@ -434,6 +435,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         // HTTP tools visible before STDIO discovery completes.
         $firstWrite = $this->catalogStore->writeLog[0];
         $this->assertSame('test-run-partial', $firstWrite['runId']);
+        $this->assertSame(123.0, $firstWrite['catalog']->startupDeadline);
         $firstServers = $firstWrite['catalog']->servers;
         $this->assertCount(1, $firstServers, 'First partial write: only fast-http before slow-stdio result');
         $this->assertArrayHasKey('fast-http', $firstServers);
@@ -454,6 +456,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $finalWrite = $this->catalogStore->writeLog[2];
         $this->assertSame('test-run-partial', $finalWrite['runId']);
         $this->assertCount(2, $finalWrite['catalog']->servers);
+        $this->assertNull($finalWrite['catalog']->startupDeadline);
 
         // Partial-write debug logs should be present
         $partialLogs = array_values(array_filter(

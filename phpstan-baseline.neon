@@ -265,12 +265,6 @@ parameters:
 			path: src/CodingAgent/Runtime/InProcess/InProcessAgentSessionClient.php
 
 		-
-			message: '#^Constructor parameter \$mcpDispatcher of Ineersa\\CodingAgent\\Runtime\\InProcess\\InProcessAgentSessionClient is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Runtime/InProcess/InProcessAgentSessionClient.php
-
-		-
 			message: '#^Constructor parameter \$aiCatalog of Ineersa\\CodingAgent\\Runtime\\LoadedResources\\LoadedResourcesSummaryBuilder is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1

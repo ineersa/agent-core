@@ -99,7 +99,7 @@ final class McpInitializeSessionHandler
                 'enabled_server_count' => $enabledCount,
             ]);
 
-            $catalog = $this->discoverCatalog($message->runId, $config, $nextGeneration, $clientServers);
+            $catalog = $this->discoverCatalog($message->runId, $config, $nextGeneration, $clientServers, $previous?->startupDeadline);
 
             $this->catalogStore->write($message->runId, $catalog);
 
@@ -246,7 +246,7 @@ final class McpInitializeSessionHandler
     /**
      * @param array<string, McpServerDefinitionDTO> $clientServers The servers the client of the session gave, connected after the configured ones
      */
-    private function discoverCatalog(string $runId, McpConfigDTO $config, int $nextGeneration, array $clientServers = []): McpToolCatalogDTO
+    private function discoverCatalog(string $runId, McpConfigDTO $config, int $nextGeneration, array $clientServers = [], ?float $startupDeadline = null): McpToolCatalogDTO
     {
         if ([] === $config->servers) {
             return McpToolCatalogDTO::empty($runId, $nextGeneration);
@@ -255,8 +255,9 @@ final class McpInitializeSessionHandler
         // Every write marks the client's servers, partial ones too: which servers are the client's is known only here.
         $clientServerNames = array_map(strval(...), array_keys($clientServers));
         // Publish each partial catalog so successes are visible before slow/failing servers finish.
-        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $nextGeneration, $clientServerNames): void {
-            $partial = $this->catalogBuilder->build($config, $runId, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames);
+        $onServerDiscovered = function (array $cumulativeResults) use ($runId, $config, $nextGeneration, $clientServerNames, $startupDeadline): void {
+            // Partial and final snapshots share a generation. Only the final write releases startup.
+            $partial = $this->catalogBuilder->build($config, $runId, $cumulativeResults, $nextGeneration, clientServers: $clientServerNames, startupDeadline: $startupDeadline);
             $this->catalogStore->write($runId, $partial);
 
             $this->logger->debug('MCP partial catalog written', [

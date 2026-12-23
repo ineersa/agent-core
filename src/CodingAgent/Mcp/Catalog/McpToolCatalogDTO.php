@@ -22,6 +22,8 @@ final readonly class McpToolCatalogDTO
         public string $runId = '',
         public int $generation = 0,
         public array $servers = [],
+        // Monotonic seconds on the controller and worker host, present only while initial discovery is pending (including partial snapshots).
+        public ?float $startupDeadline = null,
     ) {
     }
 
@@ -41,6 +43,7 @@ final readonly class McpToolCatalogDTO
             'runId' => $this->runId,
             'generation' => $this->generation,
             'servers' => $serverArrays,
+            ...(null === $this->startupDeadline ? [] : ['startupDeadline' => $this->startupDeadline]),
         ];
     }
 
@@ -64,6 +67,7 @@ final readonly class McpToolCatalogDTO
             runId: (string) ($data['runId'] ?? ''),
             generation: isset($data['generation']) ? (int) $data['generation'] : 0,
             servers: $servers,
+            startupDeadline: isset($data['startupDeadline']) ? (float) $data['startupDeadline'] : null,
         );
     }
 

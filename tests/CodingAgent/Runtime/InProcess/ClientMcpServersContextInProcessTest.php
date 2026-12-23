@@ -55,6 +55,7 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
         $this->client()->start(new StartRunRequest(prompt: 'hi', runId: $sessionId, mcpServers: [self::CLIENT_SERVER]));
 
         $this->assertSame([self::LISTING], self::mcpServersTexts($this->startedMessages()));
+        $this->assertNotNull(self::getContainer()->get(McpToolCatalogStoreInterface::class)->read($sessionId)?->startupDeadline);
     }
 
     public function testASessionLoadDoesNotListTheServersTheClientGave(): void
@@ -112,12 +113,13 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
 
         $catalog = $catalogs->read($sessionId);
         $this->assertNotNull($catalog);
-        $this->assertSame(['configured', 'kept'], array_keys($catalog->servers));
+        $this->assertSame([], $catalog->servers, 'Even a server supplied again may now have a different schema.');
+        $this->assertNotNull($catalog->startupDeadline);
         $this->assertSame(4, $catalog->generation, 'A new generation, so readers see the change.');
         // What the tool-set resolver registers for the session's requests from now on.
         self::getContainer()->get(McpToolRegistrar::class)->registerUsingCatalogFrom($sessionId, $sessionId);
         $registry = self::getContainer()->get(ToolRegistry::class);
-        $this->assertNotNull($registry->toolDefinition('kept_lookup'));
+        $this->assertNull($registry->toolDefinition('kept_lookup'));
         $this->assertNull($registry->toolDefinition('gone_lookup'));
     }
 
