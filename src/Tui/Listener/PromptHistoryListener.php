@@ -47,7 +47,7 @@ final class PromptHistoryListener implements TuiListenerRegistrar
 
         $history = $context->sessionServices->promptHistory;
 
-        // typeText() navigates with synthetic DOWN/END via handleInput(),
+        // typeText() navigates with synthetic END/RIGHT via handleInput(),
         // which would re-enter this onInput callback and mutate history
         // navigation. Temporarily clear the single-slot handler for the
         // duration of recall so those synthetic keys reach the editor.

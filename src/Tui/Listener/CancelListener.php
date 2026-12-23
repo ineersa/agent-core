@@ -147,7 +147,7 @@ final class CancelListener implements TuiListenerRegistrar
                         'artifact_id' => $child->artifactId,
                         'exception' => $e,
                     ]);
-                    $screen->setWorkingMessage('Child cancel failed: '.$e->getMessage());
+                    $screen->setTransientStatus('error', 'Child cancel failed: '.$e->getMessage());
 
                     return;
                 }

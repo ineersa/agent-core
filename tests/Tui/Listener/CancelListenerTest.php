@@ -15,6 +15,8 @@ use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Listener\CancelListener;
+use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
+use Ineersa\Tui\Listener\TickPollListener;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
@@ -23,6 +25,7 @@ use Ineersa\Tui\Runtime\RunActivityStateEnum;
 use Ineersa\Tui\Runtime\SubagentLiveChildDTO;
 use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
+use Ineersa\Tui\Runtime\TuiTickDispatcher;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -37,6 +40,7 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 use Symfony\Component\Tui\Event\CancelEvent;
+use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Tui;
 use Symfony\Component\Tui\Widget\TextWidget;
 
@@ -370,6 +374,34 @@ class CancelListenerTest extends TestCase
         $this->client->expects($this->once())->method('cancel')->with('child-run-esc');
 
         $this->assertSame('Cancelling child scout…', $this->dispatchCancelEvent()->workingMessage());
+    }
+
+    #[Test]
+    public function failedChildCancelStaysReadableAfterTheNextTick(): void
+    {
+        $this->state->subagentLiveView->enter(new SubagentLiveChildDTO(
+            agentRunId: 'child-run-esc', artifactId: 'agent_esc', agentName: 'scout', status: SubagentLiveStatusEnum::Running,
+            taskSummary: 'task', lastActivityAtMs: 1, model: 'deepseek/deepseek-v4-flash', reasoning: 'medium',
+        ));
+        $this->client->expects($this->once())->method('cancel')->with('child-run-esc')->willThrowException(new \RuntimeException('pipe is closed'));
+        $harness = new VirtualTuiHarness();
+        $ticks = new TuiTickDispatcher();
+        $context = $this->buildTuiContext()
+            ->withTui($harness->tui())
+            ->withClient($this->client)
+            ->withState($this->state)
+            ->withScreen($harness->screen())
+            ->withTicks($ticks)
+            ->withSessionServices($this->createSessionServices(tui: $harness->tui(), state: $this->state, screen: $harness->screen()))
+            ->build();
+        (new TickPollListener(new RuntimeQuestionEventHandler()))->register($context);
+        $ticks->dispatch(new TickEvent());
+
+        $this->dispatchCancelEvent(screen: $harness->screen());
+        $ticks->dispatch(new TickEvent());
+
+        $this->assertSame('Child agent working...', $harness->screen()->workingMessage());
+        $this->assertStringContainsString('Child cancel failed: pipe is closed', $harness->plainScreenText());
     }
 
     #[Test]
