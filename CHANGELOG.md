@@ -3,6 +3,15 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.5.1 (2026-12-23)
+
+### Fixed
+
+- The footer no longer disappears, and typed text no longer lands one row too
+  high, when the terminal asks for a redraw at an unchanged size (`SIGWINCH`).
+  This happened when Hatfield was started near the bottom of the terminal and the
+  transcript was still short.
+
 ## 0.5.0 (2026-12-22)
 
 ### Breaking changes
