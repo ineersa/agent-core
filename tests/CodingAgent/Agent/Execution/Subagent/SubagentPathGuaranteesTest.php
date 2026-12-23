@@ -1129,7 +1129,8 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->path->modelSays($child, 'Report A');
         $agentId = $this->agentId('call-1');
         $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
-        $this->path->killToolWorkerAt(ApplyCommand::class, true);
+        // The child has not taken the task yet: that waits in the owner queue.
+        $this->path->runUntil($this->path->toolWorker());
         $this->restart();
         $cards = $this->cardsAtAttach();
         $this->assertTrue($cards['call-2']['streaming']);
@@ -1138,10 +1139,8 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse($cards['call-1']['streaming']);
         $this->assertSame([$child, 'inspect', 'completed'], self::identity($cards['call-1']));
 
-        $this->path->redeliverTool();
         self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
         $this->path->pump();
-        $this->path->modelSays($child, 'Late report');
         $this->restart();
         $cancelled = $this->cardsAtAttach()['call-2'];
         $this->assertFalse($cancelled['streaming']);
@@ -1157,10 +1156,35 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         // The second lookup of a call would fail, and all three calls are settled.
         $lookup = 'FROM deferred_subagent_batch WHERE parent_run_id = ? AND parent_tool_call_id';
         $this->path->failStatement($lookup, $lookup);
-        $producer = self::getContainer()->get(SessionBootstrapProducer::class);
-        $producer->prepare($this->parent);
-        $producer->seal();
+        $this->sealView();
         $this->assertSame($cancelled, $this->cardsAtAttach()['call-2']);
+    }
+
+    /** @param string $update what the row of the running call holds instead */
+    #[TestWith(["UPDATE deferred_subagent_child SET child_lifecycle_projection = '{\"child_status\":\"bogus\"}'"], 'unreadable child')]
+    #[TestWith(['DELETE FROM deferred_subagent_batch'], 'no call')]
+    #[TestWith(["UPDATE deferred_subagent_batch SET launch_status = 'failed'"], 'failed launch')]
+    public function testSessionOpensWithAPlainCardWhenItsCallHasNoSnapshot(string $update): void
+    {
+        $this->launch();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement($update);
+        $this->sealView();
+
+        $card = $this->cardsAtAttach()['call-1'];
+        $this->assertSame([true, 'Running…'], [$card['streaming'], $card['text']]);
+        $this->assertArrayNotHasKey('subagent_progress', $card['meta']);
+    }
+
+    /** The view is just below its budget of 4 MiB without the snapshot, and above it with the snapshot. */
+    public function testSnapshotOfARunningCallKeepsAFullViewInItsBudget(): void
+    {
+        $this->path->modelSays($this->parent, 'OLD ANSWER '.str_repeat('x', 4 * 1024 * 1024 - 500_000));
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'delegate more']]));
+        $this->path->pump();
+        $child = $this->launch(['task' => str_repeat('t', 180_000)]);
+        $this->sealView();
+
+        $this->assertSame([$child, 'running'], [self::identity($this->cardsAtAttach()['call-1'])[0], self::identity($this->cardsAtAttach()['call-1'])[2]]);
     }
 
     public function testParentCancelLeavesABackgroundedChildRunning(): void
@@ -1400,6 +1424,13 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertCount(2, $children, 'Both children run at the same time.');
 
         return $children;
+    }
+
+    private function sealView(): void
+    {
+        $producer = self::getContainer()->get(SessionBootstrapProducer::class);
+        $producer->prepare($this->parent);
+        $producer->seal();
     }
 
     /** @return array<string, array<string, mixed>> the tool results a screen mounts when it opens the session, by call */

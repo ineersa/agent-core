@@ -112,6 +112,23 @@ final readonly class SessionReplayCoordinator
         return $projector->blocks();
     }
 
+    /**
+     * Cuts blocks that grew after the replay to the view budget again.
+     *
+     * @param list<TranscriptBlock> $blocks
+     *
+     * @return list<TranscriptBlock>
+     */
+    public function boundDisplay(array $blocks): array
+    {
+        $projector = new TranscriptProjector($this->eventDispatcher);
+        $projector->replaceProjectedBlocks($blocks);
+        $sizes = [];
+        $this->boundView($projector, $sizes);
+
+        return $projector->blocks();
+    }
+
     /** @param list<TranscriptBlock> $blocks
      * @return list<TranscriptBlock> */
     public function extendDisplay(array $blocks, RunEvent $committed, SessionResumeMetadataProjection $resume): array
