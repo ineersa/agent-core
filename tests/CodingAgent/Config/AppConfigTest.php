@@ -75,6 +75,7 @@ class AppConfigTest extends TestCase
 
     public function testNonGitFileMentionsRequireOptIn(): void
     {
+        copy(self::shippedDefaultsPath(), $this->defaultsDir.'/hatfield.defaults.yaml');
         $this->assertFalse($this->buildConfig()->fileMentions->indexNonGit);
         $this->defaultsWith(['file_mentions' => ['index_non_git' => true]]);
         $this->assertTrue($this->buildConfig()->fileMentions->indexNonGit);

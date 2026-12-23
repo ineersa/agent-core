@@ -259,7 +259,8 @@ final class FileMentionIndexBuilderTest extends TestCase
         touch($repo.'/.github/example');
         $builder->refreshScheduled();
         $paths = $this->indexPaths($indexPath);
-        $this->assertContains('.github/example', $paths);
+        $reader = FileMentionIndexReader::fromBuilder($indexPath, $builder);
+        $this->assertContains('.github/example', $reader->getPathsLower());
 
         $this->assertContains('src', $paths);
         $this->assertContains('src/nested', $paths);
