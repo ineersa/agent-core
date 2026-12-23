@@ -3,7 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.5.0 (2026-12-22)
+
+### Breaking changes
+
+- **`HATFIELD_AGENT_TRANSPORT_DSN` and the `agent` queue are removed.** Subagent
+  launches now use the ordinary `tool` queue. Remove the variable from your
+  environment and scripts; Hatfield no longer reads it.
 
 ### Upgrade notes
 
@@ -16,6 +22,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - Children launched before the upgrade have no `agent_id` any more. Sessions with
   such children open and continue as before, but `agent_resume`, `agent_retrieve`,
   `agent_steer` and `agent_cancel` cannot address them.
+- If a session was closed during the upgrade with a subagent launch still queued
+  on the removed `agent` queue, `/repair` starts it again.
 
 ### Changed
 
@@ -24,9 +32,6 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - Cancelling the parent run no longer cancels backgrounded children. They keep
   running under their original deadline and still report back. A child whose call
   is still waiting is cancelled with its parent, as before.
-- Subagent launches use the ordinary `tool` queue; the separate `agent` queue and
-  `HATFIELD_AGENT_TRANSPORT_DSN` are gone. If a session was closed during the
-  upgrade with a launch still queued, `/repair` starts it again.
 - The progress of a running child is no longer stored in the parent session. Its
   last state is stored with the tool result. Cards of older sessions still show.
 - The children of a session are kept only in the project database. Hatfield no
