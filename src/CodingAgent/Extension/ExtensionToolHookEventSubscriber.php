@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Extension;
 
 use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
@@ -79,8 +80,9 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'denied' => true,
                         'reason' => 'approval_resume_failed',
                         'message' => \sprintf(
-                            'Tool "%s" was denied: approval resume failed.',
+                            'Tool "%s" was denied: approval resume failed: %s',
                             $toolCall->getName(),
+                            DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                         ),
                         'error_type' => $exception::class,
                     ]));
@@ -92,6 +94,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'tool_call_id' => $toolCall->getId(),
                         'run_id' => $context->runId ?? '',
                         'error_type' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
 
@@ -124,6 +127,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                     'tool_call_id' => $toolCall->getId(),
                     'run_id' => $context->runId ?? '',
                     'error_type' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
 
                 return;
@@ -163,8 +167,9 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'denied' => true,
                         'reason' => 'approval_handler_failed',
                         'message' => \sprintf(
-                            'Tool "%s" was denied: the approval handler failed.',
+                            'Tool "%s" was denied: the approval handler failed: %s',
                             $toolCall->getName(),
+                            DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                         ),
                         'error_type' => $exception::class,
                     ]));
@@ -176,6 +181,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'tool_call_id' => $toolCall->getId(),
                         'run_id' => $context->runId ?? '',
                         'error_type' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
 
                     return;

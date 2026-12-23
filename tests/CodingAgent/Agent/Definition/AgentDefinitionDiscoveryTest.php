@@ -278,6 +278,16 @@ Body
         $this->assertTrue($hasCollision, 'Expected a collision diagnostic for "collide"');
     }
 
+    public function testProjectContextFileIsNotReadAsAnAgent(): void
+    {
+        foreach ([$this->homeDir, $this->cwd] as $root) {
+            mkdir($root.'/.agents', 0755, true);
+            file_put_contents($root.'/.agents/AGENTS.md', "# Instructions\n");
+        }
+
+        $this->assertSame([], $this->createDiscovery()->discover()->diagnostics());
+    }
+
     public function testAutoDiscoveryMissingDirsSilentlySkipped(): void
     {
         // None of the auto-discovery dirs exist.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Agent\Artifact\AgentIdFactory;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
@@ -652,6 +653,7 @@ STRING;
             'lifecycle_phase' => $phase,
             'failure_kind' => 'operation_exception',
             'exception_class' => $exception::class,
+            'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
         ]);
     }
 

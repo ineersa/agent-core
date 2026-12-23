@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Infrastructure\ProviderQuota\ProviderQuotaProbeService;
 use Ineersa\Tui\Command\CommandResult;
 use Ineersa\Tui\Command\SlashCommand;
@@ -89,6 +90,7 @@ final class UsageCommandHandler implements SlashCommandHandler
                 'event_type' => 'usage_probe_indicator_render_failed',
                 'session_id' => $this->state->sessionId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
     }

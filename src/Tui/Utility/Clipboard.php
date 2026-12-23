@@ -4,35 +4,41 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Utility;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 class Clipboard
 {
+    public function __construct(private readonly LoggerInterface $logger)
+    {
+    }
+
     public function copy(string $text): bool
     {
         // Fast path: external tools (works inside tmux too)
-        if (\PHP_OS_FAMILY === 'Darwin' && self::runPipe(['pbcopy'], $text)) {
+        if (\PHP_OS_FAMILY === 'Darwin' && $this->runPipe(['pbcopy'], $text)) {
             return true;
         }
-        if (\PHP_OS_FAMILY === 'Windows' && self::runPipe(['cmd', '/c', 'clip'], $text)) {
+        if (\PHP_OS_FAMILY === 'Windows' && $this->runPipe(['cmd', '/c', 'clip'], $text)) {
             return true;
         }
 
-        if (self::commandExists('wl-copy') && self::runPipe(['wl-copy'], $text)) {
+        if (self::commandExists('wl-copy') && $this->runPipe(['wl-copy'], $text)) {
             return true;
         }
-        if (self::commandExists('xclip') && self::runPipe(['xclip', '-selection', 'clipboard'], $text)) {
+        if (self::commandExists('xclip') && $this->runPipe(['xclip', '-selection', 'clipboard'], $text)) {
             return true;
         }
-        if (self::commandExists('xsel') && self::runPipe(['xsel', '--clipboard', '--input'], $text)) {
+        if (self::commandExists('xsel') && $this->runPipe(['xsel', '--clipboard', '--input'], $text)) {
             return true;
         }
 
         // tmux: try tmux buffer (internal) then OSC-52 passthrough
         if (getenv('TMUX')) {
             // 1) tmux internal buffer (may or may not reach system clipboard depending on tmux config)
-            if (self::runPipe(['tmux', 'load-buffer', '-'], $text)) {
+            if ($this->runPipe(['tmux', 'load-buffer', '-'], $text)) {
                 // Best-effort: also push to host clipboard via OSC-52 passthrough
                 self::osc52ToStdout($text, true);
 
@@ -81,7 +87,7 @@ class Clipboard
     /**
      * @param string[] $cmd
      */
-    private static function runPipe(array $cmd, string $input): bool
+    private function runPipe(array $cmd, string $input): bool
     {
         try {
             $p = new Process($cmd);
@@ -89,11 +95,26 @@ class Clipboard
             $p->setTimeout(5);
             $p->run();
 
-            return $p->isSuccessful();
-        } catch (\Throwable) {
+            if ($p->isSuccessful()) {
+                return true;
+            }
+            $this->logger->warning('tui.clipboard.tool_failed', [
+                'component' => 'tui.clipboard', 'event_type' => 'tui.clipboard.tool_failed',
+                'tool' => $cmd[0], 'exit_code' => $p->getExitCode(),
+                'error' => DiagnosticMessageSanitizer::sanitize(trim($p->getErrorOutput())),
+            ]);
+
+            return false;
+        } catch (\Throwable $exception) {
             // Intentional local degradation: clipboard probing/copy is best-effort;
             // failures (process timeout, SIGPIPE, etc.) must not propagate into the
             // TUI event loop.
+            $this->logger->warning('tui.clipboard.tool_failed', [
+                'component' => 'tui.clipboard', 'event_type' => 'tui.clipboard.tool_failed',
+                'tool' => $cmd[0], 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
+            ]);
+
             return false;
         }
     }

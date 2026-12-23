@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Process;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Extension\Session\ExtensionSessionEventPublisher;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplatesRuntimeConfig;
@@ -1213,7 +1214,15 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
             try {
                 $event = JsonlCodec::decodeEvent($trimmed);
-            } catch (\JsonException|\RuntimeException) {
+            } catch (\JsonException|\RuntimeException $exception) {
+                $this->logger->warning('Controller stdout line could not be decoded', [
+                    'component' => 'JsonlProcessAgentSessionClient',
+                    'event_type' => 'jsonl_client.malformed_stdout',
+                    'session_id' => $this->sessionId ?? '',
+                    'run_id' => $this->primaryRunId,
+                    'line_bytes' => \strlen($trimmed),
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
+                ]);
                 // Skip malformed stdout lines, but preserve them as diagnostics.
                 $this->stderrBuffer = ProcessDiagnosticTailBuffer::append($this->stderrBuffer, "\n[malformed stdout] ".$trimmed);
                 continue;

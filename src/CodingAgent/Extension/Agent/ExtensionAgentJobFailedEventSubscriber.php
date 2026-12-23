@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension\Agent;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -108,6 +109,7 @@ final readonly class ExtensionAgentJobFailedEventSubscriber implements EventSubs
                 'handler_id' => $message->handlerId,
                 'job_id' => $message->jobId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
     }

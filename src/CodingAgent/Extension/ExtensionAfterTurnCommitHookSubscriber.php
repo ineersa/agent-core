@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Extension;
 
 use Ineersa\AgentCore\Contract\Extension\HookSubscriberInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -66,8 +67,9 @@ final readonly class ExtensionAfterTurnCommitHookSubscriber implements HookSubsc
                     'run_id' => $context->runId,
                     'turn_no' => $context->turnNo,
                     'hook' => $hook::class,
-                    // Privacy: hook exceptions may include extension-owned/session content.
+                    // Hook exceptions come from extension code, so the message is redacted and bounded.
                     'exception_class' => $e::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
         }

@@ -93,7 +93,7 @@ trait TuiRuntimeContextBuilderTrait
         $config = new AppConfig(new TuiConfig('default'), new LoggingConfig());
 
         return new BuiltInSlashCommandBinder(
-            new Clipboard(),
+            new Clipboard(new NullLogger()),
             SessionEventsExportServiceFactory::create(),
             new ExtensionSessionEventPublisher(new EventDispatcher(), new NullLogger()),
             $settingsShow ?? new SettingsShowCommandHandler(

@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionException;
+use Symfony\AI\Agent\Toolbox\Exception\ToolExecutionExceptionInterface;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
 use Symfony\AI\Agent\Toolbox\ToolResult as ToolboxResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -86,6 +87,23 @@ final class NestedToolExecutorTest extends TestCase
                 ToolCallFailure::describe($exception),
             );
         }
+    }
+
+    public function testAnUnreadableFailureResultKeepsTheOriginalReason(): void
+    {
+        $result = new class implements \Stringable {
+            public function __toString(): string
+            {
+                throw new \LogicException('Report is not available.');
+            }
+        };
+        $failure = $this->createStub(ToolExecutionExceptionInterface::class);
+        $failure->method('getToolCallResult')->willReturn($result);
+
+        $described = ToolCallFailure::describe($failure);
+
+        $this->assertSame(ToolResultText::INSPECTION_FAILURE_MESSAGE.' Report is not available.', $described['error']);
+        $this->assertFalse($described['retryable']);
     }
 
     /**

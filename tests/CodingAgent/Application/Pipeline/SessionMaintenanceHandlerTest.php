@@ -171,6 +171,21 @@ final class SessionMaintenanceHandlerTest extends IsolatedKernelTestCase
         $this->assertNotEmpty($events[0]->payload['commandId']);
     }
 
+    public function testFailedSelectionReportsItsReason(): void
+    {
+        $selection = $this->createStub(HistorySelectionServiceInterface::class);
+        $selection->method('selectEntry')->willThrowException(new \RuntimeException('Turn 1 does not exist.'));
+        $sink = new RecordingRuntimeEventSink();
+        $registry = new TestActiveRunContext();
+        $registry->loadRecovered(new RunState(self::RUN_ID, RunStatus::Running));
+
+        $this->bus($selection, $sink, $registry)->dispatch(new SelectHistoryEntry(self::RUN_ID, 1, Uuid::v4()->toRfc4122(), 'user'));
+
+        $events = iterator_to_array($sink->drain(self::RUN_ID));
+        $this->assertCount(1, $events);
+        $this->assertSame('History select failed. Turn 1 does not exist.', $events[0]->payload['error']);
+    }
+
     /** @return list<RunEvent> */
     private function sessionEvents(): array
     {

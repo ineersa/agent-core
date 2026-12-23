@@ -84,7 +84,7 @@ final class ToolCallFailure
                 'hint' => null,
                 // Resolution and validation failures require corrected arguments.
                 'retryable' => $exception instanceof InvalidToolCallArgumentsException
-                    || \in_array($message, [ToolResultText::FAILURE_MESSAGE, ToolResultText::INSPECTION_FAILURE_MESSAGE], true) ? false : null,
+                    || ToolResultText::FAILURE_MESSAGE === $message || str_starts_with($message, ToolResultText::INSPECTION_FAILURE_MESSAGE) ? false : null,
                 'error_type' => $exception::class,
             ];
         }
@@ -172,7 +172,7 @@ final class ToolCallFailure
             // failure that would retry execution from inside the error handler.
             return $exception instanceof \JsonException && \JSON_ERROR_UTF8 === $exception->getCode()
                 ? ToolResultText::FAILURE_MESSAGE
-                : ToolResultText::INSPECTION_FAILURE_MESSAGE;
+                : rtrim(ToolResultText::INSPECTION_FAILURE_MESSAGE.' '.DiagnosticMessageSanitizer::sanitize($exception->getMessage()));
         }
     }
 }

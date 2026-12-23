@@ -15,6 +15,12 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- Failures say why. Log entries that named only an exception class now contain its
+  message, with credentials removed, and PHP warnings and notices are logged. Errors
+  shown for rejected or failed tool calls, a history selection, an extension setup
+  action, a session start and a Grok sign-in add the original reason to their text.
+- The startup header lists every problem found while loading prompt templates and
+  agents, with its reason. Until now it showed only name conflicts.
 - A failed read or write now says why, for example "Permission denied" or "No space
   left on device", in tool results, error messages and the log. Creating a session no
   longer reports every failure as "path already exists".

@@ -64,6 +64,29 @@ parameters:
             identifier: hatfield.silentCatch
             path: .castor/*
             reportUnmatched: false
+        # A settings error may quote the Librarian token, and extensions have no sanitizer:
+        # these catches log only the exception class.
+        -
+            identifier: hatfield.silentCatch
+            path: .hatfield/extensions/observational-memory/src/Agy/AgyObserveHook.php
+            count: 1
+        -
+            identifier: hatfield.silentCatch
+            path: .hatfield/extensions/observational-memory/src/Claude/ClaudeObserveHook.php
+            count: 1
+        -
+            identifier: hatfield.silentCatch
+            path: .hatfield/extensions/observational-memory/src/Claude/ObservationalMemoryMcpServerFactory.php
+            count: 1
+        # The message may quote the entered setting value; the screen shows the reason instead.
+        -
+            identifier: hatfield.silentCatch
+            path: src/Tui/Setup/CoreSettingsScreen.php
+            count: 1
+        -
+            identifier: hatfield.silentCatch
+            path: src/Tui/Setup/ExtensionsSetupScreen.php
+            count: 1
         # An MCP config file that cannot be read counts as absent by decision.
         -
             identifier: hatfield.droppedPhpReason

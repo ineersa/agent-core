@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Infrastructure\SymfonyAi\Retry;
 
 use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\LlmProviderErrorClassifier;
 use Psr\Log\LoggerInterface;
@@ -101,6 +102,7 @@ final class LlmRequestRetryExecutor
                         'event_type' => 'llm.request.retry_observer_failed',
                         'step_id' => $stepId,
                         'exception_class' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
             }

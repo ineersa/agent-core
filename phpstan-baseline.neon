@@ -31,22 +31,10 @@ parameters:
 			path: src/AgentCore/Application/Handler/ToolBatchCollectOutcome.php
 
 		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/AgentCore/Application/Tool/ToolCallFailure.php
-
-		-
 			message: '#^Constructor parameter \$nextState of Ineersa\\AgentCore\\Application\\Pipeline\\HandlerResult is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/AgentCore/Application/Pipeline/HandlerResult.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/AgentCore/Application/Pipeline/ToolExecutionEndPayloadCodec.php
 
 		-
 			message: '#^Constructor parameter \$humanInputAnswer of Ineersa\\AgentCore\\Application\\Tool\\ToolContext is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
@@ -259,12 +247,6 @@ parameters:
 			path: src/CodingAgent/Mcp/Catalog/SessionFileMcpToolCatalogStore.php
 
 		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/PromptTemplate/PromptTemplateFrontmatterParser.php
-
-		-
 			message: '#^Constructor parameter \$extensionAllowlistReader of Ineersa\\CodingAgent\\Runtime\\Controller\\ExtensionSessionStartHookSubscriber is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
@@ -317,12 +299,6 @@ parameters:
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/CodingAgent/Runtime/Messenger/OwnerRunInitializationMiddleware.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/CodingAgent/Runtime/Process/JsonlProcessAgentSessionClient.php
 
 		-
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
@@ -492,12 +468,6 @@ parameters:
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/Tui/Setup/SetupScreen.php
-
-		-
-			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'
-			identifier: hatfield.silentCatch
-			count: 1
-			path: src/Tui/Utility/Clipboard.php
 
 		-
 			message: '#^Catch block must rethrow, log through Psr\\Log\\LoggerInterface, pass the caught exception to a call, or return a typed result built from it\.$#'

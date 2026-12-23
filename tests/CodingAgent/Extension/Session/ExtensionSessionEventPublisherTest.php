@@ -170,7 +170,7 @@ final class ExtensionSessionEventPublisherTest extends TestCase
     {
         $dispatcher = new EventDispatcher();
         $dispatcher->addListener(TurnStartedEvent::class, static function (): void {
-            throw new \RuntimeException('private listener failure');
+            throw new \RuntimeException('Listener failed');
         }, 10);
         $recorder = new SessionEventRecorder();
         $dispatcher->addSubscriber($recorder);
@@ -191,7 +191,7 @@ final class ExtensionSessionEventPublisherTest extends TestCase
         $this->assertSame(['warning', 'extension.session_event_listener_failed', [
             'component' => 'extension_session_events', 'event_type' => 'session_event_listener_failed',
             'run_id' => 's', 'session_id' => 's',
-            'extension_event' => TurnStartedEvent::class, 'exception_class' => \RuntimeException::class,
+            'extension_event' => TurnStartedEvent::class, 'exception_class' => \RuntimeException::class, 'error' => 'Listener failed',
         ]], $logs[0]);
     }
 }

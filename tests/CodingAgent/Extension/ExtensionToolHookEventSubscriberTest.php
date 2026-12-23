@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Extension;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Application\Tool\ToolContext;
 use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
@@ -358,6 +359,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             'tool_call_id' => 'call-throw',
             'run_id' => 'run-throw',
             'error_type' => \RuntimeException::class,
+            'error' => 'private exception detail',
         ], $record['context']);
     }
 
@@ -415,7 +417,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame([
             'denied' => true,
             'reason' => 'approval_handler_failed',
-            'message' => 'Tool "write" was denied: the approval handler failed.',
+            'message' => 'Tool "write" was denied: the approval handler failed: RequireApproval suspension requires step_id in tool execution context.',
             'error_type' => \LogicException::class,
         ], $refusal->result);
     }
@@ -447,7 +449,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $this->assertSame([
             'denied' => true,
             'reason' => 'approval_resume_failed',
-            'message' => 'Tool "write" was denied: approval resume failed.',
+            'message' => 'Tool "write" was denied: approval resume failed: '.DiagnosticMessageSanitizer::sanitize(\sprintf('Resumed approval answer targets hook "%s" which does not implement ApprovalAnswerHookInterface.', $hook::class)),
             'error_type' => \LogicException::class,
         ], $refusal->result);
     }

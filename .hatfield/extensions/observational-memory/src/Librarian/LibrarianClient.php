@@ -137,6 +137,7 @@ final class LibrarianClient
                 'run_id' => $this->runId, 'session_id' => $this->runId,
                 'component' => 'observational_memory', 'event_type' => 'om.librarian.request_failed',
                 'operation' => $tool, 'exception_class' => $error::class,
+                'error' => $error->getMessage(),
             ]);
             $this->disconnect();
             if ($cancellation?->isCancellationRequested() || $error instanceof RequestCancelledException) {
@@ -172,6 +173,7 @@ final class LibrarianClient
                 'run_id' => $this->runId, 'session_id' => $this->runId,
                 'component' => 'observational_memory', 'event_type' => 'om.librarian.disconnect_failed',
                 'exception_class' => $error::class,
+                'error' => $error->getMessage(),
             ]);
         }
     }

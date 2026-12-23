@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session\Diagnostics;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparedEvent;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
 use Psr\Log\LoggerInterface;
@@ -70,6 +71,7 @@ final class PromptCacheDiagnosticsInvocationSubscriber implements EventSubscribe
                 'run_id' => $runId,
                 'step_id' => $event->invocationInput->stepId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
     }

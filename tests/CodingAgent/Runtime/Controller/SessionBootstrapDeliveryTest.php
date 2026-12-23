@@ -110,6 +110,26 @@ final class SessionBootstrapDeliveryTest extends IsolatedKernelTestCase
         $this->assertFalse($delivery->observe($repaired));
     }
 
+    public function testFailedTransferReportsItsReason(): void
+    {
+        $emitter = new RuntimeEventEmitter(new TestLogger());
+        $logger = new TestLogger();
+        $delivery = new SessionBootstrapDelivery(static::getContainer()->get(SessionBootstrapSpoolStore::class),
+            static::getContainer()->get(SessionBootstrapTransfer::class), $emitter, $logger);
+        $pipe = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, 0);
+        $stdout = new \ReflectionClass($emitter);
+        $stdout->getProperty('stdout')->setValue($emitter, $pipe[0]);
+        $delivery->begin('failed-run', 'resume-command');
+
+        (new \ReflectionMethod($delivery, 'fail'))->invoke($delivery, new \RuntimeException('Bootstrap spool is closed.'));
+        $stdout->getMethod('flushBootstrap')->invoke($emitter);
+
+        $this->assertSame('Bootstrap spool is closed.', $logger->records[0]['context']['error']);
+        $this->assertStringContainsString('Session bootstrap failed before attachment completed. Bootstrap spool is closed.', (string) fgets($pipe[1]));
+        $emitter->shutdown();
+        fclose($pipe[1]);
+    }
+
     /** @return array{SessionBootstrapDelivery, SessionBootstrapDescriptorDTO} */
     private function prepareTransfer(): array
     {

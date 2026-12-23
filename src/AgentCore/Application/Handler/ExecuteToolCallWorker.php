@@ -7,6 +7,7 @@ namespace Ineersa\AgentCore\Application\Handler;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Event\DeferredToolCompletionRegisteredEvent;
@@ -94,6 +95,7 @@ final readonly class ExecuteToolCallWorker
                     'component' => 'execution_worker',
                     'event_type' => 'runtime.result_send_failed',
                     'exception_class' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
 
                 return $result;

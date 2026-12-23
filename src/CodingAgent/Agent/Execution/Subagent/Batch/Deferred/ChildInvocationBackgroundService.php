@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred;
 
 use Ineersa\AgentCore\Application\Pipeline\RunMessageProcessor;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\DTO\ChildBackgroundRequestDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
@@ -41,7 +42,7 @@ final readonly class ChildInvocationBackgroundService
         try {
             $request = $this->serializer->denormalize($payload, ChildBackgroundRequestDTO::class);
         } catch (ExceptionInterface $exception) {
-            $this->logger->warning('child_background.invalid_target', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'child_background', 'event_type' => 'child_background.invalid_target', 'exception_class' => $exception::class]);
+            $this->logger->warning('child_background.invalid_target', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'child_background', 'event_type' => 'child_background.invalid_target', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
 
             return false;
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\Controller\CommandHandler;
 
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
@@ -54,6 +55,7 @@ final readonly class ExecuteShellToolCallWorker
                     'component' => 'shell_worker',
                     'event_type' => 'runtime.result_send_failed',
                     'exception_class' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
 
                 return $result;

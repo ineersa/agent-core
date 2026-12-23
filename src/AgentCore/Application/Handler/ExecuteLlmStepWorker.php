@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Handler;
 
 use Ineersa\AgentCore\Contract\Model\PlatformInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
@@ -67,6 +68,7 @@ final readonly class ExecuteLlmStepWorker
                     'component' => 'execution_worker',
                     'event_type' => 'runtime.result_send_failed',
                     'exception_class' => $exception::class,
+                    'error_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
 
                 return $result;

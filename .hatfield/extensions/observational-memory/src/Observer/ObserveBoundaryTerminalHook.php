@@ -70,6 +70,7 @@ final readonly class ObserveBoundaryTerminalHook implements AfterTurnCommitHookI
                 'end_seq' => $terminal['end_seq'],
                 'job_id' => $jobId,
                 'exception_class' => $e::class,
+                'error' => $e->getMessage(),
             ]);
         }
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Handler;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Message\AbstractAgentBusMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
@@ -62,6 +63,7 @@ final readonly class StepDispatcher
                     'event_type' => 'runtime.effect_send_failed',
                     'message_type' => $message::class,
                     'exception_class' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }
@@ -76,6 +78,7 @@ final readonly class StepDispatcher
                     'component' => 'step_dispatcher',
                     'event_type' => 'runtime.effect_send_failure_notification_failed',
                     'exception_class' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension\Agent;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\Hatfield\ExtensionApi\ExtensionApiInterface;
 use Psr\Log\LoggerInterface;
@@ -82,6 +83,7 @@ final readonly class ExtensionAgentJobWorker
                 'job_id' => $message->jobId,
                 'correlation_id' => $message->correlationId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             throw $e;
         }

@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -1058,6 +1059,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
                 'event_type' => 'session.repair.shell_operation_denormalization_failed',
                 'run_id' => $event->runId,
                 'exception' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return null;

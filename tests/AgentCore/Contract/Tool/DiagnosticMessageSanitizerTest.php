@@ -33,6 +33,19 @@ final class DiagnosticMessageSanitizerTest extends TestCase
         $this->assertStringContainsString($box, $sanitized);
     }
 
+    public function testInvalidUtf8IsReplacedInsteadOfThrowing(): void
+    {
+        $this->assertSame('Cannot open /tmp/?.txt', DiagnosticMessageSanitizer::sanitize("Cannot open /tmp/\xFF.txt"));
+    }
+
+    public function testLongQuotedSecretIsRedacted(): void
+    {
+        $secret = str_repeat('private', 5000);
+
+        $this->assertSame('{"token=<redacted>}', DiagnosticMessageSanitizer::sanitize('{"token":"'.$secret.'"}'));
+        $this->assertSame('token=<redacted>', DiagnosticMessageSanitizer::sanitize("token='".$secret."'"));
+    }
+
     public static function messages(): iterable
     {
         yield 'credentials in diagnostic formats' => [

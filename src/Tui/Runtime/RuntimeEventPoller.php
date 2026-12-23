@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Runtime;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
@@ -367,7 +368,7 @@ final class RuntimeEventPoller
                 } catch (\Throwable $cleanupFailure) {
                     $this->logger->warning('tui.bootstrap.cancel_failed', ['run_id' => $state->handle->runId,
                         'session_id' => $state->sessionId, 'component' => 'tui', 'event_type' => 'tui.bootstrap.cancel_failed',
-                        'exception_class' => $cleanupFailure::class]);
+                        'exception_class' => $cleanupFailure::class, 'exception' => DiagnosticMessageSanitizer::sanitize($cleanupFailure->getMessage())]);
                 }
                 if (!$e instanceof RuntimeTransportException) {
                     $e = new RuntimeTransportException('Session bootstrap could not complete.', 0, $e);

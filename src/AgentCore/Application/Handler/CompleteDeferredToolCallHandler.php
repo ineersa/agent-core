@@ -6,6 +6,7 @@ namespace Ineersa\AgentCore\Application\Handler;
 
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Infrastructure\RunLogContext;
@@ -77,6 +78,7 @@ final readonly class CompleteDeferredToolCallHandler
                         'event_type' => 'deferred_tool_completion.delivery_failed',
                         'deferred_id' => $message->deferredId,
                         'exception_class' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
             });

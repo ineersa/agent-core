@@ -25,6 +25,7 @@ use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -148,7 +149,8 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 5, activeStepId: 'step-1');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
+        $logger = new TestLogger();
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore(), logger: $logger);
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -176,6 +178,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $this->assertSame(RunEventTypeEnum::ContextCompactionFailed->value, $result->events[0]->type);
         $this->assertSame('model_error', $result->events[0]->payload['reason']);
         $this->assertSame('Connection timeout', $result->events[0]->payload['message']);
+        $this->assertSame('Connection timeout', $logger->records[0]['context']['error']);
         $this->assertFalse($result->events[0]->payload['messages_replaced']);
         $this->assertSame('step-1', $result->events[0]->payload['step_id']);
 

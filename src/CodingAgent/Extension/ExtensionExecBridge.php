@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecInterface;
 use Ineersa\Hatfield\ExtensionApi\Exec\ExecOptionsDTO;
@@ -155,6 +156,7 @@ final readonly class ExtensionExecBridge implements ExecInterface
                 'event_type' => 'extension_exec.signal_after_exit',
                 'signal' => $signal,
                 'exception' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
     }

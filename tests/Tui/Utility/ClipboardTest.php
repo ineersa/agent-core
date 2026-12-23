@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Utility;
 
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Utility\Clipboard;
 use PHPUnit\Framework\Attributes\Test;
@@ -34,5 +35,19 @@ final class ClipboardTest extends TestCase
             $_SERVER = $server;
             TestDirectoryIsolation::removeDirectory($directory);
         }
+    }
+
+    #[Test]
+    public function logsTheMessageOfAFailedTool(): void
+    {
+        $logger = new TestLogger();
+
+        $copied = (new \ReflectionMethod(Clipboard::class, 'runPipe'))->invoke(new Clipboard($logger), ['sh', '-c', 'echo "cannot open display" >&2; exit 3'], 'private text');
+
+        $this->assertFalse($copied);
+        $this->assertCount(1, $logger->records);
+        $this->assertSame('cannot open display', $logger->records[0]['context']['error']);
+        $this->assertSame(3, $logger->records[0]['context']['exit_code']);
+        $this->assertStringNotContainsString('private text', json_encode($logger->records, \JSON_THROW_ON_ERROR));
     }
 }

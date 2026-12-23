@@ -92,6 +92,7 @@ final readonly class AgyObserveHook
             $this->lines->pruneIfStale(self::CURSOR_MAX_AGE_SECONDS, self::PRUNE_INTERVAL_SECONDS);
         } catch (\Throwable $error) {
             // Intentional local degradation: the next turn's signal covers this one.
+            // A settings parser error may quote the Librarian token, so only the class is logged.
             $this->logger->warning('om.agy.observe_hook_failed', [
                 'component' => 'observational_memory',
                 'event_type' => 'om.agy.observe_hook_failed',

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Platform\Bridge\Grok;
 
+use Ineersa\Platform\Error\ProviderErrorFormatter;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\OpenResponses\ModelClient;
@@ -16,6 +17,7 @@ use Symfony\AI\Platform\Result\RawHttpResult;
 use Symfony\AI\Platform\StructuredOutput\PlatformSubscriber;
 use Symfony\Component\HttpClient\EventSourceHttpClient;
 use Symfony\Component\Uid\UuidV7;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
@@ -118,10 +120,16 @@ class GrokModelClient extends ModelClient
 
         // Grok can return a string-valued error, which the OpenResponses
         // converter assumes is an object. Preserve the authentication category
-        // without parsing or exposing the provider's error body.
+        // and add the provider's own message.
         if (401 === $response->getStatusCode()) {
-            $response->cancel();
-            throw new AuthenticationException('Grok authentication failed. Re-authenticate with Grok.');
+            try {
+                $detail = ProviderErrorFormatter::formatBody($response->getContent(false));
+            } catch (TransportExceptionInterface $e) {
+                throw new AuthenticationException('Grok authentication failed. Re-authenticate with Grok. '.$e->getMessage(), previous: $e);
+            } finally {
+                $response->cancel();
+            }
+            throw new AuthenticationException(rtrim('Grok authentication failed. Re-authenticate with Grok. '.$detail));
         }
 
         return new RawHttpResult($response, $this->createStreamParser());

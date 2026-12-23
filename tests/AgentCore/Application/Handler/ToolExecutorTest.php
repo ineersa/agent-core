@@ -185,6 +185,28 @@ final class ToolExecutorTest extends TestCase
         $this->assertSame(ToolCallException::class, $reused->details['error_type']);
     }
 
+    public function testProcessorFailureReachesTheModelWithItsMessage(): void
+    {
+        $call = ToolCallBuilder::create('failing-processor')->withToolName('read')->withRunId('processor-run')->build();
+        $toolbox = $this->createStub(ToolboxInterface::class);
+        $toolbox->method('execute')->willReturn(new SymfonyToolResult(new SymfonyToolCall(id: 'failing-processor', name: 'read', arguments: []), 'output'));
+        $processor = $this->createStub(ToolResultProcessorInterface::class);
+        $processor->method('process')->willThrowException(new \RuntimeException('Cannot store attachment: token=private-value'));
+        $executor = new ToolExecutor(
+            resultStore: new ToolExecutionResultStore(),
+            toolbox: $toolbox,
+            contextAccessor: new StackToolExecutionContextAccessor(),
+            toolSetResolver: PlatformCollaborators::toolSetResolver(),
+            clock: new MonotonicClock(),
+            tracer: new RunTracer(new NullLogger()),
+            toolResultProcessors: [$processor],
+        );
+
+        $result = $executor->execute($call);
+
+        $this->assertSame('Tool call failed: its result could not be processed. Cannot store attachment: token=<redacted>', $result->content[0]['text']);
+    }
+
     public function testToolboxInterruptResultIsPreservedInDetails(): void
     {
         $toolbox = new Toolbox([new InterruptTool()]);

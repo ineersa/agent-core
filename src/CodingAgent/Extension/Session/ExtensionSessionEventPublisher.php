@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension\Session;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionClosingEvent;
 use Ineersa\Hatfield\ExtensionApi\Session\Event\SessionSelectedEvent;
@@ -119,7 +120,7 @@ final class ExtensionSessionEventPublisher
                 $this->logger->warning('extension.session_event_listener_failed', [
                     'component' => 'extension_session_events', 'event_type' => 'session_event_listener_failed',
                     'run_id' => $sessionId, 'session_id' => $sessionId,
-                    'extension_event' => $event::class, 'exception_class' => $exception::class,
+                    'extension_event' => $event::class, 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }

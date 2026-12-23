@@ -27,7 +27,8 @@ final class DiagnosticMessageSanitizer
         ['/[?&]secret=\S+/i', 'secret=<redacted>'],
         ['/[?&]token=\S+/i', 'token=<redacted>'],
         ['/[?&]password=\S+/i', 'password=<redacted>'],
-        ['/(api[-_]?key|token|password|secret|encrypted_content|prompt_cache_key)\s*["\']?\s*[:=]\s*("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|[^\s,"\'}]+)/i', '$1=<redacted>'],
+        // Possessive: backtracking over a long quoted value exhausts the PCRE stack and leaves it unredacted.
+        ['/(api[-_]?key|token|password|secret|encrypted_content|prompt_cache_key)\s*["\']?\s*[:=]\s*("(?:\\\\.|[^"\\\\])*+"|\'(?:\\\\.|[^\'\\\\])*+\'|[^\s,"\'}]+)/i', '$1=<redacted>'],
         ['#(https?://)[^\s/@]+:[^\s/@]+@#i', '$1<redacted>@'],
         ['/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/', '<redacted>'],
         ['/\bsk-[A-Za-z0-9_-]+\b/', '<redacted>'],
@@ -35,7 +36,8 @@ final class DiagnosticMessageSanitizer
 
     public static function sanitize(string $message, int $maxLength = self::MAX_LENGTH): string
     {
-        return u(self::redact($message))->truncate($maxLength, '...')->toString();
+        // Paths and process output may hold invalid UTF-8, which u() rejects with an exception.
+        return u(mb_scrub(self::redact($message), 'UTF-8'))->truncate($maxLength, '...')->toString();
     }
 
     /** @return list<array{class: class-string, message: string, file: string, line: int}> */

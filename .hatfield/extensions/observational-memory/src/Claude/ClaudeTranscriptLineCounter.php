@@ -142,6 +142,7 @@ final readonly class ClaudeTranscriptLineCounter
                 'component' => 'observational_memory', 'event_type' => 'om.claude.transcript_cursor_invalid',
                 'run_id' => $sessionId, 'session_id' => $sessionId,
                 'exception_class' => $error::class,
+                'error' => $error->getMessage(),
             ]);
 
             return null;

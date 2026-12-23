@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
@@ -48,6 +49,7 @@ final readonly class ExtensionSessionStartHookSubscriber
                     'run_id' => $event->sessionId,
                     'hook' => $hook::class,
                     'exception_class' => $e::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
         }

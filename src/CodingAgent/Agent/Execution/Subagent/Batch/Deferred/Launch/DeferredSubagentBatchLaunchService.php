@@ -101,6 +101,7 @@ final readonly class DeferredSubagentBatchLaunchService
                 'component' => 'agent.execution',
                 'event_type' => 'deferred_subagent_batch.launch_success_persist_failed',
                 'exception_class' => $persistFailure::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($persistFailure->getMessage()),
             ]);
         }
 
@@ -119,6 +120,7 @@ final readonly class DeferredSubagentBatchLaunchService
                 'component' => 'agent.execution',
                 'event_type' => 'child_run.launch_aborted',
                 'exception_class' => $cause::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($cause->getMessage()),
             ]);
 
             if (false === ($this->statuses->findOperationalStatus($identity->childRunId)?->status->isTerminal() ?? true)) {
@@ -131,6 +133,7 @@ final readonly class DeferredSubagentBatchLaunchService
                 'component' => 'agent.execution',
                 'event_type' => 'deferred_subagent_batch.launch_abort_failed',
                 'exception_class' => $abortFailure::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($abortFailure->getMessage()),
             ]);
         }
     }

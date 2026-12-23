@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Session;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Contract\Extension\HookSubscriberInterface;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
@@ -55,7 +56,7 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
                     try {
                         $this->payloads->deleteCall($context->runId, $event->payload['tool_result']['tool_call_id']);
                     } catch (\Throwable $exception) {
-                        $this->logger->warning('tool_payload.shell_cleanup_failed', ['run_id' => $context->runId, 'session_id' => $context->runId, 'component' => 'tool_batch_snapshot_cleanup', 'event_type' => 'tool_payload.shell_cleanup_failed', 'exception_class' => $exception::class]);
+                        $this->logger->warning('tool_payload.shell_cleanup_failed', ['run_id' => $context->runId, 'session_id' => $context->runId, 'component' => 'tool_batch_snapshot_cleanup', 'event_type' => 'tool_payload.shell_cleanup_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                     }
                 }
             }
@@ -93,7 +94,7 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
             } catch (\Throwable $exception) {
                 $this->logger->warning('tool_launch_input.terminal_cleanup_failed', [
                     'run_id' => $context->runId, 'component' => 'tool_batch_snapshot_cleanup',
-                    'event_type' => 'tool_launch_input.terminal_cleanup_failed', 'exception_class' => $exception::class,
+                    'event_type' => 'tool_launch_input.terminal_cleanup_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }
@@ -112,7 +113,7 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
         } catch (\Throwable $exception) {
             $this->logger->warning('tool_launch_input.cleanup_failed', [
                 'run_id' => $runId, 'session_id' => $runId, 'tool_call_count' => \count($toolCallIds), 'component' => 'tool_batch_snapshot_cleanup',
-                'event_type' => 'tool_launch_input.cleanup_failed', 'exception_class' => $exception::class,
+                'event_type' => 'tool_launch_input.cleanup_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return;
@@ -123,7 +124,7 @@ final class ToolBatchSnapshotCleanupHookSubscriber implements HookSubscriberInte
             } catch (\Throwable $exception) {
                 $this->logger->warning('tool_launch_input.cleanup_failed', [
                     'run_id' => $runId, 'session_id' => $runId, 'tool_call_id' => $toolCallId, 'component' => 'tool_batch_snapshot_cleanup',
-                    'event_type' => 'tool_launch_input.cleanup_failed', 'exception_class' => $exception::class,
+                    'event_type' => 'tool_launch_input.cleanup_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }

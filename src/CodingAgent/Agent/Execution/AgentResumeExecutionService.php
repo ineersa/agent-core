@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Agent\Execution;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
@@ -208,6 +209,7 @@ final class AgentResumeExecutionService
                 'component' => 'agent.execution',
                 'event_type' => 'agent_resume.launch_success_persist_failed',
                 'exception_class' => $persistFailure::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($persistFailure->getMessage()),
             ]);
         }
 
@@ -230,6 +232,7 @@ final class AgentResumeExecutionService
                 'component' => 'agent.execution',
                 'event_type' => 'agent_resume.launch_failure_persist_failed',
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
     }
@@ -285,6 +288,7 @@ final class AgentResumeExecutionService
                     'component' => 'agent.execution',
                     'event_type' => 'agent_resume.batch_sibling_args_unreadable',
                     'exception_class' => $error::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($error->getMessage()),
                 ]);
                 continue;
             }

@@ -162,13 +162,14 @@ final class FileMentionIndexBuilder
     {
         try {
             $count = $this->build($scheduled);
-        } catch (FileMentionIndexLockHeldException) {
+        } catch (FileMentionIndexLockHeldException $e) {
             // Lock held by another instance — no-op, not an error.
             $this->logger->info(
                 'File mention index: refresh skipped, lock held by concurrent builder.',
                 [
                     'component' => 'file_mention_index',
                     'event_type' => 'file_mention_index.refresh_lock_held',
+                    'message' => $e->getMessage(),
                 ],
             );
 

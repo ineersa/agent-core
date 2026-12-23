@@ -74,12 +74,12 @@ final class ObserveBoundaryTerminalHookTest extends OmTestCase
     public function testDispatchFailureDoesNotFailCommittedTurn(): void
     {
         $api = $this->api();
-        $api->method('dispatchExtensionAgentJob')->willThrowException(new \RuntimeException('private'));
+        $api->method('dispatchExtensionAgentJob')->willThrowException(new \RuntimeException('Dispatch failed'));
         $logger = new TestLogger();
         (new ObserveBoundaryTerminalHook($api, $logger, true))->onAfterTurnCommit(new AfterTurnCommitHookContextDTO('run-1', 1, 'completed', [new AfterTurnCommitEventSummaryDTO(9, 'agent_end', ['reason' => 'completed'])], 0));
         $this->assertCount(1, $logger->records);
         $this->assertSame('run-1', $logger->records[0]['context']['session_id']);
         $this->assertSame(9, $logger->records[0]['context']['end_seq']);
-        $this->assertStringNotContainsString('private', json_encode($logger->records));
+        $this->assertSame('Dispatch failed', $logger->records[0]['context']['error']);
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
@@ -60,6 +61,7 @@ final class BackgroundProcessControllerSessionLifecycleListener
                 'event_type' => 'background_process.session_cleanup_child_scope_failed',
                 'lifecycle_phase' => $phase,
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
 
@@ -76,6 +78,7 @@ final class BackgroundProcessControllerSessionLifecycleListener
                     'lifecycle_phase' => $phase,
                     'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
                     'exception_class' => $exception::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }
@@ -118,6 +121,7 @@ final class BackgroundProcessControllerSessionLifecycleListener
                         'scope_kind' => $sessionId === $controllerSessionId ? 'parent' : 'child',
                         'failure_kind' => 'operation_exception',
                         'exception_class' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
             }
@@ -134,6 +138,7 @@ final class BackgroundProcessControllerSessionLifecycleListener
                 'run_id' => $controllerSessionId,
                 'lifecycle_phase' => $phase,
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
 

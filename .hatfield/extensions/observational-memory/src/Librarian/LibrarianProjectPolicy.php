@@ -49,6 +49,7 @@ final readonly class LibrarianProjectPolicy
                 'run_id' => null, 'session_id' => null,
                 'component' => 'observational_memory', 'event_type' => 'om.librarian.git_inspection_failed',
                 'exception_class' => $error::class,
+                'error' => $error->getMessage(),
             ]);
 
             return false;

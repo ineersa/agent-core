@@ -253,7 +253,7 @@ final class GrokModelClientTest extends TestCase
             $client->request(new ResponsesModel('grok-build'), ['input' => []]);
             $this->fail('Expected an authentication failure.');
         } catch (AuthenticationException $e) {
-            $this->assertSame('Grok authentication failed. Re-authenticate with Grok.', $e->getMessage());
+            $this->assertSame('Grok authentication failed. Re-authenticate with Grok. {"error":"unauthorized"}', $e->getMessage());
             $this->assertSame(1, $httpClient->getRequestsCount());
             $this->assertCount(1, $logger->records);
             $this->assertSame('grok.token.refresh_failed', $logger->records[0]['message']);

@@ -733,9 +733,8 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
      * Log a swallowed response-diagnostic failure as intentional local
      * degradation.
      *
-     * Logs only stable structural metadata — never the exception object or
-     * message and never provider-controlled content (raw responses, bodies,
-     * headers, prompts, credentials, session content).
+     * The exception message is redacted and bounded. The exception object and
+     * raw responses, bodies and headers are never logged.
      */
     private function logDiagnosticFailure(string $stage, \Throwable $exception): void
     {
@@ -744,6 +743,7 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
             'event_type' => 'llm_platform.diagnostic_failed',
             'diagnostic_stage' => $stage,
             'exception_type' => $exception::class,
+            'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
         ]);
     }
 

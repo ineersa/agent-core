@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\CLI\Extensions\Exception\ExtensionSetupRefusalException;
 use Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -147,8 +148,10 @@ final class ExtensionsSetupScreen
 
     private function actionRefused(string $action, string $scope, \Throwable $error, string $fallback): void
     {
-        $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'cause_class' => null !== $error->getPrevious() ? $error->getPrevious()::class : null]);
-        $reason = $error instanceof ExtensionSetupRefusalException ? $error->getMessage() : $fallback;
+        $message = DiagnosticMessageSanitizer::sanitize($error->getMessage());
+        // Only the class of the cause: it can be a settings parse error, which may quote a secret.
+        $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'error' => $message, 'cause_class' => null !== $error->getPrevious() ? $error->getPrevious()::class : null]);
+        $reason = $error instanceof ExtensionSetupRefusalException ? $error->getMessage() : $fallback.' '.$message;
         $this->notice->setText($this->theme->error($action.' failed in '.$scope.' scope. '.$reason));
     }
 
@@ -220,6 +223,7 @@ final class ExtensionsSetupScreen
             $group = substr($path, 0, (int) strrpos($path, '.'));
             $before = $members[$path] ?? $pending[$group][$path] ?? $initial[$path];
             $display = static fn (string $text): string => isset($hidden[$path]) ? ('' === $text ? '(not configured)' : '(configured)') : $text;
+            $edits = [];
             try {
                 if ($clear && ($this->flow->nodes[$path] ?? null) instanceof ArrayNode) {
                     $value = $before;
@@ -234,7 +238,6 @@ final class ExtensionsSetupScreen
                 if ($before === $value) {
                     return;
                 }
-                $edits = [];
                 if (isset($members[$path])) {
                     $this->flow->members[$path] = $value;
                     if (\in_array($path, ['parent', 'addition'], true) && 'false' === $this->flow->members['parent'] && 'true' !== ($this->flow->members['addition'] ?? null)) {
@@ -276,8 +279,12 @@ final class ExtensionsSetupScreen
             } catch (\Throwable $error) {
                 $this->flow->members = $members;
                 $value = $before;
+                // A parser or schema message may quote the entered value: never log it, and do not show it for a hidden field.
+                $reason = [] === array_intersect_key($hidden, $edits + [$path => $value])
+                    ? DiagnosticMessageSanitizer::sanitize($error->getMessage())
+                    : 'The reason is not shown because it may quote a hidden value ('.$error::class.').';
                 $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class]);
-                $this->notice->setText($this->theme->error('Not saved. Check the setting or target YAML.'));
+                $this->notice->setText($this->theme->error('Not saved. '.$reason.' Check the setting or target YAML.'));
             } finally {
                 $settings->updateValue($path, $display($value));
                 if ($clear) {
@@ -297,8 +304,8 @@ final class ExtensionsSetupScreen
         try {
             $action();
         } catch (\Throwable $error) {
-            $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class]);
-            $this->notice->setText($this->theme->error('Action failed. Check the configuration or package availability.'));
+            $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'error' => DiagnosticMessageSanitizer::sanitize($error->getMessage())]);
+            $this->notice->setText($this->theme->error('Action failed. '.DiagnosticMessageSanitizer::sanitize($error->getMessage()).' Check the configuration or package availability.'));
         }
     }
 }

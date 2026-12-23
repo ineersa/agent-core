@@ -93,14 +93,15 @@ final class LibrarianOmClientTest extends TestCase
         }
     }
 
-    public function testDeletionTransportFailureIsLoggedWithoutCredentials(): void
+    public function testDeletionTransportFailureIsLoggedWithItsMessageWithoutCredentials(): void
     {
         $logger = new TestLogger();
-        $http = new MockHttpClient(new MockResponse('', ['error' => 'private transport details']));
-        (new LibrarianOmClient(new LibrarianSettingsDTO('https://librarian.test/_mcp', 1), '/target', $logger, $http))->deleteSession('42');
+        $http = new MockHttpClient(new MockResponse('', ['error' => 'Connection refused']));
+        (new LibrarianOmClient(new LibrarianSettingsDTO('https://librarian.test/_mcp', 1, 'fixture-token'), '/target', $logger, $http))->deleteSession('42');
         $this->assertCount(1, $logger->records);
         $this->assertNull($logger->records[0]['context']['http_status']);
-        $this->assertStringNotContainsString('private transport details', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('Connection refused', $logger->records[0]['context']['error']);
+        $this->assertStringNotContainsString('fixture-token', json_encode($logger->records, \JSON_THROW_ON_ERROR));
     }
 
     public static function deletionResponses(): iterable

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Listener;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeExceptionBoundary;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
@@ -57,7 +58,7 @@ final class CancelListener implements TuiListenerRegistrar
                     $client->cancelBootstrap($state->handle->runId);
                 } catch (\Throwable $exception) {
                     $logger->warning('tui.bootstrap.cancel_failed', ['run_id' => $state->handle->runId, 'session_id' => $state->sessionId,
-                        'component' => 'tui', 'event_type' => 'tui.bootstrap.cancel_failed', 'exception_class' => $exception::class]);
+                        'component' => 'tui', 'event_type' => 'tui.bootstrap.cancel_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                 }
                 $state->bootstrapError = 'Not attached. Reload to restore this session.';
                 $screen->setWorkingMessage($state->bootstrapError);

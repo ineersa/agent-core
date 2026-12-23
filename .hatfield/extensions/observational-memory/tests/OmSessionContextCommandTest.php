@@ -33,11 +33,11 @@ final class OmSessionContextCommandTest extends OmTestCase
         $this->assertSame(['http://librarian.test:8093/api/om/v1/sessions/hatfield/first/projection', 'http://librarian.test:8093/api/om/v1/sessions/hatfield/second/projection'], $urls);
     }
 
-    public function testMissingSessionShowsSafeError(): void
+    public function testMissingSessionShowsItsReason(): void
     {
         $handler = new OmViewCommandHandler($this->query($this->api()), new OmSessionContext($this->createStub(SessionContextInterface::class)));
         $context = $this->createMock(CommandContextInterface::class);
-        $context->expects($this->once())->method('notify')->with('OM view unavailable.', 'error');
+        $context->expects($this->once())->method('notify')->with('OM view unavailable. No selected session is available for observational memory commands.', 'error');
         $handler->handle('', $context);
     }
 }

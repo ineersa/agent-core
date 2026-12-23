@@ -303,6 +303,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
             'run_id' => $childRunId,
             'artifact_id' => $artifactId,
             'exception_class' => \RuntimeException::class,
+            'error' => \sprintf('Corrupt event JSONL line for run "%s" — not parseable as JSON: Syntax error', $childRunId),
         ], $logger->records[0]['context']);
     }
 
