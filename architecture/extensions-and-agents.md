@@ -207,7 +207,8 @@ built from the child row.
 A resume never takes an earlier end of the child for its own. Only the latest invocation
 can write the child's row, which the write itself checks, and the reservation starts from
 the row as it is in that transaction. In the child's log, the resume counts events only
-from the one that gives the child its task.
+from the one that gives the child its task. A child that is stopped before that rejects
+the task. The call then ends as cancelled with the child, and takes nothing else from it.
 
 A command can reach the child late: a continuation can still wait in the mailbox when its
 call times out or is cancelled, and a cancel can arrive after the child ended and was

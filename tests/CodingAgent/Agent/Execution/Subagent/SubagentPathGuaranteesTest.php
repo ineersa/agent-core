@@ -824,6 +824,65 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertDelivered('call-2', 'Report B');
     }
 
+    /** The user stops the child while the task waits there behind a question of the user. The child rejects the task. */
+    #[TestWith([false])]
+    #[TestWith([true], 'the call timed out before')]
+    public function testResumeRejectedByAStoppedChildEndsWithTheChild(bool $timedOut): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->resumeBehindAQuestionOfTheUser($child, $agentId);
+        if ($timedOut) {
+            $this->time->sleep(self::PAST_DEADLINE);
+            $this->path->pump();
+        }
+        $runner = self::getContainer()->get(AgentRunnerInterface::class);
+        $runner->cancel($child);
+        $this->path->pump();
+        $this->assertSame(['follow_up'], array_column($this->path->payloads($child, 'agent_command_rejected'), 'kind'));
+
+        // The child has already gone on with the next message of the user when the wake-up of its end arrives.
+        $runner->appendMessage($child, new AgentMessage('user', [['type' => 'text', 'text' => 'another message']]));
+        $this->path->pump();
+        $this->path->modelSays($child, 'Aborted answer', pump: false);
+        $this->assertTrue($this->path->handleNext());
+        $late = $this->path->takeOwnerMessage(DeliverDeferredSubagentBatchLifecycleMessage::class);
+        $this->path->pump();
+        $this->assertTrue($this->path->awaitsModel($child));
+        self::getContainer()->get('agent.command.bus')->dispatch($late);
+        $this->path->pump();
+        $this->assertDelivered('call-2', $timedOut ? 'timed out' : 'was cancelled', $timedOut);
+
+        $this->path->modelSays($child, 'Answer for the user');
+        $this->resume('call-3', $agentId, 'next task');
+        $this->path->modelSays($child, 'Report B');
+        $this->assertDelivered('call-3', 'Report B');
+        $this->assertSame(['a question of the user', 'next task'], $this->tasksGivenTo($child));
+    }
+
+    /** The next message of the user makes the child reject the task that still waits. Its run is not the timed-out call's. */
+    public function testTimedOutResumeDoesNotStopTheChildTheUserGoesOnWith(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $this->path->beforeOwnerSend(static function (object $message) use ($child): void {
+            if ($message instanceof AdvanceRun && $child === $message->runId()) {
+                throw new \RuntimeException('process died');
+            }
+        });
+        $this->resume('call-2', $this->agentId('call-1'));
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->restart();
+        $this->assertDelivered('call-2', 'timed out', true);
+
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($child, new AgentMessage('user', [['type' => 'text', 'text' => 'a question of the user']]));
+        $this->path->pump();
+        $this->assertCount(1, $this->path->payloads($child, 'agent_command_rejected'));
+        $this->assertSame(['a question of the user'], $this->tasksGivenTo($child));
+        $this->assertNotContains('cancel', array_column($this->path->payloads($child, 'agent_command_applied'), 'kind'));
+    }
+
     public function testResumeThatArrivesWhileTheChildRunsTheNextOneIsRefused(): void
     {
         $child = $this->launch();
@@ -1239,6 +1298,18 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->path->runUntil($worker, 'SELECT * FROM deferred_subagent_child WHERE child_run_id', 'FROM deferred_subagent_batch WHERE parent_run_id = ? AND parent_tool_call_id');
 
         return $worker;
+    }
+
+    /** `call-2` resumes the ended child, but a question of the user reaches it first and keeps it busy. */
+    private function resumeBehindAQuestionOfTheUser(string $child, string $agentId): void
+    {
+        $worker = $this->resumeUpToItsReservation('call-2', $agentId);
+        $this->path->runUntil($worker, 'INSERT INTO deferred_subagent_batch', 'FROM deferred_subagent_batch WHERE lifecycle_id');
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($child, new AgentMessage('user', [['type' => 'text', 'text' => 'a question of the user']]));
+        $this->path->pump();
+        $this->path->runUntil($worker);
+        $this->path->pump();
+        $this->assertTrue($this->path->awaitsModel($child));
     }
 
     private function restart(?\Closure $first = null): void

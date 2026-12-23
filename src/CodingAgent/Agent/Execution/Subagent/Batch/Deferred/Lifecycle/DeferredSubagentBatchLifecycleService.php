@@ -149,8 +149,14 @@ final readonly class DeferredSubagentBatchLifecycleService
         $events = $this->eventStore->readAfterSeq($child->childRunId, $child->childEventCursor);
         if (null !== $lifecycleId && RunStatus::Queued === $stored->childStatus) {
             $task = AgentResumeCommandReader::commandKey($child->childRunId, $lifecycleId);
-            $start = array_find_key($events, static fn (RunEvent $event): bool => RunEventTypeEnum::AgentCommandApplied->value === $event->type && $task === ($event->payload['idempotency_key'] ?? null));
-            $events = null === $start ? [] : \array_slice($events, $start);
+            $answer = array_find_key($events, static fn (RunEvent $event): bool => $task === ($event->payload['idempotency_key'] ?? null)
+                && \in_array($event->type, [RunEventTypeEnum::AgentCommandApplied->value, RunEventTypeEnum::AgentCommandRejected->value], true));
+            $events = null === $answer ? [] : \array_slice($events, $answer);
+            // A child that is stopped rejects the task it did not start. The resume ends with it, but takes nothing else.
+            if (RunEventTypeEnum::AgentCommandRejected->value === ($events[0] ?? null)?->type) {
+                $end = array_find($events, static fn (RunEvent $event): bool => RunEventTypeEnum::AgentEnd->value === $event->type && 'cancelled' === ($event->payload['reason'] ?? null));
+                $events = null === $end ? [] : [$end];
+            }
         }
 
         return [] === $events ? $stored : $this->projector->apply($stored, $events);
