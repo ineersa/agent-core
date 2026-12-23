@@ -126,6 +126,7 @@ final readonly class WorkerFailedEventSubscriber implements EventSubscriberInter
                     payload: [
                         'reason' => 'failed',
                         'error' => $exception->getMessage(),
+                        'error_message' => $errorMessage,
                         'message_type' => $message::class,
                     ],
                 );
@@ -133,6 +134,10 @@ final readonly class WorkerFailedEventSubscriber implements EventSubscriberInter
                 $failedState = $current->with([
                     'status' => RunStatus::Failed,
                     'pendingToolCalls' => [],
+                    // An operation left here would make the next advance a no-op.
+                    'currentOperation' => null,
+                    'activeStepId' => null,
+                    'pendingHumanInputRequests' => [],
                     'errorMessage' => $errorMessage,
                 ]);
 

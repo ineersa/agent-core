@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Application\Pipeline;
 
+use Ineersa\AgentCore\Application\Handler\CoordinationActionValidator;
+use Ineersa\AgentCore\Application\Handler\HookDispatcher;
+use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\LlmStepResultHandler;
+use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
@@ -38,8 +43,13 @@ use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\AdvanceRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\StartRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallResultBuilder;
+use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\LiveReplayRun;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
+use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler;
@@ -49,6 +59,7 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Runtime\Messenger\WorkerFailedEventSubscriber;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjector;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
@@ -63,6 +74,11 @@ use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 
 /**
  * Thesis: a run rebuilt from its own events is in the state the handlers left it
@@ -191,6 +207,33 @@ final class LiveReplayStateTest extends TestCase
 
         $this->assertSame(RunStatus::Completed, $this->run->live->status);
         $this->assertOtherReducersAgree();
+    }
+
+    /** @param \Closure(self): void $work */
+    #[DataProvider('interruptedWork')]
+    public function testMessageAfterAPermanentWorkerFailure(\Closure $work): void
+    {
+        // A subagent leaves memory when it ends; only a top-level run continues from its live state.
+        $this->start(child: false);
+        $work($this);
+        $this->failWorker();
+        $this->assertSame(RunStatus::Failed, $this->run->live->status);
+        $this->assertOtherReducersAgree();
+        $failedTurn = $this->run->live->turnNo;
+
+        $this->followUp('Again.');
+
+        $this->assertGreaterThan($failedTurn, $this->run->live->turnNo);
+        $this->answer(new Text('Done.'));
+        $this->assertSame(RunStatus::Completed, $this->run->live->status);
+        $this->assertOtherReducersAgree();
+    }
+
+    /** @return iterable<string, array{\Closure}> */
+    public static function interruptedWork(): iterable
+    {
+        yield 'model request' => [static function (): void {}];
+        yield 'open question' => [static fn (self $test) => $test->askHuman()];
     }
 
     public function testRejectedMessage(): void
@@ -373,11 +416,11 @@ final class LiveReplayStateTest extends TestCase
         return LiveReplayRun::reducer()->replay(RunState::queued($this->run->runId), \array_slice($this->run->events, 0, $lastIndex + 1))->status;
     }
 
-    private function start(): void
+    private function start(bool $child = true): void
     {
         $this->run->handle(new StartRunHandler(new EventFactory(), AttributeSerializerValidatorTestFactory::serializer()), StartRunMessageBuilder::create($this->run->runId)
             ->withPayloadMessages([new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']])])
-            ->withMetadata(new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => 'parent', 'agent_name' => 'scout', 'artifact_id' => 'agent_1'], model: 'test/model', reasoning: 'medium', toolsScope: ['allowed_tools' => []]))
+            ->withMetadata(new RunMetadata(session: !$child ? [] : ['kind' => 'agent_child', 'parent_run_id' => 'parent', 'agent_name' => 'scout', 'artifact_id' => 'agent_1'], model: 'test/model', reasoning: 'medium', toolsScope: ['allowed_tools' => []]))
             ->build());
         $this->advance();
     }
@@ -442,6 +485,36 @@ final class LiveReplayStateTest extends TestCase
     {
         $this->answer(new ToolCall('ask', 'ask_human', []));
         $this->toolResult('ask', 0, result: ['tool_name' => 'ask_human', 'content' => [], 'details' => ['kind' => 'interrupt', 'question_id' => 'question', 'prompt' => 'Continue?', 'schema' => ['type' => 'string']]]);
+    }
+
+    /** Fails a run_control message permanently, as Messenger reports it. */
+    private function failWorker(): void
+    {
+        $store = new InMemoryEventStore();
+        foreach ($this->run->events as $event) {
+            $store->seed($event);
+        }
+        $context = new TestActiveRunContext();
+        $context->loadRecovered($this->run->live);
+        $bus = new TestMessageBus();
+        $subscriber = new WorkerFailedEventSubscriber(
+            $context,
+            new RunCommit(
+                activeRunContext: $context, eventStore: $store, logger: new NullLogger(),
+                finalizer: TestTransitionFinalizerFactory::create($store, new StepDispatcher($bus, $bus, new TestLogger(), events: new EventDispatcher())),
+                hookDispatcher: new HookDispatcher([]), tracer: new RunTracer(new NullLogger()), actionValidator: new CoordinationActionValidator(),
+            ),
+            new RunLockManager(new LockFactory(new InMemoryStore())),
+            new NullLogger(),
+        );
+        $message = AdvanceRunMessageBuilder::create($this->run->runId)->withTurnNo($this->run->live->turnNo)->build();
+        $subscriber->onWorkerMessageFailed(new WorkerMessageFailedEvent(new Envelope($message), 'run_control', new \RuntimeException('Database is locked.')));
+
+        $this->run->committed(
+            $context->requireLoaded($this->run->runId),
+            \array_slice($store->allFor($this->run->runId), \count($this->run->events)),
+            WorkerFailedEventSubscriber::class,
+        );
     }
 
     private function cancel(string $reason = 'Stop.'): void

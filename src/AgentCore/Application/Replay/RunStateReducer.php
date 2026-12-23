@@ -601,14 +601,12 @@ final readonly class RunStateReducer
 
         if (RunStatus::Cancelled === $status) {
             $pendingToolCalls = [];
-            $state = $state->with([
-                'currentToolCalls' => [],
-                'errorMessage' => \is_string($payload['error_message'] ?? null) ? $payload['error_message'] : $state->errorMessage,
-            ]);
+            $state = $state->with(['currentToolCalls' => []]);
         }
 
         return $state->with([
             'status' => $status,
+            'errorMessage' => \is_string($payload['error_message'] ?? null) ? $payload['error_message'] : $state->errorMessage,
             'pendingToolCalls' => [],
             'pendingHumanInputRequests' => [],
             'activeStepId' => null,

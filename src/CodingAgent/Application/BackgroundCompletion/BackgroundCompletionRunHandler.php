@@ -171,10 +171,9 @@ final readonly class BackgroundCompletionRunHandler implements RunMessageHandler
             if (null === $decision || null === $decision->retirementReason) {
                 throw new \RuntimeException('Terminal background receipt lacks its native mailbox retirement decision.');
             }
-            // Permanent worker failure can retain an old currentOperation, so
-            // AdvanceRun may not drain this row. Reuse the same consumption
-            // policy and captured mailbox finalization without advancing the run
-            // or touching unrelated pending user commands.
+            // An AdvanceRun would also apply unrelated pending user commands and
+            // could start a turn on the ended run. Reuse the same consumption
+            // policy and captured mailbox finalization for this row alone.
             $event = $this->events->event(
                 $state->runId, $state->lastSeq + 1, $state->turnNo,
                 RunEventTypeEnum::AgentCommandRejected->value,

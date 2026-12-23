@@ -55,26 +55,49 @@ final class LiveReplayRun
         $result = $handler->handle($message, $this->live);
         Assert::assertNotNull($result->nextState, $handler::class.' ignored '.$message::class);
         $this->live = $result->nextState;
-        $normalizer = new EventPayloadNormalizer();
-        foreach ($result->events as $event) {
-            $stored = $normalizer->denormalizeRunEvent(json_decode(json_encode($normalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR));
-            Assert::assertNotNull($stored);
-            $this->events[] = $stored;
-        }
+        $this->record($result->events);
         foreach ($result->postCommitActions as $action) {
             if ($action instanceof RegisterToolBatchDTO || $action instanceof FinalizeToolBatchDTO) {
                 CoordinationActionTestRunner::run($action, batches: $this->batchStore);
             }
         }
-        Assert::assertEquals($this->live, $this->replay(), 'Replayed state differs after '.$handler::class);
+        $this->assertReplayed($handler::class);
 
         return $result;
+    }
+
+    /**
+     * Take over a transition that a component other than a handler committed.
+     *
+     * @param list<RunEvent> $events
+     */
+    public function committed(RunState $live, array $events, string $by): void
+    {
+        $this->live = $live;
+        $this->record($events);
+        $this->assertReplayed($by);
     }
 
     /** Continue as a restarted process would: from the replayed state. */
     public function restart(): void
     {
         $this->live = $this->replay();
+    }
+
+    /** @param list<RunEvent> $events */
+    private function record(array $events): void
+    {
+        $normalizer = new EventPayloadNormalizer();
+        foreach ($events as $event) {
+            $stored = $normalizer->denormalizeRunEvent(json_decode(json_encode($normalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR));
+            Assert::assertNotNull($stored);
+            $this->events[] = $stored;
+        }
+    }
+
+    private function assertReplayed(string $after): void
+    {
+        Assert::assertEquals($this->live, $this->replay(), 'Replayed state differs after '.$after);
     }
 
     private function replay(): RunState
