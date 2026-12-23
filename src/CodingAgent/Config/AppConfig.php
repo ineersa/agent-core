@@ -61,6 +61,7 @@ final class AppConfig
          * Null when the configured default was missing, empty, or available.
          */
         public ?string $staleDefaultModel = null,
+        public FileMentionsConfig $fileMentions = new FileMentionsConfig(),
     ) {
     }
 
@@ -99,6 +100,10 @@ final class AppConfig
             logging: $denormalizer->denormalize(
                 (array) ($data['logging'] ?? []),
                 LoggingConfig::class,
+            ),
+            fileMentions: $denormalizer->denormalize(
+                (array) ($data['file_mentions'] ?? []),
+                FileMentionsConfig::class,
             ),
             sessions: $denormalizer->denormalize(
                 (array) ($data['sessions'] ?? []),

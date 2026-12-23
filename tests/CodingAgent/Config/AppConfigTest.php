@@ -73,6 +73,14 @@ class AppConfigTest extends TestCase
     //  Valid default_model
     // ──────────────────────────────────────────────
 
+    public function testNonGitFileMentionsRequireOptIn(): void
+    {
+        copy(self::shippedDefaultsPath(), $this->defaultsDir.'/hatfield.defaults.yaml');
+        $this->assertFalse($this->buildConfig()->fileMentions->indexNonGit);
+        $this->defaultsWith(['file_mentions' => ['index_non_git' => true]]);
+        $this->assertTrue($this->buildConfig()->fileMentions->indexNonGit);
+    }
+
     public function testReminderDefaultsAndOverridesAreIndependentByRunKind(): void
     {
         $defaults = $this->buildConfig()->contextBudgetReminders;

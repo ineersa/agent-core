@@ -30,6 +30,26 @@ without saving the provider. Enable/disable changes preserve other provider over
 Esc cancels an open editor or unsaved provider draft. Package installations still require confirmation. Saving rewrites YAML and
 does not preserve comments or formatting. Settings are read when Hatfield starts: run `/reload` or restart Hatfield to apply saved changes. A new session in the same process keeps the settings it started with.
 
+## File mentions
+
+By default, Hatfield builds and reads the `@` completion index only inside Git
+worktrees, including subdirectories and linked worktrees. To enable it in a
+non-Git project, add this to that project's `.hatfield/settings.yaml`:
+
+```yaml
+file_mentions:
+    index_non_git: true
+```
+
+Prefer a project override: a user-wide opt-in also indexes large directories
+such as your home directory when you start Hatfield there. Outside Git, scans
+skip hidden directories, `__pycache__` and `coverage` but include individual
+dotfiles. Git enumeration keeps non-ignored dotfiles and hidden directories.
+Both skip `vendor`, `node_modules`, `var` and Hatfield runtime caches.
+
+`hatfield completion:file-index:refresh` can always rebuild the cache manually.
+It does not enable suggestions where indexing is disabled.
+
 ## Precedence
 
 Later sources win via structured overlay (`AppConfigLoader`):
