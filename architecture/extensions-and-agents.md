@@ -266,6 +266,12 @@ its last state from there. A cancelled run ends with the first result and answer
 other calls itself, without a snapshot. After a reopen such a call shows its arguments
 and "Cancelled", without the state of its child.
 
+A screen that is still attaching drops transient events, the start-up one included. So
+the view sealed for an attach (`SessionBootstrapProducer`) gives the card of each call
+whose launch is recorded a snapshot built from its rows, while the call still runs.
+Settled cards are never looked up. A snapshot that cannot be built is logged and never
+stops the attach.
+
 Start-up also wakes a settled invocation whose child was not seen to end. An interrupted
 call gets its result before its child stops, and the cancel or the last wake-up can be
 lost.

@@ -29,6 +29,7 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
+use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionReplayCoordinator;
@@ -1109,6 +1110,83 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertEquals($final, $card());
     }
 
+    /** Progress is not stored, and a screen that is still attaching drops what is sent to it. */
+    public function testReopenedSessionShowsTheCardOfEveryRunningCallBeforeItsChildGoesOn(): void
+    {
+        $children = $this->launchTwo();
+        $this->restart();
+        $cards = $this->cardsAtAttach();
+        $this->assertSame(['call-1', 'call-2'], array_keys($cards));
+        foreach ($children as $callId => $child) {
+            $this->assertTrue($cards[$callId]['streaming']);
+            $this->assertSame([$child, 'inspect '.$callId, 'running'], self::identity($cards[$callId]));
+        }
+    }
+
+    public function testReopenedSessionShowsAQueuedResumeAndLeavesSettledCardsAsTheyAre(): void
+    {
+        $child = $this->launch();
+        $this->path->modelSays($child, 'Report A');
+        $agentId = $this->agentId('call-1');
+        $this->path->modelCalls($this->parent, ['call-2' => ['agent_resume', ['agent_id' => $agentId, 'task' => 'continue']]]);
+        // The child has not taken the task yet: that waits in the owner queue.
+        $this->path->runUntil($this->path->toolWorker());
+        $this->restart();
+        $cards = $this->cardsAtAttach();
+        $this->assertTrue($cards['call-2']['streaming']);
+        $this->assertSame([$child, 'continue', 'running'], self::identity($cards['call-2']));
+        // The finished call of the same child keeps its own final snapshot.
+        $this->assertFalse($cards['call-1']['streaming']);
+        $this->assertSame([$child, 'inspect', 'completed'], self::identity($cards['call-1']));
+
+        self::getContainer()->get(AgentRunnerInterface::class)->cancel($this->parent);
+        $this->path->pump();
+        $this->restart();
+        $cancelled = $this->cardsAtAttach()['call-2'];
+        $this->assertFalse($cancelled['streaming']);
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'go on']]));
+        $this->path->pump();
+        $this->resume('call-3', $agentId, 'next task');
+        $this->restart();
+        $cards = $this->cardsAtAttach();
+        $this->assertSame([$child, 'next task', 'running'], self::identity($cards['call-3']));
+        $this->assertSame($cancelled, $cards['call-2']);
+
+        $this->path->modelSays($child, 'Report C');
+        // The second lookup of a call would fail, and all three calls are settled.
+        $lookup = 'FROM deferred_subagent_batch WHERE parent_run_id = ? AND parent_tool_call_id';
+        $this->path->failStatement($lookup, $lookup);
+        $this->sealView();
+        $this->assertSame($cancelled, $this->cardsAtAttach()['call-2']);
+    }
+
+    /** @param string $update what the row of the running call holds instead */
+    #[TestWith(["UPDATE deferred_subagent_child SET child_lifecycle_projection = '{\"child_status\":\"bogus\"}'"], 'unreadable child')]
+    #[TestWith(['DELETE FROM deferred_subagent_batch'], 'no call')]
+    #[TestWith(["UPDATE deferred_subagent_batch SET launch_status = 'failed'"], 'failed launch')]
+    public function testSessionOpensWithAPlainCardWhenItsCallHasNoSnapshot(string $update): void
+    {
+        $this->launch();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement($update);
+        $this->sealView();
+
+        $card = $this->cardsAtAttach()['call-1'];
+        $this->assertSame([true, 'Running…'], [$card['streaming'], $card['text']]);
+        $this->assertArrayNotHasKey('subagent_progress', $card['meta']);
+    }
+
+    /** The view is just below its budget of 4 MiB without the snapshot, and above it with the snapshot. */
+    public function testSnapshotOfARunningCallKeepsAFullViewInItsBudget(): void
+    {
+        $this->path->modelSays($this->parent, 'OLD ANSWER '.str_repeat('x', 4 * 1024 * 1024 - 500_000));
+        self::getContainer()->get(AgentRunnerInterface::class)->followUp($this->parent, new AgentMessage('user', [['type' => 'text', 'text' => 'delegate more']]));
+        $this->path->pump();
+        $child = $this->launch(['task' => str_repeat('t', 180_000)]);
+        $this->sealView();
+
+        $this->assertSame([$child, 'running'], [self::identity($this->cardsAtAttach()['call-1'])[0], self::identity($this->cardsAtAttach()['call-1'])[2]]);
+    }
+
     public function testParentCancelLeavesABackgroundedChildRunning(): void
     {
         $child = $this->launch(['backgrounded' => true]);
@@ -1346,6 +1424,41 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertCount(2, $children, 'Both children run at the same time.');
 
         return $children;
+    }
+
+    private function sealView(): void
+    {
+        $producer = self::getContainer()->get(SessionBootstrapProducer::class);
+        $producer->prepare($this->parent);
+        $producer->seal();
+    }
+
+    /** @return array<string, array<string, mixed>> the tool results a screen mounts when it opens the session, by call */
+    private function cardsAtAttach(): array
+    {
+        $files = glob(self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath().'/'.$this->parent.'/runtime/bootstrap/*.jsonl');
+        $this->assertCount(1, $files);
+        $cards = [];
+        foreach (file($files[0]) as $line) {
+            $record = json_decode($line, true, flags: \JSON_THROW_ON_ERROR);
+            if ('block' === $record['kind'] && TranscriptBlockKindEnum::ToolResult->value === $record['data']['kind']) {
+                $cards[$record['data']['meta']['tool_call_id']] = $record['data'];
+            }
+        }
+
+        return $cards;
+    }
+
+    /**
+     * @param array<string, mixed> $card
+     *
+     * @return list<string|null> the child run, its task and its status
+     */
+    private static function identity(array $card): array
+    {
+        $progress = $card['meta']['subagent_progress'] ?? [];
+
+        return [$progress['agent_run_id'] ?? null, $progress['task_summary'] ?? null, $progress['status'] ?? null];
     }
 
     private function artifactStatus(string $childRunId): ?string

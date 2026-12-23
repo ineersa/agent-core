@@ -8,7 +8,14 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -37,6 +44,9 @@ final class SessionBootstrapProducer
         private readonly LoggerInterface $logger,
         private readonly SessionBootstrapEmissionGate $emissionGate,
         private readonly SessionHistoryProvider $history,
+        private readonly DeferredSubagentBatchRepository $subagentCalls,
+        private readonly DeferredSubagentBatchProgressSnapshotFactory $subagentProgress,
+        private readonly SubagentProgressDisplayFormatter $subagentProgressFormatter,
     ) {
     }
 
@@ -110,7 +120,7 @@ final class SessionBootstrapProducer
                 unset($resume['selected_prompt_turn_no']);
             }
 
-            return $this->spools->seal($runId, $cut['sequence'], $cut['end_offset'], $cut['anchor'], $this->blocks,
+            return $this->spools->seal($runId, $cut['sequence'], $cut['end_offset'], $cut['anchor'], $this->withRunningSubagents($runId),
                 ['status' => $state->status->value, 'model' => $state->model, 'turn_no' => $state->turnNo] + $resume);
         } finally {
             $this->release();
@@ -124,5 +134,36 @@ final class SessionBootstrapProducer
         $this->blocks = [];
         $this->projectionFailure = null;
         $this->resume = null;
+    }
+
+    /**
+     * The progress of a running subagent call is not stored, and an attaching screen drops the update sent at
+     * start-up. A settled call keeps the card of its own result, whatever its child did later.
+     *
+     * @return list<TranscriptBlock>
+     */
+    private function withRunningSubagents(string $runId): array
+    {
+        $blocks = $this->blocks;
+        try {
+            foreach ($blocks as $index => $block) {
+                if (!$block->streaming || TranscriptBlockKindEnum::ToolResult !== $block->kind || !\in_array($block->meta['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)) {
+                    continue;
+                }
+                $call = $this->subagentCalls->findByParentRunAndToolCall($runId, $block->meta['tool_call_id']);
+                if (null !== $call?->child && DeferredSubagentBatchLaunchStatusEnum::Launched === $call->launchStatus) {
+                    $progress = $this->subagentProgress->build($call);
+                    $blocks[$index] = $block->with(text: $this->subagentProgressFormatter->format($progress), meta: ['subagent_progress' => $progress] + $block->meta);
+                }
+            }
+
+            // The view was cut to its budget without the snapshots.
+            return $blocks === $this->blocks ? $blocks : $this->coordinator->boundDisplay($blocks);
+        } catch (\Throwable $exception) {
+            // Without the snapshots the cards wait for the next event of their child. That never stops an attach.
+            $this->logger->warning('session.bootstrap.subagent_progress_failed', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.subagent_progress_failed', 'exception_class' => $exception::class, 'exception_message' => $exception->getMessage()]);
+
+            return $this->blocks;
+        }
     }
 }
