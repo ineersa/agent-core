@@ -247,10 +247,9 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
 
             $exitCode = $process->getExitCode();
             $this->drainAndClearStderr($key, $process);
-            $stdout = $this->drainStdout($process);
-            if ('' !== $stdout) {
-                $this->exitedStdout[$key] = ($this->exitedStdout[$key] ?? '').$stdout;
-            }
+            // The newline ends a line the process left unfinished, also one already
+            // read, so it cannot join the first line of the replacement.
+            $this->exitedStdout[$key] = ($this->exitedStdout[$key] ?? '').$this->drainStdout($process)."\n";
             $stderr = $this->stderrTails[$key] ?? '';
             if ('' === $stderr) {
                 $stderr = $process->getErrorOutput();

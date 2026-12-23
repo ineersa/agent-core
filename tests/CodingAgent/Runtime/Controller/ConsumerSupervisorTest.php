@@ -240,14 +240,38 @@ final class ConsumerSupervisorTest extends TestCase
                 $this->getConsumerProcess($supervisor, 'run_control#0')->wait();
             }
 
-            $delivered = [];
-            for ($poll = 0; $poll < 2; ++$poll) {
-                foreach ($supervisor->readIncrementalStdoutByConsumer() as $key => $chunk) {
-                    $delivered[] = [$key, $chunk];
-                }
-            }
+            $output = $this->readStdout($supervisor, 'run_control#0').$this->readStdout($supervisor, 'run_control#0');
 
-            $this->assertSame([['run_control#0', "first\nlast\n"]], $delivered);
+            // A blank line may end the exited worker's stream; readers skip it.
+            $this->assertSame(['first', 'last'], array_values(array_filter(explode("\n", $output))));
+        } finally {
+            @unlink($argvFile);
+        }
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnfinishedLineOfAnExitedConsumerDoesNotJoinItsReplacementsOutput(bool $polledBeforeSupervise): void
+    {
+        $argvFile = tempnam(sys_get_temp_dir(), 'hatfield-consumer-argv-');
+        $this->assertNotFalse($argvFile);
+
+        try {
+            $supervisor = $this->createSupervisor($argvFile);
+            $consumers = new \ReflectionProperty(ConsumerSupervisor::class, 'consumers');
+            $exited = new Process([\PHP_BINARY, '-r', 'echo "whole\nunfin";']);
+            $exited->run();
+            $consumers->setValue($supervisor, ['run_control#0' => $exited]);
+
+            $output = $polledBeforeSupervise ? $this->readStdout($supervisor, 'run_control#0') : '';
+            $supervisor->supervise();
+            $this->getConsumerProcess($supervisor, 'run_control#0')->wait();
+            $replacement = new Process([\PHP_BINARY, '-r', 'echo "replacement\n";']);
+            $replacement->run();
+            $consumers->setValue($supervisor, ['run_control#0' => $replacement]);
+            $output .= $this->readStdout($supervisor, 'run_control#0');
+
+            $this->assertSame(['whole', 'unfin', 'replacement'], array_values(array_filter(explode("\n", $output))));
         } finally {
             @unlink($argvFile);
         }
@@ -508,6 +532,17 @@ PHP;
             $supervisor->shutdownUntil(microtime(true));
             TestDirectoryIsolation::removeDirectory($directory);
         }
+    }
+
+    private function readStdout(ConsumerSupervisor $supervisor, string $expectedKey): string
+    {
+        $output = '';
+        foreach ($supervisor->readIncrementalStdoutByConsumer() as $key => $chunk) {
+            $this->assertSame($expectedKey, $key);
+            $output .= $chunk;
+        }
+
+        return $output;
     }
 
     private function createSupervisor(string $argvCaptureFile, int $exitCode = 0): ConsumerSupervisor

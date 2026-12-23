@@ -8,8 +8,10 @@ use Ineersa\AgentCore\Application\Handler\AdvanceRunCoordinationFactory;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandlerLogComponentInterface;
+use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
+use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
@@ -35,6 +37,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
     public function __construct(
         private CompactionServiceInterface $compactionService,
         private EventFactory $eventFactory,
+        private CommandStoreInterface $commandStore,
         private LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -245,8 +248,8 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
         // been requested.  After-turn maintenance and manual /compact must
         // NOT auto-continue — the run is already terminal and the user is
         // expected to follow-up manually.
-        // An ended run is still woken: a message queued during compaction has
-        // no other trigger, and the wake is a no-op when the mailbox is empty.
+        // An ended run is still woken when a message was queued during
+        // compaction: nothing else drains it.
         $effects = [];
         $postCommitActions = [];
         if (RunStatus::Cancelling !== $state->status && $message->continueAfterCompaction) {
@@ -259,7 +262,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 idempotencyKey: hash('sha256', \sprintf('%s|advance|%d|%s', $runId, $state->turnNo, $continueStepId)),
             );
         } else {
-            $postCommitActions[] = AdvanceRunCoordinationFactory::create($runId, $state->turnNo, 'post-compaction-advance');
+            $postCommitActions = $this->wakeForQueuedMessages($state);
         }
 
         return new HandlerResult(
@@ -268,6 +271,18 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
             effects: $effects,
             postCommitActions: $postCommitActions,
         );
+    }
+
+    /**
+     * Commands are queued under the run lock this handler holds, so none can be missed.
+     * An empty mailbox must not advance: that discards the turns behind a history selection.
+     *
+     * @return list<DispatchCoordinationMessageDTO>
+     */
+    private function wakeForQueuedMessages(RunState $state): array
+    {
+        return 0 === $this->commandStore->countPending($state->runId) ? []
+            : [AdvanceRunCoordinationFactory::create($state->runId, $state->turnNo, 'post-compaction-advance')];
     }
 
     /**
@@ -328,8 +343,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
 
         $events = $this->eventFactory->eventsFromSpecs($runId, $state->turnNo, $state->lastSeq + 1, $specs);
 
-        $postCommitActions = RunStatus::Running === $finalStatus ? []
-            : [AdvanceRunCoordinationFactory::create($runId, $state->turnNo, 'post-compaction-advance')];
+        $postCommitActions = RunStatus::Running === $finalStatus ? [] : $this->wakeForQueuedMessages($state);
 
         return new HandlerResult(
             nextState: $state->with([
