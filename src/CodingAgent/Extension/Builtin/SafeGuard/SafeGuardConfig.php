@@ -70,7 +70,7 @@ final readonly class SafeGuardConfig
     ];
 
     /**
-     * @param list<string> $allowCommandPatterns     Command substrings that bypass destructive/dangerous checks
+     * @param list<string> $allowCommandPatterns     Command substrings; each exempts only the commands of a command line that it touches, never sudo
      * @param list<string> $allowWriteOutsideCwd     Absolute paths where writes outside CWD are always allowed
      * @param list<string> $protectedReadPatterns    Effective protected read patterns (defaults + YAML patterns)
      * @param list<string> $dangerousCommandPatterns Extra command substrings to treat as dangerous (added to built-ins)

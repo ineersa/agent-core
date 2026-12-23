@@ -5,8 +5,30 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Changed
+
+- **A SafeGuard `allow_command_patterns` entry no longer covers a whole chained
+  command.** It exempts only the command it matches, so with `git status` allowed,
+  `git status && rm -rf build` now asks. If you relied on one entry for a chain, add
+  an entry per command or one that contains the whole chain; see
+  [allowlist entries](docs/approvals.md#allowlist-entries).
+
 ### Fixed
 
+- `sudo` is refused even when a SafeGuard allowlist entry matches the command.
+- Viewing an image no longer hangs when the image cache cannot be written or no
+  size fits the provider limit. The original file is used, with a warning.
+- A broken `~/.hatfield/ai-catalog.yaml` is no longer ignored in silence and then
+  overwritten. Hatfield starts with the bundled catalog and shows the reason in the
+  startup header and the log; `hatfield providers:update` refuses to run and leaves
+  the file unchanged.
+- The system prompt and context no longer appear twice in the model's messages
+  after a session that only ran shell commands is resumed, prompted and reopened.
+- After a run failed in the middle of its tool calls, a reopened session no longer
+  adds the old tool results to a later batch.
+- A tool call with invalid arguments, or one cut off by the output limit, no longer
+  runs with empty arguments on OpenAI-compatible providers. The request is retried
+  and the cause is shown.
 - A subagent call sent to the background with Ctrl+B keeps its deadline when the
   tool worker crashed just before. Until now its child could run past the deadline
   until the session was opened again.

@@ -46,7 +46,9 @@ settings (`enabled`, `api_key`). Favorites (`ai.favorite_models`) only sort the 
 
 ## `hatfield providers:update`
 
-1. Ensures `~/.hatfield/ai-catalog.yaml` exists (bootstrap copy if missing).
+1. Ensures `~/.hatfield/ai-catalog.yaml` exists (bootstrap copy if missing). A
+   [broken copy](#broken-user-catalog) is reported and left unchanged, and the
+   command fails (exit 1).
 2. **Rebase** onto the bundled default: shared providers take the default’s
    connection fields and model list; model ids that exist only in your copy are
    kept; providers that exist only in your copy are kept whole. Version becomes
@@ -80,6 +82,20 @@ copy, the TUI startup loaded-resources header shows:
 
 Press Ctrl+R to expand the loaded-resources detail. Resolve by running the
 command (rebases + syncs, then clears the skew).
+
+## Broken user catalog
+
+When `~/.hatfield/ai-catalog.yaml` exists but cannot be read, is empty, is not
+valid YAML or has no `providers` mapping, Hatfield starts with the bundled catalog.
+Models you added by hand are missing until the file is correct again. The reason,
+with the parser's message, is logged as a warning and shown in the startup header:
+
+```text
+⚠ AI Catalog: using the bundled catalog — <home>/.hatfield/ai-catalog.yaml is broken: Malformed inline YAML string at line 4.
+```
+
+Hatfield never overwrites a broken file. Correct it, or delete it to start again
+from the bundled catalog.
 
 ## Interactive enablement
 

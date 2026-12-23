@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -77,8 +78,26 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $this->assertSame(RunStatus::Running, $product->status);
     }
 
+    public function testRunStartedMessagesReplaceTheRefreshedContextOfAShellOnlySession(): void
+    {
+        $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('shell only presentation');
+        $events = self::getContainer()->get(EventStoreInterface::class);
+        $context = [$this->message('system', 'system prompt'), $this->message('user-context', 'instructions', ['source' => 'agents_context'])];
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'context_refreshed', ['messages' => $context]));
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['messages' => []]]));
+        $this->assertSame(2, self::getContainer()->get(RunPresentationReader::class)->read($run, 2, 240)?->messageCount);
+        PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['messages' => [...$context, $this->message('user', 'hello')]]]));
+
+        $execution = self::getContainer()->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState;
+        $product = self::getContainer()->get(RunPresentationReader::class)->read($run, 2, 240);
+
+        $this->assertCount(3, $execution->messages);
+        $this->assertSame(3, $product->messageCount);
+        $this->assertSame(1, $product->eligibleMessageCount);
+    }
+
     #[DataProvider('terminalEvents')]
-    public function testTerminalPresentationPreservesExecutionReplayAccumulators(string $type, array $payload, RunStatus $status): void
+    public function testResultsOfAnUncommittedBatchStayUntilTheNextAssistantMessage(string $type, array $payload, RunStatus $status): void
     {
         $run = self::getContainer()->get(HatfieldSessionStore::class)->createSession('terminal presentation');
         $events = self::getContainer()->get(EventStoreInterface::class);
@@ -107,8 +126,9 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         $this->assertSame(\count($execution->messages), $product->messageCount);
         $this->assertSame('Partial work', $product->assistantExcerpt);
 
-        // Execution replay retains the completed-result accumulator across a
-        // terminal event. Presentation must preserve this inherited count quirk.
+        // Repair may still commit the old batch, so the terminal event keeps its
+        // results. The next assistant message ends that batch, and committing
+        // the new one must not add them.
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'turn_advanced', ['turn_no' => 1, 'step_id' => 'new-step']));
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'agent_command_applied', ['kind' => 'follow_up', 'message' => $this->message('user', 'Continue')]));
         $next = $this->message('assistant', 'New work');
@@ -118,11 +138,12 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 1, 'tool_batch_committed'));
         $resumedExecution = self::getContainer()->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($run), $run)->rebuiltState;
         $this->assertNotNull($resumedExecution);
-        $this->assertCount(5, $resumedExecution->messages);
+        $this->assertCount(4, $resumedExecution->messages);
+        $this->assertSame(['new_call'], array_values(array_filter(array_map(static fn (AgentMessage $message): ?string => $message->toolCallId, $resumedExecution->messages))));
         $this->assertSame([], $resumedExecution->pendingToolCalls);
         $resumed = $reader->read($run, 0, 800);
         $this->assertNotNull($resumed);
-        $this->assertSame(5, $resumed->messageCount);
+        $this->assertSame(4, $resumed->messageCount);
         $this->assertSame(0, $resumed->pendingToolCallCount);
         $this->assertSame(\count($resumedExecution->messages), $resumed->messageCount);
         $this->assertSame(\count($resumedExecution->pendingToolCalls), $resumed->pendingToolCallCount);
@@ -142,7 +163,7 @@ final class RunPresentationReaderTest extends IsolatedKernelTestCase
         // Physical archive fixtures do not need live runtime event publication.
         $events = self::getContainer()->get(SessionRunEventStore::class);
         for ($i = 0; $i < 12; ++$i) {
-            PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'run_started', ['payload' => ['messages' => [$this->message('user', str_repeat('x', 1024 * 1024))]]]));
+            PreparedEventStoreSeeder::append($events, RunEvent::forAppend($run, 0, 'agent_command_applied', ['kind' => 'follow_up', 'message' => $this->message('user', str_repeat('x', 1024 * 1024))]));
         }
         $cut = $events->latestSequenceFor($run);
         self::getContainer()->get(RunOperationalProjectionRepository::class)->replace(new RunState(runId: $run, status: RunStatus::Completed, lastSeq: $cut));

@@ -11,7 +11,6 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmCancelAwareHttpClient;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmHttpClientOptions;
 use Ineersa\Platform\Bridge\Generic\DurableResultConverter;
-use Psr\Log\LoggerInterface;
 use Symfony\AI\Platform\Bridge\Generic\Completions\ModelClient as GenericCompletionsModelClient;
 use Symfony\AI\Platform\Bridge\Generic\CompletionsModel;
 use Symfony\AI\Platform\Bridge\Generic\Embeddings\ModelClient as GenericEmbeddingsModelClient;
@@ -45,7 +44,6 @@ class SymfonyAiProviderFactory
         private readonly AppConfig $appConfig,
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly iterable $builders = [],
-        private readonly ?LoggerInterface $logger = null,
         private readonly ?HttpClientInterface $httpClient = null,
     ) {
     }
@@ -150,7 +148,6 @@ class SymfonyAiProviderFactory
             );
             $resultConverters[] = new DurableResultConverter(
                 onStreamEvent: $this->buildCaptureListener($provider->id),
-                logger: $this->logger,
             );
         }
 
