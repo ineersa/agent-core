@@ -63,12 +63,14 @@ final class SessionCatalogRecoveryService
             return;
         }
 
+        error_clear_last();
         $entries = @scandir($sessionsDir);
         if (false === $entries) {
             $this->logger->warning('session_catalog_recovery.scan_failed', [
                 'component' => 'session_catalog_recovery',
                 'event_type' => 'session_catalog_recovery.scan_failed',
                 'reason' => 'scandir_failed',
+                'error' => error_get_last()['message'] ?? null,
             ]);
 
             return;

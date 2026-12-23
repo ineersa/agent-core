@@ -9,6 +9,8 @@ use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\CodingAgent\Tool\Arguments\WriteFileArgumentsDTO;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 
 use function Amp\delay;
 
@@ -61,15 +63,18 @@ final class WriteFileTool implements HatfieldToolProviderInterface
             }
 
             // Create parent directories if they do not exist.
-            // If the parent path is an existing file, mkdir will fail silently
-            // and opening the target below will produce the error.
-            @mkdir(\dirname($resolvedPath), recursive: true);
+            try {
+                (new Filesystem())->mkdir(\dirname($resolvedPath));
+            } catch (IOException $exception) {
+                throw new ToolCallException(\sprintf('Failed to write file "%s": %s', $resolvedPath, $exception->getMessage()), retryable: true, hint: 'Check file permissions and available disk space.', previous: $exception);
+            }
 
             // Nontruncating open preserves the inode and existing bytes while
             // another Fiber or process owns the target-file lock.
+            error_clear_last();
             $stream = @fopen($resolvedPath, 'cb');
             if (false === $stream) {
-                throw new ToolCallException(\sprintf('Failed to write file "%s".', $resolvedPath), retryable: true, hint: 'Check file permissions and available disk space.');
+                throw new ToolCallException(rtrim(\sprintf('Failed to write file "%s": %s', $resolvedPath, error_get_last()['message'] ?? ''), ': '), retryable: true, hint: 'Check file permissions and available disk space.');
             }
             $acquired = false;
             try {
@@ -86,9 +91,10 @@ final class WriteFileTool implements HatfieldToolProviderInterface
                 $this->toolRuntime->checkpoint();
 
                 // Do not yield or check cancellation during mutation.
+                error_clear_last();
                 $bytesWritten = '' === $content ? 0 : @fwrite($stream, $content);
                 if (false === $bytesWritten || $bytesWritten !== \strlen($content) || !@ftruncate($stream, $bytesWritten) || !fflush($stream)) {
-                    throw new ToolCallException(\sprintf('Failed to write file "%s" (%d of %d bytes).', $resolvedPath, false === $bytesWritten ? 0 : $bytesWritten, \strlen($content)), retryable: true, hint: 'Check file permissions and available disk space.');
+                    throw new ToolCallException(rtrim(\sprintf('Failed to write file "%s" (%d of %d bytes): %s', $resolvedPath, false === $bytesWritten ? 0 : $bytesWritten, \strlen($content), error_get_last()['message'] ?? ''), ': '), retryable: true, hint: 'Check file permissions and available disk space.');
                 }
 
                 return \sprintf('Successfully wrote %d bytes to %s', $bytesWritten, $resolvedPath);

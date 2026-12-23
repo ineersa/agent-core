@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\Mcp\Catalog;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\CodingAgent\Utility\AtomicFileWriterException;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Encoder\JsonDecode;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\NotEncodableValueException;
@@ -48,7 +50,7 @@ final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterfa
 
             AtomicFileWriter::write($targetPath, $json);
         } catch (AtomicFileWriterException $exception) {
-            throw new \RuntimeException('rename' === $exception->stage ? \sprintf('Failed to atomic-rename MCP catalog for run "%s".', $runId) : \sprintf('Failed to write MCP catalog for run "%s".', $runId), previous: $exception);
+            throw new \RuntimeException(\sprintf('rename' === $exception->stage ? 'Failed to atomic-rename MCP catalog for run "%s": %s' : 'Failed to write MCP catalog for run "%s": %s', $runId, $exception->getMessage()), previous: $exception);
         }
     }
 
@@ -57,8 +59,23 @@ final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterfa
         $this->sanitizeRunId($runId);
         $path = $this->sessionDir($runId).'/mcp-tools.json';
 
-        $content = @file_get_contents($path);
-        if (false === $content) {
+        if (!is_file($path)) {
+            return null;
+        }
+
+        try {
+            $content = (new Filesystem())->readFile($path);
+        } catch (IOException $exception) {
+            // Like a corrupt catalog: the run goes on without it until discovery writes it again.
+            $this->logger?->warning('MCP catalog could not be read — treating as missing catalog.', [
+                'component' => 'mcp',
+                'event_type' => 'mcp.catalog.read_failed',
+                'run_id' => $runId,
+                'session_id' => $runId,
+                'path' => $path,
+                'error_message' => $exception->getMessage(),
+            ]);
+
             return null;
         }
 

@@ -107,6 +107,33 @@ final class AgentArtifactRegistryTest extends TestCase
         $this->assertTrue($this->registry->belongsToCurrentParentLifetime('parent', 'agent_1'));
     }
 
+    public function testLifetimesThatCannotBeReadAreLoggedWithTheReasonAndKept(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $this->registry->bindToCurrentParentLifetime('parent', 'agent_1');
+        $path = $this->pathResolver->resolveArtifactsBasePath('parent').'/lifetimes.json';
+        $before = file_get_contents($path);
+        chmod($path, 0);
+
+        $this->assertFalse($this->registry->belongsToCurrentParentLifetime('parent', 'agent_1'));
+        $this->registry->beginParentLifetime('parent');
+        try {
+            $this->registry->bindToCurrentParentLifetime('parent', 'agent_2');
+            $this->fail('A child that cannot be bound must not start.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Permission denied', $exception->getMessage());
+        }
+
+        chmod($path, 0600);
+        $this->assertSame($before, file_get_contents($path));
+        $this->assertCount(2, $this->logger->records);
+        foreach ($this->logger->records as $record) {
+            $this->assertStringContainsString('Permission denied', $record['context']['error']);
+        }
+    }
+
     public function testResolveArtifactsBasePath(): void
     {
         $parentRunId = 'parent-'.bin2hex(random_bytes(4));

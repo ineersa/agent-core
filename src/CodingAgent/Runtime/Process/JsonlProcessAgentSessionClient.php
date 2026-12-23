@@ -1119,7 +1119,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
         $line = JsonlCodec::encodeCommand($command);
         if (!JsonlCodec::write($this->pipes[0], $line)) {
-            throw new RuntimeTransportException('Failed to write command to controller stdin. '.$this->diagnosticOutput());
+            throw new RuntimeTransportException(rtrim('Failed to write command to controller stdin: '.(error_get_last()['message'] ?? ''), ': ').'. '.$this->diagnosticOutput());
         }
 
         fflush($this->pipes[0]);

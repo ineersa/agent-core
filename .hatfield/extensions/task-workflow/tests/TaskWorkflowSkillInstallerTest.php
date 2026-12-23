@@ -83,6 +83,26 @@ final class TaskWorkflowSkillInstallerTest extends TestCase
     }
 
     #[Test]
+    public function keepsAnInstalledSkillThatCannotBeRead(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $dest = $this->destinationDir();
+        TestDirectoryIsolation::ensureDirectory($dest);
+        $this->assertStringStartsWith(realpath($this->root).'/', realpath($dest).'/');
+        file_put_contents($dest.'/SKILL.md', 'local edits');
+        chmod($dest.'/SKILL.md', 0);
+        $logger = new TestLogger();
+
+        (new TaskWorkflowSkillInstaller($this->projectDir, $this->packageRoot, $logger))->install();
+
+        chmod($dest.'/SKILL.md', 0600);
+        $this->assertSame('local edits', file_get_contents($dest.'/SKILL.md'));
+        $this->assertStringContainsString('Permission denied', $logger->records[0]['context']['error']);
+    }
+
+    #[Test]
     public function userScopedPackageInstallsSelfContainedGuideAndTemplates(): void
     {
         $package = $this->root.'/user/.hatfield/extensions/vendor/ineersa/hatfield-ext-task-workflow';
