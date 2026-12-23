@@ -108,6 +108,31 @@ final class ConsoleEntrypointUxTest extends TestCase
         $this->assertStringContainsString('ChatGPT is not connected. Run auth:chatgpt login.', $output);
     }
 
+    /** The catalog warning is logged while the configuration the log handler depends on is still being built. */
+    #[Test]
+    public function brokenUserAiCatalogIsLoggedWithoutBreakingTheCommand(): void
+    {
+        $catalogPath = $this->projectDir.'/home/.hatfield/ai-catalog.yaml';
+        TestDirectoryIsolation::ensureDirectory(\dirname($catalogPath));
+        file_put_contents($catalogPath, "version: 1\nproviders:\n    zai: {label: [\n");
+
+        $process = $this->runConsole(['auth:chatgpt', 'refresh', '--no-interaction']);
+
+        $output = $process->getOutput().$process->getErrorOutput();
+        $this->assertStringContainsString('ChatGPT is not connected. Run auth:chatgpt login.', $output);
+        $logs = glob($this->projectDir.'/.hatfield/logs/agent-*.log') ?: [];
+        $this->assertCount(1, $logs, $output);
+        $log = (string) file_get_contents($logs[0]);
+        $this->assertSame(1, substr_count($log, 'ai_catalog.user_copy_invalid'), $log);
+        $this->assertStringContainsString('Malformed inline YAML string', $log);
+
+        $update = $this->runConsole(['providers:update', '--no-interaction']);
+
+        $this->assertSame(1, $update->getExitCode(), $update->getErrorOutput().$update->getOutput());
+        $this->assertStringContainsString('MalformedinlineYAMLstring', (string) preg_replace('/\s+/', '', $update->getOutput()));
+        $this->assertStringEqualsFile($catalogPath, "version: 1\nproviders:\n    zai: {label: [\n");
+    }
+
     #[Test]
     public function obsoleteCodexCommandIsNotRegistered(): void
     {

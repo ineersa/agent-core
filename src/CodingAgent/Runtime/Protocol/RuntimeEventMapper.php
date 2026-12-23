@@ -760,13 +760,15 @@ final class RuntimeEventMapper
         $p = $runEvent->payload;
         $reason = (string) ($p['reason'] ?? 'Compaction failed.');
 
-        // Map internal reason strings to user-friendly messages.
-        // Wording mirrors CompactRunHandler::failureReasonToMessage()
+        // The handlers write the text for the user into message. Events
+        // without one get the text of their internal reason string, whose
+        // wording mirrors CompactRunHandler::failureReasonToMessage()
         // for prep-not-ready structural failures.
         //
         // model_error prefers the sanitised user_message from the error
         // classifier (produced by CompactionStepResultHandler).
-        $userMessage = match ($reason) {
+        $message = \is_string($p['message'] ?? null) ? trim($p['message']) : '';
+        $userMessage = '' !== $message && 'model_error' !== $reason ? $message : match ($reason) {
             'too_few_messages' => 'Compaction failed: there are not enough messages to compact.',
             'below_keep_recent_tokens' => 'Compaction failed: there is no older context outside the retained tail to summarize.',
             'no_boundary' => 'Compaction failed: could not determine a boundary for the retained tail.',

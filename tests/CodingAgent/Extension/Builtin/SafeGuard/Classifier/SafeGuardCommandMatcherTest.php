@@ -173,19 +173,23 @@ final class SafeGuardCommandMatcherTest extends TestCase
 
     // ── Allowlist ──
 
+    /** @param list<string> $allowed */
     #[DataProvider('allowlistProvider')]
-    public function testAllowlist(array $allowed, string $command, bool $expected): void
+    public function testWithoutAllowedCommands(array $allowed, string $command, string $expected): void
     {
-        $this->assertSame($expected, $this->matcher->isCommandAllowed($allowed, $command));
+        $this->assertSame($expected, $this->matcher->withoutAllowedCommands($allowed, $command));
     }
 
-    /** @return iterable<string, array{list<string>, string, bool}> */
+    /** @return iterable<string, array{list<string>, string, string}> */
     public static function allowlistProvider(): iterable
     {
-        yield 'bypass destructive' => [['rm -rf'], 'rm -rf /tmp/safe', true];
-        yield 'substring match' => [['rm'], 'rm -rf /tmp/safe', true];
-        yield 'unrelated' => [['ls'], 'rm -rf /tmp', false];
-        yield 'case insensitive' => [['RM'], 'rm file', true];
+        yield 'whole command' => [['rm -rf'], 'rm -rf /tmp/safe', ';'];
+        yield 'substring match' => [['rm'], 'rm -rf /tmp/safe', ';'];
+        yield 'unrelated' => [['ls'], 'rm -rf /tmp', 'rm -rf /tmp'];
+        yield 'case insensitive' => [['RM'], 'rm file', ';'];
+        yield 'separators stay' => [['git status'], 'a; git status && b', 'a;;&& b'];
+        yield 'regex characters are literal' => [['a.b'], 'axb', 'axb'];
+        yield 'empty' => [['', ' '], 'rm file', 'rm file'];
     }
 
     // ── Safe commands ──

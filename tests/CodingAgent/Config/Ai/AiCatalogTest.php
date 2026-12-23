@@ -10,6 +10,7 @@ use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class AiCatalogTest extends TestCase
@@ -234,14 +235,72 @@ YAML);
         $this->assertSame([], $go->models['longcat-2.5-preview-free']->thinkingLevelMap);
     }
 
-    public function testCorruptUserCopyFallsBackToBundled(): void
+    #[DataProvider('brokenCatalogProvider')]
+    public function testBrokenUserCopyFallsBackToBundledWithReasonAndStaysUnchanged(string $contents, string $reason): void
     {
+        $userPath = $this->homeDir.'/.hatfield/ai-catalog.yaml';
         TestDirectoryIsolation::ensureDirectory($this->homeDir.'/.hatfield');
-        file_put_contents($this->homeDir.'/.hatfield/ai-catalog.yaml', '{not: yaml: [');
+        file_put_contents($userPath, $contents);
+        $catalog = $this->catalog();
 
-        $ai = AiConfig::fromArray($this->catalog()->loadProviders()['ai']);
+        $ai = AiConfig::fromArray($catalog->loadProviders()['ai']);
+
         $this->assertSame(1000000, $ai->providers['zai']->models['glm-5.3']->contextWindow);
         $this->assertSame('https://api.z.ai/api/coding/paas/v4', $ai->providers['zai']->baseUrl);
+        $this->assertStringEqualsFile($userPath, $contents);
+        $this->assertStringContainsString($userPath, (string) $catalog->userCatalogError());
+        $this->assertStringContainsString($reason, (string) $catalog->userCatalogError());
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function brokenCatalogProvider(): iterable
+    {
+        yield 'YAML error' => ["version: 1\nproviders:\n    zai: {label: [\n", 'Malformed inline YAML string'];
+        yield 'not a mapping' => ["just text\n", 'not a mapping'];
+        yield 'missing providers' => ["version: 1\n", '"providers"'];
+        yield 'providers not a mapping' => ["version: 1\nproviders: none\n", '"providers"'];
+        yield 'blank' => [" \n", 'empty'];
+    }
+
+    public function testUnreadableUserCopyIsReportedAndNotReplaced(): void
+    {
+        $userPath = $this->homeDir.'/.hatfield/ai-catalog.yaml';
+        TestDirectoryIsolation::ensureDirectory($this->homeDir.'/.hatfield');
+        file_put_contents($userPath, "version: 1\nproviders: {mine: {}}\n");
+        chmod($userPath, 0o000);
+        if (is_readable($userPath)) {
+            $this->markTestSkipped('File permissions do not restrict this user.');
+        }
+
+        $catalog = $this->catalog();
+        $this->assertArrayHasKey('zai', $catalog->loadProviders()['ai']['providers']);
+        $this->assertStringContainsString('Permission denied', (string) $catalog->userCatalogError());
+
+        chmod($userPath, 0o600);
+        $this->assertStringEqualsFile($userPath, "version: 1\nproviders: {mine: {}}\n");
+    }
+
+    public function testBrokenBundledCatalogDoesNotDisableAValidUserCopy(): void
+    {
+        $this->catalog()->ensureUserCatalog();
+        file_put_contents($this->catalogPath, "version: 3\nproviders:\n    zai: {label: [\n");
+        $logger = new TestLogger();
+        $catalog = $this->catalog($logger);
+
+        $this->assertArrayHasKey('zai', $catalog->loadProviders()['ai']['providers']);
+        $this->assertNull($catalog->userCatalogError());
+        $this->assertFalse($catalog->isBundledNewerThanUser());
+        $this->assertStringContainsString($this->catalogPath, $logger->records[0]['message']);
+        $this->assertStringContainsString('Malformed inline YAML string', $logger->records[0]['message']);
+    }
+
+    public function testMissingUserCopyIsNotAnError(): void
+    {
+        $catalog = new AiCatalog($this->catalogPath, $this->homeDir, bootstrapUserCatalog: false);
+
+        $this->assertArrayHasKey('zai', $catalog->loadProviders()['ai']['providers']);
+        $this->assertNull($catalog->userCatalogError());
+        $this->assertNull($catalog->readUserCatalog());
     }
 
     public function testBundledNewerThanUserLogsWarning(): void

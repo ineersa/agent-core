@@ -4,19 +4,31 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Application\Pipeline;
 
+use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
+use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
+use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
+use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Command\PendingCommand;
+use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
+use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
 use Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 /**
  * Contract tests for {@see CompactionStepResultHandler}.
@@ -46,7 +58,7 @@ final class CompactionStepResultHandlerTest extends TestCase
 
         $fakeService = $this->stubCompactionService($compactedMessages);
 
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -92,7 +104,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 5, activeStepId: 'step-1');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -136,7 +148,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 5, activeStepId: 'step-1');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -181,7 +193,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 5, activeStepId: 'step-5');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -218,7 +230,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 10, activeStepId: 'step-5');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -269,7 +281,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$retained];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -332,7 +344,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$retained];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -392,7 +404,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$retained];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -445,7 +457,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$retained];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -494,7 +506,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $state = $this->createRunState($originalMessages, turnNo: 5, activeStepId: 'step-1');
 
         $fakeService = $this->createNoOpStub();
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -549,7 +561,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$originalMessages];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -600,7 +612,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$originalMessages];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -650,7 +662,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$originalMessages];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -696,7 +708,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             $this->assistantMsg('a'),
         ], activeStepId: 'step-1');
 
-        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -741,7 +753,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             $this->assistantMsg('a'),
         ], activeStepId: 'step-1');
 
-        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -793,7 +805,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             currentOperation: new CurrentOperationDTO(5, 'step-1', 1, 'key-1'),
             model: 'test-model');
 
-        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -854,7 +866,7 @@ final class CompactionStepResultHandlerTest extends TestCase
     {
         $state = $this->createRunState([$this->userMsg('hi')], turnNo: 5, activeStepId: 'step-1');
 
-        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -905,7 +917,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             messages: [$this->userMsg('q')],
             model: 'test-model');
 
-        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->createNoOpStub(), new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -987,7 +999,7 @@ final class CompactionStepResultHandlerTest extends TestCase
         $compactedMessages = [$summaryMsg, ...$retained];
 
         $fakeService = $this->stubCompactionService($compactedMessages);
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -1081,7 +1093,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             tokenEstimateAfter: 100,
         );
 
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -1163,7 +1175,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             tokenEstimateAfter: 51000,
         );
 
-        $handler = new CompactionStepResultHandler($fakeService, new EventFactory());
+        $handler = new CompactionStepResultHandler($fakeService, new EventFactory(), new InMemoryCommandStore());
 
         $result = $handler->handle(
             new CompactionStepResult(
@@ -1216,7 +1228,7 @@ final class CompactionStepResultHandlerTest extends TestCase
             currentOperation: new CurrentOperationDTO(5, 'step-1', 1, 'key-1'),
         );
         $summary = $this->userMsg('summary');
-        $handler = new CompactionStepResultHandler($this->stubCompactionService([$summary]), new EventFactory());
+        $handler = new CompactionStepResultHandler($this->stubCompactionService([$summary]), new EventFactory(), new InMemoryCommandStore());
         $matching = new CompactionStepResult(
             runId: 'run-1', turnNo: 5, stepId: 'step-1', attempt: 1, idempotencyKey: 'key-1',
             summaryText: 'summary', error: null, retainedTailMessages: [], messagesCompacted: 1,
@@ -1246,6 +1258,92 @@ final class CompactionStepResultHandlerTest extends TestCase
         $this->assertNull($completedRedelivery->nextState);
         $this->assertSame([], $completedRedelivery->events);
         $this->assertSame([], $completedRedelivery->effects);
+    }
+
+    /**
+     * A message queued while compaction runs waits for its end. When compaction
+     * ends the run, nothing else schedules the AdvanceRun that drains the mailbox.
+     */
+    #[TestWith([RunStatus::Compacting, 'Summary.', RunStatus::Completed])]
+    #[TestWith([RunStatus::Compacting, '', RunStatus::Completed])]
+    #[TestWith([RunStatus::Cancelling, 'Summary.', RunStatus::Cancelled])]
+    #[TestWith([RunStatus::Cancelling, '', RunStatus::Cancelled])]
+    public function testMessageQueuedDuringCompactionIsHandledWhenItEndsTheRun(RunStatus $status, string $summary, RunStatus $ended): void
+    {
+        $commands = new InMemoryCommandStore();
+        $commands->enqueue(new PendingCommand('run-1', CoreCommandKind::AppendMessage, 'queued', [
+            'message' => $this->userMsg('background job finished')->toArray(),
+        ]));
+
+        [$settled, $advanced] = $this->settleAndAdvance($status, $summary, $commands);
+
+        $this->assertSame($ended, $settled->status);
+        $this->assertSame(RunStatus::Running, $advanced?->nextState?->status);
+        $messages = $advanced->nextState->messages;
+        $this->assertSame('background job finished', $messages[array_key_last($messages)]->content[0]['text'] ?? null);
+        $this->assertCount(1, array_filter($advanced->effects, static fn (object $effect): bool => $effect instanceof ExecuteLlmStep));
+    }
+
+    #[TestWith([RunStatus::Compacting, 'Summary.'])]
+    #[TestWith([RunStatus::Compacting, ''])]
+    #[TestWith([RunStatus::Cancelling, 'Summary.'])]
+    #[TestWith([RunStatus::Cancelling, ''])]
+    public function testEndedRunStartsNoTurnWithoutAQueuedMessage(RunStatus $status, string $summary): void
+    {
+        [, $advanced] = $this->settleAndAdvance($status, $summary, new InMemoryCommandStore());
+
+        // Even an AdvanceRun that drains nothing discards history behind a selection made meanwhile.
+        $this->assertNull($advanced, 'No AdvanceRun may be scheduled for an empty mailbox.');
+    }
+
+    /**
+     * Settle a maintenance compaction, then handle the AdvanceRun it scheduled, if any.
+     *
+     * @return array{RunState, HandlerResult|null}
+     */
+    private function settleAndAdvance(RunStatus $status, string $summary, InMemoryCommandStore $commands): array
+    {
+        $messages = [$this->userMsg('old question'), $this->assistantMsg('old answer')];
+        $handler = new CompactionStepResultHandler($this->stubCompactionService([$this->userMsg('Summary.')]), new EventFactory(), $commands);
+        $settled = $handler->handle(
+            new CompactionStepResult(
+                runId: 'run-1',
+                turnNo: 5,
+                stepId: 'step-1',
+                attempt: 1,
+                idempotencyKey: 'key-1',
+                summaryText: $summary,
+                error: null,
+                retainedTailMessages: [],
+                messagesCompacted: 2,
+                messagesRetained: 0,
+                firstRetainedIndex: 0,
+                tokenEstimateBefore: 50000,
+                trigger: 'manual',
+                model: 'openai/gpt-4.1-mini',
+                modelOptions: [],
+            ),
+            $this->createCompactingState($messages, 'step-1')->with(['status' => $status]),
+        );
+        $this->assertNotNull($settled->nextState);
+
+        $advances = array_values(array_filter(
+            array_map(static fn (object $action): ?object => $action instanceof DispatchCoordinationMessageDTO ? $action->message : null, $settled->postCommitActions),
+            static fn (?object $message): bool => $message instanceof AdvanceRun,
+        ));
+        if ([] === $advances) {
+            return [$settled->nextState, null];
+        }
+        $this->assertCount(1, $advances);
+
+        $advanceHandler = new AdvanceRunHandler(
+            commandMailboxPolicy: new CommandMailboxPolicy($commands),
+            eventFactory: new EventFactory(),
+            tracer: new RunTracer(new NullLogger()),
+            preLlmCompactionGuard: $this->createStub(PreLlmCompactionGuardInterface::class),
+        );
+
+        return [$settled->nextState, $advanceHandler->handle($advances[0], $settled->nextState)];
     }
 
     /**

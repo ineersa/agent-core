@@ -472,6 +472,16 @@ JSON;
         }
     }
 
+    public function testACwdInAnotherUsersHomeIsAConfigurationErrorThatNamesTheServer(): void
+    {
+        file_put_contents($this->projectDir.'/.hatfield/mcp.json', '{"mcpServers":{"tools":{"command":"cmd","cwd":"~bob/tools"}}}');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/MCP server "tools".*~bob\/tools/');
+
+        $this->createLoader()->load();
+    }
+
     // ─── Relative cwd resolves against project directory ───
 
     public function testRelativeCwdResolvesAgainstProjectDir(): void

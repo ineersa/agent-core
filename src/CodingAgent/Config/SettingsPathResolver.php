@@ -11,7 +11,7 @@ use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
  *
  * Supported patterns:
  *  - %kernel.project_dir%  Replaced with the app installation directory
- *  - ~                     Replaced with home directory (via PathResolver)
+ *  - ~ and ~/...           Replaced with home directory; ~user is refused (by PathResolver)
  *  - relative paths        Resolved against $baseDir (via PathResolver)
  *
  * After placeholder expansion, final resolution (tilde, relative, absolute,
@@ -73,7 +73,7 @@ final class SettingsPathResolver
         // Expand tilde using our own home directory resolution.
         // We keep this in SettingsPathResolver rather than delegating
         // to PathResolver because tests control the homeDir explicitly.
-        if (str_starts_with($resolved, '~')) {
+        if ('~' === $resolved || str_starts_with($resolved, '~/')) {
             $resolved = $this->homeDir.substr($resolved, 1);
         }
 
@@ -81,7 +81,8 @@ final class SettingsPathResolver
         // This handles relative-path joining, dot-segment normalization,
         // null-byte rejection, and strict absolute-path detection.
         // PathResolver's own tilde expansion is bypassed by the manual
-        // expansion above.
+        // expansion above; it refuses ~user and takes names like ~.cache
+        // as relative paths.
         return PathResolver::resolve($resolved, $baseDir);
     }
 

@@ -30,7 +30,7 @@ Configure under `extensions.settings.safe_guard`:
 | Key | Meaning | Default |
 |---|---|---|
 | `tool_names.bash` / `write` / `edit` / `read` | Aliases matched by policy | Built-in names |
-| `allow_command_patterns` | Command substrings exempted from dangerous/destructive checks | `[]` |
+| `allow_command_patterns` | Command substrings exempted from dangerous/destructive checks; see [allowlist entries](#allowlist-entries) | `[]` |
 | `allow_write_outside_cwd` | Allowed absolute outside-workspace paths | `[]` |
 | `protected_read_patterns` | Additional protected-read patterns | `[]` |
 | `dangerous_command_patterns` | Additional dangerous-command substrings | `[]` |
@@ -39,6 +39,20 @@ Configure under `extensions.settings.safe_guard`:
 Protected secret-path defaults cannot be removed by YAML; patterns are additive.
 Keep exemptions narrow. Tool availability and approval policy are separate, and
 neither creates a sandbox.
+
+### Allowlist entries
+
+An `allow_command_patterns` entry is a literal substring; case and the amount of
+whitespace do not matter. It exempts only the command it matches, with all its
+arguments, not the rest of the command line. Commands are separated by `;`, `&`,
+`&&`, `|`, `||`, newlines, parentheses and command, process or
+function (`${ …; }`) substitution. With `git status` allowed,
+`git status && rm -rf build` still asks because of the `rm`.
+
+- To cover a chain, add one entry per command, or one entry that contains the
+  separators, such as `cd app && rm -rf build`.
+- Separators inside quotes count too, which can cause an additional prompt.
+- `sudo` anywhere in the command line is refused, even when an entry matches it.
 
 ### Approval prompts
 

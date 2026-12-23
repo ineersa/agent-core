@@ -10,7 +10,6 @@ use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\OpenCodeSessionHttpClient;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\ProjectedSymfonyModelCatalog;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\SymfonyAiProviderBuilderInterface;
 use Ineersa\Platform\Bridge\Generic\DurableResultConverter;
-use Psr\Log\LoggerInterface;
 use Symfony\AI\Platform\Bridge\Generic\Completions\ModelClient as CompletionsModelClient;
 use Symfony\AI\Platform\Bridge\Generic\CompletionsModel;
 use Symfony\AI\Platform\Bridge\OpenResponses\Factory as OpenResponsesFactory;
@@ -27,7 +26,6 @@ final readonly class OpenCodeGoSymfonyAiProviderBuilder implements SymfonyAiProv
 
     public function __construct(
         private EventDispatcherInterface $eventDispatcher,
-        private LoggerInterface $logger,
     ) {
     }
 
@@ -61,7 +59,7 @@ final readonly class OpenCodeGoSymfonyAiProviderBuilder implements SymfonyAiProv
                 $provider->completionsPath ?? '/chat/completions',
             )],
             // Go reports whole-request usage, including duplicate terminal reports.
-            [new DurableResultConverter(logger: $this->logger, cumulativeUsage: true)],
+            [new DurableResultConverter(cumulativeUsage: true)],
             new ProjectedSymfonyModelCatalog($completionsModels, CompletionsModel::class, $provider->id),
             null,
             $this->eventDispatcher,

@@ -23,7 +23,6 @@ use Ineersa\CodingAgent\Infrastructure\SymfonyAi\SymfonyAiProviderFactory;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\LoggerInterface;
 use Symfony\AI\Platform\Bridge\Generic\CompletionsModel;
 use Symfony\AI\Platform\Bridge\OpenResponses\ResponsesModel;
 use Symfony\AI\Platform\Message\Message;
@@ -188,7 +187,7 @@ final class SymfonyAiProviderFactoryTest extends TestCase
             $factory = new SymfonyAiProviderFactory(
                 $appConfig,
                 $eventDispatcher,
-                [new OpenCodeGoSymfonyAiProviderBuilder($eventDispatcher, $this->createStub(LoggerInterface::class))],
+                [new OpenCodeGoSymfonyAiProviderBuilder($eventDispatcher)],
                 httpClient: $http,
             );
             $provider = $factory->createProviders()['opencode-go'];
@@ -256,7 +255,7 @@ final class SymfonyAiProviderFactoryTest extends TestCase
         $factory = new SymfonyAiProviderFactory(
             new AppConfig(tui: new TuiConfig(theme: 'default'), logging: new LoggingConfig(), catalog: new HatfieldModelCatalog(new AiConfig(providers: ['test' => $config]))),
             $dispatcher,
-            [new OpenCodeGoSymfonyAiProviderBuilder($dispatcher, $this->createStub(LoggerInterface::class))],
+            [new OpenCodeGoSymfonyAiProviderBuilder($dispatcher)],
             httpClient: $http,
         );
         $provider = $factory->createProviders()['test'];

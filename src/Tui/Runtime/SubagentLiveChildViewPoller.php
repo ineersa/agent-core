@@ -124,7 +124,7 @@ final class SubagentLiveChildViewPoller
             return null;
         }
 
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
         if (($now - $live->childLastPoll) < self::POLL_INTERVAL) {
             return null;
         }
@@ -167,18 +167,17 @@ final class SubagentLiveChildViewPoller
                 throw $exception;
             }
 
+            // Copy back per event: a later failure must not lose what this event changed,
+            // and the partial changes of a failing event must not leak into the view.
+            $live->childActivity = $scratch->activity;
+            $live->childQueuedUserMessages = $scratch->queuedUserMessages;
+            $live->llmRetryWorkingMessage = $scratch->llmRetryWorkingMessage;
             if (0 !== $seq) {
                 $live->childLastSeq = $seq;
             }
             $changed = true;
         }
         $this->pendingEvents = [];
-
-        if ($changed) {
-            $live->childActivity = $scratch->activity;
-            $live->childQueuedUserMessages = $scratch->queuedUserMessages;
-            $live->llmRetryWorkingMessage = $scratch->llmRetryWorkingMessage;
-        }
 
         if (!$changed) {
             return null;

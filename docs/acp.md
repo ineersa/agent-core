@@ -110,6 +110,8 @@ does not resolve it.
 - What the runtime reports beside the conversation, such as a retried model request or a protocol
   error, is a `notice` for clients that advertise `session.notices`. Other clients get the same
   text as an agent message.
+- When `ai.default_model` is unavailable, a new session that uses the replacement says so in a
+  `warning` notice at its first prompt. One with a model from `--model` or the client's picker does not.
 
 Without `--temporary`, sessions created over ACP are ordinary stored sessions: the terminal can
 resume them later. A session that was never prompted is removed when the connection closes.

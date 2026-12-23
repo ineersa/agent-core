@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\Model\ImageCapabilityCheckerInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Message\ToolResultType;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor;
-use Ineersa\CodingAgent\Tool\ImageProcessing\RunVisionCheckService;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use League\MimeTypeDetection\FinfoMimeTypeDetector;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
@@ -45,7 +45,7 @@ final class ViewImageTool implements HatfieldToolProviderInterface
         private readonly ToolRuntime $toolRuntime,
         private readonly ImageToolConfig $config,
         private readonly StackToolExecutionContextAccessor $contextAccessor,
-        private readonly ?RunVisionCheckService $visionCheck = null,
+        private readonly ImageCapabilityCheckerInterface $imageCapabilityChecker,
         private readonly ?ImageAttachmentProcessor $processor = null,
     ) {
     }
@@ -64,11 +64,12 @@ final class ViewImageTool implements HatfieldToolProviderInterface
             $path = $arguments->path;
             $resolvedPath = PathResolver::resolve($path);
 
+            // The model that made the call, not the default one: a subagent may run another. A standalone extension
+            // call names no model; ImageGatingConvertHook still omits the image for a model that cannot see it.
             $context = $this->contextAccessor->current();
-            if (null !== $context && null !== $this->visionCheck) {
-                if (!$this->visionCheck->isModelVisionCapable($context->runId())) {
-                    throw new ToolCallException('The active model does not support image input. Switch to a vision-capable model to use view_image.', retryable: false);
-                }
+            $model = $context?->parentModel();
+            if (null !== $model && !$this->imageCapabilityChecker->supportsImages($model)) {
+                throw new ToolCallException('The active model does not support image input. Switch to a vision-capable model to use view_image.', retryable: false);
             }
 
             if (!is_file($resolvedPath) || !is_readable($resolvedPath)) {
@@ -156,9 +157,9 @@ final class ViewImageTool implements HatfieldToolProviderInterface
 
             if (null !== $processed && isset($processed['exceeds_encoded_limit']) && $processed['exceeds_encoded_limit']) {
                 $result['exceeds_encoded_limit'] = true;
-                if (isset($processed['warning']) && \is_string($processed['warning'])) {
-                    $result['warning'] = $processed['warning'];
-                }
+            }
+            if (isset($processed['warning'])) {
+                $result['warning'] = $processed['warning'];
             }
 
             $text = \sprintf('Image attached: %s (%s, %dx%d, %d bytes).', $effectivePath, $effectiveMediaType, $effectiveWidth, $effectiveHeight, $effectiveBytes);

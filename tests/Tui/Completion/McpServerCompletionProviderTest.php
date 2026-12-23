@@ -40,7 +40,7 @@ final class McpServerCompletionProviderTest extends TestCase
     {
         $rawName = "browser\x1b[31m";
         $this->writeMcpJson([$rawName => ['url' => 'https://example.test'], 'browser' => ['url' => 'https://example.test'], 'browser ' => ['url' => 'https://example.test'], ' browser' => ['url' => 'https://example.test']]);
-        $provider = new McpServerCompletionProvider($this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot)));
+        $provider = new McpServerCompletionProvider($this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions')));
         $suggestions = $provider->getSuggestions(new CompletionContext('/mcp reconnect br'));
         $this->assertCount(1, $suggestions);
         $this->assertSame('browser', $suggestions[0]->display);

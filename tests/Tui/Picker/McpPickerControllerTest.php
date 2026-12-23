@@ -34,9 +34,6 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use Symfony\Component\Clock\Clock;
-use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Tui\Render\RenderContext;
@@ -51,12 +48,9 @@ final class McpPickerControllerTest extends TestCase
     private string $projectRoot;
     private string $homeDir;
 
-    private ClockInterface $originalClock;
-
     protected function setUp(): void
     {
         parent::setUp();
-        $this->originalClock = Clock::get();
         $this->projectRoot = TestDirectoryIsolation::createProjectTempDir('mcp-cmd');
         $this->homeDir = TestDirectoryIsolation::createOsTempDir('mcp-cmd-home');
         TestDirectoryIsolation::createHatfieldTree($this->projectRoot, withSessions: true);
@@ -65,7 +59,6 @@ final class McpPickerControllerTest extends TestCase
 
     protected function tearDown(): void
     {
-        Clock::set($this->originalClock);
         TestDirectoryIsolation::removeDirectory($this->projectRoot);
         TestDirectoryIsolation::removeDirectory($this->homeDir);
         parent::tearDown();
@@ -75,12 +68,10 @@ final class McpPickerControllerTest extends TestCase
     {
         $name = "broken\x1b[31m";
         $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $store->write('run', McpToolCatalogDTO::empty('run', 2));
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
-        $clock = new MockClock();
-        Clock::set($clock);
         $state = new TuiSessionState('run');
         $provider = $this->provider($store);
         $client = $this->createMock(AgentSessionClient::class);
@@ -95,7 +86,7 @@ final class McpPickerControllerTest extends TestCase
         $this->assertStringNotContainsString('oops', $harness->plainScreenText());
         $harness->sendInput("\r");
         $this->assertStringContainsString('Sent reconnect request', $harness->plainScreenText());
-        $clock->sleep(2.5);
+        $this->expireRefreshThrottle($picker);
         $picker->tick();
         $this->assertStringContainsString('Error: oops[31m', $harness->plainScreenText());
         $this->assertStringNotContainsString('Sent reconnect request', $harness->plainScreenText());
@@ -115,7 +106,7 @@ final class McpPickerControllerTest extends TestCase
         }
         $this->writeMcpJson($servers);
         $paths = new SettingsPathResolver($this->projectRoot, $this->homeDir);
-        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions'));
         foreach ([40, 80, 200] as $columns) {
             $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'run');
             $state = new TuiSessionState('run');
@@ -135,7 +126,7 @@ final class McpPickerControllerTest extends TestCase
     {
         $name = 'Provider "A"';
         $this->writeMcpJson([$name => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $state = new TuiSessionState('run');
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
@@ -148,8 +139,6 @@ final class McpPickerControllerTest extends TestCase
         $storage->forServer($definition)->saveClientRegistration('https://example.test', new ClientRegistration('fixture-client'));
         $provider = $this->provider($store);
         $picker = new McpPickerController($harness->tui(), $harness->screen(), $state, $provider, new McpReconnectAction($provider, $client, $state, new NullLogger()), new McpCredentialActions($loader, $storage), new McpAuthProcess(TestProcessRuntime::source()));
-        $clock = new MockClock();
-        Clock::set($clock);
         $picker->open();
         $harness->sendInput("\r");
         $this->assertStringContainsString('Re-authenticate', $harness->plainScreenText());
@@ -160,7 +149,7 @@ final class McpPickerControllerTest extends TestCase
         $this->assertTrue($storage->exists($definition));
         $state->activity = RunActivityStateEnum::Idle;
         $storage->remove($definition);
-        $clock->sleep(3);
+        $this->expireRefreshThrottle($picker);
         $picker->tick();
         $this->assertStringNotContainsString('Clear credentials', $harness->plainScreenText());
         $harness->stopInputLoop();
@@ -179,7 +168,7 @@ final class McpPickerControllerTest extends TestCase
         $definition = $loader->load()->servers[$name];
         $sdkStorage = $storage->forServer($definition);
         $sdkStorage->saveClientRegistration('https://example.test', new ClientRegistration('fixture-client'));
-        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions'));
         $state = new TuiSessionState('run');
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
@@ -281,7 +270,7 @@ final class McpPickerControllerTest extends TestCase
         $locator->method('command')->willReturn([\PHP_BINARY, '-r', $script, '--', 'tcp://'.$endpoint, json_encode(['type' => 'authorization_url', 'url' => $url], \JSON_THROW_ON_ERROR), $outcome]);
         $process = new McpAuthProcess(new RuntimeProcessConfig($locator, $this->projectRoot));
         $this->writeMcpJson(['browser' => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $store->write('run', new McpToolCatalogDTO(generation: 1, servers: ['browser' => new McpServerCatalogEntryDTO('browser', 'http', McpServerCatalogStatusEnum::NEEDS_AUTH)]));
         $state = new TuiSessionState('run');
         $provider = $this->provider($store);
@@ -403,6 +392,12 @@ final class McpPickerControllerTest extends TestCase
             $this->projectRoot.'/.hatfield/mcp.json',
             json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT),
         );
+    }
+
+    /** The throttle reads the monotonic clock, which a test cannot advance. */
+    private function expireRefreshThrottle(McpPickerController $picker): void
+    {
+        (new \ReflectionProperty($picker, 'lastBuildAt'))->setValue($picker, 0.0);
     }
 
     private function provider(SessionFileMcpToolCatalogStore $store): McpStatusSnapshotProvider

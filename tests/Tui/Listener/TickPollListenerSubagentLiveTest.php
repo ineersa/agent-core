@@ -135,7 +135,6 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         ($handlerRef->getValue($context->ticks)[0])();
 
         $this->assertSame(RunActivityStateEnum::Completed, $state->subagentLiveView->childActivity);
-        $this->assertNull($state->subagentLiveView->lastLiveWorkingMessage);
         $this->assertSame('', $screen->workingMessage());
         $this->assertFalse($this->workingWidget($screen)->isRunning());
         $this->assertSame('idle', $this->workingWidget($screen)->getMessage());
@@ -215,7 +214,6 @@ final class TickPollListenerSubagentLiveTest extends TestCase
         ($handlerRef->getValue($context->ticks)[0])();
 
         $this->assertSame(RunActivityStateEnum::Running, $state->subagentLiveView->childActivity);
-        $this->assertSame('Child agent working...', $state->subagentLiveView->lastLiveWorkingMessage);
         $this->assertSame('Child agent working...', $screen->workingMessage());
         $this->assertTrue($this->workingWidget($screen)->isRunning());
     }

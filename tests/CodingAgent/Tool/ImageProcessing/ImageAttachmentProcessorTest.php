@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Tool\ImageProcessing;
 
 use Ineersa\CodingAgent\Config\ImageToolConfig;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * @covers \Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor
@@ -209,32 +212,77 @@ final class ImageAttachmentProcessorTest extends TestCase
         $this->assertStringContainsString('may exceed provider size limits', $result['warning']);
     }
 
-    /* ── writeCache failure robustness ── */
+    /* ── Terminating fallbacks ── */
 
-    public function testProcessHandlesWriteCacheFailureGracefully(): void
+    #[DataProvider('libraryProvider')]
+    public function testUnwritableCacheFallsBackToOriginalWithWarningAndLoggedReason(string $extension): void
     {
-        if (!\extension_loaded('imagick') && !\extension_loaded('gd')) {
-            $this->markTestSkipped('No image processing library available');
+        $path = $this->tmpDir.'/unwritable.png';
+        $this->createPng(400, 300, $path);
+        // A regular file where the cache directory belongs blocks mkdir for any user, root included.
+        file_put_contents($this->tmpDir.'/hatfield', '');
+
+        ['result' => $result, 'records' => $records] = $this->processInChild($extension, $path, 400, 300, maxDimension: 200);
+
+        $this->assertFalse($result['processed']);
+        $this->assertSame($path, $result['path']);
+        $this->assertSame([400, 300], [$result['width'], $result['height']]);
+        $this->assertSame('Could not write processed image to temp cache.', $result['warning']);
+        $this->assertArrayNotHasKey('exceeds_encoded_limit', $result);
+        $this->assertCount(1, $records, 'Processing stops at the first failed write');
+        $this->assertSame('image.cache_write_failed', $records[0]['context']['event_type']);
+        $this->assertStringContainsString('mkdir', $records[0]['context']['error_message']);
+    }
+
+    #[DataProvider('libraryProvider')]
+    public function testUnreachableEncodedLimitEndsWithWarning(string $extension): void
+    {
+        $path = $this->tmpDir.'/unreachable.png';
+        $this->createPng(400, 300, $path);
+
+        ['result' => $result] = $this->processInChild($extension, $path, 400, 300, encodedMaxBytes: 1);
+
+        $this->assertTrue($result['exceeds_encoded_limit']);
+        $this->assertStringContainsString('may exceed provider size limits', $result['warning']);
+        $this->assertSame([400, 300], [$result['width'], $result['height']]);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function libraryProvider(): iterable
+    {
+        yield 'Imagick' => ['imagick'];
+        yield 'GD' => ['gd'];
+    }
+
+    /**
+     * Runs the processor in a child that loads only the given image library and
+     * has a private system temporary directory. The timeout is a safety cap: a
+     * loop that never ends must fail this test, not hang the suite.
+     *
+     * @return array{result: array<string, mixed>, records: list<array{level: string, message: string, context: array<string, mixed>}>}
+     */
+    private function processInChild(string $extension, string $path, int $width, int $height, int $maxDimension = ImageToolConfig::DEFAULT_MAX_DIMENSION, int $encodedMaxBytes = ImageToolConfig::DEFAULT_ENCODED_MAX_BYTES): array
+    {
+        if (!\extension_loaded($extension)) {
+            $this->markTestSkipped($extension.' not available');
         }
 
-        // Create a file where the cache directory would be — this blocks
-        // mkdir(recursive:true) because a regular file exists at that path
-        $cacheDir = sys_get_temp_dir().'/hatfield/view_image';
-        $blockingFile = $cacheDir.'.blocking';
+        $code = <<<'PHP'
+            [, $autoload, $path, $width, $height, $maxDimension, $encodedMaxBytes] = $argv;
+            require $autoload;
+            $logger = new Ineersa\AgentCore\Tests\Support\TestLogger();
+            $config = new Ineersa\CodingAgent\Config\ImageToolConfig(maxDimension: (int) $maxDimension, encodedMaxBytes: (int) $encodedMaxBytes);
+            $processor = new Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor($config, $logger);
+            $result = $processor->process($path, 'image/png', (int) $width, (int) $height);
+            echo json_encode(['result' => $result, 'records' => $logger->records], JSON_THROW_ON_ERROR);
+            PHP;
+        $process = new Process([
+            \PHP_BINARY, '-n', '-d', 'display_errors=stderr', '-d', 'extension='.$extension, '-d', 'sys_temp_dir='.$this->tmpDir,
+            '-r', $code, '--', ProjectDir::get().'/vendor/autoload.php', $path, (string) $width, (string) $height, (string) $maxDimension, (string) $encodedMaxBytes,
+        ], timeout: 10);
+        $process->mustRun();
 
-        // We can't actually block the real cache dir without breaking other tests.
-        // Instead, verify that when writeCache succeeds (normal path), the result
-        // path is always a valid file — this indirectly proves the null check would
-        // prevent null from reaching the result array.
-        $path = $this->tmpDir.'/small_for_cache.png';
-        $this->createPng(100, 100, $path);
-
-        $result = $this->processor->process($path, 'image/png', 100, 100);
-
-        $this->assertArrayHasKey('path', $result);
-        $this->assertIsString($result['path']);
-        $this->assertNotEmpty($result['path'], 'Path in result must never be null or empty');
-        $this->assertFileExists($result['path'], 'If processing happened, cache file must exist');
+        return json_decode($process->getOutput(), true, flags: \JSON_THROW_ON_ERROR);
     }
 
     /* ── Cache cleanup ── */

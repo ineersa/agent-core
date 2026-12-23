@@ -37,7 +37,7 @@ measurement authorizes only one attempt.
 |---|---|
 | `compaction.auto_enabled` | Enable automatic compaction |
 | `compaction.compact_after_tokens` | Input-usage threshold |
-| `compaction.keep_recent_tokens` | Raw tail to retain |
+| `compaction.keep_recent_tokens` | Raw tail to retain, estimated from text, thinking and tool calls; images are not counted |
 | `compaction.model` / `thinking_level` | Summary model/reasoning |
 | `compaction.provider_overrides` / `model_overrides` | Sparse per-provider/model overrides |
 

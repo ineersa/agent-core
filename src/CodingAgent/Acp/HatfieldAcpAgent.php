@@ -52,6 +52,7 @@ use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientSystemPromptDTO;
 use Ineersa\CodingAgent\Acp\DTO\AcpProcessOptions;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
+use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
@@ -107,6 +108,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly LoggerInterface $logger,
         private readonly McpConfigLoader $mcpConfigLoader,
         private readonly PromptTemplateService $promptTemplates,
+        private readonly AppConfig $appConfig,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
     }
@@ -258,6 +260,10 @@ final class HatfieldAcpAgent extends Agent
             default => throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Unknown session config option "%s": this agent has "%s" and "%s".', $request->configId, AcpConfigOptionMapper::MODEL, AcpConfigOptionMapper::EFFORT))),
         };
 
+        if (AcpConfigOptionMapper::MODEL === $request->configId) {
+            $session->modelChosen();
+        }
+
         return new SetSessionConfigOptionResponse(configOptions: $this->configOptions->for($sessionId));
     }
 
@@ -280,12 +286,29 @@ final class HatfieldAcpAgent extends Agent
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'The prompt carries no text: an isolated session takes one prompt, which must have text.'));
         }
 
+        if (null === $this->options?->model && $session->isDraftOnDefaultModel()) {
+            $this->tellReplacedDefaultModel($session);
+        }
+
         return new PromptResponse(stopReason: $session->prompt($text, $cancellation));
     }
 
     public function cancel(CancelNotification $notification): void
     {
         $this->sessions->find($notification->sessionId)?->cancel();
+    }
+
+    /**
+     * Tells the client, worded as the TUI does at startup, that the session runs on another model than the configured
+     * default. Decided at the first prompt: until then the client may still choose a model, and one that was chosen,
+     * by it or with --model, replaced nothing.
+     */
+    private function tellReplacedDefaultModel(AcpSession $session): void
+    {
+        $stale = $this->appConfig->staleDefaultModel;
+        if (null !== $stale) {
+            $session->tell([new Notice(NoticeSeverity::Warning, 'Default model', \sprintf('%s: unavailable — using %s', $stale, $this->appConfig->ai?->defaultModel))]);
+        }
     }
 
     private function advertisePromptTemplates(string $sessionId): void

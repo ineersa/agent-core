@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Application\Pipeline;
 
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
+use Ineersa\AgentCore\Application\Pipeline\RefreshRunContextHandler;
+use Ineersa\AgentCore\Application\Pipeline\StartRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallExtractor;
 use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
@@ -14,9 +16,11 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
+use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentOperationDTO;
 use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -24,6 +28,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\Builder\StartRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallResultBuilder;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
@@ -295,6 +300,52 @@ final class ApplyShellCommandHandlerTest extends TestCase
         $this->assertSame($end->nextState->pendingShellToolCalls, $replayedEnd->pendingShellToolCalls);
         $this->assertEquals($ordinaryTools, $end->nextState->currentToolCalls);
         $this->assertEquals($end->nextState->currentToolCalls, $replayedEnd->currentToolCalls);
+    }
+
+    #[DataProvider('startMessagesAfterShellOnlySession')]
+    public function testShellOnlySessionResumedAndPromptedReplaysTheLiveMessages(array $prompt, array $expectedRoles): void
+    {
+        $runId = 'run-shell-only-resume';
+        $serializer = AttributeSerializerValidatorTestFactory::denormalizer();
+        $reducer = new RunStateReducer($serializer, new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory());
+        $context = [
+            new AgentMessage('system', [['type' => 'text', 'text' => 'system prompt']]),
+            new AgentMessage('user-context', [['type' => 'text', 'text' => 'instructions']], metadata: ['source' => 'agents_context']),
+        ];
+        $live = RunState::queued($runId);
+        $events = [];
+        $steps = [
+            [new ApplyShellCommandHandler(new EventFactory(), new InMemoryEventStore(), AttributeSerializerValidatorTestFactory::create()[0], $this->sources()), new ApplyShellCommand(
+                runId: $runId, turnNo: 0, stepId: 'shell-step', attempt: 1, idempotencyKey: 'shell-only', rawInput: '!printf shell',
+            )],
+            [new ToolCallResultHandler(
+                toolBatchCollector: new ToolBatchCollector(new TestToolBatchStore()), eventFactory: new EventFactory(), toolCallExtractor: new ToolCallExtractor(),
+                messageNormalizer: new AgentMessageNormalizer(), serializer: $serializer,
+            ), ToolCallResultBuilder::success($runId)->withTurnNo(0)->withStepId('shell-step')->withToolCallId(RunState::standaloneShellToolCallId('shell-only'))
+                ->withResult(['tool_name' => 'bash', 'content' => [['type' => 'text', 'text' => 'shell']], 'standalone' => true])->build()],
+            [new RefreshRunContextHandler(), new RefreshRunContext($runId, $context)],
+            [new StartRunHandler(new EventFactory(), AttributeSerializerValidatorTestFactory::serializer()), StartRunMessageBuilder::create($runId)->withPayloadMessages([] === $prompt ? [] : [...$context, ...$prompt])->build()],
+        ];
+        foreach ($steps as [$handler, $message]) {
+            $result = $handler->handle($message, $live);
+            $this->assertNotNull($result->nextState);
+            $live = $result->nextState;
+            foreach ($result->events as $event) {
+                $events[] = new RunEvent($runId, \count($events) + 1, $event->turnNo, $event->type, $event->payload);
+            }
+        }
+
+        $replayed = $reducer->replay(RunState::queued($runId), $events);
+
+        $this->assertSame($expectedRoles, array_map(static fn (AgentMessage $message): string => $message->role, $live->messages));
+        $this->assertEquals($live->messages, $replayed->messages);
+    }
+
+    /** @return iterable<string, array{list<AgentMessage>, list<string>}> */
+    public static function startMessagesAfterShellOnlySession(): iterable
+    {
+        yield 'start carries messages' => [[new AgentMessage('user', [['type' => 'text', 'text' => 'hello']])], ['system', 'user-context', 'user']];
+        yield 'start carries none' => [[], ['system', 'user-context']];
     }
 
     public function testCommittedStandaloneShellRedeliveryIsANoOp(): void

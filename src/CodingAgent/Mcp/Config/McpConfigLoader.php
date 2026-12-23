@@ -102,7 +102,7 @@ final class McpConfigLoader
 
             // Resolve relative cwd to project CWD
             if (isset($data['cwd']) && \is_string($data['cwd']) && '' !== $data['cwd']) {
-                $data['cwd'] = $this->resolveCwd($data['cwd']);
+                $data['cwd'] = $this->resolveCwd($data['cwd'], $name);
             }
 
             $servers[$name] = $this->hydrateServerDefinition($name, $data);
@@ -418,16 +418,17 @@ final class McpConfigLoader
         );
     }
 
-    private function resolveCwd(string $cwd): string
+    private function resolveCwd(string $cwd, string $server): string
     {
         if (str_starts_with($cwd, '/')) {
             return $cwd;
         }
 
-        if (str_starts_with($cwd, '~')) {
+        try {
             return $this->pathResolver->resolve($cwd, $this->projectCwd);
+        } catch (\InvalidArgumentException $exception) {
+            // Callers degrade on the RuntimeException of every other configuration error.
+            throw new \RuntimeException(\sprintf('MCP server "%s": "cwd": %s', $server, $exception->getMessage()), previous: $exception);
         }
-
-        return $this->pathResolver->resolve($cwd, $this->projectCwd);
     }
 }

@@ -33,20 +33,13 @@ final class PromptEditor
      * assumed by completion providers (cursor-at-end).
      *
      * Uses {@see EditorWidget::setText()} to set the content, then navigates
-     * to the end of the text using normal keyboard operations
-     * (DOWN for each line, then END).  No clearing, reinserting,
-     * or bracketed paste is involved.
+     * to the end of the text using normal keyboard operations.  No clearing,
+     * reinserting, or bracketed paste is involved.
      */
     public function typeText(string $text): void
     {
         $this->widget->setText($text);
-
-        // Navigate cursor to end of text.
-        $newlineCount = substr_count($text, "\n");
-        for ($i = 0; $i < $newlineCount; ++$i) {
-            $this->widget->handleInput("\x1b[B");
-        }
-        $this->widget->handleInput("\x1b[F");
+        $this->moveCursorToEnd();
     }
 
     /**
@@ -64,21 +57,24 @@ final class PromptEditor
      * @param string $insertText        Text to insert at replacement start.
      *
      * How it works:
-     * 1. Identify the suffix from $replacementStart to end-of-text
+     * 1. Move the cursor to the end of the text: the user may have
+     *    moved it, and Backspace deletes at the cursor.
+     * 2. Identify the suffix from $replacementStart to end-of-text
      *    — this is the text we must delete before inserting.
-     * 2. Delete that suffix one grapheme at a time by sending
+     * 3. Delete that suffix one grapheme at a time by sending
      *    {@see EditorWidget::handleInput("\x7f")} (Backspace),
      *    matching the editor's grapheme-aware
      *    {@see EditorDocument::deleteCharBackward()} path.
-     * 3. Insert $insertText via the normal character-input path.
-     * 4. If the replacement range is not a suffix (carries trailing
+     * 4. Insert $insertText via the normal character-input path.
+     * 5. If the replacement range is not a suffix (carries trailing
      *    text), re-insert that trailing text after the suggestion.
      *
-     * The replacement range SHOULD be a suffix ending at the editor
-     * cursor — this is always true for all current completion
-     * providers (slash, @ file mention, session ID) which assume
-     * cursor-at-end.  Non-suffix ranges are handled correctly but
-     * are not expected from current providers.
+     * The replacement range SHOULD be a suffix of the text — this is
+     * always true for all current completion providers (slash, @ file
+     * mention, session ID), which treat the whole text as ending at
+     * the cursor.  Other ranges only work when the trailing text is a
+     * single line without pasted-text markers: character input drops
+     * text with newlines, and a marker is deleted as one grapheme.
      *
      * Because we delete via the editor's normal Backspace path,
      * preceding multi-line content is preserved — fixing GitHub
@@ -89,6 +85,8 @@ final class PromptEditor
         int $replacementLength,
         string $insertText,
     ): void {
+        $this->moveCursorToEnd();
+
         $current = $this->widget->getText();
         $currentLen = \strlen($current);
 
@@ -156,5 +154,21 @@ final class PromptEditor
     public function getWidget(): EditorWidget
     {
         return $this->widget;
+    }
+
+    /**
+     * Move the cursor from any position to the end of the text.
+     *
+     * END and RIGHT work on logical lines, so wrapped lines need no extra
+     * steps, and both do nothing at the end of the text.  DOWN would move by
+     * wrapped rows and can trigger prompt history.
+     */
+    private function moveCursorToEnd(): void
+    {
+        $this->widget->handleInput("\x1b[F");
+        for ($i = substr_count($this->widget->getText(), "\n"); $i > 0; --$i) {
+            $this->widget->handleInput("\x1b[C");
+            $this->widget->handleInput("\x1b[F");
+        }
     }
 }

@@ -187,6 +187,36 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
     }
 
     #[Test]
+    public function testBrokenAiCatalogAddsWarningWithParserMessageOnOneLine(): void
+    {
+        $home = $this->tmpDir.'/home';
+        mkdir($home.'/.hatfield', 0777, true);
+        $catalogPath = $this->tmpDir.'/ai-catalog.yaml';
+        file_put_contents($catalogPath, "version: 2\nproviders: {}\n");
+        file_put_contents($home.'/.hatfield/ai-catalog.yaml', "version: 1\nproviders:\n    zai: {label: [\n");
+        $builder = new LoadedResourcesSummaryBuilder(
+            agentsContextDiscovery: new AgentsContextDiscovery(
+                pathResolver: new SettingsPathResolver($this->tmpDir),
+                appConfig: $this->appConfig($this->tmpDir),
+            ),
+            skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
+            promptTemplateLoader: $this->emptyPromptLoader(),
+            agentDefinitionDiscovery: $this->disabledAgentDiscovery(),
+            extensionManager: $this->emptyExtensionManager(),
+            aiCatalog: new AiCatalog($catalogPath, $home),
+        );
+
+        $section = $this->sectionByLabel($builder->build([], []), 'AI Catalog');
+
+        $this->assertCount(1, $section->conflicts);
+        $message = $section->conflicts[0]->message;
+        $this->assertStringContainsString('using the bundled catalog', $message);
+        $this->assertStringContainsString($home.'/.hatfield/ai-catalog.yaml', $message);
+        $this->assertStringContainsString('Malformed inline YAML string', $message);
+        $this->assertStringNotContainsString("\n", $message);
+    }
+
+    #[Test]
     public function testStaleDefaultModelAddsWarningConflictSection(): void
     {
         $appConfig = new AppConfig(

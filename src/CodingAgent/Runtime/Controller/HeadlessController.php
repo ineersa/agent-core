@@ -195,7 +195,7 @@ final class HeadlessController
             $this->consumerSupervisor->shutdownUntil($deadline);
             $this->brokerSupervisor->shutdownUntil($deadline);
             try {
-                $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId));
+                $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadline: $deadline));
             } catch (\Throwable $lifecycleException) {
                 $this->logger->error('Controller session shutdown lifecycle failed after partial consumer launch', [
                     'component' => 'HeadlessController',
@@ -518,14 +518,14 @@ final class HeadlessController
         $this->logger->info('Controller shutting down gracefully');
 
         // Parent JsonlProcessAgentSessionClient stop budget is 7s. Share one
-        // deadline across consumers and broker so sequential 5s+5s grace cannot
-        // outlive that parent SIGKILL.
+        // deadline across consumers, background jobs and broker so sequential
+        // 5s+5s grace cannot outlive that parent SIGKILL.
         // Stop every consumer, including run_control, before exclusive local
         // session cleanup. Shutdown listeners no longer need a live owner reply.
         $this->consumerSupervisor->shutdownUntil($deadline);
 
         try {
-            $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId));
+            $this->dispatcher->dispatch(new ControllerSessionShutdownEvent($this->sessionId, deadline: $deadline));
         } catch (\Throwable $exception) {
             $this->logger->error('Controller session shutdown lifecycle failed', [
                 'component' => 'HeadlessController',

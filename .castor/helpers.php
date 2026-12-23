@@ -1247,9 +1247,10 @@ function write_file_checked(string $path, string $contents): void
 }
 
 /**
- * Packaged PHAR input roots and files used for both staging and freshness.
+ * Packaged PHAR input roots and files used for freshness.
  *
- * Keep this list complete: any input that can change the artifact must be here
+ * phar_compile_staged() has its own list of what it copies. Keep this list
+ * complete: any input that can change the artifact must be here
  * so phar_ensure() and the lock-holder second freshness check stay in sync.
  *
  * @return array{directories: list<string>, files: list<string>}
@@ -1402,8 +1403,8 @@ function phar_input_fingerprint(string $root): string
 /**
  * True when $pharPath is missing/unreadable or its input fingerprint differs.
  *
- * Uses the same complete packaged-input set as staging (phar_packaged_inputs)
- * plus build identity env. The lock-holder second check must call this same
+ * Uses the complete packaged-input set (phar_packaged_inputs) plus build
+ * identity env. The lock-holder second check must call this same
  * predicate — never a divergent mtime shortcut.
  */
 function phar_is_stale(string $root, string $pharPath): bool
@@ -1426,11 +1427,11 @@ function phar_is_stale(string $root, string $pharPath): bool
 }
 
 /**
- * Persist the current packaged-input fingerprint next to a successful PHAR.
+ * Persist the packaged-input fingerprint a successful PHAR was built from.
  */
-function phar_write_freshness_marker(string $root, string $pharPath): void
+function phar_write_freshness_marker(string $pharPath, string $fingerprint): void
 {
-    write_file_checked(phar_freshness_marker_path($pharPath), phar_input_fingerprint($root)."\n");
+    write_file_checked(phar_freshness_marker_path($pharPath), $fingerprint."\n");
 }
 
 /**
@@ -2032,6 +2033,9 @@ function phar_compile(string $root): string
 
 function phar_compile_staged(string $root, string $pharPath, string $stagingDir, float $startTime, string $boxBin, string $composerBin): string
 {
+    // Taken before the first copy: a source edited during the build must leave
+    // the PHAR stale, because the PHAR may hold the old content.
+    $fingerprint = phar_input_fingerprint($root);
     $copyStart = microtime(true);
 
     foreach (['bin', 'src', 'config', 'migrations'] as $dir) {
@@ -2191,7 +2195,7 @@ function phar_compile_staged(string $root, string $pharPath, string $stagingDir,
     }
 
     // Only successful smokes write the freshness marker.
-    phar_write_freshness_marker($root, $pharPath);
+    phar_write_freshness_marker($pharPath, $fingerprint);
 
     return $pharPath;
 }

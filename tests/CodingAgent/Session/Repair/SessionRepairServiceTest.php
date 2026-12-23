@@ -474,6 +474,24 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertReplayStatus($runId, RunStatus::Cancelled);
     }
 
+    public function testARepairedCallThatNeverStartedKeepsItsToolName(): void
+    {
+        $runId = '2';
+        $events = array_values(array_filter(
+            $this->buildStaleCancellationEvents($runId, unresolvedTool: true),
+            static fn (RunEvent $event): bool => RunEventTypeEnum::ToolExecutionStart->value !== $event->type,
+        ));
+        $this->persistRunEvents($runId, $events);
+        $runStore = $this->createStaleCancellationRunStore($runId, unresolvedTool: true);
+
+        $this->createService($runStore)->repair($runId, true, Uuid::v4()->toRfc4122());
+
+        $replayed = $this->replayMessages($runId);
+        $this->assertCount(2, $replayed);
+        $this->assertSame(self::TOOL_CALL_ID, $replayed[1]->toolCallId);
+        $this->assertSame('subagent', $replayed[1]->toolName);
+    }
+
     public function testRepairIsIdempotent(): void
     {
         $runId = '2';
@@ -731,8 +749,9 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
                     'content' => null,
                     'tool_calls' => [[
                         'id' => self::TOOL_CALL_ID,
-                        'type' => 'function',
-                        'function' => ['name' => 'subagent', 'arguments' => '{}'],
+                        'name' => 'subagent',
+                        'arguments' => [],
+                        'order_index' => 0,
                     ]],
                 ],
             ]],
@@ -785,8 +804,9 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
                     'content' => null,
                     'tool_calls' => [[
                         'id' => self::TOOL_CALL_ID,
-                        'type' => 'function',
-                        'function' => ['name' => 'read', 'arguments' => '{}'],
+                        'name' => 'read',
+                        'arguments' => [],
+                        'order_index' => 0,
                     ]],
                 ],
             ]],
@@ -929,7 +949,7 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
             ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => ['assistant_message' => [
                 'role' => 'assistant',
                 'content' => null,
-                'tool_calls' => [['id' => 'call-pending', 'type' => 'function', 'function' => ['name' => 'read', 'arguments' => '{}']]],
+                'tool_calls' => [['id' => 'call-pending', 'name' => 'read', 'arguments' => [], 'order_index' => 0]],
             ]]],
         ];
         if ($waitingHuman) {

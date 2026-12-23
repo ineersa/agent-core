@@ -90,7 +90,9 @@ final class ModelResolver
             // switch the user never asked for. Make the divergence visible
             // so misconfiguration (stale catalog entry, disabled provider,
             // unresolved secret) surfaces in logs instead of quietly
-            // routing turns to an unexpected model.
+            // routing turns to an unexpected model. A default that was
+            // unavailable at startup does not come here: AppConfig replaced
+            // it, and the TUI and ACP report its staleDefaultModel.
             $this->logger->warning('model.default_unavailable_fallback', [
                 'event_type' => 'model.default_unavailable_fallback',
                 'component' => 'model_resolver',

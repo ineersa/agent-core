@@ -253,12 +253,6 @@ parameters:
 			path: src/CodingAgent/Infrastructure/SymfonyAi/SymfonyAiProviderFactory.php
 
 		-
-			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Infrastructure\\SymfonyAi\\SymfonyAiProviderFactory is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Infrastructure/SymfonyAi/SymfonyAiProviderFactory.php
-
-		-
 			message: '#^Constructor parameter \$logger of Ineersa\\CodingAgent\\Mcp\\Catalog\\SessionFileMcpToolCatalogStore is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1
@@ -444,18 +438,6 @@ parameters:
 			identifier: hatfield.nullableCollaborator
 			count: 1
 			path: src/CodingAgent/Tool/ViewImageTool.php
-
-		-
-			message: '#^Constructor parameter \$visionCheck of Ineersa\\CodingAgent\\Tool\\ViewImageTool is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Tool/ViewImageTool.php
-
-		-
-			message: '#^Constructor parameter \$logger of Ineersa\\Platform\\Bridge\\Generic\\DurableResultConverter is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/Platform/Bridge/Generic/DurableResultConverter.php
 
 		-
 			message: '#^Constructor parameter \$logger of Ineersa\\Platform\\Bridge\\Grok\\GrokModelClient is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'

@@ -249,7 +249,9 @@ extensions:
                 edit: edit
                 read: read
 
-            # Command substrings that bypass destructive/dangerous checks.
+            # Command substrings exempted from the destructive/dangerous checks. An entry
+            # covers only the command it matches, not others chained to it; sudo is
+            # refused even when it matches.
             allow_command_patterns: []
 
             # Absolute paths where writes outside CWD are always allowed.
