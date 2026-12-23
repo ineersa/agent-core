@@ -375,8 +375,8 @@ quality: ok (cumulative lanes: %.1fs; elapsed: %.1fs)
  * - Does not touch sibling worktrees, the llama.cpp server, or any PID on
  *   the current Castor process ancestry (timeout/shell/Symfony Process/Hatfield
  *   launchers included).
- * - Skips messenger:consume / agent --controller PIDs whose /proc environ
- *   contains HATFIELD_SESSION_ID= (live Hatfield session control-plane workers).
+ * - Skips every PID whose /proc environ contains HATFIELD_SESSION_ID= (live
+ *   Hatfield session workers, and the tests or checks such a session runs).
  *   Silent when no stale workers exist.
  */
 function _stale_check_worker_owned_by_current_user(int $pid): bool
@@ -485,11 +485,12 @@ function _stale_check_worker_belongs_to_checkout(int $pid, string $cmdline, stri
 }
 
 /**
- * True when the process environment marks an active Hatfield session consumer.
+ * True when the process environment marks a process of an active Hatfield session.
  *
  * HeadlessController passes HATFIELD_SESSION_ID to controller and messenger
- * children; stale cleanup must not kill those siblings when castor check runs
- * from inside the same checkout/session (see issue #208).
+ * children, and tool commands such as PHPUnit or castor check inherit it; stale
+ * cleanup must not kill those siblings when castor check runs from inside the
+ * same checkout/session (see issue #208).
  */
 function _stale_check_worker_has_hatfield_session_env(int $pid): bool
 {
@@ -542,13 +543,13 @@ function collect_stale_check_worker_candidates(string $root): array
         if (!_stale_check_worker_belongs_to_checkout($pid, $cmdline, $root)) {
             continue;
         }
+        if (_stale_check_worker_has_hatfield_session_env($pid)) {
+            continue;
+        }
 
         if (preg_match("/{$pharPat}/", $cmdline)
             && (str_contains($cmdline, 'messenger:consume')
                 || str_contains($cmdline, 'agent --controller'))) {
-            if (_stale_check_worker_has_hatfield_session_env($pid)) {
-                continue;
-            }
             $candidates[] = ['pid' => $pid, 'cmdline' => $cmdline, 'reason' => 'leaked phar messenger/controller'];
             continue;
         }
@@ -556,9 +557,6 @@ function collect_stale_check_worker_candidates(string $root): array
         if (preg_match("/{$consolePat}/", $cmdline)
             && (str_contains($cmdline, 'messenger:consume')
                 || str_contains($cmdline, 'agent --controller'))) {
-            if (_stale_check_worker_has_hatfield_session_env($pid)) {
-                continue;
-            }
             $candidates[] = ['pid' => $pid, 'cmdline' => $cmdline, 'reason' => 'leaked source messenger/controller'];
             continue;
         }

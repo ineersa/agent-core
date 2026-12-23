@@ -19,6 +19,9 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   submit.
 - A subagent's view no longer stays on "working" after the subagent ended when a
   later event of the same batch could not be shown.
+- The observational-memory plugin for Claude Code and AGY no longer stays broken
+  after it was installed with an Extension API that does not match it. It reports
+  the error, and the next start installs again.
 
 ## 0.5.1 (2026-12-23)
 
