@@ -157,7 +157,8 @@ final class DurableResultConverter extends ResultConverter
         $chunkOrdinal = 0;
         $alreadyEmittedEnd = false;
         $latestUsage = null;
-        $sawToolCallComplete = false;
+        /** @var array<int, true> $completedBlocks stable keys of the tool calls already completed */
+        $completedBlocks = [];
 
         $this->emit('capture_start', -1, []);
 
@@ -225,7 +226,7 @@ final class DurableResultConverter extends ResultConverter
                     $this->accumulateDurableToolCalls($blocks, $blockByIndex, $blockById, $nextStableKey, $data);
                 }
 
-                if (!$sawToolCallComplete && [] !== $blocks && $this->isToolCallsStreamFinished($data)) {
+                if ([] !== $blocks && $this->isToolCallsStreamFinished($data)) {
                     // Symfony AI 0.14 widened isToolCallsStreamFinished() from
                     // finish_reason "tool_calls" only to any finish reason, so
                     // the flush now also fires on "stop". $blocks also contains
@@ -233,13 +234,15 @@ final class DurableResultConverter extends ResultConverter
                     // completed; only act when at least one real tool call
                     // accumulated, mirroring the upstream converter's
                     // non-empty check instead of counting phantom blocks.
-                    $completeBlocks = array_filter($blocks, static fn (array $block): bool => '' !== $block['id'] && '' !== $block['name']);
+                    // A finish reason can repeat, and each parallel call can
+                    // come with its own: complete every call exactly once.
+                    $completeBlocks = array_filter(array_diff_key($blocks, $completedBlocks), static fn (array $block): bool => '' !== $block['id'] && '' !== $block['name']);
                     if ([] !== $completeBlocks) {
                         if ('length' === $data['choices'][0]['finish_reason']) {
                             throw new MaxOutputTokensException(self::TOOL_CALL_TRUNCATED_MESSAGE);
                         }
 
-                        $sawToolCallComplete = true;
+                        $completedBlocks += array_fill_keys(array_keys($completeBlocks), true);
                         $delta = new ToolCallComplete($this->buildDurableFinalToolCalls($completeBlocks));
                         $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
                         yield $delta;

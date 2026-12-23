@@ -396,6 +396,21 @@ YAML);
         yield 'blank' => ["\n", 'empty'];
     }
 
+    public function testBrokenBundledCatalogDoesNotBlameTheUserCopy(): void
+    {
+        $contents = (string) file_get_contents($this->userCatalogPath);
+        file_put_contents($this->catalogPath, "version: 3\nproviders:\n    zai: {label: [\n");
+        $output = new BufferedOutput();
+
+        $this->assertSame(Command::FAILURE, $this->runCommand(new MockHttpClient(new MockResponse('{}')), $output));
+
+        $this->assertStringEqualsFile($this->userCatalogPath, $contents);
+        $text = preg_replace('/\s+/', '', $output->fetch());
+        $this->assertStringContainsString($this->catalogPath, $text);
+        $this->assertStringContainsString('MalformedinlineYAMLstring', $text);
+        $this->assertStringNotContainsString('deleteit', $text);
+    }
+
     public function testMissingUserCatalogIsCreated(): void
     {
         unlink($this->userCatalogPath);

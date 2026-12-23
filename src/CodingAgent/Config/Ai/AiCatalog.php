@@ -93,21 +93,20 @@ final class AiCatalog
      * True when the bundled default version is newer than the user copy.
      * Does not bootstrap or mutate files — callers decide when to ensure/copy.
      *
-     * @throws InvalidAiCatalogException
+     * @throws InvalidAiCatalogException when the user copy exists but is broken
      */
     public function isBundledNewerThanUser(): bool
     {
-        $user = $this->readCatalogFile($this->userCatalogPath());
-        $bundled = $this->readCatalogFile($this->catalogPath);
-        if (null === $bundled || null === $user) {
-            return false;
-        }
+        $user = $this->readUserCatalog();
+        $bundled = null === $user ? null : $this->readBundledCatalogForComparison();
 
-        return $bundled['version'] > $user['version'];
+        return null !== $bundled && $bundled['version'] > $user['version'];
     }
 
     /**
      * @return array{version: int, providers: array<string, mixed>}|null
+     *
+     * @throws InvalidAiCatalogException when the bundled catalog is broken
      */
     public function readBundledCatalog(): ?array
     {
@@ -129,24 +128,27 @@ final class AiCatalog
      * is missing or broken.
      *
      * @return array{version: int, providers: array<string, mixed>}|null
+     *
+     * @throws InvalidAiCatalogException when the bundled catalog is needed and broken
      */
     public function readEffectiveCatalog(): ?array
     {
-        $bundled = $this->readBundledCatalog();
-
         try {
             $user = $this->readUserCatalog();
         } catch (InvalidAiCatalogException $exception) {
             // AiCatalogWarningSubscriber logs this once a log handler exists.
             $this->userCatalogError = $exception->getMessage();
 
-            return $bundled;
+            return $this->readBundledCatalog();
         }
 
         $this->userCatalogError = null;
-        $this->warnIfBundledNewer($bundled, $user);
+        if (null === $user) {
+            return $this->readBundledCatalog();
+        }
+        $this->warnIfBundledNewer($this->readBundledCatalogForComparison(), $user);
 
-        return $user ?? $bundled;
+        return $user;
     }
 
     /** Why the last read of the effective catalog ignored the user copy, or null when it did not. */
@@ -166,6 +168,25 @@ final class AiCatalog
         ], 6, 4);
 
         AtomicFileWriter::write($this->userCatalogPath(), $yaml, fileMode: 0o600, directoryMode: 0o700);
+    }
+
+    /**
+     * A broken bundled catalog must not take a valid user copy out of use.
+     *
+     * @return array{version: int, providers: array<string, mixed>}|null
+     */
+    private function readBundledCatalogForComparison(): ?array
+    {
+        try {
+            return $this->readBundledCatalog();
+        } catch (InvalidAiCatalogException $exception) {
+            $this->logger?->warning('Cannot compare your AI catalog with the bundled one: '.$exception->getMessage(), [
+                'component' => 'ai_catalog',
+                'event_type' => 'ai_catalog.bundled_invalid',
+            ]);
+
+            return null;
+        }
     }
 
     /**
@@ -221,11 +242,11 @@ final class AiCatalog
 
     /**
      * @param array{version: int, providers: array<string, mixed>}|null $bundled
-     * @param array{version: int, providers: array<string, mixed>}|null $user
+     * @param array{version: int, providers: array<string, mixed>}      $user
      */
-    private function warnIfBundledNewer(?array $bundled, ?array $user): void
+    private function warnIfBundledNewer(?array $bundled, array $user): void
     {
-        if (null === $bundled || null === $user || $bundled['version'] <= $user['version']) {
+        if (null === $bundled || $bundled['version'] <= $user['version']) {
             return;
         }
 

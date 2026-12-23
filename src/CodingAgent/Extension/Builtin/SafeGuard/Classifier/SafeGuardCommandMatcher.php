@@ -75,9 +75,10 @@ final class SafeGuardCommandMatcher
 
     /**
      * What ends one command of a command line: ; & && | || newlines,
-     * parentheses, and command and process substitution.
+     * parentheses, and command, process and function substitution. The last one,
+     * ${ command; }, differs from a variable by the whitespace after the brace.
      */
-    private const SEPARATOR_PATTERN = '/([$<>]?\(|[;&|)`\n])/';
+    private const SEPARATOR_PATTERN = '/([$<>]?\(|\$\{(?=\s)|[;&|)`\n])/';
 
     /**
      * Classify a bash command. Mirrors Pi's classifyBash().

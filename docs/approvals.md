@@ -45,8 +45,9 @@ neither creates a sandbox.
 An `allow_command_patterns` entry is a literal substring; case and the amount of
 whitespace do not matter. It exempts only the command it matches, with all its
 arguments, not the rest of the command line. Commands are separated by `;`, `&`,
-`&&`, `|`, `||`, newlines, parentheses and command or process substitution. With
-`git status` allowed, `git status && rm -rf build` still asks because of the `rm`.
+`&&`, `|`, `||`, newlines, parentheses and command, process or
+function (`${ …; }`) substitution. With `git status` allowed,
+`git status && rm -rf build` still asks because of the `rm`.
 
 - To cover a chain, add one entry per command, or one entry that contains the
   separators, such as `cd app && rm -rf build`.

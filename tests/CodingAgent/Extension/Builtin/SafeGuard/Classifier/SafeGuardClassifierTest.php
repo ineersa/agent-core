@@ -93,6 +93,7 @@ final class SafeGuardClassifierTest extends TestCase
         yield 'entry with separator' => [['cd app && rm -rf build'], 'cd app && rm -rf build'];
         yield 'entry with pipe spans parts' => [['env | grep path'], 'env | grep PATH'];
         yield 'entry with substitution' => [['rm -rf $(pwd)'], 'rm -rf $(pwd)/build'];
+        yield 'variable as an argument' => [['rm -rf build'], 'rm -rf build/${name}'];
         yield 'entry with newline' => [["cd app\nrm -rf build"], "cd app\nrm -rf build"];
         yield 'overlapping occurrences' => [['rm a; rm a'], 'rm a; rm a; rm a'];
     }
@@ -123,6 +124,8 @@ final class SafeGuardClassifierTest extends TestCase
         yield 'dollar substitution' => [['git status'], 'git status $(rm -rf x)', $destructive];
         yield 'backtick substitution' => [['git status'], 'git status `rm -rf x`', $destructive];
         yield 'process substitution' => [['git status'], 'git status <(rm -rf x)', $destructive];
+        yield 'function substitution' => [['git status'], 'git status ${ rm -rf x; }', $destructive];
+        yield 'function substitution over a newline' => [['git status'], "git status \${\nrm -rf x\n}", $destructive];
         yield 'around a substitution' => [['git status'], 'rm -rf $(git status)', $destructive];
         yield 'substitution as an argument' => [['$(pwd)'], 'rm -rf $(pwd)', $destructive];
         yield 'entry ending with a separator' => [['git status &&'], 'git status && rm -rf x', $destructive];

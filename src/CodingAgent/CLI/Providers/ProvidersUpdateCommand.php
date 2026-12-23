@@ -60,7 +60,13 @@ final class ProvidersUpdateCommand
         try {
             $this->aiCatalog->ensureUserCatalog();
 
-            $bundled = $this->aiCatalog->readBundledCatalog();
+            try {
+                $bundled = $this->aiCatalog->readBundledCatalog();
+            } catch (InvalidAiCatalogException $e) {
+                $io->error([$e->getMessage(), \sprintf('This is the catalog that comes with Hatfield. %s was left unchanged.', $userPath)]);
+
+                return Command::FAILURE;
+            }
             if (null === $bundled) {
                 $io->warning('Bundled AI catalog is missing or unreadable; nothing to update.');
 

@@ -135,6 +135,29 @@ final class DurableResultConverterTest extends TestCase
     }
 
     #[Test]
+    public function toolCallsFinishedInSeparateChunksEachCompleteOnce(): void
+    {
+        $deltas = iterator_to_array($this->stream([
+            $this->toolCallChunk('{"command":"ls"}'),
+            $this->finishChunk('tool_calls'),
+            ['choices' => [['delta' => ['tool_calls' => [[
+                'index' => 1, 'id' => 'call_2', 'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+            ]]], 'finish_reason' => 'tool_calls']]],
+            $this->finishChunk('tool_calls'),
+        ]), false);
+
+        $completed = [];
+        foreach ($deltas as $delta) {
+            if ($delta instanceof ToolCallComplete) {
+                foreach ($delta->getToolCalls() as $call) {
+                    $completed[] = [$call->getId(), $call->getArguments()];
+                }
+            }
+        }
+        $this->assertSame([['call_1', ['command' => 'ls']], ['call_2', ['path' => 'a']]], $completed);
+    }
+
+    #[Test]
     public function phantomBlockAndTextCutByOutputLimitEndNormally(): void
     {
         $deltas = iterator_to_array($this->stream([

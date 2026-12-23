@@ -280,6 +280,20 @@ YAML);
         $this->assertStringEqualsFile($userPath, "version: 1\nproviders: {mine: {}}\n");
     }
 
+    public function testBrokenBundledCatalogDoesNotDisableAValidUserCopy(): void
+    {
+        $this->catalog()->ensureUserCatalog();
+        file_put_contents($this->catalogPath, "version: 3\nproviders:\n    zai: {label: [\n");
+        $logger = new TestLogger();
+        $catalog = $this->catalog($logger);
+
+        $this->assertArrayHasKey('zai', $catalog->loadProviders()['ai']['providers']);
+        $this->assertNull($catalog->userCatalogError());
+        $this->assertFalse($catalog->isBundledNewerThanUser());
+        $this->assertStringContainsString($this->catalogPath, $logger->records[0]['message']);
+        $this->assertStringContainsString('Malformed inline YAML string', $logger->records[0]['message']);
+    }
+
     public function testMissingUserCopyIsNotAnError(): void
     {
         $catalog = new AiCatalog($this->catalogPath, $this->homeDir, bootstrapUserCatalog: false);
