@@ -689,7 +689,7 @@ final class SubmitListener implements TuiListenerRegistrar
     ): void {
         $child = $state->subagentLiveView->selected;
         if (null === $child) {
-            $screen->setTransientStatus('error', 'No subagent selected for live view.');
+            $screen->setTransientStatus('subagent-error', 'No subagent selected for live view.');
 
             return;
         }
@@ -716,7 +716,7 @@ final class SubmitListener implements TuiListenerRegistrar
             // Shown until TickPollListener re-applies the computed parent|child working line on the next tick.
             $screen->setWorkingMessage($policy->dispatchConfirmationMessage($commandType, $child->agentName));
         } catch (\Throwable $e) {
-            $screen->setTransientStatus('error', 'Failed to send to subagent: '.$e->getMessage());
+            $screen->setTransientStatus('subagent-error', 'Failed to send to subagent: '.$e->getMessage());
             $logger->error('SubmitListener: child live steer/follow_up failed', [
                 'component' => 'SubmitListener',
                 'event_type' => 'child_live_dispatch_failed',

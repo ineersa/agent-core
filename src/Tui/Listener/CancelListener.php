@@ -147,13 +147,14 @@ final class CancelListener implements TuiListenerRegistrar
                         'artifact_id' => $child->artifactId,
                         'exception' => $e,
                     ]);
-                    $screen->setTransientStatus('error', 'Child cancel failed: '.$e->getMessage());
+                    $screen->setTransientStatus('subagent-error', 'Child cancel failed: '.$e->getMessage());
 
                     return;
                 }
 
                 // Request is nonterminal until runtime/artifact confirms cancellation.
                 $live->childActivity = RunActivityStateEnum::Cancelling;
+                $screen->setStatus('subagent-error', null);
                 $screen->setWorkingMessage(\sprintf('Cancelling child %s…', rtrim($child->agentName.' '.($child->agentId ?? ''))));
 
                 return;

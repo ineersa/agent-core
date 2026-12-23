@@ -383,7 +383,12 @@ class CancelListenerTest extends TestCase
             agentRunId: 'child-run-esc', artifactId: 'agent_esc', agentName: 'scout', status: SubagentLiveStatusEnum::Running,
             taskSummary: 'task', lastActivityAtMs: 1, model: 'deepseek/deepseek-v4-flash', reasoning: 'medium',
         ));
-        $this->client->expects($this->once())->method('cancel')->with('child-run-esc')->willThrowException(new \RuntimeException('pipe is closed'));
+        $attempts = 0;
+        $this->client->expects($this->exactly(2))->method('cancel')->with('child-run-esc')->willReturnCallback(static function () use (&$attempts): void {
+            if (1 === ++$attempts) {
+                throw new \RuntimeException('pipe is closed');
+            }
+        });
         $harness = new VirtualTuiHarness();
         $ticks = new TuiTickDispatcher();
         $context = $this->buildTuiContext()
@@ -402,6 +407,12 @@ class CancelListenerTest extends TestCase
 
         $this->assertSame('Child agent working...', $harness->screen()->workingMessage());
         $this->assertStringContainsString('Child cancel failed: pipe is closed', $harness->plainScreenText());
+
+        $this->dispatchCancelEvent(screen: $harness->screen());
+        $ticks->dispatch(new TickEvent());
+
+        $this->assertSame('Child cancelling...', $harness->screen()->workingMessage());
+        $this->assertStringNotContainsString('Child cancel failed', $harness->plainScreenText());
     }
 
     #[Test]
