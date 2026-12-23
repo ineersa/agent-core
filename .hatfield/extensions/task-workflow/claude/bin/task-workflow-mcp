@@ -46,8 +46,8 @@ function taskWorkflowDependencies(string $pluginRoot, string $dataDir): string
         'type' => 'project',
         'require' => [
             'ineersa/hatfield-ext-task-workflow' => '*@dev',
-            // Track the Extension API mirror's main, which is split from the same
-            // monorepo commit as this plugin, not its latest (possibly older) tag.
+            // Track the Extension API mirror's main, not its latest tag. Only a release
+            // splits the mirror, so it can still lag this plugin; see the check below.
             'ineersa/hatfield-extension-api' => 'dev-main',
             // Claude bridge only; Hatfield hosts never load src/Claude.
             'mcp/sdk' => '^0.10',
