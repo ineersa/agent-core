@@ -125,7 +125,7 @@ final readonly class TaskWorkflowMcpServerFactory
                 : $handler($arguments);
         } catch (\Throwable $exception) {
             // Report the failure to the model as a tool error; the server keeps serving.
-            $this->logger->error('task_workflow.claude.tool_failed', ['component' => 'task_workflow', 'event_type' => 'tool_failed', 'run_id' => $runId, 'tool' => $tool->name, 'exception_class' => $exception::class]);
+            $this->logger->error('task_workflow.claude.tool_failed', ['component' => 'task_workflow', 'event_type' => 'tool_failed', 'run_id' => $runId, 'tool' => $tool->name, 'exception_class' => $exception::class, 'error' => $exception->getMessage()]);
 
             return CallToolResult::error([new TextContent($tool->name.' failed: '.$exception->getMessage())]);
         }
@@ -168,7 +168,7 @@ final readonly class TaskWorkflowMcpServerFactory
                 $command['handler']->handle((string) ($arguments['args'] ?? ''), $output);
             } catch (\Throwable $exception) {
                 // Same contract as task tools: a logged tool error, the server keeps serving.
-                $this->logger->error('task_workflow.claude.command_failed', ['component' => 'task_workflow', 'event_type' => 'command_failed', 'run_id' => $runId, 'command' => $command['definition']->name, 'exception_class' => $exception::class]);
+                $this->logger->error('task_workflow.claude.command_failed', ['component' => 'task_workflow', 'event_type' => 'command_failed', 'run_id' => $runId, 'command' => $command['definition']->name, 'exception_class' => $exception::class, 'error' => $exception->getMessage()]);
 
                 return CallToolResult::error([new TextContent($command['definition']->name.' failed: '.$exception->getMessage())]);
             }

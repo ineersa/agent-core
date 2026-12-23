@@ -148,8 +148,10 @@ final class ExtensionsSetupScreen
 
     private function actionRefused(string $action, string $scope, \Throwable $error, string $fallback): void
     {
-        $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'cause_class' => null !== $error->getPrevious() ? $error->getPrevious()::class : null]);
-        $reason = $error instanceof ExtensionSetupRefusalException ? $error->getMessage() : $fallback;
+        $message = DiagnosticMessageSanitizer::sanitize($error->getMessage());
+        // Only the class of the cause: it can be a settings parse error, which may quote a secret.
+        $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'error' => $message, 'cause_class' => null !== $error->getPrevious() ? $error->getPrevious()::class : null]);
+        $reason = $error instanceof ExtensionSetupRefusalException ? $error->getMessage() : $fallback.' '.$message;
         $this->notice->setText($this->theme->error($action.' failed in '.$scope.' scope. '.$reason));
     }
 

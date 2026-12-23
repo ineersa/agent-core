@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Setup;
 
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow;
 use Ineersa\CodingAgent\Config\AppConfigLoader;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
@@ -202,6 +203,19 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         (new \ReflectionMethod($screen, 'attempt'))->invoke($screen, static fn () => throw new \RuntimeException('composer.json is not readable.'));
 
         $this->assertStringContainsString('Action failed. composer.json is not readable. Check the configuration', $notice->getText());
+    }
+
+    public function testUnexpectedConfigureFailureShowsAndLogsItsReason(): void
+    {
+        $notice = new TextWidget('');
+        $logger = new TestLogger();
+        $screen = new ExtensionsSetupScreen(self::getContainer()->get(ExtensionsSetupFlow::class), new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), $logger);
+        (new \ReflectionProperty($screen, 'notice'))->setValue($screen, $notice);
+
+        (new \ReflectionMethod($screen, 'actionRefused'))->invoke($screen, 'Configure', 'project', new \RuntimeException('Autoload file is missing.'), 'Unable to open the settings form.');
+
+        $this->assertStringContainsString('Configure failed in project scope. Unable to open the settings form. Autoload file is missing.', $notice->getText());
+        $this->assertSame('Autoload file is missing.', $logger->records[0]['context']['error']);
     }
 
     public function testRefusedEditShowsItsReason(): void

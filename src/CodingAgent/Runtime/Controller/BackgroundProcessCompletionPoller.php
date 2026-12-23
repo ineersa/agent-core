@@ -272,6 +272,7 @@ final class BackgroundProcessCompletionPoller
                 'event_type' => 'bg_process_completion.log_read_failed',
                 'process_pid' => $pid,
                 'run_id' => $sessionId,
+                'exception' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
 

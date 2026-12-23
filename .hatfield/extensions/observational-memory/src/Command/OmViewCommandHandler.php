@@ -28,7 +28,6 @@ final class OmViewCommandHandler implements ExtensionCommandHandlerInterface
             // Host adapter maps info/success notify to native markdown transcript style.
             $context->notify($this->query->formatView($runId), 'info');
         } catch (\Throwable $error) {
-            // The raw exception text goes to the log, not to the transcript.
             // Capture run_id before try so a throwing lazy getSessionId() cannot rethrow in catch.
             $this->logger->error('om.command.view_failed', [
                 'component' => 'observational_memory',
@@ -37,7 +36,7 @@ final class OmViewCommandHandler implements ExtensionCommandHandlerInterface
                 'exception_class' => $error::class,
                 'error' => $error->getMessage(),
             ]);
-            $context->notify('OM view unavailable.', 'error');
+            $context->notify('OM view unavailable. '.$error->getMessage(), 'error');
         }
     }
 }

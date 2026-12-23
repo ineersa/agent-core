@@ -150,6 +150,7 @@ final class CoreSettingsScreen
                     // Keep the parser reason and line, but never echo hidden input.
                     $error->setSnippet('');
                 }
+                // The log leaves the message out: it may quote the entered value.
                 $this->logger->notice('settings.setup.refused', ['component' => 'setup', 'event_type' => 'settings.setup.refused', 'exception_class' => $error::class]);
                 $status->setText('Not saved: '.StringUtils::stripControlBytes($error->getMessage()));
             }
