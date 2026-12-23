@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\CLI\Providers;
 use Ineersa\CodingAgent\CLI\Providers\ProvidersUpdateCommand;
 use Ineersa\CodingAgent\Config\Ai\AiCatalog;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -368,6 +369,55 @@ YAML);
 
         $this->assertSame(Command::SUCCESS, $this->runCommand($client));
         $this->assertSame($before, (string) file_get_contents($this->userCatalogPath));
+    }
+
+    #[DataProvider('brokenCatalogProvider')]
+    public function testBrokenUserCatalogIsReportedAndLeftUnchanged(string $contents, string $reason): void
+    {
+        file_put_contents($this->userCatalogPath, $contents);
+        $client = new MockHttpClient(new MockResponse('{}'));
+        $output = new BufferedOutput();
+
+        $this->assertSame(Command::FAILURE, $this->runCommand($client, $output));
+
+        $this->assertStringEqualsFile($this->userCatalogPath, $contents);
+        $this->assertSame(0, $client->getRequestsCount());
+        // SymfonyStyle wraps long blocks at the terminal width, also inside a path.
+        $text = preg_replace('/\s+/', '', $output->fetch());
+        $this->assertStringContainsString($this->userCatalogPath, $text);
+        $this->assertStringContainsString($reason, $text);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function brokenCatalogProvider(): iterable
+    {
+        yield 'YAML error' => ["version: 1\nproviders:\n    zai: {label: [\n", 'MalformedinlineYAMLstring'];
+        yield 'missing providers' => ["version: 1\n", '"providers"'];
+        yield 'blank' => ["\n", 'empty'];
+    }
+
+    public function testBrokenBundledCatalogDoesNotBlameTheUserCopy(): void
+    {
+        $contents = (string) file_get_contents($this->userCatalogPath);
+        file_put_contents($this->catalogPath, "version: 3\nproviders:\n    zai: {label: [\n");
+        $output = new BufferedOutput();
+
+        $this->assertSame(Command::FAILURE, $this->runCommand(new MockHttpClient(new MockResponse('{}')), $output));
+
+        $this->assertStringEqualsFile($this->userCatalogPath, $contents);
+        $text = preg_replace('/\s+/', '', $output->fetch());
+        $this->assertStringContainsString($this->catalogPath, $text);
+        $this->assertStringContainsString('MalformedinlineYAMLstring', $text);
+        $this->assertStringNotContainsString('deleteit', $text);
+    }
+
+    public function testMissingUserCatalogIsCreated(): void
+    {
+        unlink($this->userCatalogPath);
+
+        $this->assertSame(Command::SUCCESS, $this->runCommand(new MockHttpClient(new MockResponse('{}'))));
+
+        $this->assertSame(3, Yaml::parseFile($this->userCatalogPath)['version']);
     }
 
     public function testHttpErrorLeavesUserCatalogUntouched(): void

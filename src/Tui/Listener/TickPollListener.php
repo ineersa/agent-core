@@ -311,11 +311,7 @@ final class TickPollListener implements TuiListenerRegistrar
                     // Empty message uses ChatScreen's static finished idle slot (● idle).
                     // A lone "Child agent idle" would start LoaderWidget and spin.
                     : ($state->subagentLiveView->childActivity->isActive() ? $childMsg : null);
-                // Live-view-only cache: generic tick path avoids static last-value (see comment above).
-                if ($liveWorking !== $state->subagentLiveView->lastLiveWorkingMessage) {
-                    $state->subagentLiveView->lastLiveWorkingMessage = $liveWorking;
-                    $screen->setWorkingMessage($liveWorking);
-                }
+                $screen->setWorkingMessage($liveWorking);
 
                 SubagentLiveAttention::refreshAttentionFooter($state, $screen);
 

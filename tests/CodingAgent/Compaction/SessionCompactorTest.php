@@ -1143,6 +1143,28 @@ final class SessionCompactorTest extends TestCase
         );
     }
 
+    /** A session whose size is mostly tool arguments compacts, and what it keeps stays near the limit. */
+    public function testToolArgumentsCountTowardsTheRetainedTail(): void
+    {
+        $messages = [$this->makeMessage('user', 'Edit the files.')];
+        for ($i = 0; $i < 10; ++$i) {
+            $messages[] = new AgentMessage(
+                role: 'assistant',
+                content: [],
+                metadata: ['tool_calls' => [
+                    ['id' => 'call_'.$i, 'name' => 'write', 'arguments' => ['content' => str_repeat('x', 325)], 'order_index' => 0],
+                ]],
+            );
+            $messages[] = $this->makeToolResult('call_'.$i);
+        }
+
+        $result = $this->compactor->prepare($messages, $this->settings);
+
+        $this->assertTrue($result->isReady(), (string) $result->failureReason);
+        // Each write is a little over 100 tokens and the limit is 200: the last two calls with their results.
+        $this->assertSame(17, $result->firstRetainedIndex);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────
 
     private function makeMessage(string $role, string $text, array $extra = []): AgentMessage

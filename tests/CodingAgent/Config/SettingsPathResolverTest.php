@@ -35,6 +35,24 @@ class SettingsPathResolverTest extends TestCase
         $this->assertSame('/home/user/.hatfield/themes', $result);
     }
 
+    public function testResolveBareTilde(): void
+    {
+        $this->assertSame('/home/user', $this->resolver->resolve('~', '/tmp'));
+    }
+
+    public function testAnotherUsersHomeIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('~bob/data');
+
+        $this->resolver->resolve('~bob/data', '/tmp');
+    }
+
+    public function testANameThatStartsWithATildeIsARelativePath(): void
+    {
+        $this->assertSame('/tmp/~.cache', $this->resolver->resolve('~.cache', '/tmp'));
+    }
+
     public function testResolveRelativePathUsesBaseDir(): void
     {
         $result = $this->resolver->resolve('.hatfield/themes', '/tmp/project');

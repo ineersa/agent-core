@@ -8,11 +8,14 @@ use Ineersa\Platform\Bridge\Generic\DurableResultConverter;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\ExceedContextSizeException;
 use Symfony\AI\Platform\Exception\IncompleteStreamException;
+use Symfony\AI\Platform\Exception\MalformedToolCallException;
+use Symfony\AI\Platform\Exception\MaxOutputTokensException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException as PlatformRuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
@@ -87,6 +90,86 @@ final class DurableResultConverterTest extends TestCase
         $this->assertSame('call_abc', $toolCalls[0]->getId());
         $this->assertSame('bash', $toolCalls[0]->getName());
         $this->assertSame(['command' => 'ls'], $toolCalls[0]->getArguments());
+    }
+
+    // ── Cut-off, invalid and repeated tool-call completion ────────────────────
+
+    #[Test]
+    public function invalidToolCallArgumentsThrowWithoutExposingThem(): void
+    {
+        $deltas = [];
+        try {
+            foreach ($this->stream([$this->toolCallChunk('{"command":"SECRET'), $this->finishChunk('tool_calls')]) as $delta) {
+                $deltas[] = $delta;
+            }
+            $this->fail('A tool call with invalid arguments must not complete.');
+        } catch (MalformedToolCallException $exception) {
+            $this->assertStringContainsString('"bash"', $exception->getMessage());
+            $this->assertStringContainsString('Control character error', $exception->getMessage());
+            $this->assertStringNotContainsString('SECRET', $exception->getMessage());
+        }
+        $this->assertSame([], array_filter($deltas, static fn (object $delta): bool => $delta instanceof ToolCallComplete));
+    }
+
+    #[Test]
+    #[TestWith(['{"command":"l'])]
+    #[TestWith(['{"command":"ls"}'])]
+    #[TestWith([''])]
+    public function toolCallCutByOutputLimitThrows(string $arguments): void
+    {
+        $this->expectException(MaxOutputTokensException::class);
+
+        iterator_to_array($this->stream([$this->toolCallChunk($arguments), $this->finishChunk('length')]), false);
+    }
+
+    #[Test]
+    public function repeatedFinishReasonCompletesToolCallsOnce(): void
+    {
+        $deltas = iterator_to_array($this->stream([
+            $this->toolCallChunk('{"command":"ls"}'),
+            $this->finishChunk('tool_calls'),
+            $this->finishChunk('tool_calls') + ['usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2]],
+        ]), false);
+
+        $this->assertCount(1, array_filter($deltas, static fn (object $delta): bool => $delta instanceof ToolCallComplete));
+    }
+
+    #[Test]
+    public function toolCallsFinishedInSeparateChunksEachCompleteOnce(): void
+    {
+        $deltas = iterator_to_array($this->stream([
+            $this->toolCallChunk('{"command":"ls"}'),
+            $this->finishChunk('tool_calls'),
+            ['choices' => [['delta' => ['tool_calls' => [[
+                'index' => 1, 'id' => 'call_2', 'function' => ['name' => 'read', 'arguments' => '{"path":"a"}'],
+            ]]], 'finish_reason' => 'tool_calls']]],
+            $this->finishChunk('tool_calls'),
+        ]), false);
+
+        $completed = [];
+        foreach ($deltas as $delta) {
+            if ($delta instanceof ToolCallComplete) {
+                foreach ($delta->getToolCalls() as $call) {
+                    $completed[] = [$call->getId(), $call->getArguments()];
+                }
+            }
+        }
+        $this->assertSame([['call_1', ['command' => 'ls']], ['call_2', ['path' => 'a']]], $completed);
+    }
+
+    #[Test]
+    public function phantomBlockAndTextCutByOutputLimitEndNormally(): void
+    {
+        $deltas = iterator_to_array($this->stream([
+            ['choices' => [['delta' => ['content' => 'Partial']]]],
+            ['choices' => [['delta' => ['tool_calls' => [['index' => 0, 'function' => ['arguments' => '{"broken']]]]]]],
+            $this->finishChunk('length'),
+        ]), false);
+
+        $this->assertCount(2, $deltas);
+        $this->assertInstanceOf(TextDelta::class, $deltas[0]);
+        $this->assertInstanceOf(MetadataDelta::class, $deltas[1]);
+        $this->assertSame(FinishReasonCase::LENGTH, $deltas[1]->getValue()->getCase());
     }
 
     // ── Parallel tool calls (interleaved by index) ────────────────────────────
@@ -1248,6 +1331,29 @@ final class DurableResultConverterTest extends TestCase
     private function chunk(array $data): array
     {
         return $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function toolCallChunk(string $arguments): array
+    {
+        return ['choices' => [['delta' => ['tool_calls' => [[
+            'index' => 0, 'id' => 'call_1', 'function' => ['name' => 'bash', 'arguments' => $arguments],
+        ]]]]]];
+    }
+
+    /** @return array<string, mixed> */
+    private function finishChunk(string $reason): array
+    {
+        return ['choices' => [['finish_reason' => $reason]]];
+    }
+
+    /** @param list<array<string, mixed>> $chunks */
+    private function stream(array $chunks): \Generator
+    {
+        $result = $this->converter->convert($this->streamResult($chunks), ['stream' => true]);
+        $this->assertInstanceOf(StreamResult::class, $result);
+
+        yield from $result->getContent();
     }
 
     /**

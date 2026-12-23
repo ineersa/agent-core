@@ -850,8 +850,7 @@ final readonly class SessionRepairService implements SessionRepairServiceInterfa
                 if (null === $id || isset($map[$id])) {
                     continue;
                 }
-                $function = \is_array($toolCall['function'] ?? null) ? $toolCall['function'] : [];
-                $name = \is_string($function['name'] ?? null) ? $function['name'] : 'unknown';
+                $name = \is_string($toolCall['name'] ?? null) ? $toolCall['name'] : 'unknown';
                 $map[$id] = ['name' => $name, 'order_index' => $localIndex];
             }
         }

@@ -61,6 +61,35 @@ final class CompactionTokenEstimatorTest extends TestCase
         $this->assertLessThan(15, $tokens);
     }
 
+    public function testToolCallsAndThinkingCountButStayOutOfTheText(): void
+    {
+        $message = new AgentMessage(
+            role: 'assistant',
+            content: [['type' => 'text', 'text' => 'Editing.']],
+            details: ['thinking' => str_repeat('t', 325)],
+            metadata: ['tool_calls' => [
+                ['id' => 'call-1', 'name' => 'write', 'arguments' => ['content' => str_repeat('a', 650)], 'order_index' => 0],
+            ]],
+        );
+
+        // 'Editing.' (8) + thinking (325) + 'write' (5) + {"content":"…"} (664), at 3.25 characters per token.
+        $this->assertSame(309, $this->estimator->estimateMessageTokens($message));
+        $this->assertSame('Editing.', $this->estimator->messageToText($message));
+    }
+
+    public function testThinkingKeptInTheContentIsCountedOnce(): void
+    {
+        $thinking = str_repeat('t', 325);
+        $message = new AgentMessage(
+            role: 'assistant',
+            content: [['type' => 'thinking', 'text' => $thinking]],
+            details: ['thinking' => $thinking],
+            metadata: ['tool_calls' => []],
+        );
+
+        $this->assertSame(100, $this->estimator->estimateMessageTokens($message));
+    }
+
     /**
      * Thesis: A message with no text content estimates to 0 tokens.
      */

@@ -140,6 +140,53 @@ final class AuthCredentialFileStoreTest extends TestCase
         $this->assertSame('grok-new', $final['grok-cli']['access']);
     }
 
+    public function testMissingAndBlankFilesHoldNoCredentials(): void
+    {
+        $this->assertSame([], $this->store()->readAll());
+
+        file_put_contents($this->authPath, " \n");
+        $this->assertSame([], $this->store()->readAll());
+    }
+
+    public function testASaveOverAnUnreadableFileFailsWithTheReasonAndKeepsTheFile(): void
+    {
+        $content = '{"openai-codex":{"access":"kept"}}';
+        file_put_contents($this->authPath, $content);
+        chmod($this->authPath, 0000);
+        if (is_readable($this->authPath)) {
+            $this->markTestSkipped('File permissions do not bind this user.');
+        }
+
+        $error = $this->errorOfASave();
+
+        chmod($this->authPath, 0600);
+        $this->assertStringEqualsFile($this->authPath, $content);
+        $this->assertStringContainsString($this->authPath, (string) $error?->getMessage());
+        $this->assertStringContainsString('Permission denied', (string) $error?->getMessage());
+    }
+
+    public function testASaveOverJsonThatIsNoObjectFailsAndKeepsTheFile(): void
+    {
+        file_put_contents($this->authPath, '"text"');
+
+        $error = $this->errorOfASave();
+
+        $this->assertStringEqualsFile($this->authPath, '"text"');
+        $this->assertStringContainsString($this->authPath, (string) $error?->getMessage());
+    }
+
+    private function errorOfASave(): ?\RuntimeException
+    {
+        $store = $this->store();
+        try {
+            $store->withLock(static fn () => $store->set('grok-cli', ['access' => 'new']));
+        } catch (\RuntimeException $e) {
+            return $e;
+        }
+
+        return null;
+    }
+
     private function store(): AuthCredentialFileStore
     {
         return new AuthCredentialFileStore(

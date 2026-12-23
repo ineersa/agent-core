@@ -352,6 +352,40 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
     }
 
     #[Test]
+    public function pollKeepsStateOfAppliedEventsWhenALaterEventFails(): void
+    {
+        $attempts = 0;
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(RuntimeEventTypeEnum::AssistantTextDelta->value, static function () use (&$attempts): void {
+            if (1 === ++$attempts) {
+                throw new \RuntimeException('projection failed');
+            }
+        });
+        $poller = new SubagentLiveChildViewPoller(new TranscriptProjector($dispatcher, new TranscriptProjectionState()), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
+        $live = $this->liveState();
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->expects($this->once())->method('events')->willReturn([
+            new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, self::CHILD_RUN_ID, 2),
+            new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, self::CHILD_RUN_ID, 3, ['block_id' => 'text-1', 'delta' => 'text']),
+        ]);
+
+        try {
+            $poller->poll($live, $client);
+            $this->fail('Expected projection failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('projection failed', $exception->getMessage());
+        }
+        $this->assertSame(2, $live->childLastSeq);
+        $this->assertSame(RunActivityStateEnum::Completed, $live->childActivity);
+
+        $live->childLastPoll = 0.0;
+        $poller->poll($live, $client);
+
+        $this->assertSame(2, $attempts);
+        $this->assertSame(3, $live->childLastSeq);
+    }
+
+    #[Test]
     public function mountedLongChildHistoryAppliesContentAndToolPatchesIncrementally(): void
     {
         $projector = $this->childLiveProjector();

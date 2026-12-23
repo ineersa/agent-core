@@ -6,7 +6,9 @@ namespace Ineersa\CodingAgent\Tests\Docs;
 
 use Ineersa\CodingAgent\Docs\BuiltinDocsCatalog;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * Thesis: PHAR fingerprint identity includes selected docs and resolved build
@@ -176,6 +178,56 @@ final class PharDocsStagingContractTest extends TestCase
                 BuiltinDocsCatalog::pathIsUnderRoot($pathReal, $rootReal),
                 $entry['absolutePath'].' not under '.$rootReal,
             );
+        }
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testSourceEditedDuringTheBuildLeavesThePharStale(bool $edited): void
+    {
+        require_once \dirname(__DIR__, 3).'/.castor/helpers.php';
+
+        $tree = $this->scaffoldFingerprintTree();
+        $work = TestDirectoryIsolation::createOsTempDir('phar-build-edit');
+        try {
+            $source = $tree.'/src/Source.php';
+            file_put_contents($source, "<?php // staged\n");
+            TestDirectoryIsolation::ensureDirectory($tree.'/.hatfield/extensions/hatfield-360/src');
+
+            // Composer runs after the sources are staged and before the marker is written.
+            $composer = $work.'/composer';
+            file_put_contents($composer, '#!'.\PHP_BINARY."\n<?php\n"
+                .($edited ? 'file_put_contents('.var_export($source, true).', "<?php // edited\n");' : '')."\n");
+            chmod($composer, 0o700);
+            // Stands in for a compiled PHAR: it answers every smoke command.
+            $artifact = <<<'PHP'
+                <?php
+                $cache = getenv('HATFIELD_CACHE_DIR').'/'.getenv('APP_ENV').'/'.hash_file('sha256', __FILE__).'-'.hash('sha256', __FILE__);
+                is_dir($cache) || mkdir($cache, 0700, true);
+                echo 'agent Environment Usage: Hatfield commit';
+                PHP;
+            // The build runs Box as "php box compile" in the staging directory.
+            $box = $work.'/box';
+            file_put_contents($box, '<?php file_put_contents(json_decode(file_get_contents("box.json"), true)["output"], '.var_export($artifact, true).');');
+            chmod($box, 0o700);
+
+            $phar = $work.'/hatfield.phar';
+            $process = new Process([
+                \PHP_BINARY, '-r',
+                'require $argv[1]."/.castor/env.php"; $phar = CastorTasks\phar_compile($argv[2]); clearstatcache(); echo CastorTasks\phar_is_stale($argv[2], $phar) ? "STALE" : "FRESH";',
+                \dirname(__DIR__, 3), $tree,
+            ], $work, [
+                'HATFIELD_PHAR_PATH' => $phar, 'HATFIELD_PHAR_STAGING_DIR' => $work,
+                'HATFIELD_PHAR_BOX_BIN' => $box, 'COMPOSER_BIN' => $composer,
+            ], null, 10);
+            $process->run();
+
+            $this->assertSame(0, $process->getExitCode(), $process->getOutput().$process->getErrorOutput());
+            $this->assertStringEndsWith($edited ? 'STALE' : 'FRESH', $process->getOutput());
+            $this->assertFileExists(\CastorTasks\phar_freshness_marker_path($phar));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($work);
+            TestDirectoryIsolation::removeDirectory($tree);
         }
     }
 

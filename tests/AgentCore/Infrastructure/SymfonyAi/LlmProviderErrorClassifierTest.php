@@ -11,6 +11,7 @@ use Symfony\AI\Platform\Bridge\OpenAIChatGPT\Exception\SubscriptionLimitExceptio
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\Exception\SubscriptionPolicyException;
 use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
+use Symfony\AI\Platform\Exception\MalformedToolCallException;
 use Symfony\AI\Platform\Exception\MaxOutputTokensException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\ServerException;
@@ -138,6 +139,16 @@ final class LlmProviderErrorClassifierTest extends TestCase
         ]);
         $this->assertTrue($auth['retryable']);
         $this->assertSame(LlmProviderErrorClassifier::CATEGORY_AUTH, $auth['error_category']);
+    }
+
+    public function testMalformedToolCallIsRetriedAndItsMessageShown(): void
+    {
+        $message = 'Model returned malformed JSON arguments for the "bash" tool: "Syntax error"';
+
+        $result = $this->classifier->classify(['type' => MalformedToolCallException::class, 'message' => $message]);
+
+        $this->assertTrue($result['retryable']);
+        $this->assertSame($message, $result['user_message']);
     }
 
     #[DataProvider('policyStatusProvider')]

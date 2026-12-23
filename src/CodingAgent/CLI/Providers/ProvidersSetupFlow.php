@@ -520,7 +520,7 @@ final class ProvidersSetupFlow
     private function loadCatalogProviders(): array
     {
         $this->aiCatalog->ensureUserCatalog();
-        $raw = $this->aiCatalog->readUserCatalog() ?? $this->aiCatalog->readBundledCatalog();
+        $raw = $this->aiCatalog->readEffectiveCatalog();
         if (null === $raw) {
             return [];
         }

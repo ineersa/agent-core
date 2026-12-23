@@ -33,7 +33,7 @@ Every selectable model must be listed under its provider. Unknown model names ar
 
 An unavailable `--model` or an invalid `--reasoning` stops startup, including when `--prompt` is given. Without an explicit model, Hatfield uses the saved session model if available, then `ai.default_model`, then the first available model.
 
-If `ai.default_model` names a model that is not available, Hatfield starts with the first available model and lists the stale default under **Default model** in the loaded-resources block (Ctrl+R). A value without a `/` stops startup with `Configured ai.default_model "…" is invalid. Expected format: provider/model.` In the `/model` picker, Ctrl+F toggles a favorite.
+If `ai.default_model` names a model that is not available, Hatfield starts with the first available model and lists the stale default under **Default model** in the loaded-resources block (Ctrl+R). An ACP client is told in a `warning` notice at the first prompt of a new session that uses the replacement. A value without a `/` stops startup with `Configured ai.default_model "…" is invalid. Expected format: provider/model.` In the `/model` picker, Ctrl+F toggles a favorite.
 
 Choosing a model or reasoning level in the TUI changes the default for future sessions. `/model`, Ctrl+P and Shift+Tab save `ai.default_model` or `ai.default_reasoning` to user settings. The `--model` and `--reasoning` flags do not, with or without `--resume`: they apply to that session only. To change the default on purpose, edit `ai.default_model` in user settings or use `hatfield setup`.
 

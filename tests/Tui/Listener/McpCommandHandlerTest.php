@@ -56,7 +56,7 @@ final class McpCommandHandlerTest extends TestCase
     public function testUnknownArgsShowUsage(): void
     {
         $handler = $this->createHandler(
-            provider: $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot)),
+            provider: $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions')),
             client: $this->createStub(AgentSessionClient::class),
             state: new TuiSessionState('sess-1', true),
         );

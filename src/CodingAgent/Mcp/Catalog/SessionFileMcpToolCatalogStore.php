@@ -14,7 +14,7 @@ use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 /**
  * Session-file implementation of the MCP tool catalog store.
  *
- * Writes catalogs to `<projectCwd>/.hatfield/sessions/<runId>/mcp-tools.json`.
+ * Writes catalogs to `<sessions.path>/<runId>/mcp-tools.json`.
  * Uses atomic temp-file + rename so concurrent or polling readers see only
  * complete snapshots.
  *
@@ -24,10 +24,10 @@ use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterface
 {
     /**
-     * @param string $projectCwd Absolute project root path
+     * @param string $sessionsBasePath Absolute configured sessions directory
      */
     public function __construct(
-        private readonly string $projectCwd,
+        private readonly string $sessionsBasePath,
         private readonly ?LoggerInterface $logger = null,
     ) {
     }
@@ -90,7 +90,7 @@ final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterfa
      */
     private function sessionDir(string $runId): string
     {
-        return $this->projectCwd.'/.hatfield/sessions/'.$runId;
+        return $this->sessionsBasePath.'/'.$runId;
     }
 
     /**

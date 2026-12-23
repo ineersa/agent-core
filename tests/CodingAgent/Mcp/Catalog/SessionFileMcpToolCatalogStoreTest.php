@@ -10,8 +10,9 @@ use Ineersa\CodingAgent\Mcp\Catalog\McpServerCatalogStatusEnum;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolCatalogDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\McpToolDefinitionDTO;
 use Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore;
+use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
-use PHPUnit\Framework\TestCase;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 
 /**
  * Test thesis 1: Catalog store round-trip — write a catalog with connected
@@ -24,21 +25,36 @@ use PHPUnit\Framework\TestCase;
  *
  * Test thesis 4: Run ID sanitization rejects path traversal sequences.
  */
-class SessionFileMcpToolCatalogStoreTest extends TestCase
+class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
 {
     private string $projectDir;
     private SessionFileMcpToolCatalogStore $store;
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->projectDir = TestDirectoryIsolation::createProjectTempDir('mcp-catalog-store');
         TestDirectoryIsolation::createHatfieldTree($this->projectDir, true);
-        $this->store = new SessionFileMcpToolCatalogStore($this->projectDir);
+        $this->store = new SessionFileMcpToolCatalogStore($this->projectDir.'/.hatfield/sessions');
     }
 
     protected function tearDown(): void
     {
         TestDirectoryIsolation::removeDirectory($this->projectDir);
+        parent::tearDown();
+    }
+
+    public function testTheCatalogIsKeptInTheConfiguredSessionsDirectory(): void
+    {
+        $container = self::getContainer();
+        $store = $container->get(SessionFileMcpToolCatalogStore::class);
+
+        $store->write('configured-run', new McpToolCatalogDTO(runId: 'configured-run', generation: 1, servers: []));
+
+        $sessions = $container->get(HatfieldSessionStore::class)->resolveSessionsBasePath();
+        $this->assertStringEndsWith('/elsewhere/sessions', $sessions);
+        $this->assertFileExists($sessions.'/configured-run/mcp-tools.json');
+        $this->assertNotNull($store->read('configured-run'));
     }
 
     public function testReadReturnsNullWhenNoCatalogWritten(): void
@@ -55,7 +71,7 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         file_put_contents($dir.'/mcp-tools.json', '{not-json');
 
         $logger = new TestLogger();
-        $store = new SessionFileMcpToolCatalogStore($this->projectDir, $logger);
+        $store = new SessionFileMcpToolCatalogStore($this->projectDir.'/.hatfield/sessions', $logger);
 
         $this->assertNull($store->read($runId));
         $this->assertCount(1, $logger->records);
@@ -356,5 +372,10 @@ class SessionFileMcpToolCatalogStoreTest extends TestCase
         // Run2 should be empty
         $read2 = $this->store->read($run2);
         $this->assertCount(0, $read2->servers);
+    }
+
+    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
+    {
+        file_put_contents($classCwd.'/.hatfield/settings.yaml', "\nsessions:\n    path: elsewhere/sessions\n", \FILE_APPEND);
     }
 }

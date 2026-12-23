@@ -660,7 +660,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $second = new McpServerCatalogEntryDTO('second', 'http', McpServerCatalogStatusEnum::CONNECTED, tools: [
             new McpToolDefinitionDTO('first_collision', 'second', 'peer', '', ['type' => 'object', 'properties' => new \stdClass()]),
         ]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectDir);
+        $store = new SessionFileMcpToolCatalogStore($this->projectDir.'/.hatfield/sessions');
         $store->write('run', new McpToolCatalogDTO(runId: 'run', generation: 4, servers: ['first' => $first, 'second' => $second]));
         $manager = $this->createMock(McpConnectionManagerInterface::class);
         $manager->expects($this->never())->method('disconnectAll');
