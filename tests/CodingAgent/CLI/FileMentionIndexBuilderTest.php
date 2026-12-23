@@ -7,6 +7,10 @@ namespace Ineersa\CodingAgent\Tests\CLI;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\CLI\FileMentionIndexBuilder;
 use Ineersa\CodingAgent\CLI\FileMentionIndexLockHeldException;
+use Ineersa\CodingAgent\Config\AppConfig;
+use Ineersa\CodingAgent\Config\FileMentionsConfig;
+use Ineersa\CodingAgent\Config\LoggingConfig;
+use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Completion\CompletionContext;
 use Ineersa\Tui\Completion\FileMentionCompletionProvider;
@@ -34,6 +38,42 @@ final class FileMentionIndexBuilderTest extends TestCase
     protected function tearDown(): void
     {
         TestDirectoryIsolation::removeDirectory($this->tmpDir);
+    }
+
+    #[Test]
+    public function nonGitRequiresOptInForSchedulingAndReadingButNotManualRefresh(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd);
+        touch($cwd.'/.env.example');
+        $index = $this->tmpDir.'/index.jsonl';
+        $builder = new FileMentionIndexBuilder($cwd, $index, $this->createLogger(), $this->createLockFactory());
+        $builder->refreshScheduled();
+        $this->assertFileDoesNotExist($index);
+        $this->assertTrue($builder->refresh());
+        $this->assertSame(['.env.example'], $this->indexPaths($index));
+        $reader = FileMentionIndexReader::fromBuilder($index, $builder);
+        $this->assertSame([], $reader->getEntries());
+        $this->assertSame([], $reader->getPathsLower());
+        $this->assertSame([], $reader->getBasenamesLower());
+    }
+
+    #[Test]
+    public function optedInFinderPrunesHiddenAndGeneratedDirectoriesButKeepsDotfiles(): void
+    {
+        $cwd = $this->tmpDir.'/project';
+        mkdir($cwd.'/src', 0755, true);
+        touch($cwd.'/src/.env.example');
+        foreach (['.npm', '__pycache__', 'coverage'] as $name) {
+            mkdir($cwd.'/src/'.$name);
+            touch($cwd.'/src/'.$name.'/hidden');
+        }
+        $index = $this->tmpDir.'/index.jsonl';
+        $config = new AppConfig(new TuiConfig('test'), new LoggingConfig(), cwd: $cwd, fileMentions: new FileMentionsConfig(indexNonGit: true));
+        $builder = FileMentionIndexBuilder::fromAppConfig($config, $index, new TestLogger(), $this->createLockFactory());
+        $builder->refreshScheduled();
+        $reader = FileMentionIndexReader::fromBuilder($index, $builder);
+        $this->assertSame(['src', 'src/.env.example'], $reader->getPathsLower());
     }
 
     #[Test]
@@ -215,10 +255,12 @@ final class FileMentionIndexBuilderTest extends TestCase
 
         $indexPath = $this->tmpDir.'/git-index.jsonl';
         $builder = new FileMentionIndexBuilder($repo, $indexPath, logger: $this->createLogger(), lockFactory: $this->createLockFactory());
-        $count = $builder->build();
-        $this->assertGreaterThan(0, $count);
-
+        mkdir($repo.'/.github');
+        touch($repo.'/.github/example');
+        $builder->refreshScheduled();
         $paths = $this->indexPaths($indexPath);
+        $reader = FileMentionIndexReader::fromBuilder($indexPath, $builder);
+        $this->assertContains('.github/example', $reader->getPathsLower());
 
         $this->assertContains('src', $paths);
         $this->assertContains('src/nested', $paths);
@@ -875,7 +917,7 @@ final class FileMentionIndexBuilderTest extends TestCase
 
     private function createScheduledBuilder(string $cwd, string $indexPath, LockFactory $lockFactory, MockClock $clock, TestLogger $logger): FileMentionIndexBuilder
     {
-        return new FileMentionIndexBuilder($cwd, $indexPath, logger: $logger, lockFactory: $lockFactory, clock: $clock);
+        return new FileMentionIndexBuilder($cwd, $indexPath, logger: $logger, lockFactory: $lockFactory, clock: $clock, indexNonGit: true);
     }
 
     /**

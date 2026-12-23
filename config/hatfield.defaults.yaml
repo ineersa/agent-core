@@ -54,6 +54,10 @@ tui:
             # Max lines shown for diff-rendered tool result previews.
             diff_lines: 20
 
+file_mentions:
+    # Automatically index and suggest @ file mentions outside Git worktrees.
+    index_non_git: false
+
 sessions:
     # Directory that stores session history and attachments.
     path: '.hatfield/sessions'

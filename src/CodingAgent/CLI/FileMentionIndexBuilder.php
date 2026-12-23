@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\CLI;
 
 use Ineersa\CodingAgent\CLI\DTO\FileMentionIndexEntryDTO;
+use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\Tui\Completion\FileMentionIndexReader;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -24,7 +25,8 @@ use Symfony\Component\Scheduler\Attribute\AsPeriodicTask;
  * This is intentionally NOT run in the TUI input hot path. Symfony
  * Scheduler calls {@see self::refreshScheduled()} every minute; operators
  * may rebuild immediately through {@see CompletionFileIndexRefreshCommand}.
- * An existing readable index is used immediately by
+ * Outside Git, scheduled refresh and TUI reads require explicit opt-in.
+ * In eligible directories an existing readable index is used immediately by
  * {@see FileMentionIndexReader}; a missing first-ever index yields empty
  * `@` suggestions until a refresh succeeds (ponytail: no ad-hoc
  * background process).
@@ -120,8 +122,19 @@ final class FileMentionIndexBuilder
         private readonly LockFactory $lockFactory,
         ?array $excludeDirs = null,
         private readonly ClockInterface $clock = new Clock(),
+        private readonly bool $indexNonGit = false,
     ) {
         $this->excludeDirs = $excludeDirs;
+    }
+
+    public static function fromAppConfig(AppConfig $config, string $indexPath, LoggerInterface $logger, LockFactory $lockFactory): self
+    {
+        return new self($config->cwd, $indexPath, $logger, $lockFactory, indexNonGit: $config->fileMentions->indexNonGit);
+    }
+
+    public function isAutomaticIndexEnabled(): bool
+    {
+        return $this->indexNonGit || $this->isInsideGitWorkTree();
     }
 
     /**
@@ -197,7 +210,7 @@ final class FileMentionIndexBuilder
      * Build (or refresh) the file mention index atomically.
      *
      * @return int|null number of entries written, or null when a scheduled
-     *                  refresh reused the current index
+     *                  refresh was disabled or reused the current index
      *
      * @throws \RuntimeException when the scan or atomic write fails
      *                           after the lock is acquired — caller should log and
@@ -205,6 +218,11 @@ final class FileMentionIndexBuilder
      */
     public function build(bool $scheduled = false): ?int
     {
+        $insideGit = $this->isInsideGitWorkTree();
+        if ($scheduled && !$insideGit && !$this->indexNonGit) {
+            return null;
+        }
+
         $lock = $this->acquireLock();
 
         if (null === $lock) {
@@ -227,7 +245,7 @@ final class FileMentionIndexBuilder
                 return null;
             }
 
-            return $this->scanAndWrite($scheduled);
+            return $this->scanAndWrite($scheduled, $this->indexLines($insideGit));
         } catch (\RuntimeException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -262,13 +280,13 @@ final class FileMentionIndexBuilder
         return $age >= 0 && $age < self::SCHEDULED_COALESCE_SECONDS;
     }
 
-    private function scanAndWrite(bool $scheduled): ?int
+    /** @param \Generator<int, string, void, int> $lines */
+    private function scanAndWrite(bool $scheduled, \Generator $lines): ?int
     {
         // Compare against a regular file only. A link must be replaced, never followed.
         // An index that cannot be opened is not compared: this scan replaces it.
         $current = $scheduled && !is_link($this->indexPath) && is_file($this->indexPath)
             ? @fopen($this->indexPath, 'rb') : false;
-        $lines = $this->indexLines();
         $matched = 0;
         try {
             if (false !== $current) {
@@ -347,10 +365,10 @@ final class FileMentionIndexBuilder
     }
 
     /** @return \Generator<int, string, void, int> */
-    private function indexLines(): \Generator
+    private function indexLines(bool $insideGit): \Generator
     {
         $count = 0;
-        foreach ($this->scanEntries() as $entry) {
+        foreach ($this->scanEntries($insideGit) as $entry) {
             if ($count >= self::MAX_ENTRIES) {
                 break;
             }
@@ -370,17 +388,17 @@ final class FileMentionIndexBuilder
     /**
      * @return \Generator<FileMentionIndexEntryDTO>
      */
-    private function scanEntries(): \Generator
+    private function scanEntries(bool $insideGit): \Generator
     {
         // Parent-ignored scratch CWDs (e.g. var/tmp/test-*) must use Finder
         // so their own files are indexed; Git would otherwise report empty.
-        if ($this->isInsideGitWorkTree() && !$this->isCwdVcsIgnored()) {
+        if ($insideGit && !$this->isCwdVcsIgnored()) {
             yield from $this->scanGitEntries();
 
             return;
         }
 
-        yield from $this->scanFinderEntries();
+        yield from $this->scanFinderEntries($insideGit);
     }
 
     /**
@@ -495,7 +513,7 @@ final class FileMentionIndexBuilder
      *
      * @return \Generator<FileMentionIndexEntryDTO>
      */
-    private function scanFinderEntries(): \Generator
+    private function scanFinderEntries(bool $insideGit): \Generator
     {
         $excludeDirs = $this->excludeDirs ?? self::defaultExcludeDirs();
 
@@ -509,7 +527,12 @@ final class FileMentionIndexBuilder
             // ignoreVCSIgnored only filters after traversal and must not be
             // the sole protection against huge generated trees.
             ->filter(
-                function (\SplFileInfo $info): bool {
+                function (\SplFileInfo $info) use ($insideGit): bool {
+                    $name = $info->getFilename();
+                    if (!$insideGit && $info->isDir() && (str_starts_with($name, '.') || \in_array($name, ['__pycache__', 'coverage'], true))) {
+                        return false;
+                    }
+
                     $relative = $info instanceof FinderSplFileInfo
                         ? $info->getRelativePathname()
                         : $info->getFilename();
