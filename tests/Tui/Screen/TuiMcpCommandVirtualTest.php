@@ -28,9 +28,6 @@ use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Clock\Clock;
-use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Tui\Event\TickEvent;
 
 /**
@@ -44,12 +41,9 @@ final class TuiMcpCommandVirtualTest extends TestCase
     private string $projectRoot;
     private string $homeDir;
 
-    private ClockInterface $originalClock;
-
     protected function setUp(): void
     {
         parent::setUp();
-        $this->originalClock = Clock::get();
         $this->projectRoot = TestDirectoryIsolation::createProjectTempDir('mcp-virtual');
         $this->homeDir = TestDirectoryIsolation::createOsTempDir('mcp-home');
         TestDirectoryIsolation::createHatfieldTree($this->projectRoot, withSessions: true);
@@ -58,7 +52,6 @@ final class TuiMcpCommandVirtualTest extends TestCase
 
     protected function tearDown(): void
     {
-        Clock::set($this->originalClock);
         TestDirectoryIsolation::removeDirectory($this->projectRoot);
         TestDirectoryIsolation::removeDirectory($this->homeDir);
         parent::tearDown();
@@ -122,8 +115,6 @@ final class TuiMcpCommandVirtualTest extends TestCase
         $catalog = new SlashCommandCatalog();
         $state = new TuiSessionState('mcp-virtual', true);
         $harness = new VirtualTuiHarness(sessionId: 'mcp-virtual');
-        $clock = new MockClock();
-        Clock::set($clock);
         $registrar = $this->builtInSlashCommandBinder();
         $client = $this->createMock(AgentSessionClient::class);
         $requests = new \ArrayObject();
@@ -171,9 +162,12 @@ final class TuiMcpCommandVirtualTest extends TestCase
                 new McpToolDefinitionDTO('bad_now_ok', 'bad', 'now_ok', '', []),
             ]),
         ]));
+        // The throttle reads the monotonic clock, which a test cannot advance.
+        $lastBuildAt = new \ReflectionProperty($context->sessionServices->mcpPicker, 'lastBuildAt');
+        $lastBuildAt->setValue($context->sessionServices->mcpPicker, (float) \PHP_INT_MAX);
         $context->ticks->dispatch(new TickEvent());
         $this->assertStringNotContainsString('Tool: bad_now_ok', $harness->plainScreenText());
-        $clock->sleep(2.5);
+        $lastBuildAt->setValue($context->sessionServices->mcpPicker, 0.0);
         $context->ticks->dispatch(new TickEvent());
         $this->assertStringContainsString('Tool: bad_now_ok', $harness->plainScreenText());
         $harness->sendInput("\x1b");
