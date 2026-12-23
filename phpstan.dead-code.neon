@@ -11,6 +11,13 @@ services:
         class: Ineersa\Tools\PHPStan\DeadCode\SymfonyExpressionServiceCallUsageProvider
         tags:
             - shipmonk.deadCode.memberUsageProvider
+    # This lane checks ignore comments too, so it must report what they ignore.
+    -
+        class: Ineersa\Tools\PHPStan\Rules\NoWallClockWaitRule
+        arguments:
+            sourceDirectory: %currentWorkingDirectory%/src
+        tags:
+            - phpstan.rules.rule
 
 parameters:
     # Dedicated dead-code lane: only ShipMonk dead-member rules.
