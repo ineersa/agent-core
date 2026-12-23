@@ -1,5 +1,8 @@
 tui:
     theme: oh-p-dark
+# Opt in to @ file suggestions outside Git worktrees (default: false).
+# file_mentions:
+#     index_non_git: true
 tools:
     # surface: cli (the default) reaches MCP and most tools through `hatfield` in bash; direct offers every tool.
     # ACP sessions always run direct.

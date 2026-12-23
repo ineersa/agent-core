@@ -49,7 +49,9 @@ instead uses `extension_agent`.
 - File-completion index refresh (`FileMentionIndexBuilder::refreshScheduled()`,
   every minute) and the session resource sampler are built-in tasks on the
   same `default` schedule, not user `schedule` definitions. Every open controller
-  runs that schedule, so a scheduled index refresh skips its scan when another
+  runs that schedule. Outside Git worktrees the scheduled refresh and TUI
+  reader skip the index unless `file_mentions.index_non_git` is enabled.
+  In eligible directories a scheduled refresh skips its scan when another
   scheduler published the same index less than five seconds earlier. Otherwise
   it compares the generated JSONL with the published file as it scans. Identical
   bytes leave the index and its modification time untouched. Changes are published

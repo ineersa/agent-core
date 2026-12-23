@@ -990,6 +990,7 @@ services:
       - { name: 'app.completion_provider', priority: 90 }
 
   Ineersa\Tui\Completion\FileMentionIndexReader:
+    factory: ['Ineersa\Tui\Completion\FileMentionIndexReader', 'fromBuilder']
     arguments:
       $indexPath: '%app.file_mention_index_path%'
 
@@ -1005,10 +1006,9 @@ services:
 
   # File mention index builder — 60s scheduled refresh owner
   # (refreshScheduled) and backend of CompletionFileIndexRefreshCommand.
-  # Not autowireable (string constructor args for cwd and index path).
   Ineersa\CodingAgent\CLI\FileMentionIndexBuilder:
+    factory: ['Ineersa\CodingAgent\CLI\FileMentionIndexBuilder', 'fromAppConfig']
     arguments:
-      $cwd: '%app.cwd%'
       $indexPath: '%app.file_mention_index_path%'
 
   # ─── MCP Client (Phases 0-3) ───────────────────────────────────

@@ -45,7 +45,14 @@ final class FileMentionIndexReader
 
     public function __construct(
         private readonly string $indexPath,
+        private readonly bool $enabled = true,
     ) {
+    }
+
+    public static function fromBuilder(string $indexPath, FileMentionIndexBuilder $builder): self
+    {
+        // Resolve once, never spawn Git on each keystroke.
+        return new self($indexPath, $builder->isAutomaticIndexEnabled());
     }
 
     /**
@@ -94,6 +101,10 @@ final class FileMentionIndexReader
 
     private function ensureLoaded(): void
     {
+        if (!$this->enabled) {
+            return;
+        }
+
         // Atomic replacements can share a second-resolution mtime. An unchanged
         // scheduled scan no longer republishes the index to correct a missed change.
         clearstatcache(true, $this->indexPath);
