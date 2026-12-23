@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Config\Ai;
 
+use Ineersa\CodingAgent\Config\Ai\Exception\InvalidAiCatalogException;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
  * Bundled AI provider catalog + user copy under ~/.hatfield/ai-catalog.yaml.
  *
  * Bundled config/ai-catalog.yaml is frozen in the install. First load copies it
- * to the user path. Runtime parses the user copy (bundled fallback if missing/
- * corrupt). models.dev never touches this class — providers:update writes the
- * user catalog.
+ * to the user path. Runtime parses the user copy. A missing copy falls back to
+ * the bundled file; so does a broken one, whose error is kept for the user, and
+ * it is never overwritten. models.dev never touches this class —
+ * providers:update writes the user catalog.
  */
 final class AiCatalog
 {
     public const USER_CATALOG_RELATIVE_PATH = '.hatfield/ai-catalog.yaml';
+
+    private ?string $userCatalogError = null;
 
     public function __construct(
         private readonly string $catalogPath,
@@ -30,7 +35,7 @@ final class AiCatalog
 
     /**
      * Settings-shaped layer: `{ ai: { providers: { ... } } }`, or [] when neither
-     * user nor bundled catalog is readable.
+     * user nor bundled catalog exists.
      *
      * @return array<string, mixed>
      */
@@ -40,15 +45,10 @@ final class AiCatalog
             $this->ensureUserCatalog();
         }
 
-        $user = $this->readCatalogFile($this->userCatalogPath());
-        $bundled = $this->readCatalogFile($this->catalogPath);
-
-        $source = null !== $user ? $user : $bundled;
+        $source = $this->readEffectiveCatalog();
         if (null === $source) {
             return [];
         }
-
-        $this->warnIfBundledNewer($bundled, $user);
 
         $shaped = [];
         foreach ($source['providers'] as $id => $provider) {
@@ -68,7 +68,7 @@ final class AiCatalog
     public function ensureUserCatalog(): void
     {
         $userPath = $this->userCatalogPath();
-        if (is_readable($userPath)) {
+        if (file_exists($userPath)) {
             return;
         }
 
@@ -90,8 +90,10 @@ final class AiCatalog
     }
 
     /**
-     * True when the bundled default version is newer than the readable user copy.
+     * True when the bundled default version is newer than the user copy.
      * Does not bootstrap or mutate files — callers decide when to ensure/copy.
+     *
+     * @throws InvalidAiCatalogException
      */
     public function isBundledNewerThanUser(): bool
     {
@@ -113,11 +115,44 @@ final class AiCatalog
     }
 
     /**
-     * @return array{version: int, providers: array<string, mixed>}|null
+     * @return array{version: int, providers: array<string, mixed>}|null null when there is no user copy
+     *
+     * @throws InvalidAiCatalogException when the user copy exists but is broken
      */
     public function readUserCatalog(): ?array
     {
         return $this->readCatalogFile($this->userCatalogPath());
+    }
+
+    /**
+     * The catalog in use: the user copy, or the bundled one when the user copy
+     * is missing or broken.
+     *
+     * @return array{version: int, providers: array<string, mixed>}|null
+     */
+    public function readEffectiveCatalog(): ?array
+    {
+        $bundled = $this->readBundledCatalog();
+
+        try {
+            $user = $this->readUserCatalog();
+        } catch (InvalidAiCatalogException $exception) {
+            // AiCatalogWarningSubscriber logs this once a log handler exists.
+            $this->userCatalogError = $exception->getMessage();
+
+            return $bundled;
+        }
+
+        $this->userCatalogError = null;
+        $this->warnIfBundledNewer($bundled, $user);
+
+        return $user ?? $bundled;
+    }
+
+    /** Why the last read of the effective catalog ignored the user copy, or null when it did not. */
+    public function userCatalogError(): ?string
+    {
+        return $this->userCatalogError;
     }
 
     /**
@@ -134,31 +169,38 @@ final class AiCatalog
     }
 
     /**
-     * @return array{version: int, providers: array<string, mixed>}|null
+     * @return array{version: int, providers: array<string, mixed>}|null null when the file does not exist
+     *
+     * @throws InvalidAiCatalogException when the file exists but holds no usable catalog
      */
     private function readCatalogFile(string $path): ?array
     {
-        if (!is_readable($path)) {
+        if (!file_exists($path)) {
             return null;
         }
-        $content = file_get_contents($path);
-        if (false === $content || '' === trim($content)) {
-            return null;
+
+        // @: Symfony's debug ErrorHandler would convert the warning into an ErrorException.
+        $content = @file_get_contents($path);
+        if (false === $content) {
+            throw self::invalid($path, error_get_last()['message'] ?? 'the file cannot be read');
+        }
+        if ('' === trim($content)) {
+            throw self::invalid($path, 'the file is empty');
         }
 
         try {
             $data = Yaml::parse($content);
-        } catch (\Throwable) {
-            return null;
+        } catch (ParseException $exception) {
+            throw self::invalid($path, $exception->getMessage(), $exception);
         }
 
         if (!\is_array($data)) {
-            return null;
+            throw self::invalid($path, 'the document is not a mapping');
         }
 
         $providers = $data['providers'] ?? null;
         if (!\is_array($providers)) {
-            return null;
+            throw self::invalid($path, '"providers" is missing or not a mapping');
         }
 
         $version = $data['version'] ?? 0;
@@ -170,6 +212,11 @@ final class AiCatalog
             'version' => (int) $version,
             'providers' => $providers,
         ];
+    }
+
+    private static function invalid(string $path, string $reason, ?\Throwable $previous = null): InvalidAiCatalogException
+    {
+        return new InvalidAiCatalogException(\sprintf('%s is broken: %s', $path, $reason), previous: $previous);
     }
 
     /**

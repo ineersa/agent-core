@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\Platform\Bridge\Generic;
 
 use Ineersa\Platform\Error\ProviderErrorFormatter;
-use Psr\Log\LoggerInterface;
 use Symfony\AI\Platform\Bridge\Generic\Completions\CompletionsConversionTrait;
 use Symfony\AI\Platform\Bridge\Generic\Completions\FinishReasonMapper;
 use Symfony\AI\Platform\Bridge\Generic\Completions\ResultConverter;
@@ -13,6 +12,8 @@ use Symfony\AI\Platform\Exception\AuthenticationException;
 use Symfony\AI\Platform\Exception\BadRequestException;
 use Symfony\AI\Platform\Exception\ExceedContextSizeException;
 use Symfony\AI\Platform\Exception\IncompleteStreamException;
+use Symfony\AI\Platform\Exception\MalformedToolCallException;
+use Symfony\AI\Platform\Exception\MaxOutputTokensException;
 use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Exception\ServerException;
@@ -58,8 +59,10 @@ use Symfony\AI\Platform\TokenUsage\TokenUsage;
  *     receiving an id, are excluded from the canonical tool‑call list.
  *
  * Non-stream conversion, HTTP status handling, token usage extraction,
- * and finish-reason metadata follow Symfony AI Generic v0.15. The inherited
- * non-stream conversion throws MaxOutputTokensException when the output limit cuts a tool call.
+ * and finish-reason metadata follow Symfony AI Generic v0.15. Both paths throw
+ * MaxOutputTokensException when the output limit cuts a tool call and
+ * MalformedToolCallException when its arguments are not valid JSON. Tool calls
+ * of one stream complete once, even when a provider repeats the finish reason.
  *
  * @internal
  *
@@ -80,7 +83,6 @@ final class DurableResultConverter extends ResultConverter
      */
     public function __construct(
         private readonly ?\Closure $onStreamEvent = null,
-        private readonly ?LoggerInterface $logger = null,
         private readonly bool $cumulativeUsage = false,
     ) {
     }
@@ -155,6 +157,7 @@ final class DurableResultConverter extends ResultConverter
         $chunkOrdinal = 0;
         $alreadyEmittedEnd = false;
         $latestUsage = null;
+        $sawToolCallComplete = false;
 
         $this->emit('capture_start', -1, []);
 
@@ -222,17 +225,22 @@ final class DurableResultConverter extends ResultConverter
                     $this->accumulateDurableToolCalls($blocks, $blockByIndex, $blockById, $nextStableKey, $data);
                 }
 
-                if ([] !== $blocks && $this->isToolCallsStreamFinished($data)) {
+                if (!$sawToolCallComplete && [] !== $blocks && $this->isToolCallsStreamFinished($data)) {
                     // Symfony AI 0.14 widened isToolCallsStreamFinished() from
                     // finish_reason "tool_calls" only to any finish reason, so
                     // the flush now also fires on "stop". $blocks also contains
-                    // phantom empty-id blocks that buildDurableFinalToolCalls()
-                    // filters out; only flush when at least one real tool call
+                    // phantom blocks, started without an id or name or never
+                    // completed; only act when at least one real tool call
                     // accumulated, mirroring the upstream converter's
                     // non-empty check instead of counting phantom blocks.
-                    $finalToolCalls = $this->buildDurableFinalToolCalls($blocks);
-                    if ([] !== $finalToolCalls) {
-                        $delta = new ToolCallComplete($finalToolCalls);
+                    $completeBlocks = array_filter($blocks, static fn (array $block): bool => '' !== $block['id'] && '' !== $block['name']);
+                    if ([] !== $completeBlocks) {
+                        if ('length' === $data['choices'][0]['finish_reason']) {
+                            throw new MaxOutputTokensException(self::TOOL_CALL_TRUNCATED_MESSAGE);
+                        }
+
+                        $sawToolCallComplete = true;
+                        $delta = new ToolCallComplete($this->buildDurableFinalToolCalls($completeBlocks));
                         $this->emit('converted_delta', $chunkOrdinal, $this->deltaContext($delta));
                         yield $delta;
                     }
@@ -490,32 +498,22 @@ final class DurableResultConverter extends ResultConverter
     }
 
     /**
-     * @param array<int, array{id: string, name: string, partialJson: string, index: int}> $blocks
+     * @param array<int, array{id: string, name: string, partialJson: string, index: int}> $blocks real tool calls only, no phantom blocks
      *
      * @return list<ToolCall>
+     *
+     * @throws MalformedToolCallException
      */
     private function buildDurableFinalToolCalls(array $blocks): array
     {
         $toolCalls = [];
 
         foreach ($blocks as $block) {
-            // Exclude phantom blocks: started without id/name or never completed.
-            if ('' === $block['id'] || '' === $block['name']) {
-                continue;
-            }
-
             if ('' !== $block['partialJson']) {
                 try {
                     $arguments = json_decode($block['partialJson'], true, flags: \JSON_THROW_ON_ERROR);
                 } catch (\JsonException $exception) {
-                    $this->logger?->warning('Durable stream tool-call JSON decode failed — using empty arguments.', [
-                        'component' => 'platform.durable_result_converter',
-                        'event_type' => 'durable.tool_call_args_decode_failed',
-                        'tool_call_id' => $block['id'],
-                        'tool_name' => $block['name'],
-                        'error_class' => $exception::class,
-                    ]);
-                    $arguments = [];
+                    throw new MalformedToolCallException(\sprintf('Model returned malformed JSON arguments for the "%s" tool: "%s"', $block['name'], $exception->getMessage()), previous: $exception);
                 }
             } else {
                 $arguments = [];

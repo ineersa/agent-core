@@ -21,6 +21,7 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
+use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
@@ -41,6 +42,7 @@ use Symfony\AI\Platform\Message\UserMessage;
 use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\Process\Process;
 use Symfony\Component\Validator\ValidatorBuilder;
 
 /**
@@ -135,6 +137,27 @@ final class ViewImageToolTest extends TestCase
         $this->assertArrayNotHasKey('base64', $result, 'Tool must not return base64');
         $this->assertArrayNotHasKey('data_url', $result, 'Tool must not return data_url');
         $this->assertArrayNotHasKey('output_cap_path', $result, 'Tool must not use OutputCap for images');
+    }
+
+    /** A child process, because only its own system temporary directory can hold a blocked image cache. */
+    public function testFailedImageCacheWriteWarningReachesTheModel(): void
+    {
+        $imagePath = $this->tmpDir.'/large.png';
+        imagepng(imagecreatetruecolor(2100, 100), $imagePath);
+        file_put_contents($this->tmpDir.'/hatfield', '');
+        $code = <<<'PHP'
+            require $argv[1];
+            $context = new Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor();
+            $config = new Ineersa\CodingAgent\Config\ImageToolConfig();
+            $tool = new Ineersa\CodingAgent\Tool\ViewImageTool(new Ineersa\CodingAgent\Tool\ToolRuntime($context), $config, $context, processor: new Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor($config));
+            echo $tool(new Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO(path: $argv[2]))->content[0]['text'];
+            PHP;
+
+        $process = new Process([\PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'sys_temp_dir='.$this->tmpDir, '-r', $code, '--', ProjectDir::get().'/vendor/autoload.php', $imagePath], timeout: 10);
+        $process->mustRun();
+
+        $this->assertStringContainsString($imagePath, $process->getOutput());
+        $this->assertStringContainsString('Warning: Could not write processed image to temp cache.', $process->getOutput());
     }
 
     public function testViewGifImageReturnsMetadataOnly(): void

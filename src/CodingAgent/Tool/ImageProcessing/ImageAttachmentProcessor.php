@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Tool\ImageProcessing;
 
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Process images for provider-safe delivery: resize oversized images,
@@ -145,19 +147,6 @@ final class ImageAttachmentProcessor
             $exceedsLimit = $b64Len > $this->config->encodedMaxBytes;
             $outPath = $this->writeCache($blob, $this->formatExtension($mediaType));
 
-            // Cache write failed — fall back to the original file
-            if (null === $outPath) {
-                return self::original(
-                    $filePath,
-                    $mediaType,
-                    $width,
-                    $height,
-                    $fileSize,
-                    exceedsEncodedLimit: $exceedsLimit,
-                    warning: 'Could not write processed image to temp cache.',
-                );
-            }
-
             $result = [
                 'path' => $outPath,
                 'media_type' => $mediaType,
@@ -177,12 +166,15 @@ final class ImageAttachmentProcessor
             }
 
             return $result;
+        } catch (IOException $exception) {
+            return $this->originalAfterFailedCacheWrite($exception, $filePath, $mediaType, $width, $height, $fileSize);
         } catch (\Throwable $exception) {
             $this->logger?->warning('Image processing failed — falling back to original file.', [
                 'component' => 'image_attachment_processor',
                 'event_type' => 'image.process_failed',
                 'file' => $filePath,
                 'error_class' => $exception::class,
+                'error_message' => $exception->getMessage(),
             ]);
 
             return self::original($filePath, $mediaType, $width, $height, $fileSize);
@@ -221,9 +213,6 @@ final class ImageAttachmentProcessor
                 $b64Len = \strlen(base64_encode($blob));
                 if ($b64Len <= $this->config->encodedMaxBytes) {
                     $outPath = $this->writeCache($blob, $format);
-                    if (null === $outPath) {
-                        continue;
-                    }
 
                     return [
                         'path' => $outPath,
@@ -237,8 +226,13 @@ final class ImageAttachmentProcessor
             }
 
             // Reduce dimensions by 0.75x and retry
-            $currentW = max(100, (int) ceil($currentW * 0.75));
-            $currentH = max(100, (int) ceil($currentH * 0.75));
+            $nextW = max(100, (int) ceil($currentW * 0.75));
+            $nextH = max(100, (int) ceil($currentH * 0.75));
+            if ($nextW === $currentW && $nextH === $currentH) {
+                return null;
+            }
+            $currentW = $nextW;
+            $currentH = $nextH;
         }
 
         return null;
@@ -277,10 +271,34 @@ final class ImageAttachmentProcessor
             }
         }
 
-        $result = $this->tryGdEncoding($gd, $mediaType, $newW, $newH);
-        imagedestroy($gd);
+        try {
+            $result = $this->tryGdEncoding($gd, $mediaType, $newW, $newH);
+        } catch (IOException $exception) {
+            return $this->originalAfterFailedCacheWrite($exception, $filePath, $mediaType, $width, $height, $fileSize);
+        } finally {
+            imagedestroy($gd);
+        }
 
-        return $result ?? self::original($filePath, $mediaType, $width, $height, $fileSize);
+        if (null !== $result) {
+            return $result;
+        }
+
+        $encodedBytes = self::encodedLength($fileSize);
+        $exceedsLimit = $encodedBytes > $this->config->encodedMaxBytes;
+
+        return self::original(
+            $filePath,
+            $mediaType,
+            $width,
+            $height,
+            $fileSize,
+            exceedsEncodedLimit: $exceedsLimit,
+            warning: $exceedsLimit ? \sprintf(
+                'Image may exceed provider size limits (%d bytes encoded, limit %d).',
+                $encodedBytes,
+                $this->config->encodedMaxBytes,
+            ) : null,
+        );
     }
 
     /**
@@ -323,9 +341,6 @@ final class ImageAttachmentProcessor
                 $b64Len = \strlen(base64_encode($blob));
                 if ($b64Len <= $this->config->encodedMaxBytes) {
                     $outPath = $this->writeCache($blob, $format);
-                    if (null === $outPath) {
-                        continue;
-                    }
 
                     return [
                         'path' => $outPath,
@@ -338,8 +353,13 @@ final class ImageAttachmentProcessor
                 }
             }
 
-            $currentW = max(100, (int) ceil($currentW * 0.75));
-            $currentH = max(100, (int) ceil($currentH * 0.75));
+            $nextW = max(100, (int) ceil($currentW * 0.75));
+            $nextH = max(100, (int) ceil($currentH * 0.75));
+            if ($nextW === $currentW && $nextH === $currentH) {
+                return null;
+            }
+            $currentW = $nextW;
+            $currentH = $nextH;
         }
 
         return null;
@@ -591,28 +611,52 @@ final class ImageAttachmentProcessor
      * @param non-empty-string $blob Binary image data
      * @param string           $ext  File extension (no dot, e.g. "jpeg")
      *
-     * @return non-empty-string|null Absolute path to the cache file, or null
-     *                               when mkdir or file_put_contents fails
+     * @return non-empty-string Absolute path to the cache file
+     *
+     * @throws IOException when the cache directory or file cannot be written
      */
-    private function writeCache(string $blob, string $ext): ?string
+    private function writeCache(string $blob, string $ext): string
     {
+        $filesystem = new Filesystem();
         $cacheDir = $this->tempDir().'/'.self::CACHE_DIR;
+        $filesystem->mkdir($cacheDir, 0750);
 
-        if (!@mkdir($cacheDir, 0750, recursive: true) && !is_dir($cacheDir)) {
-            return null;
-        }
-
-        $hash = md5($blob);
-        $outPath = $cacheDir.'/'.$hash.'.'.$ext;
-
+        $outPath = $cacheDir.'/'.md5($blob).'.'.$ext;
         if (!is_file($outPath)) {
-            if (false === @file_put_contents($outPath, $blob) || !is_file($outPath)) {
-                return null;
-            }
+            $filesystem->dumpFile($outPath, $blob);
             @chmod($outPath, 0640);
         }
 
         return $outPath;
+    }
+
+    /**
+     * @return array{path: string, media_type: string, width: int, height: int, bytes: int, processed: bool, exceeds_encoded_limit?: bool, warning?: string}
+     */
+    private function originalAfterFailedCacheWrite(IOException $exception, string $filePath, string $mediaType, int $width, int $height, int $fileSize): array
+    {
+        $this->logger?->warning('Processed image could not be cached — falling back to original file.', [
+            'component' => 'image_attachment_processor',
+            'event_type' => 'image.cache_write_failed',
+            'file' => $filePath,
+            'error_class' => $exception::class,
+            'error_message' => $exception->getMessage(),
+        ]);
+
+        return self::original(
+            $filePath,
+            $mediaType,
+            $width,
+            $height,
+            $fileSize,
+            exceedsEncodedLimit: self::encodedLength($fileSize) > $this->config->encodedMaxBytes,
+            warning: 'Could not write processed image to temp cache.',
+        );
+    }
+
+    private static function encodedLength(int $bytes): int
+    {
+        return 4 * (int) ceil($bytes / 3);
     }
 
     /**

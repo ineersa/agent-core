@@ -14,7 +14,8 @@ use function Symfony\Component\String\u;
  *
  * Returns SafeGuardDecision directly (BashClassification is eliminated).
  *
- * Classification order (mirrors Pi):
+ * Classification order (mirrors Pi). SafeGuardClassifier applies the allowlist,
+ * which can exempt everything but the hard block:
  *   1. Hard block: sudo (never allowlisted)
  *   2. Built-in destructive
  *   3. Built-in dangerous git
@@ -71,6 +72,12 @@ final class SafeGuardCommandMatcher
         '/\benv\s*\|/',
         '/\bprintenv\s*\|/',
     ];
+
+    /**
+     * What ends one command of a command line: ; & && | || newlines,
+     * parentheses, and command and process substitution.
+     */
+    private const SEPARATOR_PATTERN = '/([$<>]?\(|[;&|)`\n])/';
 
     /**
      * Classify a bash command. Mirrors Pi's classifyBash().
@@ -142,23 +149,73 @@ final class SafeGuardCommandMatcher
     }
 
     /**
-     * Check if a command matches any allowlist pattern.
+     * Return the command with every part that an allowlist entry touches
+     * replaced by a separator, so that only the rest is left to classify.
      *
-     * Mirrors Pi's isCommandAllowed() — substring match on normalized command.
+     * Parts are what lies between separators; separators inside quotes split as
+     * well, which can only lead to an additional prompt. Entries match as
+     * normalized substrings, but the space inside an entry never matches a
+     * newline, because a newline separates commands. An empty entry exempts nothing.
      *
      * @param list<string> $allowCommandPatterns
      */
-    public function isCommandAllowed(array $allowCommandPatterns, string $command): bool
+    public function withoutAllowedCommands(array $allowCommandPatterns, string $command): string
     {
-        $normalized = $this->normalizeCommand($command);
+        $parts = preg_split(self::SEPARATOR_PATTERN, $command, flags: \PREG_SPLIT_DELIM_CAPTURE | \PREG_SPLIT_OFFSET_CAPTURE);
+        if (false === $parts) {
+            return $command;
+        }
 
+        $occurrences = [];
         foreach ($allowCommandPatterns as $pattern) {
-            if (str_contains($normalized, $this->normalizeCommand($pattern))) {
-                return true;
+            $regex = $this->allowPatternRegex($pattern);
+            if (null === $regex || false === preg_match_all($regex, $command, $matches, \PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($matches[1] as [$match, $offset]) {
+                $occurrences[] = [$offset, $offset + \strlen($match)];
             }
         }
 
-        return false;
+        $remaining = '';
+        foreach ($parts as $index => [$text, $start]) {
+            $end = $start + \strlen($text);
+            // Odd entries are the captured separators; they always stay.
+            $exempt = 0 === $index % 2
+                && array_any($occurrences, static fn (array $occurrence): bool => $occurrence[0] < $end && $occurrence[1] > $start);
+            // A separator, not whitespace: the text around the removed part must
+            // neither join nor move to the start of the command.
+            $remaining .= $exempt ? ';' : $text;
+        }
+
+        return $remaining;
+    }
+
+    /**
+     * The lookahead also finds occurrences that overlap.
+     */
+    private function allowPatternRegex(string $pattern): ?string
+    {
+        $pattern = u($pattern)->trim()->toString();
+        if ('' === $pattern) {
+            return null;
+        }
+
+        $tokens = preg_split('/(\s+)/u', $pattern, flags: \PREG_SPLIT_DELIM_CAPTURE);
+        if (false === $tokens) {
+            return null;
+        }
+
+        $regex = '';
+        foreach ($tokens as $index => $token) {
+            $regex .= match (true) {
+                0 === $index % 2 => preg_quote($token, '/'),
+                str_contains($token, "\n") => '\s*\n\s*',
+                default => '[^\S\n]+',
+            };
+        }
+
+        return '/(?=('.$regex.'))/iu';
     }
 
     /**

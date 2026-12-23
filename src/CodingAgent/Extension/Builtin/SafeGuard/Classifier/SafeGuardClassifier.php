@@ -86,12 +86,12 @@ final class SafeGuardClassifier
     /**
      * Classify a bash tool call.
      *
-     * Flow mirrors Pi's safe-guard.ts bash handler:
      *   1. Extract command string from arguments
-     *   2. Check command allowlist first — if match, allow
-     *   3. Run classification — if allow, allow
-     *   4. HardBlock → block immediately
-     *   5. All other kinds → flagged (future hook decides)
+     *   2. Classify the whole command — if allow, allow
+     *   3. HardBlock → block; the allowlist never applies to it
+     *   4. Classify what is left outside the allowlisted commands — if allow, allow
+     *   5. Otherwise → flagged with the decision for the whole command, whose
+     *      match offsets refer to the exact input
      *
      * @param array<string, mixed> $arguments
      */
@@ -103,15 +103,20 @@ final class SafeGuardClassifier
             return SafeGuardDecision::allow($this->bashToolName);
         }
 
-        // Check allowlist first
-        if ($this->commandMatcher->isCommandAllowed($policy->allowCommandPatterns, $command)) {
-            return SafeGuardDecision::allow($this->bashToolName);
-        }
-
         $decision = $this->commandMatcher->classify(
             command: $command,
             dangerousCommandPatterns: $policy->dangerousCommandPatterns,
         );
+
+        if (!$decision->isAllowed() && SafeGuardDecisionKind::HardBlock !== $decision->kind && [] !== $policy->allowCommandPatterns) {
+            $remaining = $this->commandMatcher->classify(
+                command: $this->commandMatcher->withoutAllowedCommands($policy->allowCommandPatterns, $command),
+                dangerousCommandPatterns: $policy->dangerousCommandPatterns,
+            );
+            if ($remaining->isAllowed()) {
+                $decision = $remaining;
+            }
+        }
 
         if ($decision->isAllowed()) {
             return SafeGuardDecision::allow($this->bashToolName);

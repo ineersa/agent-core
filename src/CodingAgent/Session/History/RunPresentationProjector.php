@@ -69,7 +69,10 @@ final class RunPresentationProjector
                 $this->status = RunStatus::Running;
                 $this->activeStep = \is_string($payload['step_id'] ?? null) ? $payload['step_id'] : null;
                 $inner = \is_array($payload['payload'] ?? null) ? $payload['payload'] : [];
-                $this->appendRawMessages($this->messages, $inner['messages'] ?? []);
+                if ([] !== ($inner['messages'] ?? [])) {
+                    $this->messages = new PresentationMessageAccumulator($this->limit, $this->summaryChars);
+                    $this->appendRawMessages($this->messages, $inner['messages']);
+                }
                 break;
             case RunEventTypeEnum::TurnAdvanced->value:
                 $this->status = RunStatus::Running;
@@ -143,6 +146,7 @@ final class RunPresentationProjector
             case RunEventTypeEnum::LlmStepCompleted->value:
                 $this->status = RunStatus::Running;
                 $this->pending = [];
+                $this->completed = [];
                 $assistant = \is_array($payload['assistant_message'] ?? null) ? $payload['assistant_message'] : null;
                 if (null !== $assistant) {
                     $message = $this->assistantFactory->create($assistant);
@@ -183,7 +187,7 @@ final class RunPresentationProjector
             case RunEventTypeEnum::AgentEnd->value:
                 $this->status = ReplayLifecycleStatus::terminal($payload['reason'] ?? null);
                 // Mirror execution replay: cancellation clears pending calls,
-                // but leaves completed results staged for a later batch commit.
+                // but leaves completed results staged for a batch commit by repair.
                 if (RunStatus::Cancelled === $this->status) {
                     $this->pending = [];
                 }
