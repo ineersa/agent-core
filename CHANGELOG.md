@@ -26,6 +26,9 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - `/repair` keeps the name of a tool call that never started.
 - A compaction that an extension cancelled is shown as "Compaction cancelled: …"
   with its reason, not as a failure.
+- The observational-memory plugin for Claude Code and AGY no longer stays broken
+  after it was installed with an Extension API that does not match it. It reports
+  the error, and the next start installs again.
 
 ## 0.5.1 (2026-12-23)
 
