@@ -96,7 +96,7 @@ final class SubagentLiveCatalog
             // is historical and is never projected from these operational rows.
             $this->store(new SubagentLiveChildDTO(
                 $child->runId, $child->artifactId, $child->name, $status, $child->task,
-                (int) (microtime(true) * 1000), $child->model, $child->reasoning,
+                intdiv(hrtime(true), 1_000_000), $child->model, $child->reasoning,
                 $child->latestInputTokens, $child->contextWindow,
                 $existing?->cacheReadHitPercentage, $child->backgrounded,
                 $child->agentId ?? $existing?->agentId,
@@ -126,7 +126,7 @@ final class SubagentLiveCatalog
             agentName: $existing->agentName,
             status: $status,
             taskSummary: $existing->taskSummary,
-            lastActivityAtMs: (int) (microtime(true) * 1000),
+            lastActivityAtMs: intdiv(hrtime(true), 1_000_000),
             model: $existing->model,
             reasoning: $existing->reasoning,
             latestInputTokens: $existing->latestInputTokens,
@@ -139,7 +139,7 @@ final class SubagentLiveCatalog
 
     public function ingestSnapshot(SubagentProgressSnapshotDTO $snapshot): void
     {
-        $this->upsertFromProgressRow($snapshot, (int) (microtime(true) * 1000));
+        $this->upsertFromProgressRow($snapshot, intdiv(hrtime(true), 1_000_000));
     }
 
     private function store(SubagentLiveChildDTO $child): void

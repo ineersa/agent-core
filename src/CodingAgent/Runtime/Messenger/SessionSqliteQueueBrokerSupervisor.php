@@ -204,8 +204,10 @@ final class SessionSqliteQueueBrokerSupervisor
      *
      * Controllers that also stop consumers must pass the remaining shared
      * deadline so consumer+broker cleanup cannot exceed the parent budget.
+     *
+     * @param int $deadlineNanoseconds hrtime(true) value
      */
-    public function shutdownUntil(float $deadline): void
+    public function shutdownUntil(int $deadlineNanoseconds): void
     {
         if ($this->shuttingDown) {
             return;
@@ -221,7 +223,7 @@ final class SessionSqliteQueueBrokerSupervisor
 
         $sessionId = $this->paths?->sessionId;
         $pid = $this->process->getPid();
-        $remaining = max(0.0, $deadline - microtime(true));
+        $remaining = max(0, $deadlineNanoseconds - hrtime(true)) / 1_000_000_000;
         $this->logger->info('Shutting down session sqlite-queue broker', [
             'component' => 'SessionSqliteQueueBrokerSupervisor',
             'event_type' => 'sqlite_queue.broker.shutdown_begin',
@@ -233,7 +235,7 @@ final class SessionSqliteQueueBrokerSupervisor
 
         // TERM the broker process first so it can drain and close its driver.
         $this->signalBroker(\SIGTERM);
-        while (microtime(true) < $deadline) {
+        while (hrtime(true) < $deadlineNanoseconds) {
             $this->drainStreams();
             if (!$this->process->isRunning() && !$this->ownedTreeAlive()) {
                 break;
@@ -535,7 +537,7 @@ final class SessionSqliteQueueBrokerSupervisor
     {
         // Isolation happens after Symfony boots ConsoleEvents::COMMAND inside the
         // broker process. Keep this wait inside the same readiness budget.
-        $deadline = microtime(true) + $this->readyTimeoutSeconds;
+        $deadlineNanoseconds = hrtime(true) + (int) ($this->readyTimeoutSeconds * 1_000_000_000);
         $lastPgid = 0;
         do {
             if (null === $this->process || !$this->process->isRunning()) {
@@ -554,7 +556,7 @@ final class SessionSqliteQueueBrokerSupervisor
             }
 
             usleep(1_000);
-        } while (microtime(true) < $deadline);
+        } while (hrtime(true) < $deadlineNanoseconds);
 
         $this->forceStopOwnedTree();
         throw new \RuntimeException(\sprintf('Session sqlite-queue broker for session "%s" did not leave the controller process group before isolation deadline (pid=%d, pgid=%d).', $sessionId, $pid, $lastPgid));

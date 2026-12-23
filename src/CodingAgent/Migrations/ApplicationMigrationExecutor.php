@@ -340,7 +340,7 @@ final class ApplicationMigrationExecutor
             return;
         }
 
-        $startTime = microtime(true);
+        $startedAt = hrtime(true);
         $transactionActive = false;
 
         try {
@@ -355,7 +355,7 @@ final class ApplicationMigrationExecutor
                 );
             }
 
-            $executionTime = (int) ((microtime(true) - $startTime) * 1000);
+            $executionTime = intdiv(hrtime(true) - $startedAt, 1_000_000);
 
             $this->connection->insert('doctrine_migration_versions', [
                 'version' => $versionId,

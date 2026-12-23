@@ -37,6 +37,7 @@ final class TuiSessionState
     public bool $sessionReady = true;
     public bool $bootstrapMounted = false;
     public ?int $activeSince = null;
+    /** hrtime(true) in seconds; 0.0 until the attach window starts. */
     public float $bootstrapStartedAt = 0.0;
     public ?string $bootstrapError = null;
 
@@ -168,6 +169,7 @@ final class TuiSessionState
      */
     public UsageProjection $usage;
 
+    /** hrtime(true) in seconds; 0.0 until the footer is initialized. */
     public float $sessionStartTime = 0.0;
     public string $cwd = '';
     public string $branch = '';
@@ -234,7 +236,7 @@ final class TuiSessionState
         $this->bootstrapMounted = false;
         $this->bootstrapError = null;
         $this->activeSince = null;
-        $this->bootstrapStartedAt = microtime(true);
+        $this->bootstrapStartedAt = hrtime(true) / 1_000_000_000;
         $this->editorChangedSinceAttach = false;
         $this->pendingEditorPromptText = null;
     }

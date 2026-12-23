@@ -52,10 +52,10 @@ final class RunLockManager
 
         $lock = $this->lockFactory->createLock($key, $this->ttlSeconds, autoRelease: false);
 
-        $acquireUntil = microtime(true) + max(0.001, $this->acquireTimeoutSeconds);
+        $acquireUntil = hrtime(true) + (int) (max(0.001, $this->acquireTimeoutSeconds) * 1_000_000_000);
 
         while (isset($this->activeLocks[$key]) || !$lock->acquire()) {
-            if (microtime(true) >= $acquireUntil) {
+            if (hrtime(true) >= $acquireUntil) {
                 throw new LockConflictedException(\sprintf('Failed to acquire run lock for "%s" within %.3f seconds.', $runId, $this->acquireTimeoutSeconds));
             }
 

@@ -13,6 +13,12 @@ services:
             sourceDirectory: %currentWorkingDirectory%/src
         tags:
             - phpstan.rules.rule
+    -
+        class: Ineersa\Tools\PHPStan\Rules\NoWallClockWaitRule
+        arguments:
+            sourceDirectory: %currentWorkingDirectory%/src
+        tags:
+            - phpstan.rules.rule
 
 parameters:
     level: 6

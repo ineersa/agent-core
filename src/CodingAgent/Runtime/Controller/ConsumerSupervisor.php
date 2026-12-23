@@ -96,7 +96,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     /** @var array<string, int> compositeKey => restart count */
     private array $restartCounts = [];
 
-    /** @var array<string, float> compositeKey => start of restart window (microtime) */
+    /** @var array<string, float> compositeKey => start of restart window (hrtime seconds) */
     private array $restartWindows = [];
 
     /** @var array<string, string> consumerKey => bounded stderr tail */
@@ -332,8 +332,10 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
      * sequential consumer+broker grace cannot exceed the parent stop budget.
      * Sequential Process::stop(grace) per child would delay the last consumer
      * by N×grace and orphan the tail of a large pool under parent timeout.
+     *
+     * @param int $deadlineNanoseconds hrtime(true) value
      */
-    public function shutdownUntil(float $deadline): void
+    public function shutdownUntil(int $deadlineNanoseconds): void
     {
         $this->shuttingDown = true;
 
@@ -342,7 +344,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             return;
         }
 
-        $remaining = max(0.0, $deadline - microtime(true));
+        $remaining = max(0, $deadlineNanoseconds - hrtime(true)) / 1_000_000_000;
         $this->logger->info('Shutting down messenger consumers (controller stopping)', [
             'component' => 'ConsumerSupervisor',
             'event_type' => 'consumer.shutdown_begin',
@@ -371,7 +373,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         }
 
         // Phase 2: one shared grace deadline for the whole tracked set.
-        while (microtime(true) < $deadline) {
+        while (hrtime(true) < $deadlineNanoseconds) {
             $anyRunning = false;
             foreach ($stopping as $process) {
                 if ($process->isRunning()) {
@@ -493,7 +495,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         $transportName = $this->extractTransportName($key);
         $instanceId = $this->extractInstanceId($key);
 
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
 
         // Check if restart window has expired — reset counter.
         if (isset($this->restartWindows[$key])) {

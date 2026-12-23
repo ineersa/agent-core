@@ -117,6 +117,7 @@ final class ProviderQuotaProbeService
             $resetMs = $this->num($limit['nextResetTime'] ?? null);
             $reset = null === $resetMs
                 ? ''
+                // @phpstan-ignore hatfield.wallClockWait (the provider sends the reset as a calendar time)
                 : $this->resetSuffix(($resetMs - (microtime(true) * 1000.0)) / 1000.0);
             $lines[] = \sprintf('- %s: %.0f%% left%s', $label, max(0.0, min(100.0, 100.0 - $usedPercent)), $reset);
         }

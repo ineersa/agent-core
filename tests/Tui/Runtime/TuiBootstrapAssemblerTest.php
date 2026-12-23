@@ -898,7 +898,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     public function testTimeoutReleasesTheTransferWithoutAUsableEmptySession(): void
     {
         [$state, $harness, $poller] = $this->scope();
-        $state->bootstrapStartedAt = microtime(true) - 61;
+        $state->bootstrapStartedAt = hrtime(true) / 1_000_000_000 - 61;
         $client = $this->createMock(AgentSessionClient::class);
         $client->expects($this->never())->method('events');
         $client->expects($this->once())->method('cancelBootstrap')->with('42');

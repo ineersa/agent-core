@@ -97,7 +97,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             }
             $this->assertTrue($workerSeen, 'Amp SQLite worker must relaunch through --internal-sqlite-worker');
         } finally {
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
 
         foreach ($driverTree as $driver) {
@@ -132,7 +132,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         } finally {
             $owner?->close();
             $other?->close();
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
     }
 
@@ -154,7 +154,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             }
 
             // Controller catch paths call shutdown after start failures.
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
             $this->assertFileExists($paths->endpointPath, 'refused foreign/pre-existing endpoint must survive shutdown');
         } finally {
             @unlink($paths->endpointPath);
@@ -198,8 +198,8 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             $restart->start($restartPaths);
             $this->assertTrue($this->brokerProcess($restart)->isRunning(), 'durable queue DB must restart after owner EOF released lifetime locks');
         } finally {
-            $restart->shutdownUntil(microtime(true) + 5.0);
-            $first->shutdownUntil(microtime(true) + 5.0);
+            $restart->shutdownUntil(hrtime(true) + 5_000_000_000);
+            $first->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
     }
 
@@ -215,7 +215,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
         $this->assertTrue($process->isRunning());
 
         $started = microtime(true);
-        $supervisor->shutdownUntil($started);
+        $supervisor->shutdownUntil(hrtime(true));
         $elapsed = microtime(true) - $started;
 
         $this->assertFalse($process->isRunning());
@@ -293,7 +293,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             foreach ($clients as $client) {
                 $client->close();
             }
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
     }
 
@@ -335,7 +335,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             $this->assertSame([], iterator_to_array($transport->get()));
         } finally {
             $transport?->close();
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
     }
 
@@ -428,7 +428,7 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
             new \ReflectionProperty($supervisor, 'paths')->setValue($supervisor, $paths);
         } finally {
             new \ReflectionProperty($supervisor, 'process')->setValue($supervisor, $process);
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
 
         $this->assertSame(0, $process->getExitCode());

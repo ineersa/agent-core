@@ -176,7 +176,7 @@ final readonly class FooterStateSegmentProvider
         // (turnStartTime/llmEndTime) so the figure reflects only the
         // current turn's throughput and freezes once the response completes.
         if ($s->usage->turnOutputTokens > 0 && $s->usage->turnStartTime > 0) {
-            $endTime = $s->usage->llmEndTime > 0.0 ? $s->usage->llmEndTime : microtime(true);
+            $endTime = $s->usage->llmEndTime > 0.0 ? $s->usage->llmEndTime : hrtime(true) / 1_000_000_000;
             $elapsed = $endTime - $s->usage->turnStartTime;
             if ($elapsed > 0) {
                 $tps = $s->usage->turnOutputTokens / $elapsed;
@@ -189,7 +189,7 @@ final readonly class FooterStateSegmentProvider
         }
 
         // ── Group 4: Elapsed time (priority 20) ──
-        $elapsed = microtime(true) - $s->sessionStartTime;
+        $elapsed = hrtime(true) / 1_000_000_000 - $s->sessionStartTime;
         $segments[] = new FooterSegment(
             text: \sprintf('⏱ %s', self::formatElapsed($elapsed)),
             priority: 20,
