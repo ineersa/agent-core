@@ -21,7 +21,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A session event log that exists but cannot be read is an error. Until now the
   session looked empty.
 - An agent lifetimes file or an installed task-workflow skill that cannot be read is
-  kept, with a warning in the log. Until now it was overwritten.
+  kept, with a warning in the log. Until now it was overwritten. While the lifetimes
+  file cannot be read, starting or resuming a subagent fails with the reason.
 - `sudo` is refused even when a SafeGuard allowlist entry matches the command.
 - Viewing an image no longer hangs when the image cache cannot be written or no
   size fits the provider limit. The original file is used, with a warning.

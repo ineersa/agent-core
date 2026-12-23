@@ -316,9 +316,11 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
         $store->readAfterSeq('run', 1);
     }
 
-    #[TestWith(['reverseLines'])]
-    #[TestWith(['forwardLines'])]
-    public function testALogThatCannotBeOpenedIsNotARunWithoutEvents(string $method): void
+    #[TestWith(['reverseLines', 'events.jsonl'])]
+    #[TestWith(['forwardLines', 'events.jsonl'])]
+    #[TestWith(['reverseLines', '.'], 'reverse, no access to the directory')]
+    #[TestWith(['forwardLines', '.'], 'forward, no access to the directory')]
+    public function testALogThatCannotBeOpenedIsNotARunWithoutEvents(string $method, string $denied): void
     {
         if (0 === posix_geteuid()) {
             $this->markTestSkipped('Root bypasses the filesystem permission contract.');
@@ -326,13 +328,14 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
         $dir = TestDirectoryIsolation::createProjectTempDir('jsonl-unreadable');
         $path = $dir.'/events.jsonl';
         file_put_contents($path, '{"seq":1}'."\n");
-        chmod($path, 0);
+        chmod($dir.'/'.$denied, 0);
 
         try {
             $this->expectException(\RuntimeException::class);
             $this->expectExceptionMessage('Permission denied');
             iterator_to_array($this->log()->{$method}($path), false);
         } finally {
+            chmod($dir, 0700);
             TestDirectoryIsolation::removeDirectory($dir);
         }
     }
@@ -345,13 +348,23 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
     /** A child that was reserved and not started has no log. */
     public function testRunWithoutALogHasNoEvents(): void
     {
-        $this->assertSame([], $this->storeOn('missing')->readAfterSeq('run', 0));
+        $dir = TestDirectoryIsolation::createProjectTempDir('jsonl-missing');
+        try {
+            $this->assertSame([], $this->storeIn($dir)->readAfterSeq('run', 0));
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
     }
 
     private function storeOn(string $mode): SessionRunEventStore
     {
+        return $this->storeIn($this->path($mode));
+    }
+
+    private function storeIn(string $cwd): SessionRunEventStore
+    {
         return HistoryEventStoreFactory::create(new HatfieldSessionStore(
-            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default'), logging: new LoggingConfig(), cwd: $this->path($mode)),
+            appConfig: new AppConfig(tui: new TuiConfig(theme: 'default'), logging: new LoggingConfig(), cwd: $cwd),
             entityManager: $this->createStub(EntityManagerInterface::class),
             dispatcher: new EventDispatcher(),
             lockFactory: new LockFactory(new InMemoryStore()),
@@ -407,7 +420,7 @@ final class JsonlReverseLinesFailureStreamWrapper
     {
         $host = parse_url($path, \PHP_URL_HOST);
         $this->mode = \is_string($host) && '' !== $host ? $host : 'empty';
-        if (\in_array($this->mode, ['failopen', 'missing'], true)) {
+        if ('failopen' === $this->mode) {
             return false;
         }
         $this->data = $this->payloadFor($this->mode);
@@ -426,7 +439,7 @@ final class JsonlReverseLinesFailureStreamWrapper
         }
         $host = parse_url($path, \PHP_URL_HOST);
         $mode = \is_string($host) && '' !== $host ? $host : 'empty';
-        if ('missing' === $mode || 'late-short-events-gone' === $mode) {
+        if ('late-short-events-gone' === $mode) {
             return false;
         }
 

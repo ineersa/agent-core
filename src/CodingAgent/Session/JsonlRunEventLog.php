@@ -312,8 +312,9 @@ final class JsonlRunEventLog
         if (false === $handle) {
             $reason = error_get_last()['message'] ?? '';
             $observation?->finish(reachedEof: false, earlyExit: false);
-            clearstatcache(true, $path);
-            if (file_exists($path)) {
+            // PHP's reason decides where there is one: file_exists() is also false in a directory without
+            // access, and the first append may create the log right after this open.
+            if ('' === $reason ? file_exists($path) : !str_ends_with($reason, 'No such file or directory')) {
                 throw new \RuntimeException(rtrim(\sprintf('Cannot open the event log "%s": %s', $path, $reason), ': '));
             }
 
@@ -443,8 +444,9 @@ final class JsonlRunEventLog
         if (false === $handle) {
             $reason = error_get_last()['message'] ?? '';
             $observation?->finish(reachedEof: false, earlyExit: false);
-            clearstatcache(true, $path);
-            if (file_exists($path)) {
+            // PHP's reason decides where there is one: file_exists() is also false in a directory without
+            // access, and the first append may create the log right after this open.
+            if ('' === $reason ? file_exists($path) : !str_ends_with($reason, 'No such file or directory')) {
                 throw new \RuntimeException(rtrim(\sprintf('Cannot open the event log "%s": %s', $path, $reason), ': '));
             }
 

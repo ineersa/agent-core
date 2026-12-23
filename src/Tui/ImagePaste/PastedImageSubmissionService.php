@@ -10,7 +10,6 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
@@ -190,16 +189,16 @@ final class PastedImageSubmissionService
     private function stageToTempDestination(string $source, string $destination): string
     {
         $dir = \dirname($destination);
-        $filesystem = new Filesystem();
-        $filesystem->mkdir($dir, 0o700);
+        (new Filesystem())->mkdir($dir, 0o700);
 
         $temp = $dir.'/.'.basename($destination).'.'.bin2hex(random_bytes(4)).'.tmp';
-        try {
-            $filesystem->copy($source, $temp);
-        } catch (IOException $exception) {
+        // Not Filesystem::copy(): it leaves the warning of a full disk unsilenced and out of its exception.
+        error_clear_last();
+        if (!@copy($source, $temp)) {
+            $reason = error_get_last()['message'] ?? '';
             @unlink($temp);
 
-            throw $exception;
+            throw new \RuntimeException(rtrim('Failed to stage pasted image into session attachments: '.$reason, ': '));
         }
         @chmod($temp, 0o600);
 

@@ -86,6 +86,8 @@ final class AgentArtifactRegistry
      * live controls (cancellation, steering, child notices) apply to that continuation as to
      * any child launched here. It grants nothing to earlier activities: their batch lifecycle
      * and origin checks stay with the callers, and other children keep their binding.
+     *
+     * @throws \RuntimeException when the lifetimes cannot be read or written: an unbound child could not be controlled
      */
     public function bindToCurrentParentLifetime(string $parentRunId, string $artifactId): void
     {
@@ -95,7 +97,7 @@ final class AgentArtifactRegistry
             $lifetimes['artifact_lifetimes'][$artifactId] = $lifetimes['current_id'];
 
             return $lifetimes;
-        });
+        }, required: true);
     }
 
     /**
@@ -117,16 +119,17 @@ final class AgentArtifactRegistry
     }
 
     /** @param \Closure(array{current_id: ?string, artifact_lifetimes: array<string, string>}): array{current_id: ?string, artifact_lifetimes: array<string, string>} $change */
-    private function changeLifetimes(string $parentRunId, \Closure $change): void
+    private function changeLifetimes(string $parentRunId, \Closure $change, bool $required = false): void
     {
         $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
         while (!$lock->acquire()) {
             delay(0.02);
         }
         try {
-            $lifetimes = $this->readLifetimes($parentRunId);
+            $lifetimes = $this->readLifetimes($parentRunId, $required);
             if (null === $lifetimes) {
-                // Writing now would replace lifetimes nobody has seen. The controls that need one stay refused.
+                // Writing now would replace lifetimes nobody has seen. A binding has thrown by now; a session
+                // start goes on without a new lifetime, because the session itself must still open.
                 return;
             }
             AtomicFileWriter::write(
@@ -141,8 +144,12 @@ final class AgentArtifactRegistry
         }
     }
 
-    /** @return array{current_id: ?string, artifact_lifetimes: array<string, string>}|null null when the file exists and cannot be read */
-    private function readLifetimes(string $parentRunId): ?array
+    /**
+     * @return array{current_id: ?string, artifact_lifetimes: array<string, string>}|null null when the file exists and cannot be read
+     *
+     * @throws IOException instead of null when $required
+     */
+    private function readLifetimes(string $parentRunId, bool $required = false): ?array
     {
         $path = $this->lifetimesPath($parentRunId);
         $stored = [];
@@ -150,6 +157,9 @@ final class AgentArtifactRegistry
             try {
                 $stored = json_decode((new Filesystem())->readFile($path), true, 512, \JSON_THROW_ON_ERROR);
             } catch (IOException|\JsonException $exception) {
+                if ($required && $exception instanceof IOException) {
+                    throw $exception;
+                }
                 // Unknown lifetimes refuse the controls that need one; the session itself must still open.
                 $this->logger->warning('agent_artifacts.lifetimes_unreadable', [
                     'run_id' => $parentRunId, 'component' => 'agent.artifact', 'event_type' => 'agent_artifacts.lifetimes_unreadable',
