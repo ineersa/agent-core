@@ -267,7 +267,7 @@ final class ToolPayloadMiddlewareTest extends IsolatedKernelTestCase
         $middleware = $this->middleware($payloads, $deferred, $batches, $registry);
         $producer = new MessageBus([$middleware]);
         $completion = new CompleteDeferredToolCall('deferred', [['type' => 'text', 'text' => 'obsolete']]);
-        $sealed = $producer->dispatch(new Envelope($completion, [new TransportNamesStamp(['agent'])]));
+        $sealed = $producer->dispatch(new Envelope($completion, [new TransportNamesStamp(['tool'])]));
         $this->assertInstanceOf(ToolPayloadMessage::class, $sealed->getMessage());
         $this->assertEquals($this->reference('correlation'), $sealed->getMessage()->reference);
         $this->assertSame(['run_control'], $sealed->last(TransportNamesStamp::class)?->getTransportNames());

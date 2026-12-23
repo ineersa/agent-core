@@ -13,8 +13,6 @@ use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
 use Ineersa\AgentCore\Domain\Coordination\RegisterToolBatchDTO;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatch;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChild;
@@ -515,9 +513,8 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $forkRunId = 'delete-fork-'.$sessionId;
         $nestedForkRunId = 'delete-nested-fork-'.$sessionId;
         $nestedDeferredRunId = 'delete-nested-deferred-'.$sessionId;
-        $artifacts = self::getContainer()->get(AgentArtifactRegistry::class);
-        $artifacts->create($sessionId, 'ordinary-fork', $forkRunId, 'fork');
-        $artifacts->create($childRunId, 'nested-fork', $nestedForkRunId, 'fork');
+        ChildRunFixture::create(self::getContainer(), $sessionId, 'ordinary-fork', $forkRunId, 'fork');
+        ChildRunFixture::create(self::getContainer(), $childRunId, 'nested-fork', $nestedForkRunId, 'fork');
         foreach ([[$sessionId, $childRunId], [$childRunId, $grandchildRunId], [$forkRunId, $nestedDeferredRunId]] as [$parentRunId, $childId]) {
             $batch = new DeferredSubagentBatch();
             $batch->lifecycleId = Uuid::v7()->toRfc4122();
@@ -527,6 +524,7 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
             $child = new DeferredSubagentChild();
             $child->batchLifecycleId = $batch->lifecycleId;
             $child->childRunId = $childId;
+            $child->artifactId = 'artifact-'.$childId;
             $child->launchModel = 'test/model';
             $child->launchReasoning = 'none';
             $entityManager->persist($child);
@@ -626,10 +624,8 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $foreign = $this->store->createSession('foreign owner');
         $child = 'payload-child-'.$owner;
         $grandchild = 'payload-grandchild-'.$owner;
-        $entry = ChildRunFixture::create($container, $owner, 'payload-child', $child, 'fork');
-        $container->get(AgentChildRunDirectory::class)->register($entry);
-        $nested = ChildRunFixture::create($container, $child, 'payload-grandchild', $grandchild, 'fork');
-        $container->get(AgentChildRunDirectory::class)->register($nested);
+        ChildRunFixture::create($container, $owner, 'payload-child', $child, 'fork');
+        ChildRunFixture::create($container, $child, 'payload-grandchild', $grandchild, 'fork');
         $batches = $container->get(ToolBatchStoreInterface::class);
         $payloads = $container->get(SessionToolPayloadStore::class);
         $paths = $container->get(ToolBatchRunStoragePathsInterface::class);

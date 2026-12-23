@@ -33,6 +33,7 @@ use Ineersa\CodingAgent\Tests\Support\RecordingRuntimeEventSink;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\Tui\Tests\E2E\TuiE2eDatabaseEnv;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Process\Process;
@@ -58,6 +59,7 @@ final class SessionBootstrapProducerTest extends PerMethodIsolatedKernelTestCase
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
             $container->get(ApplicationDbTransactionInterface::class),
+            $container->get(ClockInterface::class),
         ));
         $sessions = $container->get(HatfieldSessionStore::class);
         $run = $sessions->createSession('bootstrap owner');

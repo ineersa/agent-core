@@ -22,6 +22,7 @@ use Ineersa\CodingAgent\Runtime\Contract\RuntimeTransportException;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
+use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\JsonlProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
@@ -37,6 +38,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
 use Ineersa\CodingAgent\Tests\Support\ExplicitSessionStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\SessionProviderTestFactory;
+use Ineersa\CodingAgent\Tests\Support\SubagentProgressSerializerTestSupport;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
@@ -751,6 +753,36 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Canonical suffix', $harness->plainScreenText());
     }
 
+    public function testReopenedSubagentCardShowsTheStoredProgress(): void
+    {
+        [$state, $harness, $poller] = $this->scope();
+        $snapshot = SubagentProgressSerializerTestSupport::denormalizer()->denormalize(
+            ['total_tokens' => 4321, 'input_tokens' => 4000, 'latest_input_tokens' => 4000, 'output_tokens' => 321, 'llm_step_count' => 2] + SubagentProgressSerializerTestSupport::canonicalSingleWire(status: 'completed'),
+            SubagentProgressSnapshotDTO::class,
+        );
+        $card = new TranscriptBlock('card', TranscriptBlockKindEnum::ToolResult, '42', 14, 'Child report', [
+            'tool_name' => 'subagent', 'result' => 'Child report', 'subagent_progress' => $snapshot,
+            'details' => ['handoff_markdown' => 'Child report'],
+        ]);
+        [, $available, $frame, $end] = $this->transfer(extra: $card);
+        $client = $this->createStub(AgentSessionClient::class);
+        $client->method('events')->willReturn([$available, $frame, $end]);
+        $poller->poll($state, $client, onBootstrapMounted: static function () use ($harness, $state): void {
+            $harness->screen()->setTranscriptBlocks($state->transcript);
+        });
+
+        $this->assertNull($state->bootstrapError);
+        // The same block mounted live is the reference.
+        $live = new VirtualTuiHarness(sessionId: '42');
+        $live->screen()->setTranscriptBlocks([$state->transcript[0], $card]);
+        $screen = $harness->plainScreenText();
+        foreach (['completed', 'test/model', '4.3k'] as $text) {
+            $this->assertStringContainsString($text, $live->plainScreenText());
+            $this->assertStringContainsString($text, $screen);
+        }
+        $this->assertSame(['agent_abc'], array_column($state->subagentLiveCatalog->all(), 'artifactId'));
+    }
+
     #[DataProvider('invalidTransfers')]
     public function testInvalidOrDisconnectedTransferNeverMountsAndCancels(string $fault): void
     {
@@ -1132,7 +1164,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     }
 
     /** @return array{SessionBootstrapDescriptorDTO, RuntimeEvent, RuntimeEvent, RuntimeEvent} */
-    private function transfer(string $runId = '42', string $request = 'request', int $epoch = 3, string $status = 'completed', array $queuedMessages = ['17' => 'Restored pending input']): array
+    private function transfer(string $runId = '42', string $request = 'request', int $epoch = 3, string $status = 'completed', array $queuedMessages = ['17' => 'Restored pending input'], ?TranscriptBlock $extra = null): array
     {
         $resume = (new SessionResumeMetadataProjection())->toArray();
         $resume['usage']['inputTokens'] = 41;
@@ -1141,8 +1173,11 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
         $block = new TranscriptBlock('answer', TranscriptBlockKindEnum::AssistantMessage, $runId, 13, 'Owner-projected answer');
         $serializer = static::getContainer()->get('serializer');
         $bytes = $serializer->serialize(['kind' => 'resume', 'data' => $resume], 'json')."\n";
-        $bytes .= '{"kind":"block","data":'.$serializer->serialize($block, 'json')."}\n";
-        $cut = new SessionBootstrapDescriptorDTO($runId, str_repeat('a', 32), $epoch, 13, 500, 7, 2, \strlen($bytes), hash('sha256', $bytes));
+        $blocks = null === $extra ? [$block] : [$block, $extra];
+        foreach ($blocks as $each) {
+            $bytes .= '{"kind":"block","data":'.$serializer->serialize($each, 'json')."}\n";
+        }
+        $cut = new SessionBootstrapDescriptorDTO($runId, str_repeat('a', 32), $epoch, 13, 500, 7, 1 + \count($blocks), \strlen($bytes), hash('sha256', $bytes));
 
         return [$cut, new RuntimeEvent('bootstrap.available', $runId, 0, $cut->toArray() + ['request_id' => 'owner-request', 'command_id' => $request]),
             new RuntimeEvent('bootstrap.frame', $runId, 0, ['bootstrap_id' => $cut->bootstrapId, 'view_epoch' => $epoch, 'index' => 0, 'data' => base64_encode($bytes)]),

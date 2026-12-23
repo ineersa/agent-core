@@ -5,151 +5,96 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\AgentRunnerInterface;
+use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
 use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 
 /**
  * Durable idempotent one-child launch using deferred batch supervision.
  *
  * The tool reserves its deterministic child identity after argument validation.
- * Replayed intents reuse the same batch and native child run.
+ * A replayed call continues where the first attempt stopped, with the same batch and child run.
  */
-final class DeferredSubagentBatchLaunchService
+final readonly class DeferredSubagentBatchLaunchService
 {
     public function __construct(
-        private readonly DeferredSubagentBatchPreparationService $batchPreparation,
-        private readonly DeferredSubagentBatchRepository $batchRepository,
-        private readonly DeferredSubagentBatchRuntimeStartService $runtimeStart,
-        private readonly StackToolExecutionContextAccessor $contextAccessor,
-        private readonly AgentsConfig $agentsConfig,
-        private readonly LoggerInterface $logger,
+        private DeferredSubagentBatchPreparationService $preparation,
+        private DeferredSubagentBatchRepository $batchRepository,
+        private DeferredSubagentBatchIdentityFactory $identityFactory,
+        private AgentArtifactRegistry $artifactRegistry,
+        private RunOperationalStatusReaderInterface $statuses,
+        private AgentRunnerInterface $agentRunner,
+        private StackToolExecutionContextAccessor $contextAccessor,
+        private AgentsConfig $agentsConfig,
+        private LoggerInterface $logger,
+        private ClockInterface $clock,
     ) {
     }
 
-    public function launch(
-        string $parentRunId,
-        string $agentName,
-        string $task,
-        ?string $model = null,
-        ?string $reasoning = null,
-    ): DeferredToolCompletionOutcome {
-        $toolContext = $this->contextAccessor->requireCurrent();
-        if ($parentRunId !== $toolContext->runId()) {
-            throw new ToolCallException('Subagent parent run id does not match active tool context.', retryable: false);
-        }
-
-        $toolCallId = $toolContext->toolCallId();
-        $reserved = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
-        $plan = $this->batchPreparation->buildLaunchPlan(
-            $parentRunId,
-            $toolCallId,
-            trim($agentName),
-            trim($task),
-            parentModel: $toolContext->parentModel(),
-            launchContext: $toolContext->launchContext(),
-            modelOverride: $model,
-            reasoningOverride: $reasoning,
-            reservedChild: $reserved?->child(),
-        );
-        $projection = $this->reserveInvocation($parentRunId, $toolCallId, $plan);
-
-        return $this->launchWithPlan(
-            parentRunId: $parentRunId,
-            toolCallId: $toolCallId,
-            plan: $plan,
-            projection: $projection,
-            prepare: fn (DeferredSubagentBatchProjectionDTO $reserved): ?PreparedAgentChildRunDTO => $this->batchPreparation->preparePendingChild(
-                $parentRunId,
-                $reserved,
-                $plan,
-            ),
-        );
-    }
-
-    private function reserveInvocation(string $parentRunId, string $toolCallId, DeferredSubagentBatchLaunchPlanDTO $plan): DeferredSubagentBatchProjectionDTO
+    public function launch(string $agentName, string $task, ?string $model = null, ?string $reasoning = null): DeferredToolCompletionOutcome
     {
         $context = $this->contextAccessor->requireCurrent();
-        $projection = $this->batchRepository->reserveBatch(
-            $plan->lifecycleId,
+        $parentRunId = $context->runId();
+        $toolCallId = $context->toolCallId();
+        $lifecycleId = $this->identityFactory->batchLifecycleId($parentRunId, $toolCallId);
+
+        $definition = $this->preparation->requireLaunchableDefinition($parentRunId, $agentName);
+        $reserved = $this->batchRepository->findByParentRunAndToolCall($parentRunId, $toolCallId);
+        $intent = $this->preparation->childIntent($context, $definition, $agentName, $task, $model, $reasoning, $reserved?->child());
+        $batch = $this->batchRepository->reserveBatch(
+            $lifecycleId,
             $parentRunId,
             $context->turnNo(),
             $toolCallId,
             $context->orderIndex(),
-            Clock::get()->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
-            $plan->childIntent,
+            $this->clock->now()->modify(\sprintf('+%d seconds', $this->agentsConfig->subagentToolTimeoutSeconds)),
+            $intent,
             $context->parentModel(),
         );
-        if ($projection->parentTurnNo !== $context->turnNo() || $projection->parentOrderIndex !== $context->orderIndex()) {
+        if ($batch->parentTurnNo !== $context->turnNo() || $batch->parentOrderIndex !== $context->orderIndex()) {
             throw new ToolCallException('Child invocation does not match its tool context.', retryable: false);
         }
-
-        return $projection;
-    }
-
-    /**
-     * @param callable(DeferredSubagentBatchProjectionDTO): ?PreparedAgentChildRunDTO $prepare
-     */
-    private function launchWithPlan(
-        string $parentRunId,
-        string $toolCallId,
-        DeferredSubagentBatchLaunchPlanDTO $plan,
-        DeferredSubagentBatchProjectionDTO $projection,
-        callable $prepare,
-    ): DeferredToolCompletionOutcome {
-        $lifecycleId = $plan->lifecycleId;
-        if (DeferredSubagentBatchLaunchStatusEnum::Failed === $projection->launchStatus) {
+        if (DeferredSubagentBatchLaunchStatusEnum::Failed === $batch->launchStatus) {
             throw new ToolCallException('Subagent batch launch previously failed for this tool call.', retryable: false);
         }
-        if (DeferredSubagentBatchLaunchStatusEnum::Launched === $projection->launchStatus) {
-            // Already launched for this invocation: never prepare/start again.
+
+        // Launched: never prepare or start again. Interrupted while still Reserved: do not
+        // start; registration of the deferred outcome completes the interruption delivery.
+        if (DeferredSubagentBatchLaunchStatusEnum::Launched === $batch->launchStatus || null !== $batch->interruptionKind) {
             return new DeferredToolCompletionOutcome($lifecycleId);
         }
 
-        // Parent cancel/timeout can land while children are still Reserved.
-        // Do not prepare/start after interruption intent is durable; return the
-        // deferred outcome so registration can complete interruption delivery.
-        if ($this->hasInterruptionIntent($lifecycleId)) {
-            return new DeferredToolCompletionOutcome($lifecycleId);
+        $startedAt = $this->clock->now();
+        // An operational status means that an earlier attempt already started the child.
+        if (null === $this->statuses->findOperationalStatus($intent->childRunId)) {
+            $identity = new ChildRunIdentityDTO($parentRunId, $intent->childRunId, $intent->artifactId, $agentName, $task);
+            try {
+                $this->artifactRegistry->bindToCurrentParentLifetime($parentRunId, $intent->artifactId);
+                $input = $this->preparation->startInput($identity, $definition, $intent, $context->launchContext());
+                $startedAt = $this->clock->now();
+                $this->agentRunner->start($input);
+            } catch (\Throwable $e) {
+                $this->abort($identity, $toolCallId, $e);
+                $this->batchRepository->applyLaunchFailure($lifecycleId);
+
+                $detail = DiagnosticMessageSanitizer::sanitize($e->getMessage());
+
+                throw new ToolCallException('' === $detail ? 'Subagent batch launch failed.' : \sprintf('Subagent batch launch failed: %s', $detail), retryable: false, previous: $e);
+            }
         }
 
         try {
-            $prepared = $prepare($projection);
-        } catch (DeferredSubagentBatchPreparationFailure $e) {
-            $this->runtimeStart->abort($parentRunId, $toolCallId, $plan->identity, $e->getPrevious() ?? $e, 'preparation');
-            $this->batchRepository->applyLaunchFailurePreparation($parentRunId, $toolCallId, $lifecycleId);
-
-            throw $this->launchFailedException($e->getPrevious() ?? $e);
-        }
-
-        if (null === $prepared) {
-            $this->reconcileLaunchSuccessFromArtifacts($parentRunId, $toolCallId, $lifecycleId, $projection, $plan);
-
-            return new DeferredToolCompletionOutcome($lifecycleId);
-        }
-
-        $startedAt = Clock::get()->now();
-        try {
-            $this->runtimeStart->startPrepared(
-                $parentRunId,
-                $toolCallId,
-                $plan->identity,
-                $prepared,
-            );
-        } catch (DeferredSubagentBatchRuntimeStartFailure $e) {
-            $this->batchRepository->applyLaunchFailurePreparation($parentRunId, $toolCallId, $lifecycleId);
-            throw $this->launchFailedException($e->getPrevious() ?? $e);
-        }
-
-        try {
-            $this->batchRepository->applyLaunchSuccessState($parentRunId, $toolCallId, $lifecycleId, $startedAt);
+            $this->batchRepository->applyLaunchSuccessState($lifecycleId, $startedAt);
         } catch (\Throwable $persistFailure) {
+            // The child runs. Its first observed commit marks the launch instead.
             $this->logger->warning('deferred_subagent_batch.launch_success_persist_failed', [
                 'run_id' => $parentRunId,
                 'tool_call_id' => $toolCallId,
@@ -163,53 +108,29 @@ final class DeferredSubagentBatchLaunchService
     }
 
     /**
-     * Fresh DB read of interruption intent after reserve.
-     *
-     * @phpstan-impure
+     * Cancels a child that already runs. A failing abort is logged only, so the
+     * caller still reports the launch failure itself.
      */
-    private function hasInterruptionIntent(string $lifecycleId): bool
+    private function abort(ChildRunIdentityDTO $identity, string $toolCallId, \Throwable $cause): void
     {
-        $projection = $this->batchRepository->findByLifecycleId($lifecycleId);
-
-        return null !== $projection && null !== $projection->interruptionKind;
-    }
-
-    private function launchFailedException(\Throwable $cause): ToolCallException
-    {
-        $detail = DiagnosticMessageSanitizer::sanitize($cause->getMessage());
-        $message = '' === $detail
-            ? 'Subagent batch launch failed.'
-            : \sprintf('Subagent batch launch failed: %s', $detail);
-
-        return new ToolCallException($message, retryable: false, previous: $cause);
-    }
-
-    private function reconcileLaunchSuccessFromArtifacts(
-        string $parentRunId,
-        string $toolCallId,
-        string $lifecycleId,
-        DeferredSubagentBatchProjectionDTO $projection,
-        DeferredSubagentBatchLaunchPlanDTO $plan,
-    ): void {
-        $launched = $this->batchPreparation->isLaunched($parentRunId, $projection, $plan, null);
-        if (!$launched) {
-            return;
-        }
-
         try {
-            $this->batchRepository->applyLaunchSuccessState(
-                $parentRunId,
-                $toolCallId,
-                $lifecycleId,
-                Clock::get()->now(),
-            );
-        } catch (\Throwable $persistFailure) {
-            $this->logger->warning('deferred_subagent_batch.launch_success_persist_failed', [
-                'run_id' => $parentRunId,
+            $this->logger->warning('child_run.launch_aborted', [
+                'run_id' => $identity->parentRunId,
+                'component' => 'agent.execution',
+                'event_type' => 'child_run.launch_aborted',
+                'exception_class' => $cause::class,
+            ]);
+
+            if (false === ($this->statuses->findOperationalStatus($identity->childRunId)?->status->isTerminal() ?? true)) {
+                $this->agentRunner->cancel($identity->childRunId, 'Subagent launch aborted after failure.');
+            }
+        } catch (\Throwable $abortFailure) {
+            $this->logger->warning('deferred_subagent_batch.launch_abort_failed', [
+                'run_id' => $identity->parentRunId,
                 'tool_call_id' => $toolCallId,
                 'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.launch_success_persist_failed',
-                'exception_class' => $persistFailure::class,
+                'event_type' => 'deferred_subagent_batch.launch_abort_failed',
+                'exception_class' => $abortFailure::class,
             ]);
         }
     }

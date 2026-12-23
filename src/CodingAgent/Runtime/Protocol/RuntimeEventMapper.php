@@ -313,7 +313,7 @@ final class RuntimeEventMapper
     /**
      * Map domain ToolExecutionUpdate → runtime tool_execution.output_delta.
      *
-     * Used by SubagentExecutionService to push inline progress updates
+     * Used to push inline progress updates
      * from child agent runs into the parent's transcript tool result block.
      */
     private function onToolExecutionUpdate(RunEvent $runEvent): RuntimeEvent
@@ -374,6 +374,9 @@ final class RuntimeEventMapper
         }
         if (true === ($details['refused'] ?? false)) {
             $payload['refused'] = true;
+        }
+        if (\is_array($details['subagent_progress'] ?? null)) {
+            $payload['subagent_progress'] = $details['subagent_progress'];
         }
 
         if (isset($p['duration_ms']) && \is_int($p['duration_ms'])) {

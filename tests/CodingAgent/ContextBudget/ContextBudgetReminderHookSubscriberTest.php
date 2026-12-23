@@ -105,7 +105,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         ], $this->runState()->with(['parentRunId' => 'parent']));
 
         for ($i = 0; $i < 100; ++$i) {
-            $this->assertSame([], $this->subscriber->prepareAfterTurnCommit($context, 1));
+            $this->assertSame([], $this->subscriber->prepareAfterTurnCommit($context));
         }
     }
 
@@ -119,7 +119,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         ], $this->runState()->with(['parentRunId' => 'parent']));
 
         for ($i = 0; $i < 3; ++$i) {
-            $this->assertSame([], $this->subscriber->prepareAfterTurnCommit($context, 1));
+            $this->assertSame([], $this->subscriber->prepareAfterTurnCommit($context));
         }
     }
 
@@ -358,7 +358,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         });
         $actions = $this->subscriber->prepareAfterTurnCommit($this->hookContext([
             $this->summary(2001, RunEventTypeEnum::LlmStepCompleted->value, ['usage' => ['input_tokens' => $inputTokens]]),
-        ]), 2001);
+        ]));
         $this->assertSame($expectedReads, $reads);
         $this->assertCount($queuesUrgent ? 1 : 0, $actions);
         if ($queuesUrgent) {
@@ -446,12 +446,12 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
             events: [$this->summary(2, RunEventTypeEnum::LlmStepCompleted->value, ['usage' => ['input_tokens' => 260000]])],
             effectsCount: 0,
             runState: new RunState(runId: '7', status: RunStatus::Running, turnNo: 1, lastSeq: 1, model: 'test/model'),
-        ), 1));
+        )));
     }
 
     private function dispatchPrepared(ContextBudgetReminderHookSubscriber $subscriber, AfterTurnCommitHookContext $context): void
     {
-        foreach ($subscriber->prepareAfterTurnCommit($context, $context->runState->lastSeq) as $action) {
+        foreach ($subscriber->prepareAfterTurnCommit($context) as $action) {
             $this->assertInstanceOf(DispatchCoordinationMessageDTO::class, $action);
             $data = $action->message->payload['message'];
             $this->agentRunner->appendMessage($context->runId, new AgentMessage(role: $data['role'], content: $data['content'], metadata: $data['metadata']));

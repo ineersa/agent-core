@@ -6,22 +6,16 @@ namespace Ineersa\CodingAgent\Tests\Runtime;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
-use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Entity\BackgroundProcess;
-use Ineersa\CodingAgent\Entity\BackgroundProcessRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
-use Ineersa\CodingAgent\Extension\ExtensionRecurringJobRegistry;
 use Ineersa\CodingAgent\Kernel;
-use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
-use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 
@@ -33,28 +27,21 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $root = $container->get(HatfieldSessionStore::class)->createSession('reservation');
         $child = $this->reserveChild($root, 'tool');
         $container->get(DeferredSubagentBatchRepository::class)->markBackgrounded((new DeferredSubagentBatchIdentityFactory())->batchLifecycleId($root, 'tool'), new \DateTimeImmutable());
-        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'tool', 1);
-        $container->get(AgentArtifactRegistry::class)->create($root, $identity['artifactId'], $child, 'scout');
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
-        $container->get(RunOperationalProjectionRepository::class)->replace(new RunState($child, RunStatus::Running, parentRunId: $root));
         $this->assertSame([], $provider->snapshot('foreign')->children);
         $snapshot = $provider->snapshot($root);
         $this->assertSame([], $snapshot->work, 'Agent work is represented only by the children collection.');
         $this->assertSame([$child], array_column($snapshot->children, 'runId'));
         $this->assertTrue($snapshot->children[0]->backgrounded);
-        $this->assertSame('running', $snapshot->children[0]->status);
-        $this->assertSame($container->get(AgentArtifactRegistry::class)->agentIdOf($root, $identity['artifactId']), $snapshot->children[0]->agentId);
+        $this->assertSame('queued', $snapshot->children[0]->status);
+        $this->assertSame($container->get(DeferredSubagentChildRepository::class)->findEntry($child)?->agentId, $snapshot->children[0]->agentId);
     }
 
     public function testChildOwnedBashNamesItsOwnerByAgentId(): void
     {
         $container = self::getContainer();
         $root = $container->get(HatfieldSessionStore::class)->createSession('bash owner');
-        $registry = $container->get(AgentArtifactRegistry::class);
-        $registry->create($root, 'agent_earlier', 'child-earlier', 'scout');
         $child = $this->reserveChild($root, 'owner');
-        $identity = (new DeferredSubagentBatchIdentityFactory())->childIdentity($root, 'owner', 1);
-        $registry->create($root, $identity['artifactId'], $child, 'scout');
         $record = new BackgroundProcess();
         $record->pid = 991235;
         $record->sessionId = $child;
@@ -64,7 +51,7 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $em->persist($record);
         $em->flush();
 
-        $agentId = $registry->agentIdOf($root, $identity['artifactId']);
+        $agentId = $container->get(DeferredSubagentChildRepository::class)->findEntry($child)?->agentId;
         $this->assertNotNull($agentId);
         $snapshot = $container->get(BackgroundWorkSnapshotProvider::class)->snapshot($root);
         $this->assertSame($agentId, $snapshot->children[0]->agentId);
@@ -74,16 +61,10 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $this->assertNull($snapshot->work[0]->startedAt);
     }
 
-    public function testSnapshotQueriesAreBoundedAndNeverReadHistoricalRegistries(): void
+    public function testSnapshotQueriesAreBoundedAndIgnoreHistory(): void
     {
         $container = self::getContainer();
         $root = $container->get(HatfieldSessionStore::class)->createSession('history');
-        $registry = $container->get(AgentArtifactRegistry::class);
-        $registry->create($root, 'history', 'historical-run', 'fork');
-        $path = $container->get(SessionAgentArtifactPathResolver::class)->registryPath($root);
-        $this->assertStringStartsWith(realpath(getcwd()).\DIRECTORY_SEPARATOR, realpath($path));
-        $this->assertFalse(is_link($path));
-        file_put_contents($path, 'invalid registry: live snapshots must never read this');
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
         $logger = $container->get('test.sql_logger');
         foreach ([0, 100] as $history) {
@@ -101,22 +82,9 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
                 $this->assertSame([], $provider->snapshot($root, includeChildHistory: true)->children);
             }
         }
-        // On-demand history labels children by agent_id. An unreadable registry
-        // drops only those labels, logs why, and still lists every child.
-        $logger = new TestLogger();
-        $degraded = new BackgroundWorkSnapshotProvider(
-            $container->get(DeferredSubagentBatchRepository::class), $container->get(BackgroundProcessRepository::class),
-            $container->get(ExtensionRecurringJobRegistry::class), $registry, $logger,
-        );
-        $this->assertSame([null], array_values(array_unique(array_column($degraded->snapshot($root, includeChildHistory: true)->children, 'agentId'))));
-        $this->assertCount(100, $degraded->snapshot($root, includeChildHistory: true)->children);
-        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => 'warning' === $record['level'] && 'background_work.agent_ids_unavailable' === $record['message']));
-        $this->assertNotSame([], $warnings);
-        $this->assertStringContainsString('Corrupt registry.json', $warnings[0]['context']['error']);
-        unlink($path);
         $history = $provider->snapshot($root, includeChildHistory: true)->children;
         $this->assertCount(100, $history);
-        $this->assertSame([null], array_values(array_unique(array_column($history, 'agentId'))), 'Unreserved children have no agent_id.');
+        $this->assertCount(100, array_unique(array_filter(array_column($history, 'agentId'))), 'Every child has its own agent_id.');
     }
 
     public function testFinalReconciliationIsExactAndResumedChildrenAreRediscovered(): void
@@ -128,19 +96,16 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $provider = $container->get(BackgroundWorkSnapshotProvider::class);
         $this->assertSame([$child], array_column($provider->snapshot($root)->children, 'runId'));
         $db = $container->get(Connection::class);
-        $db->update('deferred_subagent_child', ['terminal_status' => 'completed', 'terminal_completed_at' => '2026-11-02 00:00:00'], ['child_run_id' => $child]);
+        $db->update('deferred_subagent_child', ['terminal_status' => 'completed', 'terminal_completed_at' => '2026-11-02 00:00:00', 'child_lifecycle_projection' => '{"child_status":"completed","child_turn_no":1,"last_committed_seq":5,"model":"provider/model","reasoning":"low"}'], ['child_run_id' => $child]);
         $final = $provider->snapshot($root, observedChildRunIds: [$child, $foreign]);
         $this->assertSame([$child], array_column($final->children, 'runId'));
         $this->assertSame('completed', $final->children[0]->status);
         $this->assertSame([], $provider->snapshot($root)->children, 'After terminal catalog settlement no history is returned.');
         $this->assertCount(1, $provider->snapshot($root, includeChildHistory: true)->children);
-        // Resume rebind clears the durable terminal checkpoint; discovery must
-        // not depend on the catalog already knowing the resumed child is active.
-        $this->reserveChild($root, 'resume');
-        $factory = new DeferredSubagentBatchIdentityFactory();
-        $container->get(DeferredSubagentChildRepository::class)->rebindExistingChildToResumeBatch(
-            $factory->batchLifecycleId($root, 'resume'), 2, $child, 'resumed', 'fork', 'resume task', 'provider/model', 'low',
-        );
+        // Discovery must not depend on the catalog already knowing that the resumed child is active.
+        $batches = $container->get(DeferredSubagentBatchRepository::class);
+        $resume = $batches->reserveBatch('resume', $root, 2, 'resume', 0, new \DateTimeImmutable('+600 seconds'), new DeferredSubagentBatchChildIntentDTO($child, 'resumed', 'fork', 'resume task', 'provider/model', 'low', resumeAfterSequence: 5));
+        $batches->applyBatchChildLifecycleProjection('resume', new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 6, 'provider/model', 'low'), $resume->child()->projectionVersion, $resume->projectionVersion);
         $this->assertContains($child, array_column($provider->snapshot($root)->children, 'runId'));
     }
 
@@ -163,6 +128,8 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
         $plan = $db->fetchAllAssociative('EXPLAIN QUERY PLAN '.$query['context']['sql'], $query['context']['params'] ?? []);
         $detail = implode("\n", array_column($plan, 'detail'));
         $this->assertStringContainsString('SEARCH active USING COVERING INDEX idx_child_active', $detail);
+        $this->assertStringContainsString('SEARCH resume USING INDEX idx_batch_unfinished (parent_run_id=? AND terminal_completion_enqueued_at=?)', $detail);
+        $this->assertStringContainsString('SEARCH waiting USING INDEX uniq_deferred_subagent_child_run', $detail);
         $this->assertStringContainsString('SEARCH child USING INTEGER PRIMARY KEY', $detail);
         $this->assertStringContainsString('SEARCH batch USING INDEX uniq_deferred_subagent_batch_lifecycle', $detail);
         $this->assertStringNotContainsString('SEARCH batch USING INDEX uniq_deferred_subagent_batch_parent_tool', $detail);
@@ -179,12 +146,12 @@ final class BackgroundWorkSnapshotProviderTest extends IsolatedKernelTestCase
     private function reserveChild(string $root, string $tool): string
     {
         $factory = new DeferredSubagentBatchIdentityFactory();
-        $child = $factory->childIdentity($root, $tool, 1);
+        $child = $factory->childIdentity($root, $tool);
         self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             lifecycleId: $factory->batchLifecycleId($root, $tool), parentRunId: $root,
             parentTurnNo: 1, parentToolCallId: $tool, parentOrderIndex: 0,
             deadlineAt: new \DateTimeImmutable('+600 seconds'),
-            childIntent: new DeferredSubagentBatchChildIntentDTO(1, $child['childRunId'], $child['artifactId'], 'scout', 'task', 'provider/model', 'low'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'task', 'provider/model', 'low'),
         );
 
         return $child['childRunId'];

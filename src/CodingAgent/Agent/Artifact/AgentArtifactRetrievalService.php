@@ -9,7 +9,10 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Tool\AgentRetrieveTool;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\History\RunPresentationDTO;
 use Ineersa\CodingAgent\Session\History\RunPresentationReader;
 use Psr\Log\LoggerInterface;
@@ -28,6 +31,9 @@ final class AgentArtifactRetrievalService
 
     public function __construct(
         private readonly AgentArtifactRegistry $artifactRegistry,
+        private readonly DeferredSubagentChildRepository $children,
+        private readonly DeferredSubagentBatchRepository $invocations,
+        private readonly DeferredSubagentBatchIdentityFactory $identities,
         private readonly RunPresentationReader $presentationReader,
         private readonly EventStoreInterface $eventStore,
         private readonly LoggerInterface $logger,
@@ -49,7 +55,7 @@ final class AgentArtifactRetrievalService
             throw new ToolCallException($e->getMessage(), retryable: false);
         }
 
-        $entry = $this->artifactRegistry->findByAgentId($parentRunId, $args->agent_id)
+        $entry = $this->children->findEntryByAgentId($parentRunId, $args->agent_id)
             ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $args->agent_id), retryable: false, hint: 'Use the agent_id from this session\'s child launch, background or completion result.');
 
         $childState = match ($mode) {
@@ -59,13 +65,13 @@ final class AgentArtifactRetrievalService
         };
 
         return ['agent_id' => $args->agent_id, 'agent_name' => $entry->agentName, 'mode' => $mode->value, 'status' => $entry->status->value] + match ($mode) {
-            AgentRetrieveModeEnum::Handoff => ['handoff' => $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId)],
+            AgentRetrieveModeEnum::Handoff => ['handoff' => $this->latestHandoff($entry)],
             AgentRetrieveModeEnum::Metadata => $this->metadata($entry, $childState),
             AgentRetrieveModeEnum::Events => $this->events($entry, $limit),
             AgentRetrieveModeEnum::History => ['messages' => $childState->historyRecords ?? [], 'eligible_message_count' => $childState->eligibleMessageCount ?? 0],
             AgentRetrieveModeEnum::HandoffHistory => $this->handoffHistory($entry, $args->trimmedHandoffId()),
             // Internal identities stay available for diagnostics only.
-            AgentRetrieveModeEnum::Debug => ['artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId, 'parent_run_id' => $entry->parentRunId, 'artifact_dir' => $entry->paths->artifactDir, 'metadata_path' => $entry->paths->metadataPath, 'events_path' => $entry->paths->eventsPath],
+            AgentRetrieveModeEnum::Debug => ['artifact_id' => $entry->artifactId, 'agent_run_id' => $entry->agentRunId, 'parent_run_id' => $entry->parentRunId, 'artifact_dir' => ($paths = AgentArtifactPathsDTO::forArtifactId($entry->artifactId))->artifactDir, 'events_path' => $paths->eventsPath],
         };
     }
 
@@ -78,8 +84,8 @@ final class AgentArtifactRetrievalService
                 $metadata[$key] = $date->format(\DateTimeInterface::ATOM);
             }
         }
-        foreach (['summary' => $entry->summary, 'failure_reason' => $entry->failureReason, 'needs_clarification' => $entry->needsClarification] as $key => $text) {
-            if (null !== $text && '' !== trim($text)) {
+        foreach (['summary' => $entry->summary, 'failure_reason' => $entry->failureReason] as $key => $text) {
+            if ('' !== $text) {
                 $metadata[$key] = $this->truncateLine($text, 500);
             }
         }
@@ -123,7 +129,7 @@ final class AgentArtifactRetrievalService
     {
         if (null !== $handoffId) {
             try {
-                $body = $this->artifactRegistry->readHandoffHistoryEntry($entry->parentRunId, $entry->artifactId, $handoffId);
+                $body = $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId, $handoffId);
             } catch (\InvalidArgumentException $e) {
                 throw new ToolCallException($e->getMessage(), retryable: false);
             }
@@ -131,12 +137,20 @@ final class AgentArtifactRetrievalService
             return ['handoff_id' => $handoffId, 'handoff' => $body];
         }
 
-        $entries = $this->artifactRegistry->listHandoffHistory($entry->parentRunId, $entry->artifactId);
-
         return ['handoffs' => array_map(fn (array $row): array => [
-            'id' => $row['id'], 'status' => $row['status'] ?? 'unknown', 'created_at' => $row['created_at'] ?? '',
-            'summary' => $this->truncateLine((string) ($row['summary'] ?? ''), 160),
-        ], $entries)];
+            'id' => $this->identities->handoffId($row['lifecycle_id'], AgentArtifactStatusEnum::from($row['outcome'])),
+            'status' => $row['outcome'],
+            'created_at' => new \DateTimeImmutable($row['terminal_completion_enqueued_at'])->format('Y-m-d\TH:i:s.uP'),
+            'summary' => $this->truncateLine($row['outcome_summary'], 160),
+        ], $this->invocations->findSettledOfChild($entry->agentRunId))];
+    }
+
+    /** Empty before the first result. While a resume runs, the handoff of the invocation before it. */
+    private function latestHandoff(AgentArtifactEntryDTO $entry): string
+    {
+        $latest = array_last($this->invocations->findSettledOfChild($entry->agentRunId));
+
+        return null === $latest ? '' : $this->artifactRegistry->readHandoff($entry->parentRunId, $entry->artifactId, $this->identities->handoffId($latest['lifecycle_id'], AgentArtifactStatusEnum::from($latest['outcome'])));
     }
 
     private function loadChildPresentation(AgentArtifactEntryDTO $entry, int $limit): ?RunPresentationDTO

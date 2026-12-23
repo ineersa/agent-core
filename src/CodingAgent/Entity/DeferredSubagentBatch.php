@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\ORM\Mapping as ORM;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 
@@ -12,6 +13,8 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubag
 #[ORM\Table(name: 'deferred_subagent_batch')]
 #[ORM\UniqueConstraint(name: 'uniq_deferred_subagent_batch_lifecycle', columns: ['lifecycle_id'])]
 #[ORM\UniqueConstraint(name: 'uniq_deferred_subagent_batch_parent_tool', columns: ['parent_run_id', 'parent_tool_call_id'])]
+#[ORM\Index(name: 'idx_batch_resumed_child', columns: ['resumed_child_run_id'])]
+#[ORM\Index(name: 'idx_batch_unfinished', columns: ['parent_run_id', 'terminal_completion_enqueued_at'])]
 #[ORM\HasLifecycleCallbacks]
 class DeferredSubagentBatch
 {
@@ -47,21 +50,34 @@ class DeferredSubagentBatch
     #[ORM\Column(name: 'launch_status', type: 'string', length: 32, enumType: DeferredSubagentBatchLaunchStatusEnum::class)]
     public DeferredSubagentBatchLaunchStatusEnum $launchStatus = DeferredSubagentBatchLaunchStatusEnum::Reserved;
 
-    #[ORM\Column(name: 'aggregate_progress_revision', type: 'integer')]
-    public int $aggregateProgressRevision = 0;
-
-    #[ORM\Column(name: 'delivered_progress_revision', type: 'integer')]
-    public int $deliveredProgressRevision = 0;
-
     #[ORM\Column(name: 'terminal_completion_enqueued_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $terminalCompletionEnqueuedAt = null;
+
+    /** What the parent was told, set with terminal_completion_enqueued_at. Null for invocations settled by 0.4.4. */
+    #[ORM\Column(name: 'outcome', type: 'string', length: 32, enumType: AgentArtifactStatusEnum::class, nullable: true)]
+    public ?AgentArtifactStatusEnum $outcome = null;
+
+    /** Shortened. The handoff file has the full text. Not nullable, for the same reason as resume_task. */
+    #[ORM\Column(name: 'outcome_summary', type: 'text', options: ['default' => ''])]
+    public string $outcomeSummary = '';
+
+    #[ORM\Column(name: 'outcome_failure_reason', type: 'text', options: ['default' => ''])]
+    public string $outcomeFailureReason = '';
 
     #[ORM\Column(name: 'backgrounded_at', type: 'datetime_immutable', nullable: true)]
     public ?\DateTimeImmutable $backgroundedAt = null;
 
-    // Frozen before terminal artifact publication; child rows may be rebound by resume.
-    #[ORM\Column(name: 'completion_source', type: 'text', nullable: true)]
-    public ?string $completionSource = null;
+    /** The child an agent_resume continues. Null when this invocation launched its child, which then points here. */
+    #[ORM\Column(name: 'resumed_child_run_id', type: 'string', length: 36, nullable: true)]
+    public ?string $resumedChildRunId = null;
+
+    /** Not nullable: the generated migration would otherwise rename the dropped completion_source to it. */
+    #[ORM\Column(name: 'resume_task', type: 'text', options: ['default' => ''])]
+    public string $resumeTask = '';
+
+    /** Last event of the child before this resume. What the child did up to here belongs to earlier invocations. */
+    #[ORM\Column(name: 'resume_after_sequence', type: 'integer', nullable: true)]
+    public ?int $resumeAfterSequence = null;
 
     #[ORM\Version]
     #[ORM\Column(name: 'projection_version', type: 'integer', options: ['default' => 1])]
@@ -75,12 +91,6 @@ class DeferredSubagentBatch
 
     #[ORM\Column(name: 'interruption_kind', type: 'string', length: 32, enumType: DeferredSubagentInterruptionKindEnum::class, nullable: true)]
     public ?DeferredSubagentInterruptionKindEnum $interruptionKind = null;
-
-    #[ORM\Column(name: 'interruption_requested_at', type: 'datetime_immutable', nullable: true)]
-    public ?\DateTimeImmutable $interruptionRequestedAt = null;
-
-    #[ORM\Column(name: 'interruption_progress_enqueued_at', type: 'datetime_immutable', nullable: true)]
-    public ?\DateTimeImmutable $interruptionProgressEnqueuedAt = null;
 
     #[ORM\Column(name: 'created_at', type: 'datetime_immutable')]
     public \DateTimeImmutable $createdAt;

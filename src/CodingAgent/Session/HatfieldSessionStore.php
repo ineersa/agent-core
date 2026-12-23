@@ -629,15 +629,13 @@ final class HatfieldSessionStore
             // the row still exists. The shutdown below is core cleanup and is dispatched for every session.
             $deleted = $entity->clientSystemPromptOverride ? false : new SessionDeletedEvent($sessionId, $entity->cwd);
 
-            // Permanent-deletion listeners remove pending SQL work before other
-            // shutdown listeners dispose child ownership evidence. Ordinary shutdown retains it.
+            // Permanent-deletion listeners remove pending SQL work first and the
+            // child rows, the ownership evidence, last. Ordinary shutdown retains both.
             $this->dispatcher->dispatch($shutdown);
             // A temporary session must not outlive its deletion, so its files go
             // before the row: a failed removal then keeps the row, and with it
             // the retention candidate, instead of an orphan directory that startup
-            // recovery would rebuild as a kept session. The dispatch above still
-            // needs the directory: it owns the child registry that tells the
-            // permanent-deletion listeners which runs to clean up.
+            // recovery would rebuild as a kept session.
             if ($entity->temporary) {
                 (new Filesystem())->remove($sessionDir);
             }

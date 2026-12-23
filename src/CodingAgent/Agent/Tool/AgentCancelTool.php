@@ -66,14 +66,13 @@ final readonly class AgentCancelTool implements HatfieldToolProviderInterface
             throw new ToolCallException('agent_cancel requires an active main run.', retryable: false);
         }
 
-        $entry = $this->artifacts->findByAgentId($parent, $arguments->agent_id)
+        $entry = $this->children->findEntryByAgentId($parent, $arguments->agent_id)
             ?? throw new ToolCallException(\sprintf('Unknown agent_id "%s" in the current parent session.', $arguments->agent_id), retryable: false);
         if (!$this->artifacts->belongsToCurrentParentLifetime($parent, $entry->artifactId)) {
             throw new ToolCallException('Unknown direct child in the current parent lifetime.', retryable: false);
         }
 
-        $child = $this->children->findByChildRunId($entry->agentRunId);
-        $batch = null === $child ? null : $this->batches->findByLifecycleId($child->batchLifecycleId);
+        $batch = $this->batches->findLatestOfChild($entry->agentRunId);
         if (null === $batch || $batch->parentRunId !== $parent) {
             throw new ToolCallException('Unknown direct child in the current parent lifetime.', retryable: false);
         }

@@ -6,58 +6,34 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress;
 
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactPathsDTO;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Runtime\DTO\SubagentProgressSnapshotDTO;
-use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\ClockInterface;
-use Symfony\Component\Clock\MonotonicClock;
 
-/** Pure payload assembly for deferred invocation progress. Delivery owns revision, append, markers. */
+/** Pure payload assembly for deferred invocation progress. */
 final readonly class DeferredSubagentBatchProgressSnapshotFactory
 {
     public function __construct(
-        private AgentArtifactRegistry $artifacts,
-        private LoggerInterface $logger,
-        private ClockInterface $clock = new MonotonicClock(),
+        private ClockInterface $clock,
     ) {
     }
 
     /**
-     * Build the invocation progress payload.
+     * Map the child's lifecycle projection, or its launch identity before one exists, into the snapshot.
+     * A claimed interruption decides the status, whatever the child still does.
+     * The cache hit ratio is clamped to 0-100.
      */
-    public function buildNormalPayload(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
+    public function build(DeferredSubagentBatchProjectionDTO $batch): SubagentProgressSnapshotDTO
     {
         $child = $batch->child();
         $cp = $child->childLifecycleProjection;
-
-        return $this->snapshot($batch, $child, null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running');
-    }
-
-    /**
-     * Build forced progress payload for interruption (single-child only).
-     *
-     * Single timeout → flat 'failed' payload.
-     * Single parent-cancel → flat 'cancelled' payload.
-     */
-    public function buildSingleForcedPayload(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentInterruptionKindEnum $kind): SubagentProgressSnapshotDTO
-    {
-        return $this->snapshot(
-            $batch,
-            $batch->child(),
-            DeferredSubagentInterruptionKindEnum::Timeout === $kind ? 'failed' : 'cancelled',
-        );
-    }
-
-    /**
-     * Map the child's lifecycle projection, or its launch identity before one exists, into the snapshot.
-     * The cache hit ratio is clamped to 0-100.
-     */
-    private function snapshot(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child, string $status): SubagentProgressSnapshotDTO
-    {
-        $cp = $child->childLifecycleProjection;
+        $status = match ($batch->interruptionKind) {
+            DeferredSubagentInterruptionKindEnum::Timeout => 'failed',
+            DeferredSubagentInterruptionKindEnum::ParentCancelled => 'cancelled',
+            null => null !== $cp ? $this->mapChildProgressStatus($cp->childStatus) : 'running',
+        };
 
         return new SubagentProgressSnapshotDTO(
             status: $status,
@@ -86,30 +62,8 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             cacheReadHitPercentage: null !== $cp?->cacheReadTokens && null !== $cp->cacheInputTokens && $cp->cacheInputTokens > 0
                 ? min(100.0, max(0.0, 100.0 * $cp->cacheReadTokens / $cp->cacheInputTokens))
                 : null,
-            agentId: $this->displayAgentId($batch, $child),
+            agentId: $child->agentId,
         );
-    }
-
-    private function displayAgentId(DeferredSubagentBatchProjectionDTO $batch, DeferredSubagentChildProjectionDTO $child): ?string
-    {
-        try {
-            return $this->artifacts->agentIdOf($batch->parentRunId, $child->artifactId);
-        } catch (\RuntimeException $exception) {
-            // Intentional local degradation: the card label is display-only and
-            // must not stop progress delivery. Agent tools and the completion
-            // still report the registry error itself.
-            $this->logger->warning('deferred_subagent_batch.progress_agent_id_unavailable', [
-                'batch_lifecycle_id' => $batch->lifecycleId,
-                'parent_run_id' => $batch->parentRunId,
-                'child_run_id' => $child->childRunId,
-                'component' => 'agent.execution',
-                'event_type' => 'deferred_subagent_batch.progress_agent_id_unavailable',
-                'exception_class' => $exception::class,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return null;
-        }
     }
 
     private function mapChildProgressStatus(RunStatus $status): string
@@ -118,7 +72,8 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
             RunStatus::WaitingHuman => 'waiting_human',
             RunStatus::Completed => 'completed',
             RunStatus::Failed => 'failed',
-            RunStatus::Cancelled, RunStatus::Cancelling => 'cancelled',
+            RunStatus::Cancelled => 'cancelled',
+            RunStatus::Cancelling => 'cancelling',
             default => 'running',
         };
     }
@@ -127,7 +82,7 @@ final readonly class DeferredSubagentBatchProgressSnapshotFactory
         DeferredSubagentChildProjectionDTO $child,
         DeferredSubagentBatchProjectionDTO $batch,
     ): int {
-        $startedAt = $child->startedAt ?? $batch->startedAt;
+        $startedAt = $batch->startedAt;
         if (null === $startedAt) {
             return 0;
         }

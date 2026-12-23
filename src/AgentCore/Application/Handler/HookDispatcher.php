@@ -26,12 +26,12 @@ final readonly class HookDispatcher
     }
 
     /** @return list<object> */
-    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array
+    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array
     {
         $actions = [];
         foreach ($this->subscribers as $subscriber) {
             if ($subscriber instanceof EssentialAfterTurnHookInterface) {
-                array_push($actions, ...$subscriber->prepareAfterTurnCommit($context, $predecessorSequence));
+                array_push($actions, ...$subscriber->prepareAfterTurnCommit($context));
             }
         }
 

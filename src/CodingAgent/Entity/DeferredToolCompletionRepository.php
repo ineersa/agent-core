@@ -40,12 +40,7 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
 
     public function registerPending(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
     {
-        return $this->locks->synchronized($correlation->runId, fn () => $this->payloads->withStorage($correlation->runId, fn () => $this->registerLocked($correlation, stampReadyAt: true)));
-    }
-
-    public function preparePending(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
-    {
-        return $this->locks->synchronized($correlation->runId, fn () => $this->payloads->withStorage($correlation->runId, fn () => $this->registerLocked($correlation, stampReadyAt: false)));
+        return $this->locks->synchronized($correlation->runId, fn () => $this->payloads->withStorage($correlation->runId, fn () => $this->registerLocked($correlation)));
     }
 
     public function findByRunAndToolCall(string $runId, string $toolCallId): ?DeferredToolCompletionCorrelation
@@ -191,7 +186,7 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
         }
     }
 
-    private function registerLocked(DeferredToolCompletionCorrelation $correlation, bool $stampReadyAt): DeferredToolCompletionCorrelation
+    private function registerLocked(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
     {
         $existing = $this->findFreshOneBy([
             'runId' => $correlation->runId,
@@ -226,13 +221,11 @@ final class DeferredToolCompletionRepository extends ServiceEntityRepository imp
                 'timeout_seconds' => $correlation->timeoutSeconds,
                 'tools_ref' => $correlation->toolsRef,
                 'status' => DeferredToolCompletionStatusEnum::Pending->value,
+                // A registration follows its DeferredToolCompletionOutcome, so it is already ready.
+                'ready_at' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
-            if ($stampReadyAt) {
-                // Late registrations after a DeferredToolCompletionOutcome are already ready.
-                $row['ready_at'] = $now;
-            }
             $this->getEntityManager()->getConnection()->insert('tool_deferred_completion', $row);
         } catch (UniqueConstraintViolationException $exception) {
             return $this->resolveRegistrationConflict($correlation, $exception);

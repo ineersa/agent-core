@@ -17,7 +17,7 @@ final class DeferredSubagentBatchIdentityFactoryTest extends TestCase
         $factory = new DeferredSubagentBatchIdentityFactory();
 
         $this->assertSame($lifecycleId, $factory->batchLifecycleId('4', $toolCallId));
-        $this->assertSame(['childRunId' => $childRunId, 'artifactId' => $artifactId], $factory->childIdentity('4', $toolCallId, 1));
+        $this->assertSame(['childRunId' => $childRunId, 'artifactId' => $artifactId], $factory->childIdentity('4', $toolCallId));
     }
 
     /** @return iterable<string, array{string, string, string, string}> */

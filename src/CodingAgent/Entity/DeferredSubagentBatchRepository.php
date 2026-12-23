@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Entity;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\OptimisticLockException;
 use Doctrine\ORM\Query;
@@ -15,19 +16,19 @@ use Doctrine\Persistence\ManagerRegistry;
 use Ineersa\AgentCore\Contract\Tool\ChildLaunchToolName;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DTO\DeferredSubagentCompletionSourceDTO;
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchIdentityFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredSubagentInterruptionKindEnum;
 use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
 use Ineersa\CodingAgent\Runtime\Contract\DTO\ChildBackgroundCandidateDTO;
-use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\SerializerInterface;
+
+use function Symfony\Component\String\u;
 
 /**
  * @extends ServiceEntityRepository<DeferredSubagentBatch>
@@ -38,7 +39,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         ManagerRegistry $registry,
         private readonly DeferredSubagentChildRepository $childRepository,
         private readonly SerializerInterface $serializer,
-        private readonly DeferredSubagentBatchIdentityFactory $identityFactory,
+        private readonly ClockInterface $clock,
     ) {
         parent::__construct($registry, DeferredSubagentBatch::class);
     }
@@ -50,13 +51,6 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         );
 
         return false === $row ? null : $this->snapshot($row);
-    }
-
-    public function findEntityByLifecycleId(string $lifecycleId): ?DeferredSubagentBatch
-    {
-        $row = $this->findFreshOneBy(['lifecycleId' => $lifecycleId]);
-
-        return $row instanceof DeferredSubagentBatch ? $row : null;
     }
 
     /** @return list<ChildBackgroundCandidateDTO> */
@@ -94,22 +88,27 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     {
         $selection = '';
         $parameters = [];
-        $types = ['terminal_statuses' => ArrayParameterType::STRING];
-        $from = 'deferred_subagent_batch batch JOIN deferred_subagent_child child ON child.batch_lifecycle_id = batch.lifecycle_id';
+        $types = [];
+        $from = 'deferred_subagent_batch launch JOIN deferred_subagent_child child ON child.batch_lifecycle_id = launch.lifecycle_id';
         if (!$includeHistory) {
             // CROSS JOIN fixes the candidate-first loop order. Otherwise SQLite
             // may walk every owner batch before applying the active identity set.
-            $from = 'deferred_subagent_child child CROSS JOIN deferred_subagent_batch batch ON batch.lifecycle_id = child.batch_lifecycle_id';
+            $from = 'deferred_subagent_child child CROSS JOIN deferred_subagent_batch launch ON launch.lifecycle_id = child.batch_lifecycle_id';
             // Start from the indexed unfinished range, not historical owner batches.
+            // A resume leaves the ended child's row as it is until the child starts, so it is found by its own range.
             // Questions and final terminal updates use exact observed identities.
             $selection = <<<'SQL'
                 AND child.id IN (
                     SELECT active.id FROM deferred_subagent_child active INDEXED BY idx_child_active
                     CROSS JOIN deferred_subagent_batch owner ON owner.lifecycle_id = active.batch_lifecycle_id
                     WHERE active.terminal_status IS NULL AND active.terminal_completed_at IS NULL
-                        AND active.launch_status IN ('reserved', 'launched')
-                        AND owner.parent_run_id = :root
-                        AND NOT (owner.launch_status = 'failed' AND active.launch_status = 'reserved')
+                        AND owner.parent_run_id = :root AND owner.launch_status <> 'failed'
+                    UNION
+                    SELECT waiting.id FROM deferred_subagent_batch resume INDEXED BY idx_batch_unfinished
+                    CROSS JOIN deferred_subagent_child waiting ON waiting.child_run_id = resume.resumed_child_run_id
+                    WHERE resume.parent_run_id = :root AND resume.terminal_completion_enqueued_at IS NULL
+                        AND resume.launch_status <> 'failed' AND resume.interruption_kind IS NULL
+                        AND waiting.child_event_cursor <= resume.resume_after_sequence
                 SQL;
             if ([] !== $observedChildRunIds) {
                 $selection .= ' UNION SELECT observed.id FROM deferred_subagent_child observed JOIN deferred_subagent_batch observed_owner ON observed_owner.lifecycle_id = observed.batch_lifecycle_id WHERE observed.child_run_id IN (:observed) AND observed_owner.parent_run_id = :root';
@@ -119,59 +118,36 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             $selection .= ')';
         }
 
-        // Child launches are top-level only. Read their operational status in
-        // one query, independently of the already-settled parent tool call.
-        // Failed preparation may leave no runtime or only a previous attempt's
-        // projection. A successful launch retains its actual lifecycle status.
-        // Resume carries the run ID and observation cursor into a new batch.
-        // A newer terminal sequence alone is not enough: require an observed
-        // cancellation or prove this is the original launch by its child identity.
-        $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<SQL
-            SELECT batch.backgrounded_at, child.started_at, child.terminal_completed_at,
-                child.child_run_id, child.artifact_id, child.agent_name, child.task,
-                batch.parent_tool_call_id, child.batch_index,
-                CASE WHEN child.launch_status = :launched_child_launch AND child.terminal_status IS NULL
-                    AND state.status IN (:terminal_statuses) AND state.last_event_sequence > child.child_event_cursor
-                    THEN state.status END AS original_launch_terminal_candidate,
+        // The child's row says its status, as read from the child's event log. A resume counts
+        // from its own start: whatever ended before it is history. One interrupted before that start has only its interruption.
+        $latest = DeferredSubagentChildRepository::LATEST_INVOCATION;
+
+        return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<SQL
+            SELECT batch.backgrounded_at, batch.started_at,
+                CASE WHEN child.child_event_cursor <= batch.resume_after_sequence THEN IIF(batch.interruption_kind IS NULL, NULL, batch.updated_at) ELSE child.terminal_completed_at END AS terminal_completed_at,
+                child.child_run_id, child.artifact_id, child.agent_id, child.agent_name, CASE WHEN batch.resumed_child_run_id IS NULL THEN child.task ELSE batch.resume_task END AS task,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.model'), child.launch_model) AS model,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.reasoning'), child.launch_reasoning) AS reasoning,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.latest_input_tokens'), 0) AS latest_input_tokens,
                 COALESCE(json_extract(child.child_lifecycle_projection, '$.context_window'), 0) AS context_window,
-                CASE WHEN child.launch_status = :failed_child_launch
-                    OR (batch.launch_status = :failed_batch_launch AND child.launch_status = :reserved_child_launch)
-                    THEN :failed_status
-                    ELSE COALESCE(child.terminal_status,
-                        CASE WHEN state.status NOT IN (:terminal_statuses)
-                            OR (json_extract(child.child_lifecycle_projection, '$.child_status') = :cancelling_status
-                                AND state.last_event_sequence > child.child_event_cursor)
-                            THEN state.status END,
-                        json_extract(child.child_lifecycle_projection, '$.child_status'), 'queued') END AS status
+                CASE WHEN batch.launch_status = :failed_launch THEN :failed_status
+                    WHEN child.child_event_cursor <= batch.resume_after_sequence THEN
+                        CASE batch.interruption_kind WHEN :timeout THEN :failed_status WHEN :parent_cancelled THEN :cancelled_status ELSE :running_status END
+                    ELSE COALESCE(json_extract(child.child_lifecycle_projection, '$.child_status'), 'queued') END AS status
             FROM $from
-            LEFT JOIN run_operational_state state ON state.run_id = child.child_run_id
-            WHERE batch.parent_run_id = :root
+            JOIN deferred_subagent_batch batch ON batch.lifecycle_id = $latest
+            WHERE launch.parent_run_id = :root
                 $selection
-            ORDER BY batch.id, child.batch_index
+            ORDER BY batch.id
             SQL, [
             'root' => $rootRunId,
-            'failed_child_launch' => DeferredSubagentChildLaunchStatusEnum::Failed->value,
-            'failed_batch_launch' => DeferredSubagentBatchLaunchStatusEnum::Failed->value,
-            'reserved_child_launch' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
-            'launched_child_launch' => DeferredSubagentChildLaunchStatusEnum::Launched->value,
+            'failed_launch' => DeferredSubagentBatchLaunchStatusEnum::Failed->value,
             'failed_status' => RunStatus::Failed->value,
-            'cancelling_status' => RunStatus::Cancelling->value,
-            'terminal_statuses' => array_values(array_map(static fn (RunStatus $status): string => $status->value, array_filter(RunStatus::cases(), static fn (RunStatus $status): bool => $status->isTerminal()))),
+            'running_status' => RunStatus::Running->value,
+            'cancelled_status' => RunStatus::Cancelled->value,
+            'timeout' => DeferredSubagentInterruptionKindEnum::Timeout->value,
+            'parent_cancelled' => DeferredSubagentInterruptionKindEnum::ParentCancelled->value,
         ] + $parameters, $types);
-
-        foreach ($rows as &$row) {
-            $candidate = $row['original_launch_terminal_candidate'];
-            if (null !== $candidate && $candidate !== $row['status']
-                && $row['child_run_id'] === $this->identityFactory->childIdentity($rootRunId, (string) $row['parent_tool_call_id'], (int) $row['batch_index'])['childRunId']) {
-                $row['status'] = $candidate;
-            }
-            unset($row['original_launch_terminal_candidate'], $row['parent_tool_call_id'], $row['batch_index']);
-        }
-
-        return $rows;
     }
 
     public function hasLaunchedPendingParentToolCall(string $parentRunId, int $parentTurnNo, string $parentToolCallId): bool
@@ -186,131 +162,64 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     }
 
     /**
-     * Atomically applies one child lifecycle projection and bumps aggregate progress revision when the child cursor advances.
+     * Atomically applies the lifecycle projection of the invocation's child up to its last committed event. Only the
+     * child's latest invocation may: a resume that is reserved meanwhile starts from the row as it is then.
      */
     public function applyBatchChildLifecycleProjection(
         string $batchLifecycleId,
-        int $batchIndex,
         DeferredChildRunLifecycleProjectionDTO $projection,
-        int $childEventCursor,
         int $expectedChildProjectionVersion,
         int $expectedBatchProjectionVersion,
-        bool $bumpAggregateRevision,
     ): void {
         $em = $this->getEntityManager();
-        $conn = $em->getConnection();
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
-        $terminalAt = $projection->childStatus->isTerminal() ? $now : null;
-        $terminalStatus = $projection->childStatus->isTerminal() ? $projection->childStatus->value : null;
-
-        $conn->beginTransaction();
-        try {
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
+        $terminal = $projection->childStatus->isTerminal();
+        $em->getConnection()->transactional(function (Connection $conn) use ($batchLifecycleId, $projection, $expectedChildProjectionVersion, $expectedBatchProjectionVersion, $now, $terminal): void {
             $childAffected = $conn->executeStatement(
-                'UPDATE deferred_subagent_child SET child_lifecycle_projection = :projection, child_event_cursor = :cursor,
-                    terminal_completed_at = COALESCE(terminal_completed_at, :terminal_at),
-                    terminal_status = COALESCE(terminal_status, :terminal_status),
+                'UPDATE deferred_subagent_child AS child SET child_lifecycle_projection = :projection, child_event_cursor = :cursor,
+                    terminal_completed_at = :terminal_at, terminal_status = :terminal_status,
                     updated_at = :now, projection_version = projection_version + 1
-                 WHERE batch_lifecycle_id = :batch AND batch_index = :idx AND projection_version = :child_version',
+                 WHERE projection_version = :child_version
+                    AND (batch_lifecycle_id = :batch OR child_run_id = (SELECT resumed_child_run_id FROM deferred_subagent_batch WHERE lifecycle_id = :batch))
+                    AND :batch = '.DeferredSubagentChildRepository::LATEST_INVOCATION,
                 [
-                    'projection' => $this->serializer->serialize(
-                        $projection,
-                        'json',
-                        [AbstractObjectNormalizer::SKIP_NULL_VALUES => true],
-                    ),
-                    'cursor' => $childEventCursor,
-                    'terminal_at' => $terminalAt,
-                    'terminal_status' => $terminalStatus,
+                    'projection' => $this->serializer->serialize($projection, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
+                    'cursor' => $projection->lastCommittedSeq,
+                    'terminal_at' => $terminal ? $now : null,
+                    'terminal_status' => $terminal ? $projection->childStatus->value : null,
                     'now' => $now,
                     'batch' => $batchLifecycleId,
-                    'idx' => $batchIndex,
                     'child_version' => $expectedChildProjectionVersion,
                 ],
             );
-
-            if (0 === $childAffected) {
-                $childRow = $this->childRepository->findEntityByBatchLifecycleAndIndex($batchLifecycleId, $batchIndex);
-                if ($childRow instanceof DeferredSubagentChild) {
-                    throw OptimisticLockException::lockFailed($childRow);
-                }
-
-                throw new \RuntimeException('Deferred subagent child projection version conflict.');
+            // A committed child event proves the launch when the tool worker could not record it.
+            $batchAffected = $conn->executeStatement(
+                'UPDATE deferred_subagent_batch SET launch_status = CASE launch_status WHEN :reserved THEN :launched ELSE launch_status END,
+                    started_at = COALESCE(started_at, :now), updated_at = :now, projection_version = projection_version + 1
+                 WHERE lifecycle_id = :batch AND projection_version = :batch_version',
+                [
+                    'reserved' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
+                    'launched' => DeferredSubagentBatchLaunchStatusEnum::Launched->value,
+                    'now' => $now,
+                    'batch' => $batchLifecycleId,
+                    'batch_version' => $expectedBatchProjectionVersion,
+                ],
+            );
+            if (0 === $childAffected || 0 === $batchAffected) {
+                throw OptimisticLockException::lockFailed(DeferredSubagentChild::class);
             }
-
-            if ($bumpAggregateRevision) {
-                $batchAffected = $conn->executeStatement(
-                    'UPDATE deferred_subagent_batch SET aggregate_progress_revision = aggregate_progress_revision + 1,
-                        updated_at = :now, projection_version = projection_version + 1
-                     WHERE lifecycle_id = :batch AND projection_version = :batch_version',
-                    [
-                        'now' => $now,
-                        'batch' => $batchLifecycleId,
-                        'batch_version' => $expectedBatchProjectionVersion,
-                    ],
-                );
-                if (0 === $batchAffected) {
-                    $batchRow = $this->findOneBy(['lifecycleId' => $batchLifecycleId]);
-                    if ($batchRow instanceof DeferredSubagentBatch) {
-                        throw OptimisticLockException::lockFailed($batchRow);
-                    }
-
-                    throw new \RuntimeException('Deferred subagent batch projection version conflict.');
-                }
-            }
-
-            $conn->commit();
-        } catch (\Throwable $e) {
-            if ($conn->isTransactionActive()) {
-                $conn->rollBack();
-            }
-
-            throw $e;
-        }
+        });
 
         $em->clear();
-    }
-
-    public function markDeliveredProgressRevision(
-        string $batchLifecycleId,
-        int $deliveredProgressRevision,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        $row->deliveredProgressRevision = max($row->deliveredProgressRevision, $deliveredProgressRevision);
-        $this->getEntityManager()->flush();
-    }
-
-    public function freezeCompletionSource(
-        string $lifecycleId,
-        DeferredSubagentCompletionSourceDTO $source,
-        int $expectedProjectionVersion,
-    ): DeferredSubagentBatchProjectionDTO {
-        $row = $this->findEntityByLifecycleId($lifecycleId)
-            ?? throw new \RuntimeException('Cannot freeze completion for a missing deferred subagent batch.');
-        if (null !== $row->completionSource) {
-            return $this->toDto($row);
-        }
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        $row->completionSource = $this->serializer->serialize($source, 'json');
-        $this->getEntityManager()->flush();
-
-        return $this->toDto($row);
     }
 
     public function markTerminalCompletionEnqueued(
         string $batchLifecycleId,
         \DateTimeImmutable $enqueuedAt,
         int $expectedProjectionVersion,
+        AgentArtifactStatusEnum $outcome,
+        ?string $summary = null,
+        ?string $failureReason = null,
     ): void {
         $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
         if (!$row instanceof DeferredSubagentBatch) {
@@ -321,7 +230,13 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             throw OptimisticLockException::lockFailed($row);
         }
 
-        $row->terminalCompletionEnqueuedAt = $row->terminalCompletionEnqueuedAt ?? $enqueuedAt;
+        if (null !== $row->terminalCompletionEnqueuedAt) {
+            return;
+        }
+        $row->terminalCompletionEnqueuedAt = $enqueuedAt;
+        $row->outcome = $outcome;
+        $row->outcomeSummary = u($summary)->collapseWhitespace()->truncate(500, '…')->toString();
+        $row->outcomeFailureReason = u($failureReason)->collapseWhitespace()->truncate(500, '…')->toString();
         $this->getEntityManager()->flush();
     }
 
@@ -334,6 +249,31 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         return false === $row ? null : $this->snapshot($row);
     }
 
+    /** The invocation the child works for: its latest resume that reached it, else its launch. */
+    public function findLatestOfChild(string $childRunId): ?DeferredSubagentBatchProjectionDTO
+    {
+        $lifecycleId = $this->childRepository->findLatestLifecycleId($childRunId);
+
+        return null === $lifecycleId ? null : $this->findByLifecycleId($lifecycleId);
+    }
+
+    /**
+     * Invocations of one child whose result was sent, oldest first. Each has one handoff.
+     *
+     * @return list<array{lifecycle_id: string, outcome: string, outcome_summary: string, terminal_completion_enqueued_at: string}>
+     */
+    public function findSettledOfChild(string $childRunId): array
+    {
+        return $this->getEntityManager()->getConnection()->fetchAllAssociative(
+            'SELECT lifecycle_id, outcome, outcome_summary, terminal_completion_enqueued_at FROM deferred_subagent_batch
+             WHERE outcome IS NOT NULL
+                AND (resumed_child_run_id = :child OR lifecycle_id = (SELECT batch_lifecycle_id FROM deferred_subagent_child WHERE child_run_id = :child))
+             ORDER BY id',
+            ['child' => $childRunId],
+        );
+    }
+
+    /** An intent with a resume position continues an existing child, whose row stays as it is. */
     public function reserveBatch(
         string $lifecycleId,
         string $parentRunId,
@@ -350,11 +290,16 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
 
             return $existing;
         }
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
         $conn = $this->getEntityManager()->getConnection();
 
         try {
             $conn->beginTransaction();
+            $this->assertParentWaitsForCall($conn, $parentRunId, $parentTurnNo, $parentToolCallId);
+            // The call before this one can have written the row since its caller read the child's log. From here on it
+            // no longer writes it.
+            $resumeAfter = null === $childIntent->resumeAfterSequence ? null : max($childIntent->resumeAfterSequence,
+                (int) $conn->fetchOne('SELECT child_event_cursor FROM deferred_subagent_child WHERE child_run_id = ?', [$childIntent->childRunId]));
             $conn->insert('deferred_subagent_batch', [
                 'lifecycle_id' => $lifecycleId,
                 'parent_run_id' => $parentRunId,
@@ -363,15 +308,21 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
                 'parent_order_index' => $parentOrderIndex,
                 'parent_model' => $parentModel,
                 'launch_status' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
-                'aggregate_progress_revision' => 0,
-                'delivered_progress_revision' => 0,
                 'projection_version' => 1,
                 'started_at' => null,
+                'resumed_child_run_id' => null === $childIntent->resumeAfterSequence ? null : $childIntent->childRunId,
+                'resume_task' => null === $childIntent->resumeAfterSequence ? '' : $childIntent->task,
+                'resume_after_sequence' => $resumeAfter,
                 'deadline_at' => $deadlineAt->format('Y-m-d H:i:s'),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            $this->childRepository->insertReservedChild($lifecycleId, $childIntent, $conn);
+            if (null === $childIntent->resumeAfterSequence) {
+                $this->childRepository->insertReservedChild($lifecycleId, $parentRunId, $childIntent);
+            }
+            // Read before the commit: a failure here must not leave a reservation the caller does not know about.
+            $reserved = $this->findByParentRunAndToolCall($parentRunId, $parentToolCallId)
+                ?? throw new \RuntimeException('Reserved child invocation could not be loaded.');
 
             $conn->commit();
         } catch (UniqueConstraintViolationException) {
@@ -393,127 +344,42 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             throw $e;
         }
 
-        return $this->findByParentRunAndToolCall($parentRunId, $parentToolCallId)
-            ?? throw new \RuntimeException('Reserved child invocation could not be loaded.');
+        return $reserved;
     }
 
-    /**
-     * Preparation failed before any runtime start: every child row becomes Failed and batch becomes Failed (forward-only).
-     */
-    public function applyLaunchFailurePreparation(string $parentRunId, string $parentToolCallId, string $lifecycleId): void
+    /** The launch or resume failed. Forward-only: a launch already recorded stays. */
+    public function applyLaunchFailure(string $lifecycleId): void
     {
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
-        $conn = $this->getEntityManager()->getConnection();
-
-        $conn->beginTransaction();
-        try {
-            $conn->executeStatement(
-                'UPDATE deferred_subagent_batch SET launch_status = :failed, updated_at = :now, projection_version = projection_version + 1
-                 WHERE parent_run_id = :parent AND parent_tool_call_id = :tool AND launch_status = :reserved',
-                [
-                    'failed' => DeferredSubagentBatchLaunchStatusEnum::Failed->value,
-                    'now' => $now,
-                    'parent' => $parentRunId,
-                    'tool' => $parentToolCallId,
-                    'reserved' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
-                ],
-            );
-            $conn->executeStatement(
-                'UPDATE deferred_subagent_child SET launch_status = :failed, updated_at = :now, projection_version = projection_version + 1
-                 WHERE batch_lifecycle_id = :lifecycle AND launch_status = :reserved',
-                [
-                    'failed' => DeferredSubagentChildLaunchStatusEnum::Failed->value,
-                    'now' => $now,
-                    'lifecycle' => $lifecycleId,
-                    'reserved' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
-                ],
-            );
-            $conn->commit();
-        } catch (\Throwable $e) {
-            if ($conn->isTransactionActive()) {
-                $conn->rollBack();
-            }
-
-            throw $e;
-        }
-
-        $this->getEntityManager()->clear();
+        $em = $this->getEntityManager();
+        $em->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_batch SET launch_status = ?, updated_at = ?, projection_version = projection_version + 1 WHERE lifecycle_id = ? AND launch_status = ?',
+            [DeferredSubagentBatchLaunchStatusEnum::Failed->value, $this->clock->now()->format('Y-m-d H:i:s'), $lifecycleId, DeferredSubagentBatchLaunchStatusEnum::Reserved->value],
+        );
+        $em->clear();
     }
 
-    public function applyLaunchSuccessState(
-        string $parentRunId,
-        string $parentToolCallId,
-        string $lifecycleId,
-        \DateTimeImmutable $startedAt,
-    ): void {
-        $now = Clock::get()->now()->format('Y-m-d H:i:s');
-        $started = $startedAt->format('Y-m-d H:i:s');
-        $conn = $this->getEntityManager()->getConnection();
-        $incompleteBatchTransition = false;
-        $conn->beginTransaction();
-        try {
-            $conn->executeStatement(
-                'UPDATE deferred_subagent_child SET launch_status = :launched, started_at = COALESCE(started_at, :started), updated_at = :now, projection_version = projection_version + 1
-                     WHERE batch_lifecycle_id = :lifecycle AND batch_index = :idx AND launch_status = :reserved',
-                [
-                    'launched' => DeferredSubagentChildLaunchStatusEnum::Launched->value,
-                    'started' => $started,
-                    'now' => $now,
-                    'lifecycle' => $lifecycleId,
-                    'idx' => 1,
-                    'reserved' => DeferredSubagentChildLaunchStatusEnum::Reserved->value,
-                ],
-            );
-
-            // Child evidence commits first; the invocation becomes Launched only after its child.
-            // If the child was not forward-marked, commit
-            // pending updates, leave the invocation Reserved, and signal after commit.
-            $batchAffected = $conn->executeStatement(
-                'UPDATE deferred_subagent_batch SET launch_status = :launched, started_at = COALESCE(started_at, :started), updated_at = :now, projection_version = projection_version + 1
-                 WHERE parent_run_id = :parent AND parent_tool_call_id = :tool AND launch_status = :reserved
-                   AND 1 = (
-                     SELECT COUNT(*) FROM deferred_subagent_child
-                     WHERE batch_lifecycle_id = :lifecycle AND launch_status = :child_launched
-                   )',
-                [
-                    'launched' => DeferredSubagentBatchLaunchStatusEnum::Launched->value,
-                    'started' => $started,
-                    'now' => $now,
-                    'parent' => $parentRunId,
-                    'tool' => $parentToolCallId,
-                    'reserved' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
-                    'lifecycle' => $lifecycleId,
-                    'child_launched' => DeferredSubagentChildLaunchStatusEnum::Launched->value,
-                ],
-            );
-
-            if (0 === $batchAffected) {
-                $currentStatus = $conn->fetchOne(
-                    'SELECT launch_status FROM deferred_subagent_batch WHERE parent_run_id = :parent AND parent_tool_call_id = :tool',
-                    [
-                        'parent' => $parentRunId,
-                        'tool' => $parentToolCallId,
-                    ],
-                );
-                if (DeferredSubagentBatchLaunchStatusEnum::Launched->value !== $currentStatus) {
-                    $incompleteBatchTransition = true;
-                }
+    public function applyLaunchSuccessState(string $lifecycleId, \DateTimeImmutable $startedAt): void
+    {
+        $em = $this->getEntityManager();
+        $conn = $em->getConnection();
+        $affected = $conn->executeStatement(
+            'UPDATE deferred_subagent_batch SET launch_status = :launched, started_at = COALESCE(started_at, :started), updated_at = :now, projection_version = projection_version + 1
+             WHERE lifecycle_id = :lifecycle AND launch_status = :reserved',
+            [
+                'launched' => DeferredSubagentBatchLaunchStatusEnum::Launched->value,
+                'started' => $startedAt->format('Y-m-d H:i:s'),
+                'now' => $this->clock->now()->format('Y-m-d H:i:s'),
+                'lifecycle' => $lifecycleId,
+                'reserved' => DeferredSubagentBatchLaunchStatusEnum::Reserved->value,
+            ],
+        );
+        if (0 === $affected) {
+            $status = $conn->fetchOne('SELECT launch_status FROM deferred_subagent_batch WHERE lifecycle_id = ?', [$lifecycleId]);
+            if (DeferredSubagentBatchLaunchStatusEnum::Launched->value !== $status) {
+                throw new \RuntimeException(\sprintf('Cannot record the launch of a deferred subagent invocation in status "%s".', false === $status ? 'missing' : $status));
             }
-
-            $conn->commit();
-        } catch (\Throwable $e) {
-            if ($conn->isTransactionActive()) {
-                $conn->rollBack();
-            }
-
-            throw $e;
         }
-
-        $this->getEntityManager()->clear();
-
-        if ($incompleteBatchTransition) {
-            throw new \RuntimeException('Deferred subagent batch launch success persistence left batch Reserved because not all child launch rows are Launched.');
-        }
+        $em->clear();
     }
 
     /**
@@ -541,83 +407,54 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
     /** @return list<DeferredSubagentBatch> */
     public function findSettledHeadersWithUnfinishedChildren(string $parentRunId): array
     {
-        // Explicit repair only, never the periodic background-row refresh.
+        // Start-up and explicit repair only, never the periodic background-row refresh.
+        $lifecycleIds = $this->getEntityManager()->getConnection()->fetchFirstColumn(
+            'SELECT batch.lifecycle_id FROM deferred_subagent_child child
+             JOIN deferred_subagent_batch batch ON batch.lifecycle_id = '.DeferredSubagentChildRepository::LATEST_INVOCATION.'
+             WHERE batch.parent_run_id = ? AND batch.launch_status = ? AND batch.terminal_completion_enqueued_at IS NOT NULL
+                AND child.terminal_status IS NULL AND child.terminal_completed_at IS NULL',
+            [$parentRunId, DeferredSubagentBatchLaunchStatusEnum::Launched->value],
+        );
+
         return $this->createQueryBuilder('b')
-            ->innerJoin(DeferredSubagentChild::class, 'child', Join::WITH, 'child.batchLifecycleId = b.lifecycleId')
-            ->andWhere('b.parentRunId = :parentRunId')
-            ->andWhere('b.terminalCompletionEnqueuedAt IS NOT NULL')
-            ->andWhere('child.terminalStatus IS NULL AND child.terminalCompletedAt IS NULL')
-            ->andWhere('child.launchStatus = :launched')
-            ->setParameter('parentRunId', $parentRunId)
-            ->setParameter('launched', DeferredSubagentChildLaunchStatusEnum::Launched->value)
-            ->distinct()
+            ->andWhere('b.lifecycleId IN (:lifecycleIds)')
+            ->setParameter('lifecycleIds', $lifecycleIds)
             ->getQuery()
             ->setHint(Query::HINT_REFRESH, true)
             ->getResult();
     }
 
     /**
-     * Persist first-wins interruption intent with optimistic lock guard.
+     * Every foreground invocation without a sent result, whether or not the parent's commit knew it and also when its
+     * child has already ended. Runs in the transaction that makes the parent's cancel durable; {@see reserveBatch()}
+     * adds none after it.
      */
-    public function persistInterruptionIntent(
-        string $batchLifecycleId,
-        DeferredSubagentInterruptionKindEnum $kind,
-        \DateTimeImmutable $requestedAt,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        if (null !== $row->terminalCompletionEnqueuedAt) {
-            return;
-        }
-
-        if (null !== $row->interruptionKind) {
-            return;
-        }
-
-        $row->interruptionKind = $kind;
-        $row->interruptionRequestedAt = $requestedAt;
-        $this->getEntityManager()->flush();
+    public function claimParentCancellation(string $parentRunId): void
+    {
+        $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_batch SET interruption_kind = ?, updated_at = ?, projection_version = projection_version + 1
+             WHERE parent_run_id = ? AND interruption_kind IS NULL AND terminal_completion_enqueued_at IS NULL
+                AND backgrounded_at IS NULL AND launch_status <> ?',
+            [DeferredSubagentInterruptionKindEnum::ParentCancelled->value, $this->clock->now()->format('Y-m-d H:i:s'), $parentRunId, DeferredSubagentBatchLaunchStatusEnum::Failed->value],
+        );
     }
 
-    /**
-     * Durable first-wins marker that interruption terminal progress was emitted.
-     */
-    public function markInterruptionProgressEnqueued(
-        string $batchLifecycleId,
-        \DateTimeImmutable $enqueuedAt,
-        int $expectedProjectionVersion,
-    ): void {
-        $row = $this->findFreshOneBy(['lifecycleId' => $batchLifecycleId]);
-        if (!$row instanceof DeferredSubagentBatch) {
-            throw new \RuntimeException(\sprintf('Deferred subagent batch missing for lifecycle "%s".', $batchLifecycleId));
-        }
-
-        if ($row->projectionVersion !== $expectedProjectionVersion) {
-            throw OptimisticLockException::lockFailed($row);
-        }
-
-        if (null !== $row->interruptionProgressEnqueuedAt) {
-            return;
-        }
-
-        $row->interruptionProgressEnqueuedAt = $enqueuedAt;
-        $this->getEntityManager()->flush();
+    /** First claim wins. A settled invocation cannot be interrupted any more. */
+    public function claimInterruption(string $batchLifecycleId, DeferredSubagentInterruptionKindEnum $kind): void
+    {
+        $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE deferred_subagent_batch SET interruption_kind = ?, updated_at = ?, projection_version = projection_version + 1
+             WHERE lifecycle_id = ? AND interruption_kind IS NULL AND terminal_completion_enqueued_at IS NULL',
+            [$kind->value, $this->clock->now()->format('Y-m-d H:i:s'), $batchLifecycleId],
+        );
     }
 
     private function backgroundCandidateQuery(string $parentRunId): QueryBuilder
     {
         $activeChild = $this->getEntityManager()->createQueryBuilder()
             ->select('1')->from(DeferredSubagentChild::class, 'child')
-            ->where('child.batchLifecycleId = batch.lifecycleId')
-            ->andWhere('child.terminalCompletedAt IS NULL');
+            ->where('child.batchLifecycleId = batch.lifecycleId OR child.childRunId = batch.resumedChildRunId')
+            ->andWhere('child.terminalCompletedAt IS NULL OR child.childEventCursor <= batch.resumeAfterSequence');
 
         // Scalar eligibility only: picker snapshots must not hydrate child graphs
         // or decode their lifecycle projections. Acceptance loads the graph later.
@@ -626,7 +463,8 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->innerJoin(DeferredToolCompletion::class, 'completion', Join::WITH,
                 'completion.deferredId = batch.lifecycleId AND completion.runId = batch.parentRunId AND completion.toolCallId = batch.parentToolCallId AND completion.turnNo = batch.parentTurnNo')
             ->where('batch.parentRunId = :parentRunId')
-            ->andWhere('batch.launchStatus = :launched')
+            // A registered call counts as launched, also when that could not be recorded.
+            ->andWhere('batch.launchStatus <> :failed')
             ->andWhere('batch.backgroundedAt IS NULL')
             ->andWhere('batch.interruptionKind IS NULL')
             ->andWhere('batch.terminalCompletionEnqueuedAt IS NULL')
@@ -634,7 +472,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             ->andWhere('completion.toolName IN (:tools)')
             ->andWhere('EXISTS ('.$activeChild->getDQL().')')
             ->setParameter('parentRunId', $parentRunId)
-            ->setParameter('launched', DeferredSubagentBatchLaunchStatusEnum::Launched)
+            ->setParameter('failed', DeferredSubagentBatchLaunchStatusEnum::Failed)
             ->setParameter('pending', 'pending')
             ->setParameter('tools', [ChildLaunchToolName::SUBAGENT, AgentResumeToolHandler::NAME])
             ->orderBy('batch.id', 'ASC');
@@ -656,8 +494,7 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
         }
 
         $child = $row->child();
-        if ($child->batchIndex !== $childIntent->batchIndex
-            || $child->childRunId !== $childIntent->childRunId
+        if ($child->childRunId !== $childIntent->childRunId
             || $child->artifactId !== $childIntent->artifactId
             || $child->agentName !== $childIntent->agentName
             || $child->task !== $childIntent->task
@@ -700,26 +537,33 @@ final class DeferredSubagentBatchRepository extends ServiceEntityRepository
             parentToolCallId: $row['parent_tool_call_id'],
             parentOrderIndex: (int) $row['parent_order_index'],
             launchStatus: DeferredSubagentBatchLaunchStatusEnum::from($row['launch_status']),
-            aggregateProgressRevision: (int) $row['aggregate_progress_revision'],
-            deliveredProgressRevision: (int) $row['delivered_progress_revision'],
             terminalCompletionEnqueuedAt: null === $row['terminal_completion_enqueued_at'] ? null : new \DateTimeImmutable($row['terminal_completion_enqueued_at']),
             startedAt: null === $row['started_at'] ? null : new \DateTimeImmutable($row['started_at']),
             deadlineAt: null === $row['deadline_at'] ? null : new \DateTimeImmutable($row['deadline_at']),
             createdAt: new \DateTimeImmutable($row['created_at']),
             projectionVersion: (int) $row['projection_version'],
-            children: $this->childRepository->findOrderedByBatchLifecycleId($row['lifecycle_id']),
+            child: $this->childRepository->findOfInvocation($row),
             interruptionKind: null === $row['interruption_kind'] ? null : DeferredSubagentInterruptionKindEnum::from($row['interruption_kind']),
-            interruptionRequestedAt: null === $row['interruption_requested_at'] ? null : new \DateTimeImmutable($row['interruption_requested_at']),
-            interruptionProgressEnqueuedAt: null === $row['interruption_progress_enqueued_at'] ? null : new \DateTimeImmutable($row['interruption_progress_enqueued_at']),
             parentModel: $row['parent_model'],
             backgroundedAt: null === $row['backgrounded_at'] ? null : new \DateTimeImmutable($row['backgrounded_at']),
-            completionSource: null === $row['completion_source'] ? null : $this->serializer->deserialize($row['completion_source'], DeferredSubagentCompletionSourceDTO::class, 'json'),
         );
     }
 
-    private function toDto(DeferredSubagentBatch $row): DeferredSubagentBatchProjectionDTO
+    /**
+     * The tool checked for a cancel before it prepared this call. The parent can have been cancelled since, or even
+     * have gone on to another turn. Write transactions are serialized, so the answer holds until this one commits.
+     */
+    private function assertParentWaitsForCall(Connection $conn, string $parentRunId, int $parentTurnNo, string $parentToolCallId): void
     {
-        return $this->findByLifecycleId($row->lifecycleId)
-            ?? throw new \RuntimeException('Deferred subagent batch disappeared before snapshot hydration.');
+        $gone = $conn->fetchOne(
+            'SELECT 1 FROM run_operational_state parent WHERE parent.run_id = :run AND (parent.status IN (:cancelled) OR NOT EXISTS (
+                SELECT 1 FROM tool_batch_call c JOIN tool_batch b ON b.run_id = c.run_id AND b.turn_no = c.turn_no AND b.step_id = c.step_id
+                WHERE c.run_id = :run AND c.turn_no = :turn AND c.tool_call_id = :call AND b.finalized = 0))',
+            ['run' => $parentRunId, 'turn' => $parentTurnNo, 'call' => $parentToolCallId, 'cancelled' => [RunStatus::Cancelling->value, RunStatus::Cancelled->value]],
+            ['cancelled' => ArrayParameterType::STRING],
+        );
+        if (false !== $gone) {
+            throw new ToolCallException('The parent run no longer waits for this call.', retryable: false);
+        }
     }
 }

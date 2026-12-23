@@ -1115,7 +1115,7 @@ final class AutoCompactionHookSubscriberTest extends TestCase
 
     private function dispatchPrepared(AutoCompactionHookSubscriber $subscriber, AfterTurnCommitHookContext $context): void
     {
-        foreach ($subscriber->prepareAfterTurnCommit($context, $context->runState->lastSeq) as $action) {
+        foreach ($subscriber->prepareAfterTurnCommit($context) as $action) {
             $this->assertInstanceOf(DispatchCoordinationMessageDTO::class, $action);
             $this->commandBus->dispatch($action->message);
         }

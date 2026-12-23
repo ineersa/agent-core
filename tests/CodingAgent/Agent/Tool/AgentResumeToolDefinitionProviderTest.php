@@ -18,7 +18,7 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
     public function testDefinitionMentionsSubagentResumeWithoutWorkflowRequirements(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
+        $handler = new AgentResumeToolHandler(new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
         $definition = (new AgentResumeToolDefinitionProvider($handler))->definition();
 
         $this->assertSame(AgentResumeToolHandler::NAME, $definition->name);
@@ -31,7 +31,7 @@ final class AgentResumeToolDefinitionProviderTest extends TestCase
     public function testResumeOffersNoModelOrReasoningChoice(): void
     {
         $accessor = new StackToolExecutionContextAccessor();
-        $handler = new AgentResumeToolHandler($accessor, new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
+        $handler = new AgentResumeToolHandler(new ToolRuntime($accessor), static fn (): never => throw new \LogicException('Execution service is not used here.'));
 
         $properties = NativeToolSchemaProbe::for(new AgentResumeToolDefinitionProvider($handler))['properties'];
 

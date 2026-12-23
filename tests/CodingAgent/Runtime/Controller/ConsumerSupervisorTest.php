@@ -460,7 +460,7 @@ PHP;
         $filters->toolsExcluded = $excluded;
         $supervisor = new ConsumerSupervisor(new TestLogger(), new RuntimeProcessConfig($locator, $directory), $filters);
         try {
-            foreach (['run_control', 'llm', 'tool', 'scheduler_default', 'agent', 'mcp', 'extension_agent'] as $transport) {
+            foreach (['run_control', 'llm', 'tool', 'scheduler_default', 'mcp', 'extension_agent'] as $transport) {
                 // Relaunch deterministically after exit: no backoff clock or polling.
                 for ($launch = 0; $launch < 2; ++$launch) {
                     $supervisor->launch($transport);

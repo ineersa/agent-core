@@ -858,10 +858,10 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $this->assertSame([1], $this->transport->requests(), 'The question of a subagent that ended was asked.');
         $this->assertSame(['q-8'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
 
-        // The first subagent ended without its answers: nothing can answer its questions anymore, so they leave
+        // The first subagent ended without its answers, as the result of its call says: nothing can answer its questions anymore, so they leave
         // the client, and the question of the second subagent goes to it instead.
         $this->endRead();
-        $this->subagentProgress($sessionId, 'cancelled', '124', 'scout');
+        $this->subagentProgress($sessionId, 'cancelled', '124', 'scout', RuntimeEventTypeEnum::ToolExecutionFailed);
         $this->observed->awaitState(
             fn (): bool => [1, 2] === $this->transport->requests(),
             'The question of the second subagent was not asked once the first was withdrawn.',
@@ -2996,9 +2996,9 @@ final class AcpSessionTest extends IsolatedKernelTestCase
      * The run of the session reports the state of its subagent: that it waits for a human is what makes the
      * session read the events of the subagent's run too, where its question is.
      */
-    private function subagentProgress(string $sessionId, string $status, string $runId = '124', string $name = 'scout'): void
+    private function subagentProgress(string $sessionId, string $status, string $runId = '124', string $name = 'scout', RuntimeEventTypeEnum $type = RuntimeEventTypeEnum::ToolExecutionOutputDelta): void
     {
-        $this->report($sessionId, RuntimeEventTypeEnum::ToolExecutionOutputDelta, [
+        $this->report($sessionId, $type, [
             'tool_call_id' => 'call-sub',
             'tool_name' => 'subagent',
             'delta' => '',

@@ -56,7 +56,7 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
         $this->assertSame([['run-1', 'parent', 'parent', 'completed', 12]], $row());
     }
 
-    public function testStatusAndOwnerCleanupRemovesOnlyTheOwnedRuns(): void
+    public function testStatusAndOwnerCleanupRemovesOnlyTheSessionItself(): void
     {
         $this->repository->replace($this->state(RunStatus::Cancelling));
         $this->repository->replace(new RunState('child', RunStatus::Running, parentRunId: 'run-1'));
@@ -64,9 +64,10 @@ final class RunOperationalProjectionRepositoryTest extends IsolatedKernelTestCas
         $status = $this->repository->findOperationalStatus('run-1');
         $this->assertSame(RunStatus::Cancelling, $status?->status);
 
-        $this->assertSame(2, $this->repository->deleteForOwnerSession('run-1'));
+        $this->assertSame(1, $this->repository->deleteForOwnerSession('run-1'));
         $this->assertNull($this->repository->findOperationalStatus('run-1'));
-        $this->assertSame(['other'], $this->connection->fetchFirstColumn('SELECT run_id FROM run_operational_state'));
+        $this->assertSame(['child', 'other'], $this->connection->fetchFirstColumn('SELECT run_id FROM run_operational_state ORDER BY run_id'));
+        $this->assertSame(['parent_run_id' => 'run-1'], $this->repository->findRelationship('child'));
     }
 
     public function testFindOperationalStatusBypassesStaleIdentityMapRow(): void

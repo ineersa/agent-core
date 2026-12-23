@@ -18,18 +18,14 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 
 /**
- * Shared JSONL run-event log engine for session and child-run event stores.
+ * JSONL run-event log engine of {@see SessionRunEventStore}.
  *
- * Owns the mechanics duplicated across {@see SessionRunEventStore} and
- * {@see AgentChildRunEventStore}: per-run Symfony lock acquisition/release,
+ * Owns the mechanics that need only a path: per-run Symfony lock acquisition/release,
  * sequence allocation with bootstrap, persisted RunEvent reconstruction,
  * canonical normalize+encode+append, JSON line decoding, denormalization,
  * the schema-major compatibility check, and seq sorting.
  *
- * Callers keep their own read/cache/logging/validation policies; decoded reads
- * of both stores go through {@see JsonlRunEventReader}.
- * The only policy hook is the optional successful-write callback used by
- * SessionRunEventStore for cache invalidation.
+ * Decoded reads go through {@see JsonlRunEventReader}.
  * Canonical publication finalizes only through verified transition identity.
  *
  * @internal
@@ -60,7 +56,6 @@ final class JsonlRunEventLog
         string $path,
         array $events,
         int $expectedPredecessor,
-        string $runLabel = 'run',
         ?int $dirMode = null,
     ): array {
         $runId = $events[0]->runId ?? null;

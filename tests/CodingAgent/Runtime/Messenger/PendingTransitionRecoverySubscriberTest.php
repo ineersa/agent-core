@@ -54,7 +54,7 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
             $this->assertCount(3 + $index, $visited, 'One candidate per idle tick.');
             $this->assertSame($run, $visited[2 + $index]);
         }
-        $this->assertSame(5, $this->ownershipSelectCount(), 'The next sweep traverses the expanded tree exactly once.');
+        $this->assertSame(6, $this->ownershipSelectCount(), 'The next sweep traverses the expanded tree exactly once; the reservation itself reads once.');
     }
 
     public function testWorkerStartDiscardsPartiallyConsumedOwnershipSnapshot(): void
@@ -75,7 +75,7 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
         $this->registerChild('b-new-child');
         $subscriber->onStarted(new WorkerStartedEvent($worker));
         $this->assertSame(['a-owner', 'a-owner', 'b-new-child', 'c-child'], $visited);
-        $this->assertSame(5, $this->ownershipSelectCount());
+        $this->assertSame(6, $this->ownershipSelectCount(), 'Two sweeps and the reservation itself.');
     }
 
     public function testFailedCandidateAdvancesAndDoesNotRebuildTheSweep(): void
@@ -163,7 +163,7 @@ final class PendingTransitionRecoverySubscriberTest extends IsolatedKernelTestCa
         $logger = self::getContainer()->get('test.sql_logger');
         $this->assertInstanceOf(TestLogger::class, $logger);
 
-        return \count(array_filter($logger->records, static fn (array $record): bool => str_contains($record['context']['sql'] ?? '', 'SELECT child.child_run_id FROM deferred_subagent_child')));
+        return \count(array_filter($logger->records, static fn (array $record): bool => str_contains($record['context']['sql'] ?? '', 'SELECT child.child_run_id FROM deferred_subagent_batch')));
     }
 
     private function resolveSubscriber(): PendingTransitionRecoverySubscriber

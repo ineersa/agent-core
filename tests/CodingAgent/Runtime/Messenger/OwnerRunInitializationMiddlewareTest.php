@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
@@ -24,14 +25,14 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
+use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchRuntimeStartService;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
+use Ineersa\CodingAgent\Agent\Execution\SubagentCommandPolicy;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
 use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
@@ -75,6 +76,18 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $bus = $container->get('agent.command.bus');
         $receive = static fn (object $message) => $bus->dispatch(new Envelope($message, [new ReceivedStamp('run_control')]));
         $receive($this->start($run));
+        $parent = $this->reserve();
+        ChildRunFixture::create($container, $parent, 'agent_resume_target', $run);
+        // A continuation is consumed only for the invocation that the child works for.
+        $reserve = static function (string $lifecycleId) use ($container, $parent, $run): string {
+            $container->get(DeferredSubagentBatchRepository::class)->reserveBatch(
+                $lifecycleId, $parent, 1, $lifecycleId.'-call', 0, new \DateTimeImmutable('+1 hour'),
+                new DeferredSubagentBatchChildIntentDTO($run, 'agent_resume_target', 'scout', 'task', 'model', 'medium', resumeAfterSequence: 1),
+            );
+
+            return AgentResumeCommandReader::commandKey($run, $lifecycleId);
+        };
+        $first = $reserve('resume-first');
         $events = $container->get(EventStoreInterface::class);
         $commands = $container->get(CommandStoreInterface::class);
         $command = static fn (string $key, bool $tagged = true): ApplyCommand => new ApplyCommand(
@@ -92,26 +105,27 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             $container->get(PendingTransitionRecovery::class)->recover($run);
             $this->registry()->release($run);
         };
-        $receive($command('resume-first'));
+        $receive($command($first));
         $drain('drain-first');
         $this->assertSame([], $commands->pending($run));
         $before = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
-        $receive($command('resume-first'));
+        $receive($command($first));
         $downstream = $this->createMock(MiddlewareInterface::class);
         $downstream->expects($this->never())->method('handle');
         $container->get(OwnerRunInitializationMiddleware::class)->handle(
-            new Envelope($command('resume-first'), [new ReceivedStamp('run_control')]),
+            new Envelope($command($first), [new ReceivedStamp('run_control')]),
             new StackMiddleware($downstream),
         );
         $this->assertEquals($before, iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX)));
         $this->assertSame([], $commands->pending($run));
 
-        $receive($command('resume-later'));
+        $later = $reserve('resume-later');
+        $receive($command($later));
         $pending = $commands->pending($run);
         $this->assertCount(1, $pending);
         $before = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
         $state = $this->registry()->requireLoaded($run);
-        $receive($command('resume-first'));
+        $receive($command($first));
         $this->assertSame($state, $this->registry()->requireLoaded($run));
         $this->assertEquals($pending, $commands->pending($run));
         $this->assertEquals($before, iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX)));
@@ -124,7 +138,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertCount(1, $commands->pending($run), 'Untagged completed command IDs remain reusable.');
         $all = iterator_to_array($events->rangeFor($run, 1, \PHP_INT_MAX));
         $applied = array_values(array_filter($all, static fn (RunEvent $event): bool => 'agent_command_applied' === $event->type));
-        $this->assertSame(['resume-first', 'resume-later', 'ordinary'], array_column(array_map(static fn (RunEvent $event): array => $event->payload, $applied), 'idempotency_key'));
+        $this->assertSame([$first, $later, 'ordinary'], array_column(array_map(static fn (RunEvent $event): array => $event->payload, $applied), 'idempotency_key'));
         $this->assertCount(3, array_filter($all, static fn (RunEvent $event): bool => 'turn_advanced' === $event->type));
     }
 
@@ -173,15 +187,12 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $parent = $this->reserve();
         $identity = new ChildRunIdentityDTO($parent, $this->childId(), 'agent_fresh', 'scout', 'task');
-        ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
-        $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->reservePending($identity);
+        ChildRunFixture::create($container, $parent, $identity->artifactId, $identity->childRunId);
         $input = new StartRunInput([], $identity->childRunId, new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'));
-        $container->get(DeferredSubagentBatchRuntimeStartService::class)->startPrepared($parent, 'launch-call', $identity, new PreparedAgentChildRunDTO($identity, $input));
+        $container->get(AgentRunnerInterface::class)->start($input);
         $queued = $container->get('messenger.transport.run_control')->getSent()[0];
         $this->assertInstanceOf(StartRun::class, $queued->getMessage());
-        $artifacts = $container->get(AgentArtifactRegistry::class);
-        $freshDirectory = new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class), $artifacts);
+        $freshDirectory = new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class));
         $this->assertSame(AgentArtifactStatusEnum::Pending, $freshDirectory->locate($identity->childRunId)->status);
         $events = $container->get(EventStoreInterface::class);
         $this->assertNull($events->latestSequenceFor($identity->childRunId));
@@ -190,12 +201,10 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $container = self::getContainer();
         $freshRegistry = $container->get(ActiveRunContextInterface::class);
         $events = $container->get(EventStoreInterface::class);
-        $artifacts = $container->get(AgentArtifactRegistry::class);
         $container->get('agent.command.bus')->dispatch($queued->with(new ReceivedStamp('run_control')));
         $this->assertSame(RunStatus::Running, $freshRegistry->requireLoaded($identity->childRunId)->status);
         $this->assertSame($parent, $freshRegistry->requireLoaded($identity->childRunId)->parentRunId);
         $this->assertSame(1, $events->latestSequenceFor($identity->childRunId));
-        $this->assertSame(AgentArtifactStatusEnum::Running, $artifacts->get($parent, $identity->artifactId)->status);
         $container->get('agent.command.bus')->dispatch($queued->with(new ReceivedStamp('run_control')));
         $this->assertSame(1, $events->latestSequenceFor($identity->childRunId), 'Launch redelivery must not append a second StartRun.');
     }
@@ -253,6 +262,35 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
         $this->assertSame($parent, $projection->ownerSessionId);
     }
 
+    public function testLateCancelOfAChildCallIsDroppedAndLogged(): void
+    {
+        $c = self::getContainer();
+        $parent = $this->reserve();
+        $run = $this->childId();
+        ChildRunFixture::create($c, $parent, 'agent_cancel_target', $run);
+        $middleware = new OwnerRunInitializationMiddleware($this->registry(), $c->get(EventStoreInterface::class), $c->get(RunStateRebuilderInterface::class),
+            $c->get(HatfieldSessionStore::class), $c->get(AgentChildRunDirectory::class), $c->get(RunLockManager::class),
+            $logger = new TestLogger(), $c->get(PendingTransitionRecovery::class), $c->get(RunOperationalStatusReaderInterface::class),
+            $c->get(AgentResumeCommandReader::class), $c->get(SubagentCommandPolicy::class));
+        $latest = $c->get(DeferredSubagentBatchRepository::class)->findLatestOfChild($run)->lifecycleId;
+        $passed = [];
+        foreach (['earlier call' => 'earlier', 'current call, not interrupted' => $latest, 'user' => null] as $sender => $invocation) {
+            $downstream = $this->createStub(MiddlewareInterface::class);
+            $downstream->method('handle')->willReturnCallback(static function (Envelope $envelope) use (&$passed, $sender): Envelope {
+                $passed[] = $sender;
+
+                return $envelope;
+            });
+            $payload = null === $invocation ? [] : [SubagentCommandPolicy::INVOCATION => $invocation];
+            $middleware->handle(new Envelope(new ApplyCommand($run, 0, $sender, 1, $sender, 'cancel', $payload), [new ReceivedStamp('run_control')]), new StackMiddleware($downstream));
+        }
+
+        $this->assertSame(['user'], $passed);
+        $dropped = array_values(array_filter($logger->records, static fn (array $record): bool => 'subagent.late_cancel_dropped' === $record['message']));
+        $this->assertSame([[$run, 'earlier'], [$run, $latest]], array_map(static fn (array $record): array => [$record['context']['run_id'], $record['context']['batch_lifecycle_id']], $dropped));
+        $this->assertNotSame('', $dropped[0]['context']['reason']);
+    }
+
     public function testRecoveryOccursOnceUntilExplicitRelease(): void
     {
         $run = $this->reserve();
@@ -303,7 +341,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             self::getContainer()->get(HatfieldSessionStore::class),
             self::getContainer()->get(AgentChildRunDirectory::class),
             self::getContainer()->get(RunLockManager::class),
-            new NullLogger(), self::getContainer()->get(AgentArtifactRegistry::class), self::getContainer()->get(PendingTransitionRecovery::class), self::getContainer()->get(RunOperationalStatusReaderInterface::class), self::getContainer()->get(AgentResumeCommandReader::class));
+            new NullLogger(), self::getContainer()->get(PendingTransitionRecovery::class), self::getContainer()->get(RunOperationalStatusReaderInterface::class), self::getContainer()->get(AgentResumeCommandReader::class), self::getContainer()->get(SubagentCommandPolicy::class));
         try {
             $middleware->handle(new Envelope($this->start($run), [new ReceivedStamp('run_control')]), new StackMiddleware());
             $this->fail('Empty recovery must not admit queued state.');
@@ -326,9 +364,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
             'scout',
             'task',
         );
-        ChildRunFixture::reserve($container, $parent, $identity->artifactId, $identity->childRunId);
-        $lifecycle = $container->get(ChildRunArtifactLifecycleService::class);
-        $lifecycle->reservePending($identity);
+        ChildRunFixture::create($container, $parent, $identity->artifactId, $identity->childRunId);
 
         $events = $container->get(EventStoreInterface::class);
         $registry = $this->registry();
@@ -338,8 +374,7 @@ final class OwnerRunInitializationMiddlewareTest extends IsolatedKernelTestCase
                 $identity->childRunId,
                 new RunMetadata(session: ['kind' => 'agent_child', 'parent_run_id' => $parent], model: 'test-model'),
             );
-            $container->get(DeferredSubagentBatchRuntimeStartService::class)
-                ->startPrepared($parent, 'launch-call-'.$kind, $identity, new PreparedAgentChildRunDTO($identity, $input));
+            $container->get(AgentRunnerInterface::class)->start($input);
             $queued = $container->get('messenger.transport.run_control')->getSent()[0];
             $this->assertInstanceOf(StartRun::class, $queued->getMessage());
             $container->get('agent.command.bus')->dispatch($queued->with(new ReceivedStamp('run_control')));

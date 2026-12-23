@@ -84,13 +84,13 @@ final readonly class TuiRuntimeEventApplier
             }
         }
         $catalog = new SubagentLiveCatalog();
-        foreach ($mounted['blocks'] as $block) {
+        foreach ($mounted['blocks'] as $index => $block) {
             $progress = $block->meta['subagent_progress'] ?? null;
             if (\is_array($progress)) {
-                $progress = $this->denormalizer->denormalize($progress, SubagentProgressSnapshotDTO::class);
-            }
-            if ($progress instanceof SubagentProgressSnapshotDTO) {
-                $catalog->ingestSnapshot($progress);
+                /** @var SubagentProgressSnapshotDTO $snapshot */
+                $snapshot = $this->denormalizer->denormalize($progress, SubagentProgressSnapshotDTO::class);
+                $catalog->ingestSnapshot($snapshot);
+                $mounted['blocks'][$index] = $block->with(meta: ['subagent_progress' => $snapshot] + $block->meta);
             }
         }
         // No partial blocks, usage, catalog or durable cursor become visible before

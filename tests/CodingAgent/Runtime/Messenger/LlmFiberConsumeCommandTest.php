@@ -90,7 +90,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             [new ExecuteToolCall($parent, 1, 'shell-step', 1, 'shell-key', 'shell', 'bash', [], 0)],
         );
         $batches = self::getContainer()->get(DeferredSubagentBatchRepository::class);
-        $batches->reserveBatch('mixed-batch', $parent, 1, 'child-call', 0, new \DateTimeImmutable('+1 minute'), new DeferredSubagentBatchChildIntentDTO(1, 'mixed-child', 'agent_mixed', 'scout', 'task', 'test/model', 'medium'));
+        $batches->reserveBatch('mixed-batch', $parent, 1, 'child-call', 0, new \DateTimeImmutable('+1 minute'), new DeferredSubagentBatchChildIntentDTO('mixed-child', 'agent_mixed', 'scout', 'task', 'test/model', 'medium'));
         $children = self::getContainer()->get(DeferredSubagentChildRepository::class);
         $deferred = self::getContainer()->get(DeferredToolCompletionRepository::class);
         $invocation = new DeferredToolCompletionCorrelation('mixed-code', $parent, 1, 'step', 1, 'key', 'code-call', 'code_mode', [], 0);
@@ -386,46 +386,39 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
                 return $result;
             }
         };
-        $receivers = [];
-        $factories = [];
-        $names = 'tool' === $role ? ['tool', 'agent'] : ['llm'];
-        foreach ($names as $index => $name) {
-            $receiver = new class($name, intdiv($total, \count($names)) + ($index < $total % \count($names) ? 1 : 0), null !== $failure) implements KeepaliveReceiverInterface {
-                /** @var list<string> */
-                public array $acknowledged = [];
-                public int $keepalives = 0;
-                private int $next = 0;
+        $receiver = new class($role, $total, null !== $failure) implements KeepaliveReceiverInterface {
+            /** @var list<string> */
+            public array $acknowledged = [];
+            public int $keepalives = 0;
+            private int $next = 0;
 
-                public function __construct(private string $name, private int $total, private bool $expectFailure)
-                {
-                }
+            public function __construct(private string $name, private int $total, private bool $expectFailure)
+            {
+            }
 
-                public function get(): iterable
-                {
-                    if ($this->next < $this->total) {
-                        yield new Envelope((object) ['id' => $this->name.'-'.++$this->next]);
-                    }
+            public function get(): iterable
+            {
+                if ($this->next < $this->total) {
+                    yield new Envelope((object) ['id' => $this->name.'-'.++$this->next]);
                 }
+            }
 
-                public function ack(Envelope $envelope): void
-                {
-                    $this->acknowledged[] = $envelope->getMessage()->id;
-                }
+            public function ack(Envelope $envelope): void
+            {
+                $this->acknowledged[] = $envelope->getMessage()->id;
+            }
 
-                public function keepalive(Envelope $envelope, ?int $seconds = null): void
-                {
-                    ++$this->keepalives;
-                }
+            public function keepalive(Envelope $envelope, ?int $seconds = null): void
+            {
+                ++$this->keepalives;
+            }
 
-                public function reject(Envelope $envelope): void
-                {
-                    Assert::assertTrue($this->expectFailure, 'Unexpected handler rejection.');
-                    $this->acknowledged[] = $envelope->getMessage()->id;
-                }
-            };
-            $receivers[$name] = $receiver;
-            $factories[$name] = static fn () => $receiver;
-        }
+            public function reject(Envelope $envelope): void
+            {
+                Assert::assertTrue($this->expectFailure, 'Unexpected handler rejection.');
+                $this->acknowledged[] = $envelope->getMessage()->id;
+            }
+        };
         $dispatcher = new EventDispatcher();
         $handled = [];
         $worker = null;
@@ -446,7 +439,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             }
         });
         $buses = new ServiceLocator(['default' => static fn () => $bus]);
-        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), new ServiceLocator($factories), $dispatcher, 'test-session');
+        $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), new ServiceLocator([$role => static fn () => $receiver]), $dispatcher, 'test-session');
         $input = new ArrayInput(['--transport' => $role, '--memory-limit' => (string) (memory_get_usage(true) + 64 * 1024 * 1024)]);
         $input->bind($command->getDefinition());
         $output = new BufferedOutput();
@@ -456,13 +449,10 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         $this->assertCount($total, array_unique($entered));
         $this->assertEqualsCanonicalizing($entered, $completed);
         $this->assertEqualsCanonicalizing($entered, $handled);
-        $acknowledged = array_merge(...array_values(array_map(static fn ($receiver): array => $receiver->acknowledged, $receivers)));
-        $this->assertEqualsCanonicalizing($entered, $acknowledged);
+        $this->assertEqualsCanonicalizing($entered, $receiver->acknowledged);
         $this->assertNotNull($worker);
         $worker->keepalive(1);
-        foreach ($receivers as $receiver) {
-            $this->assertSame(0, $receiver->keepalives, 'Settled deliveries must no longer receive keepalives.');
-        }
+        $this->assertSame(0, $receiver->keepalives, 'Settled deliveries must no longer receive keepalives.');
         // The banner wraps at the terminal width (80 columns without a TTY).
         $this->assertStringContainsString('Fiber concurrency '.('tool' === $role ? 'unlimited' : '10'), (string) preg_replace('/\s+/', ' ', $output->fetch()));
     }
@@ -513,21 +503,7 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
                 $event->getWorker()->stop();
             }
         });
-        $empty = new class implements ReceiverInterface {
-            public function get(): iterable
-            {
-                return [];
-            }
-
-            public function ack(Envelope $envelope): void
-            {
-            }
-
-            public function reject(Envelope $envelope): void
-            {
-            }
-        };
-        $receivers = new ServiceLocator(['tool' => static fn () => $receiver, 'agent' => static fn () => $empty]);
+        $receivers = new ServiceLocator(['tool' => static fn () => $receiver]);
         $buses = new ServiceLocator(['default' => static fn () => $bus]);
         $command = new LlmFiberConsumeCommand(new RoutableMessageBus($buses, $bus), $receivers, $dispatcher, 'test-session');
         // PHPUnit's earlier kernels can already exceed the production limit.

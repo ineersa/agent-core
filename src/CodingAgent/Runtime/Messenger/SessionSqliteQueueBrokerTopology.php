@@ -7,7 +7,7 @@ namespace Ineersa\CodingAgent\Runtime\Messenger;
 /**
  * Sizes the session broker connection budget from the live process topology.
  *
- * Every controller-owned process that inherits the six sqlite-queue Messenger
+ * Every controller-owned process that inherits the five sqlite-queue Messenger
  * DSNs can open one operations socket per transport. Broker consumers also keep
  * one notification socket for the transport they consume. scheduler_default is
  * not a sqlite-queue receiver, but it inherits the same DSNs and may open
@@ -19,11 +19,11 @@ final class SessionSqliteQueueBrokerTopology
 {
     /**
      * Configured sqlite-queue Messenger transports:
-     * run_control, llm, tool, agent, mcp, extension_agent.
+     * run_control, llm, tool, mcp, extension_agent.
      */
-    public const int BROKER_TRANSPORTS = 6;
+    public const int BROKER_TRANSPORTS = 5;
 
-    /** run_control, mcp, and extension_agent; agent shares the tool process. */
+    /** run_control, mcp, and extension_agent. */
     public const int FIXED_BROKER_CONSUMERS = 3;
 
     /** Notification socket owned by one idle broker consumer transport. */
@@ -54,7 +54,7 @@ final class SessionSqliteQueueBrokerTopology
      * Minimum broker connections required before runtime.ready for the resolved pools.
      *
      * Example: 32 tool + 4 llm + 3 fixed broker consumers = 39 consumer processes
-     * × 7 sockets, plus controller and scheduler × 6 operations sockets each.
+     * × 6 sockets, plus controller and scheduler × 5 operations sockets each.
      */
     public static function requiredConnections(int $llmWorkers, int $toolWorkers): int
     {

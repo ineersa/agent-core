@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Artifact;
 
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
-use Symfony\Component\Validator\Constraints as Assert;
 
 /**
  * Relative paths for a parent-scoped agent artifact.
@@ -14,24 +13,16 @@ use Symfony\Component\Validator\Constraints as Assert;
  * (<sessionsBase>/<parentRunId>/).  Callers that need absolute
  * paths should use {@see SessionAgentArtifactPathResolver}.
  *
- * Immutable value object assembled during artifact creation.
- *
- * Handoffs live under {@see $artifactDir}/handoffs/<uuid>.md with index.json;
- * there is no mutable latest handoff.md path.
+ * Handoffs live under {@see $artifactDir}/handoffs/<uuid>.md, one file per invocation.
  */
 final readonly class AgentArtifactPathsDTO
 {
     /**
-     * @param string $artifactDir  Relative: artifacts/agents/<artifact_id>/
-     * @param string $metadataPath Relative: artifacts/agents/<artifact_id>/metadata.json
-     * @param string $eventsPath   Relative: artifacts/agents/<artifact_id>/events.jsonl
+     * @param string $artifactDir Relative: artifacts/agents/<artifact_id>/
+     * @param string $eventsPath  Relative: artifacts/agents/<artifact_id>/events.jsonl
      */
     public function __construct(
-        #[Assert\NotBlank(normalizer: 'trim', message: 'artifact_dir must not be blank')]
         public string $artifactDir,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'metadata_path must not be blank')]
-        public string $metadataPath,
-        #[Assert\NotBlank(normalizer: 'trim', message: 'events_path must not be blank')]
         public string $eventsPath,
     ) {
     }
@@ -48,7 +39,6 @@ final readonly class AgentArtifactPathsDTO
 
         return new self(
             artifactDir: $dir,
-            metadataPath: "{$dir}/metadata.json",
             eventsPath: "{$dir}/events.jsonl",
         );
     }

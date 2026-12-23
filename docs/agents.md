@@ -139,7 +139,8 @@ main-orchestrated workflow and starter-update instructions.
 - Responses over 50,000 characters omit inline handoffs and return a notice with the child's `agent_id`. The full handoffs remain available through `agent_retrieve`.
 - Default child denylist includes `hatfield_docs` (`agents.subagent_excluded_tools`). Empty list disables the denylist.
 - **Always stripped on every child:** `subagent` and `agent_resume` (no nested child launches/resumes), plus parent-only `agent_steer` and main-only tools such as `agent_cancel` and `schedule`. Neither an omitted nor an explicit `tools` list can restore them.
-- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`) schedules deferred-batch interruption.
+- Durable timeout: `agents.subagent_tool_timeout_seconds` (default `86400`, min `60`). When it passes, Hatfield stops the child and the call returns an error result.
+- Cancelling the parent also cancels the children its open calls wait for. A backgrounded child keeps running under its original deadline and still reports back.
 - Child extensions: `agents.extensions.always_on` ∪ per-agent frontmatter `extensions` only (does **not** use parent `extensions.enabled`).
 
 ## Launch versus continue
@@ -161,14 +162,16 @@ An `agent_id` resolves only among the children of the current parent session,
 and it stays the same for the child's whole life, including resumes. A different
 parent session may independently use the same `agent_id` for its own child.
 Tools never look outside the current parent session, and they refuse an
-`agent_id` that it has not assigned.
+`agent_id` that it has not assigned. Children launched by Hatfield 0.4.4 or older
+have no `agent_id` in this version: their cards and history still open, but the
+agent tools cannot address them.
 
 New tool results name children by `agent_id`; `agent_retrieve` with
 `mode=debug` still returns the internal artifact and run IDs. Handoffs archived
 earlier may still mention those older IDs, but they no longer identify a child
 in any tool.
 
-Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction.
+Do not use `subagent` to continue an existing child, and do not use `agent_resume` as a fresh-task launcher. A resumed child keeps its existing identity and session history; provide a focused continuation instruction. If a resume cannot start, the call returns the error and the child stays as it was: same final status, still resumable.
 
 Child runs cannot resume or launch other children. Resume is same-parent-session scoped.
 
@@ -232,7 +235,7 @@ Parent-scoped continuation of an existing terminal child run via `follow_up` on 
 | `backgrounded` | Optional boolean, default `false`. `true` returns on acceptance and the result arrives on completion. |
 
 - Eligible statuses: `completed`, `failed`, `cancelled` when the child run/session is still usable.
-- Rejects in-flight artifacts (`running`, `needs_clarification`). The same parent keeps its own children eligible after `/resume`: a child left without an operational row by the reattach is continued on its durable terminal record only when the earlier lifetime is positively known and that record matches the child's canonical tail, otherwise the resume fails closed. Foreign-session and otherwise ineligible targets fail with actionable errors.
+- Rejects in-flight artifacts (`running`). The same parent keeps its own children eligible after `/resume`. The child's own event log must say that it ended; a child that still runs, is being cancelled or has lost its log is refused. Foreign-session and otherwise ineligible targets fail with actionable errors.
 - A continuation started after `/resume` belongs to the current parent lifetime: `agent_cancel`, `agent_steer` and `notify_parent` apply to it while it runs, and nothing is dispatched until that binding succeeded. Children of earlier lifetimes that were not continued keep their earlier binding, so those controls still refuse them.
 - Refuses oversized children when latest input tokens are near context limit (`min(75% contextWindow, 200k)`; 200k when window unknown).
 - Each call resumes one child and returns its full handoff inline. Submit independent calls together for concurrent execution. Responses over 50,000 characters return a notice and the child's `agent_id` instead.
@@ -254,7 +257,8 @@ The `agent_id` resolves only in the current parent session; one it has not assig
 `mode=handoff` returns the latest handoff. `mode=handoff_history` lists prior handoffs by default; pass `handoff_id=<uuid>` to fetch one body.
 
 Retrieval results are native structured maps with identity, status, and
-mode-specific fields; the model reads the same map as TOON text. When no handoff
+mode-specific fields; the model reads the same map as TOON text. `mode=metadata` describes the latest call
+that launched or resumed the child. When no handoff
 is available yet for a pending or running child, the text reminds the model that
 background results arrive automatically. History contains
 bounded message records, not Markdown rows to parse. `mode=debug` adds the

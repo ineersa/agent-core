@@ -11,15 +11,15 @@ use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\DispatchLocalMetadataMessageDTO;
 use Ineersa\AgentCore\Domain\Run\RunState;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Application\Message\DTO\BackgroundChildInvocationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Symfony\Component\Clock\ClockInterface;
 
 final readonly class BackgroundChildInvocationHandler implements RunMessageHandler
 {
-    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results, private AgentArtifactRegistry $artifacts)
+    public function __construct(private DeferredSubagentBatchRepository $batches, private DeferredToolCompletionRepositoryInterface $deferred, private ToolCallResultHandler $results, private ClockInterface $clock)
     {
     }
 
@@ -66,12 +66,9 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
             return new HandlerResult(postCommitActions: [new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId)]);
         }
         $message = 'Child invocation moved to background. The same child keeps running under its original deadline. Its handoff will arrive automatically. Do not poll; end your turn if no independent work remains.';
-        // Only launched children are candidates, and launch follows reservation.
-        // A replayed request derives the same handle from the same registry position.
-        $agentId = $this->artifacts->agentIdOf($state->runId, $child->artifactId)
-            ?? throw new \LogicException('Eligible background child has no agent artifact reservation.');
-        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => \sprintf("%s\n%s agent_id: %s", $message, $child->agentName, $agentId)]], ['backgrounded' => true], structuredContent: [
-            'agent_id' => $agentId,
+        $agentId = $child->agentId;
+        $ack = ToolCallResultFactory::fromDeferredCorrelationAndCompletion($correlation, [['type' => 'text', 'text' => \sprintf("%s\n%s%s", $message, $child->agentName, null === $agentId ? '' : ' agent_id: '.$agentId)]], ['backgrounded' => true], structuredContent: [
+            ...null === $agentId ? [] : ['agent_id' => $agentId],
             'status' => 'backgrounded',
             'message' => $message,
         ]);
@@ -80,7 +77,7 @@ final readonly class BackgroundChildInvocationHandler implements RunMessageHandl
         // Commit wait detachment and batch settlement in the same transaction;
         // only the lifecycle wakeup and successors wait for lock release.
         return new HandlerResult($result->nextState, $result->events, $result->effects, $result->postCommitEffects, [
-            new DispatchLocalMetadataMessageDTO(new MarkChildBackgroundedDTO($batch->lifecycleId, new \DateTimeImmutable())),
+            new DispatchLocalMetadataMessageDTO(new MarkChildBackgroundedDTO($batch->lifecycleId, $this->clock->now())),
             ...$result->postCommitActions,
             new DeliverDeferredSubagentBatchLifecycleMessage($batch->lifecycleId),
         ]);

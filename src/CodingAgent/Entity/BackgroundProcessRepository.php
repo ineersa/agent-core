@@ -24,12 +24,12 @@ final class BackgroundProcessRepository extends ServiceEntityRepository
     {
         // Finished history is not loaded into the picker. A pending UI action
         // may additionally observe its exact retained row until native settlement.
-        // child_run_id is unique, including resume rebinds. Resolve ownership
+        // child_run_id is unique: a resume adds no child row. Resolve ownership
         // and its attribution in this statement without duplicating process rows.
         return $this->getEntityManager()->getConnection()->fetchAllAssociative(<<<'SQL'
             SELECT process.id, process.pid, process.command, process.session_id,
                 process.status, process.finished_at, process.started_at,
-                child.agent_name AS owner_name, child.artifact_id AS owner_artifact_id
+                child.agent_name AS owner_name, child.agent_id AS owner_agent_id
             FROM background_process process
             LEFT JOIN deferred_subagent_child child ON child.child_run_id = process.session_id
             LEFT JOIN deferred_subagent_batch batch ON batch.lifecycle_id = child.batch_lifecycle_id

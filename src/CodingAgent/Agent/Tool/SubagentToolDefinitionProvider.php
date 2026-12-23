@@ -11,7 +11,7 @@ use Ineersa\CodingAgent\Tool\ToolDefinitionDTO;
 /**
  * Lightweight permanent-tool provider for `subagent`.
  *
- * Does not depend on SubagentExecutionService or the prompt/policy stack,
+ * Does not depend on the launch service or the prompt/policy stack,
  * so ToolRegistry can seed definitions without a compile-time DI cycle.
  *
  * The description states the contract; the schema is generated from

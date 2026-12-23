@@ -46,9 +46,8 @@ sequenceDiagram
 The loop repeats until completion, cancellation, a human wait or failure.
 `RunCommit` dispatches effects after canonical append and after the run lock is
 released; the publication arrows do not imply a direct call to the controller.
-Worker stdout is delivery, not history. Subagent and `agent_resume` calls run on
-the `agent` queue and MCP-backed calls on `mcp`; their results and deferred
-completions return to `run_control` like ordinary tool results.
+Worker stdout is delivery, not history. MCP-backed calls run on the `mcp` queue, all
+other tools on `tool`; results and deferred completions return to `run_control`.
 
 ## Input before execution
 

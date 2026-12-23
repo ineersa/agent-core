@@ -5,8 +5,76 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Upgrade notes
+
+- This upgrade is one way. Before upgrading, stop every running Hatfield session
+  in the project: the first start migrates the project database.
+- Let running `subagent` and `agent_resume` calls finish, or cancel them, before
+  upgrading. A call that was still running normally continues when the session is
+  opened again, until its child finishes or it times out. If it stays running,
+  press Esc, and if the session then stays on cancelling, run `/repair`.
+- Children launched before the upgrade have no `agent_id` any more. Sessions with
+  such children open and continue as before, but `agent_resume`, `agent_retrieve`,
+  `agent_steer` and `agent_cancel` cannot address them.
+
+### Changed
+
+- A `subagent` or `agent_resume` call that times out now returns an error result.
+  The text is unchanged.
+- Cancelling the parent run no longer cancels backgrounded children. They keep
+  running under their original deadline and still report back. A child whose call
+  is still waiting is cancelled with its parent, as before.
+- Subagent launches use the ordinary `tool` queue; the separate `agent` queue and
+  `HATFIELD_AGENT_TRANSPORT_DSN` are gone. If a session was closed during the
+  upgrade with a launch still queued, `/repair` starts it again.
+- The progress of a running child is no longer stored in the parent session. Its
+  last state is stored with the tool result. Cards of older sessions still show.
+- The children of a session are kept only in the project database. Hatfield no
+  longer writes `registry.json`, or `metadata.json` and `handoffs/index.json` for
+  a child; existing files are left alone. Handoff files are unchanged.
+  `agent_retrieve` in `debug` mode no longer returns `metadata_path`.
+- `agent_retrieve` in `metadata` mode describes the child's latest call only.
+  After a resume it no longer shows the failure reason of an earlier call.
+- `agent_resume` checks the child's own event log. It no longer refuses a finished
+  child because status data of an earlier session start is missing.
+- Log entries about the event files of children are now named
+  `session.event_store.*`, like those of sessions, instead of
+  `child_event_store.*`.
+
 ### Fixed
 
+- A subagent launch interrupted by a crash now continues with one running child.
+  Before, the repeated launch could fail while its child kept running.
+- An `agent_resume` that cannot start leaves the child as it was, so it can be
+  resumed again.
+- An `agent_resume` that failed because the project database could not be read or
+  written no longer blocks the next attempt.
+- The task of an `agent_resume` that timed out or was cancelled before the child
+  started it no longer runs together with the next resume, and a late cancel of an
+  earlier call no longer stops that resume.
+- Cancelling a run also stops a `subagent` or `agent_resume` call that was just
+  starting. Its child could keep running unnoticed.
+- When a tool worker crashes during a `subagent` or `agent_resume` call and the
+  parent is then cancelled, the child can be resumed again.
+- A `subagent` or `agent_resume` call ends when it is cancelled or times out, also
+  when the event log of its child is damaged.
+- A child stopped by a timeout is recorded as finished without `/repair`, also when
+  Hatfield was closed before the child stopped.
+- `/agents-live` and the background work list show an `agent_resume` child from the
+  start of the call, not only after its first event.
+- A child that is still stopping is shown as cancelling, not as cancelled, and
+  progress of an `agent_resume` call names that tool.
+- The card of a finished foreground subagent shows its status, usage and model
+  again after the session is reopened.
+- A tool call of a child that was running when Hatfield was closed no longer fails
+  with "Operational relationship for run ... is missing" after the session is
+  reopened.
+- `/repair` says that it cancelled running subagents. Before, it reported "No
+  repairable corruption detected".
+- A backgrounded child keeps its deadline when the tool worker that started it
+  crashes. Before, it could run without one until the session was opened again.
+- Deleting a session also deletes its subagent records and the run states of the
+  session and its children from the project database.
 - An oversized tool result that is shortened only when it is sent to the model
   no longer saves another full copy on every request. The copy is reused, so the
   path in the notice also stays the same between requests.

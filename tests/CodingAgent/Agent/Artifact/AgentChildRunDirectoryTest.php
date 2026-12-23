@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Agent\Artifact;
 
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -39,6 +38,6 @@ final class AgentChildRunDirectoryTest extends IsolatedKernelTestCase
     {
         $container = self::getContainer();
 
-        return new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class), $container->get(AgentArtifactRegistry::class));
+        return new AgentChildRunDirectory($container->get(DeferredSubagentChildRepository::class));
     }
 }

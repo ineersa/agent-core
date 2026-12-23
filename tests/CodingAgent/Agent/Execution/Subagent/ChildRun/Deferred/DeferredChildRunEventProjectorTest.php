@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Agent\Execution\Subagent\ChildRun\Deferred;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
+use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
-use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
+use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Exception\ServerException;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -19,7 +24,7 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 /**
  * Test thesis: committed child projection must expose only safe tool argument pairs,
  * never raw secrets or full arg blobs, while preserving assistant result text and
- * honoring parent-committed status/turn overrides. Completed and failed LLM steps
+ * following the status and turn of the replayed run. Completed and failed LLM steps
  * each increment one durable llm_step_count that round-trips through DTO serialization.
  * llm_step_failed is always terminal Failed for deferred child/fork projection because
  * transport-owned Messenger retries never commit a still-retryable failure.
@@ -28,17 +33,17 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class DeferredChildRunEventProjectorTest extends TestCase
 {
-    public function testCanonicalCancellationReconstructsPendingStatusWithoutOperationalOverride(): void
+    public function testCancellationIsPendingUntilTheChildEnds(): void
     {
         $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));
         foreach ([RunStatus::Running, RunStatus::WaitingHuman] as $initialStatus) {
             $current = new DeferredChildRunLifecycleProjectionDTO($initialStatus, 1, 10, 'test/model', 'medium');
-            $cancelled = $projector->apply($current, [new AfterTurnCommitEventSummary(11, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => CoreCommandKind::Cancel])], committedStatus: null, committedTurnNo: 1);
+            $cancelled = $projector->apply($current, [self::event(11, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => CoreCommandKind::Cancel])]);
             $this->assertSame(RunStatus::Cancelling, $cancelled->childStatus);
             $this->assertSame(11, $cancelled->lastCommittedSeq);
-            $unchanged = $projector->apply($cancelled, [], committedStatus: null, committedTurnNo: 1);
+            $unchanged = $projector->apply($cancelled, []);
             $this->assertSame(RunStatus::Cancelling, $unchanged->childStatus);
-            $terminal = $projector->apply($unchanged, [new AfterTurnCommitEventSummary(12, RunEventTypeEnum::AgentEnd->value, ['reason' => 'cancelled'])], committedStatus: null, committedTurnNo: 1);
+            $terminal = $projector->apply($unchanged, [self::event(12, RunEventTypeEnum::AgentEnd->value, ['reason' => 'cancelled'])]);
             $this->assertSame(RunStatus::Cancelled, $terminal->childStatus);
         }
     }
@@ -57,7 +62,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $failed = $projector->apply(
             $current,
             [
-                new AfterTurnCommitEventSummary(1, RunEventTypeEnum::RunStarted->value, [
+                self::event(1, RunEventTypeEnum::RunStarted->value, [
                     'payload' => ['metadata' => [
                         'session' => [
                             'kind' => 'agent_child',
@@ -70,7 +75,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                         'tools_scope' => ['allowed_tools' => []],
                     ]],
                 ]),
-                new AfterTurnCommitEventSummary(2, RunEventTypeEnum::LlmStepFailed->value, [
+                self::event(2, RunEventTypeEnum::LlmStepFailed->value, [
                     'error' => [
                         'message' => 'provider overloaded',
                         'user_message' => 'LLM provider network error.',
@@ -79,8 +84,6 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                     'retryable' => false,
                 ]),
             ],
-            committedStatus: RunStatus::Failed,
-            committedTurnNo: 3,
         );
 
         $this->assertSame(RunStatus::Failed, $failed->childStatus);
@@ -92,16 +95,14 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $resumed = $projector->apply(
             $failed,
             [
-                new AfterTurnCommitEventSummary(3, RunEventTypeEnum::LlmStepCompleted->value, [
+                self::event(3, RunEventTypeEnum::LlmStepCompleted->value, [
                     'usage' => ['input_tokens' => 5, 'output_tokens' => 1, 'total_tokens' => 6],
                     'assistant_message' => [
                         'role' => 'assistant',
                         'content' => [['type' => 'text', 'text' => 'partial recovery']],
                     ],
-                ]),
+                ], 4),
             ],
-            committedStatus: RunStatus::Running,
-            committedTurnNo: 4,
         );
 
         $this->assertSame('openai-codex/gpt-5.6-sol', $resumed->model);
@@ -113,7 +114,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $this->assertSame('xhigh', $serializer->denormalize($wire, DeferredChildRunLifecycleProjectionDTO::class)->reasoning);
     }
 
-    public function testResumeWakeDoesNotReusePreviousTerminalStatusBeforeFollowUpStarts(): void
+    public function testQueuedFollowUpLeavesTheResumedChildRunning(): void
     {
         $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));
         $current = new DeferredChildRunLifecycleProjectionDTO(
@@ -124,38 +125,29 @@ final class DeferredChildRunEventProjectorTest extends TestCase
             reasoning: 'low',
         );
 
-        $queuedByPreviousStatus = [];
-        foreach ([RunStatus::Completed, RunStatus::Failed, RunStatus::Cancelled] as $previousTerminalStatus) {
-            $queued = $projector->apply(
-                $current,
-                [new AfterTurnCommitEventSummary(110, RunEventTypeEnum::AgentCommandQueued->value, [
-                    'kind' => CoreCommandKind::FollowUp,
-                    'idempotency_key' => 'resume-follow-up',
-                ])],
-                committedStatus: $previousTerminalStatus,
-                committedTurnNo: 106,
-            );
+        $queued = $projector->apply(
+            $current,
+            [self::event(110, RunEventTypeEnum::AgentCommandQueued->value, [
+                'kind' => CoreCommandKind::FollowUp,
+                'idempotency_key' => 'resume-follow-up',
+            ], 106)],
+        );
 
-            $this->assertSame(RunStatus::Running, $queued->childStatus, $previousTerminalStatus->value);
-            $this->assertFalse($queued->childStatus->isTerminal(), $previousTerminalStatus->value);
-            $this->assertSame(106, $queued->childTurnNo);
-            $this->assertSame(110, $queued->lastCommittedSeq);
-            $queuedByPreviousStatus[$previousTerminalStatus->value] = $queued;
-        }
+        $this->assertSame(RunStatus::Running, $queued->childStatus);
+        $this->assertSame(106, $queued->childTurnNo);
+        $this->assertSame(110, $queued->lastCommittedSeq);
 
         $resumed = $projector->apply(
-            $queuedByPreviousStatus[RunStatus::Completed->value],
+            $queued,
             [
-                new AfterTurnCommitEventSummary(111, RunEventTypeEnum::AgentCommandApplied->value, [
+                self::event(111, RunEventTypeEnum::AgentCommandApplied->value, [
                     'kind' => CoreCommandKind::FollowUp,
                     'idempotency_key' => 'resume-follow-up',
                 ]),
-                new AfterTurnCommitEventSummary(112, RunEventTypeEnum::TurnAdvanced->value, [
+                self::event(112, RunEventTypeEnum::TurnAdvanced->value, [
                     'turn_no' => 111,
                 ]),
             ],
-            committedStatus: RunStatus::Running,
-            committedTurnNo: 111,
         );
 
         $this->assertSame(RunStatus::Running, $resumed->childStatus);
@@ -164,11 +156,9 @@ final class DeferredChildRunEventProjectorTest extends TestCase
 
         $completed = $projector->apply(
             $resumed,
-            [new AfterTurnCommitEventSummary(137, RunEventTypeEnum::AgentEnd->value, [
+            [self::event(137, RunEventTypeEnum::AgentEnd->value, [
                 'reason' => 'completed',
             ])],
-            committedStatus: RunStatus::Completed,
-            committedTurnNo: 135,
         );
 
         $this->assertSame(RunStatus::Completed, $completed->childStatus);
@@ -188,12 +178,11 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         );
 
         // Transport retries never commit a still-retryable failure. Exhausted
-        // llm_step_failed + trailing ModelNotification + agent_end(failed) must
-        // project Failed even when committedStatus is also Failed.
+        // llm_step_failed + trailing ModelNotification + agent_end(failed) must project Failed.
         $failed = $projector->apply(
             $current,
             [
-                new AfterTurnCommitEventSummary(1, RunEventTypeEnum::LlmStepFailed->value, [
+                self::event(1, RunEventTypeEnum::LlmStepFailed->value, [
                     'error' => [
                         'type' => ServerException::class,
                         'message' => 'LLM provider request failed after retries were exhausted.',
@@ -204,17 +193,15 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                     'retryable' => false,
                     'step_id' => 'advance-after-tools-sync',
                 ]),
-                new AfterTurnCommitEventSummary(2, RunEventTypeEnum::ModelNotification->value, [
+                self::event(2, RunEventTypeEnum::ModelNotification->value, [
                     'source' => 'transform_hook',
                     'message' => 'provider diagnostic notification',
                 ]),
-                new AfterTurnCommitEventSummary(3, RunEventTypeEnum::AgentEnd->value, [
+                self::event(3, RunEventTypeEnum::AgentEnd->value, [
                     'reason' => 'failed',
                     'error' => 'LLM provider request failed after retries were exhausted.',
-                ]),
+                ], 47),
             ],
-            committedStatus: RunStatus::Failed,
-            committedTurnNo: 47,
         );
 
         $this->assertSame(RunStatus::Failed, $failed->childStatus);
@@ -228,7 +215,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         );
     }
 
-    public function testApplyEnforcesPrivacyStatusOverridesAndMalformedArgumentSafety(): void
+    public function testApplyEnforcesPrivacyStatusOrderAndMalformedArgumentSafety(): void
     {
         $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));
         $current = new DeferredChildRunLifecycleProjectionDTO(
@@ -242,11 +229,11 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $longText = str_repeat('Z', 300);
         $secretArgs = json_encode(['path' => '/safe/path.php', 'api_key' => 'super-secret', 'new_string' => 'leak'], \JSON_THROW_ON_ERROR);
         $summaries = [
-            new AfterTurnCommitEventSummary(1, RunEventTypeEnum::LlmStepCompleted->value, [
+            self::event(1, RunEventTypeEnum::LlmStepCompleted->value, [
                 'usage' => ['input_tokens' => 1, 'output_tokens' => 1, 'total_tokens' => 2],
                 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $longText]]],
             ]),
-            new AfterTurnCommitEventSummary(2, RunEventTypeEnum::LlmStepCompleted->value, [
+            self::event(2, RunEventTypeEnum::LlmStepCompleted->value, [
                 'usage' => ['input_tokens' => 0, 'output_tokens' => 0, 'total_tokens' => 0],
                 'assistant_message' => [
                     'role' => 'assistant',
@@ -254,7 +241,8 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                     'tool_calls' => [['id' => 'tc1', 'name' => 'read', 'arguments' => $secretArgs]],
                 ],
             ]),
-            new AfterTurnCommitEventSummary(3, RunEventTypeEnum::ToolExecutionEnd->value, [
+            self::event(3, RunEventTypeEnum::WaitingHuman->value, ['question_id' => 'q'], 4),
+            self::event(4, RunEventTypeEnum::ToolExecutionEnd->value, [
                 'tool_result' => [
                     'run_id' => 'child-run',
                     'turn_no' => 4,
@@ -274,8 +262,6 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $projection = $projector->apply(
             $current,
             $summaries,
-            committedStatus: RunStatus::WaitingHuman,
-            committedTurnNo: 4,
         );
 
         $this->assertNotEmpty($projection->recentTools);
@@ -292,15 +278,13 @@ final class DeferredChildRunEventProjectorTest extends TestCase
 
         $projection = $projector->apply(
             $projection,
-            [new AfterTurnCommitEventSummary(4, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 5])],
-            committedStatus: RunStatus::Running,
-            committedTurnNo: 5,
+            [self::event(5, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 5])],
         );
         $this->assertSame(RunStatus::Running, $projection->childStatus);
         $this->assertSame(5, $projection->childTurnNo);
         $this->assertSame(2, $projection->llmStepCount);
 
-        $malformed = new AfterTurnCommitEventSummary(5, RunEventTypeEnum::LlmStepCompleted->value, [
+        $malformed = self::event(6, RunEventTypeEnum::LlmStepCompleted->value, [
             'assistant_message' => [
                 'role' => 'assistant',
                 'tool_calls' => [['id' => 'tc2', 'name' => 'grep', 'arguments' => '{not-json']],
@@ -309,23 +293,63 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $projection = $projector->apply(
             $projection,
             [$malformed],
-            committedStatus: RunStatus::Compacting,
-            committedTurnNo: 5,
         );
-        $this->assertSame(RunStatus::Compacting, $projection->childStatus);
+        $this->assertSame(RunStatus::Running, $projection->childStatus);
         $this->assertSame(3, $projection->llmStepCount);
         $this->assertStringContainsString('grep', json_encode($projection, \JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('not-json', json_encode($projection, \JSON_THROW_ON_ERROR));
 
         $projection = $projector->apply(
             $projection,
-            [new AfterTurnCommitEventSummary(6, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 6])],
-            committedStatus: RunStatus::Cancelling,
-            committedTurnNo: 6,
+            [self::event(7, RunEventTypeEnum::TurnAdvanced->value, ['turn_no' => 6]), self::event(8, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => CoreCommandKind::Cancel])],
         );
         $this->assertSame(RunStatus::Cancelling, $projection->childStatus);
         $this->assertSame(6, $projection->childTurnNo);
         $this->assertSame(3, $projection->llmStepCount);
+    }
+
+    /** The projection is written from the log alone, so it must end where a replay of that log ends. */
+    #[DataProvider('statusSequences')]
+    public function testStatusFollowsTheReplayedRunState(array $events): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $codec = new ToolExecutionEndPayloadCodec($serializer);
+        $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), $codec);
+        $reducer = new RunStateReducer($serializer, $codec, messageNormalizer: new AgentMessageNormalizer(), assistantMessageFactory: new ReplayAssistantMessageFactory());
+        $projection = new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 0, 0, 'test/model', 'medium');
+        $log = [];
+        foreach ($events as [$type, $payload]) {
+            $log[] = $event = self::event(\count($log) + 1, $type, $payload);
+            $state = $reducer->replay(RunState::queued('child'), $log);
+            $projection = $projector->apply($projection, [$event]);
+            $this->assertSame($state->status, $projection->childStatus, $event->seq.': '.$type);
+            $this->assertSame($state->turnNo, $projection->childTurnNo);
+        }
+    }
+
+    /** @return iterable<string, array{list<array{string, array<string, mixed>}>}> */
+    public static function statusSequences(): iterable
+    {
+        $started = ['run_started', ['payload' => ['messages' => [], 'metadata' => ['model' => 'test/model', 'reasoning' => 'medium', 'tools_scope' => ['allowed_tools' => []], 'session' => ['kind' => 'agent_child', 'parent_run_id' => 'parent', 'agent_name' => 'scout', 'artifact_id' => 'agent_1']]]]];
+        $turn = ['turn_advanced', ['turn_no' => 1, 'step_id' => 'step']];
+        $cancel = ['agent_command_applied', ['kind' => 'cancel', 'reason' => 'stop']];
+        $message = ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'more']]];
+        $toolEnd = ['tool_execution_end', ['tool_result' => [
+            'run_id' => 'child', 'turn_no' => 1, 'step_id' => 'step', 'attempt' => 1, 'idempotency_key' => 'key', 'tool_call_id' => 'call',
+            'order_index' => 0, 'result' => ['tool_name' => 'read', 'content' => []], 'is_error' => false, 'error' => null, 'pending_human_input' => null,
+        ]]];
+        yield 'tool settles after a cancellation' => [[$started, $turn, $cancel, $toolEnd, ['agent_end', ['reason' => 'cancelled']]]];
+        yield 'tool settles after the end' => [[$started, $turn, ['agent_end', ['reason' => 'completed']], $toolEnd]];
+        yield 'failed step' => [[$started, $turn, ['llm_step_failed', ['error' => ['message' => 'boom']]], ['agent_end', ['reason' => 'failed']]]];
+        $ask = static fn (string $id): array => ['waiting_human', ['question_id' => $id, 'prompt' => 'Which?', 'schema' => ['type' => 'string']]];
+        $answer = static fn (string $id): array => ['agent_command_applied', ['kind' => 'human_response', 'question_id' => $id, 'answer' => 'this']];
+        yield 'two open questions' => [[$started, $turn, $ask('q1'), $ask('q2'), $answer('q1'), $toolEnd, $answer('q2')]];
+        yield 'cancelled question' => [[$started, $turn, $ask('q1'), $cancel, ['agent_end', ['reason' => 'cancelled']]]];
+        yield 'message after the end' => [[$started, $turn, ['agent_end', ['reason' => 'completed']],
+            ['agent_command_queued', ['kind' => 'follow_up']],
+            ['agent_command_applied', ['kind' => 'follow_up', 'message' => $message]],
+            ['turn_advanced', ['turn_no' => 2, 'step_id' => 'next']],
+        ]];
     }
 
     public function testCompletedAndFailedLlmStepsIncrementDurableCounterAndRoundTrip(): void
@@ -343,19 +367,17 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $projection = $projector->apply(
             $current,
             [
-                new AfterTurnCommitEventSummary(1, RunEventTypeEnum::LlmStepCompleted->value, [
+                self::event(1, RunEventTypeEnum::LlmStepCompleted->value, [
                     'usage' => ['input_tokens' => 10, 'output_tokens' => 2, 'total_tokens' => 12, 'cache_read_tokens' => 0],
                     'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'ok']]],
                 ]),
-                new AfterTurnCommitEventSummary(2, RunEventTypeEnum::LlmStepFailed->value, [
+                self::event(2, RunEventTypeEnum::LlmStepFailed->value, [
                     'error' => ['message' => 'provider overloaded'],
                 ]),
-                new AfterTurnCommitEventSummary(3, RunEventTypeEnum::LlmStepCompleted->value, [
+                self::event(3, RunEventTypeEnum::LlmStepCompleted->value, [
                     'usage' => ['input_tokens' => 20, 'output_tokens' => 3, 'total_tokens' => 23, 'cached_tokens' => 18],
-                ]),
+                ], 7),
             ],
-            committedStatus: RunStatus::Running,
-            committedTurnNo: 7,
         );
 
         $this->assertSame(3, $projection->llmStepCount);
@@ -372,5 +394,11 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         $this->assertSame(18, $roundTrip->cacheReadTokens);
 
         $this->assertSame(30, $roundTrip->cacheInputTokens);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private static function event(int $seq, string $type, array $payload, int $turnNo = 0): RunEvent
+    {
+        return new RunEvent('child', $seq, $turnNo, $type, $payload);
     }
 }

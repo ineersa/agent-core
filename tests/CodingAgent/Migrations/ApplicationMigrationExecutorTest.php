@@ -817,6 +817,7 @@ SQL);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261128023418', 'executed_at' => $now, 'execution_time' => 0]);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261217200155', 'executed_at' => $now, 'execution_time' => 0]);
         $connection->insert('doctrine_migration_versions', ['version' => 'Version20261222002817', 'executed_at' => $now, 'execution_time' => 0]);
+        $connection->insert('doctrine_migration_versions', ['version' => 'Version20261222185225', 'executed_at' => $now, 'execution_time' => 0]);
         (new ApplicationMigrationExecutor($connection, new NullLogger()))();
 
         $columns = $connection->createSchemaManager()->listTableColumns('hatfield_session');

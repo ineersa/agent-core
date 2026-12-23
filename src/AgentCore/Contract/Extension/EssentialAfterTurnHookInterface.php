@@ -10,5 +10,5 @@ use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 interface EssentialAfterTurnHookInterface
 {
     /** @return list<object> */
-    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array;
+    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array;
 }

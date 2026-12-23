@@ -15,7 +15,6 @@ use Ineersa\AgentCore\Domain\Message\RefreshRunContext;
 use Ineersa\AgentCore\Domain\Run\GeneratedContext;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildObligationDTO;
 use Ineersa\CodingAgent\Application\Message\RepairDeferredChildrenDTO;
@@ -33,7 +32,7 @@ use Ineersa\CodingAgent\Session\Bootstrap\SessionBootstrapProducer;
 use Ineersa\CodingAgent\Session\Repair\RepairResultNormalizer;
 use Ineersa\CodingAgent\Session\Repair\SessionRepairServiceInterface;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
@@ -55,6 +54,7 @@ final readonly class SessionMaintenanceHandler
         private SessionBootstrapProducer $bootstrap,
         private RunLockManager $locks,
         private ApplicationDbTransactionInterface $transactions,
+        private ClockInterface $clock,
     ) {
     }
 
@@ -175,12 +175,12 @@ final readonly class SessionMaintenanceHandler
     {
         $obligations = [];
         $redriven = 0;
-        $message = null;
+        $message = $cancellation = null;
         foreach ($this->deferredBatches->findSettledHeadersWithUnfinishedChildren($command->runId) as $batch) {
             // A settled parent can retain a stale child projection. Reconcile
             // canonical facts without another cancellation or parent delivery.
             if ($command->apply) {
-                $obligations[] = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_SETTLE, $batch->lifecycleId, $batch->parentTurnNo);
+                $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo);
                 ++$redriven;
             }
             $message = $command->apply ? 'Deferred child lifecycle reconciliation requested.' : 'Deferred child lifecycle projections would be reconciled.';
@@ -198,13 +198,13 @@ final readonly class SessionMaintenanceHandler
             }
             // Launch/startup already queued the deadline message. Leave expired
             // work to that timeout owner rather than restarting its execution.
-            if (null !== $batch->deadlineAt && $batch->deadlineAt <= Clock::get()->now()) {
+            if (null !== $batch->deadlineAt && $batch->deadlineAt <= $this->clock->now()) {
                 continue;
             }
             // Cancellation and timeout retain their existing lifecycle owner.
             // Never retry a child whose batch is already being interrupted.
             if (null !== $batch->interruptionKind) {
-                $obligations[] = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_INTERRUPT, $batch->lifecycleId, $batch->parentTurnNo);
+                $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo);
                 if ($command->apply) {
                     ++$redriven;
                     $message = 'Deferred child interruption redispatch requested.';
@@ -212,52 +212,36 @@ final readonly class SessionMaintenanceHandler
                 continue;
             }
 
-            $allTerminal = true;
-            $unfinished = [];
-            foreach ($batch->children as $child) {
-                if (DeferredSubagentChildLaunchStatusEnum::Launched !== $child->launchStatus) {
-                    $allTerminal = false;
-                    continue;
-                }
-                $refusal = $this->repair->integrityRefusal($child->childRunId);
-                if (null !== $refusal) {
-                    return $refusal;
-                }
-                // Admit the existing child through the audited cold-owner entry.
-                // Preview every child before capturing cancellation for this batch.
-                $childCommand = new RepairSession($child->childRunId, $command->apply, $command->commandId, null);
-                $this->initialization->initializeForOwner($child->childRunId, $childCommand);
-                $state = $this->registry->requireLoaded($child->childRunId);
-                if ($state->status->isTerminal()) {
-                    continue;
-                }
-                $allTerminal = false;
-                if (RunStatus::WaitingHuman === $state->status) {
-                    continue;
-                }
-                // Parent maintenance cancels unfinished children rather than
-                // repeating their external operations to obtain another outcome.
-                $unfinished[] = $child->childRunId;
+            $childRunId = $batch->child()->childRunId;
+            $refusal = $this->repair->integrityRefusal($childRunId);
+            if (null !== $refusal) {
+                return $refusal;
             }
-            if ([] !== $unfinished) {
-                $message = $command->apply ? 'Deferred children cancelled by session repair.' : 'Deferred children would be cancelled by session repair.';
-                foreach ($unfinished as $childRunId) {
-                    $obligations[] = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_CANCEL, $batch->lifecycleId, $batch->parentTurnNo, $childRunId);
-                }
+            // Admit the existing child through the audited cold-owner entry,
+            // also for a preview, before capturing its cancellation.
+            $this->initialization->initializeForOwner($childRunId, new RepairSession($childRunId, $command->apply, $command->commandId, null));
+            $childStatus = $this->registry->requireLoaded($childRunId)->status;
+            if (!$childStatus->isTerminal() && RunStatus::WaitingHuman !== $childStatus) {
+                // Parent maintenance cancels an unfinished child rather than
+                // repeating its external operations to obtain another outcome.
+                $cancellation = $command->apply ? 'Unfinished subagents cancelled by session repair.' : 'Unfinished subagents would be cancelled by session repair.';
+                // Without a count, clients report that nothing was repaired.
+                $redriven += (int) $command->apply;
+                $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo, $childRunId);
             }
             if ($command->apply) {
-                // Reconcile terminal children whose final observation was lost
+                // Reconcile a terminal child whose final observation was lost
                 // at shutdown or during repair, then settle the existing parent
-                // tool call. Completed siblings retain their natural outcomes.
-                $obligations[] = new RepairDeferredChildObligationDTO(RepairDeferredChildObligationDTO::KIND_SETTLE, $batch->lifecycleId, $batch->parentTurnNo);
-                if ($allTerminal) {
+                // tool call.
+                $obligations[] = new RepairDeferredChildObligationDTO($batch->lifecycleId, $batch->parentTurnNo);
+                if ($childStatus->isTerminal()) {
                     ++$redriven;
                     $message = 'Deferred child result delivery requested.';
                 }
             }
         }
 
-        return ['obligations' => $obligations, 'message' => $message, 'activeOperationsRedriven' => $redriven];
+        return ['obligations' => $obligations, 'message' => $cancellation ?? $message, 'activeOperationsRedriven' => $redriven];
     }
 
     /**

@@ -26,7 +26,7 @@ sequenceDiagram
     Controller->>Controller: Reap orphaned consumers of this session
     Controller->>Broker: Start session broker
     Controller->>Listeners: ControllerSessionStartingEvent
-    Note over Listeners: Clear disposable parent/child projections, owned output-cap scopes, other session cleanup
+    Note over Listeners: Clear the session's disposable projection, owned output-cap scopes, other session cleanup
     Controller->>Consumers: Launch run_control, llm, tool, scheduler_default, mcp
     opt Extension-agent handlers registered
         Controller->>Consumers: Launch extension_agent
@@ -50,7 +50,7 @@ connection to `.hatfield/state.sqlite`.
 |---|---|
 | `run_control` | Serialized commands, results, canonical transitions and lifecycle metadata |
 | `llm` | `ExecuteLlmStep` and `ExecuteCompactionStep`; internal admission limit of **10** |
-| Shared `tool` | `tool` and `agent` queues: tools, direct shell, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
+| Shared `tool` | Tools, direct shell, `hatfield` CLI requests, child launch/resume, recurring extension jobs |
 | `mcp` | MCP initialize/refresh/disconnect and MCP-backed tool calls; one consumer per session, serialized |
 | `extension_agent` | Ordinary extension-agent job dispatch; launched only if handlers are registered |
 | `scheduler_default` | Symfony Scheduler recurring messages, not a durable broker queue |
@@ -59,11 +59,11 @@ Messages routed to `run_control` in `config/packages/messenger.yaml`:
 
 | Group | Messages |
 |---|---|
-| Run transitions and results | `StartRun`, `ApplyCommand`, `ApplyShellCommand`, `AdvanceRun`, `CompactRun`, `LlmStepResult`, `CompactionStepResult`, `CommitSubagentProgress` |
+| Run transitions and results | `StartRun`, `ApplyCommand`, `ApplyShellCommand`, `AdvanceRun`, `CompactRun`, `LlmStepResult`, `CompactionStepResult` |
 | Session maintenance | `AttachRun`, `SelectHistoryEntry`, `RepairSession` |
 | Background work | `RequestBashBackgroundDTO`, `BackgroundChildInvocationDTO`, `DeliverBackgroundCompletionDTO` |
 | Agent communication | `AcceptSubmissionDTO`, `CompleteSubmissionDTO`, `DeliverSubmissionDTO` |
-| Deferred subagent batches | Observe child turn, deliver lifecycle, interrupt and recover lifecycle messages |
+| Deferred subagent batches | One lifecycle wake-up for child commits, call registration, deadlines, start-up and parent cancellation |
 
 Tool results and deferred completions have no YAML route; `ToolPayloadMiddleware`
 stamps them for `run_control`.
@@ -176,7 +176,7 @@ Other consumers run stock `messenger:consume <transport>`. All use
 ```mermaid
 flowchart TB
     Controller["Controller process"] -->|Starts and supervises| Consumer
-    Queue[("llm queue, or tool + agent queues")] --> Worker
+    Queue[("llm or tool queue")] --> Worker
     subgraph Consumer["One consumer OS process"]
         Worker["Messenger Worker"] --> Admission{"Capacity available?"}
         Admission -->|Yes| A["Handler Fiber A"]
@@ -201,15 +201,12 @@ flowchart TB
   filesystem/database calls or blocking extensions still stall peers in that
   consumer. Fibers are not CPU parallelism.
 - Idle receive uses cooperative broker WAIT integration: the command's own
-  worker listener waits on all of its queues at once and a stop signal cancels
+  worker listener waits on its queue and a stop signal cancels
   that wait. A Revolt timer, not `SIGALRM`, renews leases
   every five seconds while the event loop can run. Stock consumers use Messenger's
   native keepalive.
 
 ### Admission and consumer policy
-
-The shared tool consumer reads both `tool` and `agent` queues, including retained
-agent messages after a controller restart.
 
 The shared tool process sends Bash and child lifecycle metadata writes to
 `run_control` and reads scalar snapshots. It is not recycled after a fixed number of

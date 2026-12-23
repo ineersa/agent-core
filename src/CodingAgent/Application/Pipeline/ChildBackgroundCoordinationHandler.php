@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 
 use Ineersa\AgentCore\Contract\CoordinationActionValidatorInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
+use Ineersa\CodingAgent\Application\Message\DTO\ClaimParentCancellationDTO;
 use Ineersa\CodingAgent\Application\Message\DTO\MarkChildBackgroundedDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -32,14 +34,22 @@ final readonly class ChildBackgroundCoordinationHandler implements CoordinationA
         $this->deferred->markCompleted($action->lifecycleId);
     }
 
+    /** The parent transaction only records the intent. The wake-up that follows it acts on the child. */
+    #[AsMessageHandler(bus: 'agent.command.bus')]
+    public function claimParentCancellation(ClaimParentCancellationDTO $action): void
+    {
+        $this->validate($action);
+        $this->batches->claimParentCancellation($action->parentRunId);
+    }
+
     public function supports(object $action): bool
     {
-        return $action instanceof MarkChildBackgroundedDTO;
+        return $action instanceof MarkChildBackgroundedDTO || $action instanceof ClaimParentCancellationDTO || $action instanceof DeliverDeferredSubagentBatchLifecycleMessage;
     }
 
     public function validate(object $action): void
     {
-        if (!$action instanceof MarkChildBackgroundedDTO) {
+        if (!$this->supports($action)) {
             throw new \InvalidArgumentException('Unsupported child background coordination action.');
         }
         $violations = $this->validator->validate($action);

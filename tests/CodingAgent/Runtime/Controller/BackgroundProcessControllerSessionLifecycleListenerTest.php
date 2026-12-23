@@ -6,13 +6,13 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessCompletionPoller;
 use Ineersa\CodingAgent\Runtime\Controller\BackgroundProcessControllerSessionLifecycleListener;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionShutdownEvent;
 use Ineersa\CodingAgent\Session\Event\ControllerSessionStartingEvent;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -71,8 +71,7 @@ final class BackgroundProcessControllerSessionLifecycleListenerTest extends Isol
     #[Test]
     public function startingEventStopsParentAndChildAndRetainsEvidence(): void
     {
-        $registry = static::getContainer()->get(AgentArtifactRegistry::class);
-        $registry->create('parent-run', 'child-artifact', 'child-run', 'scout');
+        ChildRunFixture::create(static::getContainer(), 'parent-run', 'child-artifact', 'child-run', 'scout');
 
         $parent = $this->startAccepted('parent-run', 'parent');
         $child = $this->startAccepted('child-run', 'child');

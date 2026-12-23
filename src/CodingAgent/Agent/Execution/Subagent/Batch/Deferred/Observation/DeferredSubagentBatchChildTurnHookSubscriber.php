@@ -6,14 +6,10 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Observatio
 
 use Ineersa\AgentCore\Contract\Extension\EssentialAfterTurnHookInterface;
 use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
-use Ineersa\AgentCore\Domain\Run\RunStatus;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
-use Ineersa\CodingAgent\Application\Message\DeferredAfterTurnCoordinationDTO;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 
-/**
- * After child RunCommit: enqueue durable observation for tracked deferred batch children.
- */
+/** A committed child event wakes the invocation that runs this child. */
 final readonly class DeferredSubagentBatchChildTurnHookSubscriber implements EssentialAfterTurnHookInterface
 {
     public function __construct(
@@ -21,30 +17,10 @@ final readonly class DeferredSubagentBatchChildTurnHookSubscriber implements Ess
     ) {
     }
 
-    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context, int $predecessorSequence): array
+    public function prepareAfterTurnCommit(AfterTurnCommitHookContext $context): array
     {
-        if ([] === $context->events) {
-            return [];
-        }
+        $lifecycleId = [] === $context->events ? null : $this->childRepository->findLatestLifecycleId($context->runId);
 
-        $child = $this->childRepository->findByChildRunId($context->runId);
-        if (null === $child) {
-            return [];
-        }
-
-        if (DeferredSubagentChildLaunchStatusEnum::Failed === $child->launchStatus) {
-            return [];
-        }
-
-        $committedStatus = RunStatus::tryFrom($context->status) ?? RunStatus::Running;
-
-        return [new DeferredAfterTurnCoordinationDTO(
-            $context->runId, $predecessorSequence,
-            new ObserveDeferredSubagentBatchChildTurnMessage(
-                batchLifecycleId: $child->batchLifecycleId, batchIndex: $child->batchIndex,
-                childRunId: $context->runId, committedStatus: $committedStatus,
-                turnNo: $context->turnNo, committedEvents: $context->events,
-            ),
-        )];
+        return null === $lifecycleId ? [] : [new DeliverDeferredSubagentBatchLifecycleMessage($lifecycleId)];
     }
 }

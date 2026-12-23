@@ -30,9 +30,9 @@ services:
   # evidence capture; that must not flip the container subscriber used by the
   # explicit disabled regression. Enabled-path tests construct the subscriber
   # with writeDiagnostics=true directly.
-  Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber:
+  Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber:
     arguments:
-      $store: '@Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsStore'
+      $store: '@Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsStore'
       $modelCatalog: '@Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog'
       $logger: '@Psr\Log\LoggerInterface'
       $writeDiagnostics: false
@@ -40,7 +40,7 @@ services:
   # TEST-ONLY public alias so the disabled-path regression can fetch the real
   # wired subscriber without making the production service public.
   test.prompt_cache_diagnostics_invocation_subscriber:
-    alias: Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber
+    alias: Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber
     public: true
 
   # In-memory ExtensionApiInterface test double for extension loading tests.

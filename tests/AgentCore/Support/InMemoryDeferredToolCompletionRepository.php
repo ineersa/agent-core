@@ -20,12 +20,7 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
 
     public function registerPending(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
     {
-        return $this->store($correlation, stampReadyAt: true);
-    }
-
-    public function preparePending(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
-    {
-        return $this->store($correlation, stampReadyAt: false);
+        return $this->store($correlation);
     }
 
     public function findByRunAndToolCall(string $runId, string $toolCallId): ?DeferredToolCompletionCorrelation
@@ -107,7 +102,7 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         }
     }
 
-    private function store(DeferredToolCompletionCorrelation $correlation, bool $stampReadyAt): DeferredToolCompletionCorrelation
+    private function store(DeferredToolCompletionCorrelation $correlation): DeferredToolCompletionCorrelation
     {
         $key = $correlation->runId.'|'.$correlation->toolCallId;
         if (isset($this->byRunToolCall[$key])) {
@@ -123,7 +118,7 @@ final class InMemoryDeferredToolCompletionRepository implements DeferredToolComp
         $this->byDeferredId[$correlation->deferredId] = [
             'correlation' => $correlation,
             'status' => DeferredToolCompletionStatusEnum::Pending,
-            'readyAt' => $stampReadyAt ? new \DateTimeImmutable() : null,
+            'readyAt' => new \DateTimeImmutable(),
         ];
         $this->byRunToolCall[$key] = $correlation->deferredId;
 

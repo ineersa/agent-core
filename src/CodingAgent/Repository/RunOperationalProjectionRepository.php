@@ -77,9 +77,13 @@ final class RunOperationalProjectionRepository extends ServiceEntityRepository i
         return new RunOperationalStatusDTO(RunStatus::from($row['status']), (int) $row['last_event_sequence']);
     }
 
+    /**
+     * The rows of the session's children stay: a tool call of a running child can be redelivered before anything loads
+     * that child, and it needs to know the parent.
+     */
     public function deleteForOwnerSession(string $ownerSessionId): int
     {
-        $states = $this->findBy(['ownerSessionId' => $ownerSessionId]);
+        $states = $this->findBy(['ownerSessionId' => $ownerSessionId, 'parentRunId' => null]);
         if ([] === $states) {
             return 0;
         }

@@ -20,6 +20,7 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchChildIntentDTO;
 use Ineersa\CodingAgent\Agent\Tool\AgentCancelTool;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Symfony\AI\Agent\Toolbox\FaultTolerantToolbox;
@@ -61,9 +62,10 @@ final class AgentCancelToolTest extends IsolatedKernelTestCase
     {
         $c = self::getContainer();
         $f = new SubmissionFixture($c);
+        ChildRunFixture::registeredCall($c, $f->parent, 'resume', 2);
         $c->get(DeferredSubagentBatchRepository::class)->reserveBatch(
             $f->lifecycle.'-resume', $f->parent, 2, 'resume', 0, new \DateTimeImmutable('+1 hour'),
-            new DeferredSubagentBatchChildIntentDTO(1, $f->child, $f->artifact, 'scout', 'resume task', 'model', 'medium'),
+            new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'resume task', 'model', 'medium', resumeAfterSequence: 1),
         );
 
         $this->assertRefused($f->parent, $f->agentId, 'current branch');

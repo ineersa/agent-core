@@ -91,10 +91,10 @@ final class McpContextBuilderTest extends PerMethodIsolatedKernelTestCase
         $tools = ['bash', 'one_read'];
         $mcp = ['mode' => 'specific', 'tools' => ['one_read']];
         $definition = new AgentDefinitionDTO(name: 'test-agent', description: 'Test', tools: $tools, model: 'deepseek/deepseek-v4-flash', thinking: 'high', inheritProjectContext: false);
-        $prepared = $container->get(SubagentChildLaunchInputFactory::class)->buildPrepared($identity, $definition, $tools, $mcp, 'deepseek/deepseek-v4-flash');
-        $this->assertSame('system', $prepared->startRunInput->messages[0]->role);
-        $this->assertStringContainsString(self::HEADER."one: One service\n</mcp_servers>", $prepared->startRunInput->messages[0]->content[0]['text']);
-        $this->assertStringNotContainsString('Other service', json_encode($prepared->startRunInput->messages, \JSON_THROW_ON_ERROR));
+        $prepared = $container->get(SubagentChildLaunchInputFactory::class)->build($identity, $definition, $tools, $mcp, ['model' => 'deepseek/deepseek-v4-flash', 'reasoning' => 'high']);
+        $this->assertSame('system', $prepared->messages[0]->role);
+        $this->assertStringContainsString(self::HEADER."one: One service\n</mcp_servers>", $prepared->messages[0]->content[0]['text']);
+        $this->assertStringNotContainsString('Other service', json_encode($prepared->messages, \JSON_THROW_ON_ERROR));
     }
 
     private function builder(array $servers, ?TestLogger $logger = null, ?ToolRegistry $registry = null, ToolSurfaceModeEnum $surface = ToolSurfaceModeEnum::Cli): McpContextBuilder

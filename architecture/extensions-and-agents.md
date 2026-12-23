@@ -108,14 +108,14 @@ controller's `InProcessAgentSessionClient` does not publish runtime events.
 flowchart TD
     Parent[Parent model tool call] --> Kind{Tool name}
     Kind -->|subagent| Definition[Resolve named definition and task]
-    Kind -->|agent_resume| Existing[Resolve parent-owned child artifact]
+    Kind -->|agent_resume| Existing[Resolve parent-owned child by agent_id]
     Definition --> Policy[Model, reasoning, tools, MCP, skills, extensions]
     Existing --> Resume[Continue existing child run]
     Policy --> Create[Create distinct child session and run identity]
     Create --> Deferred[Deferred batch supervision]
     Resume --> Deferred
     Deferred --> Execute[Child runs on shared controller pools]
-    Execute --> Artifact[Persist parent-scoped handoff and metadata]
+    Execute --> Artifact[Write the handoff file and store the outcome]
     Artifact --> Settle[Settle waiting parent tool call]
     Retrieve[agent_retrieve] -->|Read only| Artifact
     Cancel[agent_cancel] -->|"Main-only: active direct child"| Stop[Request child run cancellation]
@@ -131,13 +131,11 @@ proof that the child stopped. Steering and child notices use `agent_steer` and
 | Property | Named subagent | Resume |
 |---|---|---|
 | Starting context | Agent definition, task, configured project context | Existing child's retained context plus follow-up |
-| Transport for launch tool | `agent` | `agent` |
 | Identity | New child | Existing child |
 | Role configuration | Named definition | Existing child configuration |
 | Completion | Deferred handoff | New handoff for continued child |
 
-The `agent` transport is only a routing label: the same shared tool consumer reads
-`tool` and `agent`, so launch and resume share its capacity.
+Launch and resume are ordinary `tool` calls and share that consumer's capacity.
 
 A subagent is not a Git branch or worktree operation. Filesystem isolation must be chosen
 by the implementation owner. Separate child identities alone do not prevent concurrent
@@ -163,32 +161,117 @@ sequenceDiagram
     Tool-->>RC: Deferred outcome, not final handoff
     Tool->>RC: DeferredToolCompletionRegisteredEvent sends DeliverDeferredSubagentBatchLifecycleMessage
     opt Batch has a deadline
-        Tool->>RC: InterruptDeferredSubagentBatchMessage with DelayStamp
+        Tool->>RC: The same message with DelayStamp, due at the deadline
     end
     opt backgrounded true
         Tool->>RC: BackgroundChildInvocationDTO
     end
-    loop Each child turn commit
-        Child->>RC: ObserveDeferredSubagentBatchChildTurnMessage
-        RC->>Batch: Read unseen child events, advance observation cursor
+    loop Each child commit, after its events are published
+        Child->>RC: DeliverDeferredSubagentBatchLifecycleMessage
+        RC->>Batch: Read the child's event log from the stored cursor, store the projection
         opt Parent tool call is not settled
-            RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage when progress or a terminal state needs delivery
-            RC->>RC: Progress delivery appends the parent progress card (CommitSubagentProgress)
+            RC-->>RC: Progress delivery shows the parent card a transient snapshot
         end
     end
-    alt Child terminal outcome
-        Child->>Artifact: Finalize handoff, metadata, bounded summaries
-        RC->>Batch: DeliverDeferredSubagentBatchLifecycleMessage settles batch
+    opt Parent cancellation
+        RC->>Batch: Claim the interruption in the parent's commit transaction
+        RC->>RC: DeliverDeferredSubagentBatchLifecycleMessage
+    end
+    alt Child ended before an interruption was claimed
+        RC->>Artifact: Write the invocation's handoff file
         RC->>RC: CompleteDeferredToolCall, or DeliverBackgroundCompletionDTO if backgrounded
-    else Parent cancellation or deadline
-        RC->>RC: InterruptDeferredSubagentBatchMessage
+    else Claimed cancellation, or deadline passed
+        RC->>Batch: Claim the timeout if nothing is claimed
         RC->>Child: Request cancellation
-        RC->>Batch: Persist interruption outcome
         RC->>RC: Settle deferred parent call
     end
-    Note over RC,Batch: After parent cancellation settles the call, late child turns update only the child projection (no progress, no delivery). Other settled batches ignore late child turns; an already terminal child is not updated.
-    Note over RC,Batch: On run_control worker start, RecoverDeferredSubagentBatchLifecycleMessage reconciles unfinished batches
+    Note over RC,Batch: After an interruption settles the call, later wake-ups only follow the child's log until the child stops.
 ```
+
+Launch is idempotent. Every identity derives from the parent run and tool call, the
+reservation accepts the same child again, and the child ignores a second
+`StartRun`. A redelivered call therefore continues where the first attempt died. A
+committed child event also proves the launch when the tool worker could not record it.
+
+The child keeps one database row, owned by the call that launched it. That row holds
+its `agent_id`; no file repeats it. The only files besides the child's event log are
+one immutable handoff per invocation and the parent's `lifetimes.json`, which records
+the children that the current parent lifetime launched or resumed. An `agent_resume`
+adds an invocation that names the child, its own task and the event sequence it starts
+after; the child row changes only when the child's log does. A child's current
+invocation is its latest resume that did not fail, or its launch. A resume that cannot
+reach its child therefore only marks its own invocation as failed. A child cannot be
+resumed until the result of its current invocation is sent, because that result is
+built from the child row.
+
+A resume never takes an earlier end of the child for its own. Only the latest invocation
+can write the child's row, which the write itself checks, and the reservation starts from
+the row as it is in that transaction. In the child's log, the resume counts events only
+from the one that gives the child its task. A child that is stopped before that rejects
+the task. The call then ends as cancelled with the child, and takes nothing else from it.
+
+A command can reach the child late: a continuation can still wait in the mailbox when its
+call times out or is cancelled, and a cancel can arrive after the child ended and was
+resumed. Each command therefore names the invocation it was sent for, and
+`SubagentCommandPolicy` lets it count only while that is the child's current one. A
+continuation also needs a call that was not interrupted, a cancel one that was. The
+mailbox asks the policy about continuations. A cancel takes effect on receipt, so
+`OwnerRunInitializationMiddleware` asks about it there and logs a dropped one. Cancels
+from the user or `agent_cancel` name no invocation and always count.
+
+Parent cancellation interrupts only the children whose calls still wait. A backgrounded
+child's call already has its result, so the child keeps its own deadline.
+
+The claim runs inside the transaction that commits the parent's cancel. It takes every
+foreground invocation without a sent result, also when its child has already ended, and
+reads no child log. AgentCore can still replace a result that was already sent: it keeps
+the first result that reaches a cancelling run and answers the other calls itself. The
+child then keeps its own outcome.
+
+A tool worker that passed its cancellation check earlier can still be about to reserve one. The
+reservation therefore checks in its own transaction that the parent is not cancelled
+and that the call's tool batch is still open. SQLite serializes the two transactions,
+so an invocation is either claimed by the cancel or never reserved.
+
+When the child's event log cannot be read, a call that is interrupted or past its
+deadline ends from the stored projection, and the read error is logged. Without an
+interruption the error is raised, because the log may still say that the child ended.
+
+A call whose worker died can get a result without ever registering, for example the
+ordinary cancelled result of its parent. So can a call whose registration failed. Once
+the call has a result, or is no longer part of the parent's current step, the invocation
+only records its outcome, so the child can be resumed again.
+
+A call that fails before it reaches its child marks its invocation as failed. If that
+write fails as well, the reservation is marked failed later, by the next resume of the
+child or at start-up, once the call has its result.
+
+Every trigger sends the same `DeliverDeferredSubagentBatchLifecycleMessage`: a child
+commit, the registration of the waiting call, the deadline and run_control start-up.
+It carries only the invocation id. `DeferredSubagentBatchLifecycleService::advance()`
+decides from stored facts what is due, so a repeated, early or late message is
+harmless; `/repair` calls the same method. The child's event log is the only source of
+the stored projection. Whichever is recorded first on the invocation wins, its outcome
+or an interruption. A timeout is claimed only after the child's log was read, so a child
+that ended before its deadline normally keeps its result.
+
+The path survives one fault at any point: one crash, one cancel or one timeout. For a
+crash combined with storage that cannot be read it promises only that nothing is
+silently corrupted, and that a parent cancel or `/repair` gets the user out. Do not add
+recovery for such double faults.
+
+Live progress is a transient `tool_execution.output_delta` event and is never stored.
+The final snapshot travels in the details of the tool result, so a replayed card takes
+its last state from there. A cancelled run ends with the first result and answers its
+other calls itself, without a snapshot. After a reopen such a call shows its arguments
+and "Cancelled", without the state of its child.
+
+Start-up also wakes a settled invocation whose child was not seen to end. An interrupted
+call gets its result before its child stops, and the cancel or the last wake-up can be
+lost.
+
+Queued deadlines survive a restart in the session queue. Start-up sends them again,
+because a release before this one queued them as a message that no longer exists.
 
 Recovery uses durable child event cursors and reads the unseen event-log suffix.
 Sequence allocation can leave holes, so `sequence.cursor` is not proof of a committed

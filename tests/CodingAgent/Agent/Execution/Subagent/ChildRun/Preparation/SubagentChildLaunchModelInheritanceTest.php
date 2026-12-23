@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
@@ -22,10 +23,7 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
     {
         $parentRunId = 'parent-explicit-model-reasoning';
         $this->seedParentRunStarted($parentRunId, reasoning: 'medium');
-        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
-        \assert($factory instanceof SubagentChildLaunchInputFactory);
-
-        $prepared = $factory->buildPrepared(
+        $prepared = $this->build(
             identity: $this->identity($parentRunId, 'deepseek/deepseek-v4-flash'),
             definition: $this->definition('deepseek/deepseek-v4-flash', thinking: 'high'),
             allowedTools: [],
@@ -33,18 +31,15 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             parentModel: 'openai-codex/gpt-5.6-sol',
         );
 
-        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->startRunInput->metadata?->model);
-        $this->assertSame('high', $prepared->startRunInput->metadata?->reasoning);
+        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->metadata?->model);
+        $this->assertSame('high', $prepared->metadata?->reasoning);
     }
 
     public function testMissingExplicitUsesParentSnapshot(): void
     {
         $parentRunId = 'parent-inherit-model-reasoning';
         $this->seedParentRunStarted($parentRunId, reasoning: 'medium');
-        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
-        \assert($factory instanceof SubagentChildLaunchInputFactory);
-
-        $prepared = $factory->buildPrepared(
+        $prepared = $this->build(
             identity: $this->identity($parentRunId, null),
             definition: $this->definition(null),
             allowedTools: [],
@@ -52,17 +47,14 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             parentModel: 'deepseek/deepseek-v4-flash',
         );
 
-        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->startRunInput->metadata?->model);
-        $this->assertSame('medium', $prepared->startRunInput->metadata?->reasoning);
+        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->metadata?->model);
+        $this->assertSame('medium', $prepared->metadata?->reasoning);
     }
 
     public function testMissingParentAndExplicitFailsClosed(): void
     {
-        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
-        \assert($factory instanceof SubagentChildLaunchInputFactory);
-
         $this->expectException(\RuntimeException::class);
-        $factory->buildPrepared(
+        $this->build(
             identity: $this->identity('parent-missing-model', null),
             definition: $this->definition(null),
             allowedTools: [],
@@ -79,7 +71,7 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
 
         $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
         \assert($factory instanceof SubagentChildLaunchInputFactory);
-        $prepared = $factory->buildPrepared(
+        $prepared = $this->build(
             identity: $this->identity($parentRunId, 'deepseek/deepseek-v4-flash'),
             definition: $this->definition('deepseek/deepseek-v4-flash', inheritProjectContext: true),
             allowedTools: [],
@@ -94,7 +86,7 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
         );
 
         $contexts = array_filter(
-            $prepared->startRunInput->messages,
+            $prepared->messages,
             static fn (AgentMessage $message): bool => 'agents_context' === ($message->metadata['source'] ?? null),
         );
         $this->assertCount(1, $contexts);
@@ -106,12 +98,9 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
     {
         $parentRunId = 'parent-mismatch-run';
         $this->seedParentRunStarted($parentRunId, reasoning: 'medium');
-        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
-        \assert($factory instanceof SubagentChildLaunchInputFactory);
-
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('does not match parent run');
-        $factory->buildPrepared(
+        $this->build(
             identity: $this->identity($parentRunId, 'deepseek/deepseek-v4-flash'),
             definition: $this->definition('deepseek/deepseek-v4-flash', inheritProjectContext: true),
             allowedTools: [],
@@ -130,10 +119,7 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
     {
         $parentRunId = 'parent-missing-reasoning';
         $this->seedParentRunStarted($parentRunId, reasoning: null);
-        $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
-        \assert($factory instanceof SubagentChildLaunchInputFactory);
-
-        $prepared = $factory->buildPrepared(
+        $prepared = $this->build(
             identity: $this->identity($parentRunId, null),
             definition: $this->definition(null),
             allowedTools: [],
@@ -141,9 +127,9 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
             parentModel: 'deepseek/deepseek-v4-flash',
         );
 
-        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->startRunInput->metadata?->model);
+        $this->assertSame('deepseek/deepseek-v4-flash', $prepared->metadata?->model);
         // Canonical ModelResolver product default when run_started omits reasoning.
-        $this->assertSame('medium', $prepared->startRunInput->metadata?->reasoning);
+        $this->assertSame('medium', $prepared->metadata?->reasoning);
     }
 
     public function testToolModelOverrideReplacesTheDefinitionModelAndKeepsItsLevelClampedToTheModel(): void
@@ -154,7 +140,7 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
         $definition = $this->definition('fixture/plain', thinking: 'high');
 
         $launch = $factory->resolveLaunchIdentity($definition, $parentRunId, 'deepseek/deepseek-v4-flash', 'fixture/levels');
-        $prepared = $factory->buildPrepared(
+        $prepared = $this->build(
             identity: $this->identity($parentRunId, null),
             definition: $definition,
             allowedTools: [],
@@ -165,8 +151,8 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
 
         // The definition's high is not a level of fixture/levels: it runs at the next one up.
         $this->assertSame(['model' => 'fixture/levels', 'reasoning' => 'xhigh'], $launch);
-        $this->assertSame('fixture/levels', $prepared->startRunInput->metadata?->model);
-        $this->assertSame('xhigh', $prepared->startRunInput->metadata?->reasoning);
+        $this->assertSame('fixture/levels', $prepared->metadata?->model);
+        $this->assertSame('xhigh', $prepared->metadata?->reasoning);
     }
 
     public function testToolModelOverrideWithoutLevelsFallsBackToTheParentLevelWhenTheDefinitionHasNone(): void
@@ -227,6 +213,18 @@ final class SubagentChildLaunchModelInheritanceTest extends IsolatedKernelTestCa
                 'plain' => $model(['reasoning' => false]),
             ],
         ]]]], 8, 2));
+    }
+
+    /**
+     * @param list<string>                                 $allowedTools
+     * @param array<string, mixed>                         $mcp
+     * @param array{model: string, reasoning: string}|null $launch
+     */
+    private function build(ChildRunIdentityDTO $identity, AgentDefinitionDTO $definition, array $allowedTools, array $mcp, ?string $parentModel, ?ToolLaunchContextDTO $launchContext = null, ?array $launch = null): StartRunInput
+    {
+        $factory = $this->factory();
+
+        return $factory->build($identity, $definition, $allowedTools, $mcp, $launch ?? $factory->resolveLaunchIdentity($definition, $identity->parentRunId, $parentModel), $launchContext);
     }
 
     private function factory(): SubagentChildLaunchInputFactory

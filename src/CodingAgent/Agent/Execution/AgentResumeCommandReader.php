@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Agent\Execution;
 
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
@@ -17,7 +18,13 @@ final readonly class AgentResumeCommandReader
     {
     }
 
-    public function isResumeCommand(ApplyCommand $command): bool
+    /** The one follow_up of a resume. A replayed call sends it again under the same key. */
+    public static function commandKey(string $childRunId, string $lifecycleId): string
+    {
+        return hash('sha256', $childRunId.'|agent-resume-'.$lifecycleId);
+    }
+
+    public function isResumeCommand(ApplyCommand|PendingCommand $command): bool
     {
         if (CoreCommandKind::FollowUp !== $command->kind) {
             return false;

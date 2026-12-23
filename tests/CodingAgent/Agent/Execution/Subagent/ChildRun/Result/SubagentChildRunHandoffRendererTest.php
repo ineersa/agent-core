@@ -64,7 +64,7 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
         $this->assertSame("Subagent scout cancelled by parent run.\nagent_id: otter-4821\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatParentCancelledSingleMessage('scout', 'otter-4821'));
         $this->assertSame('Subagent timed out. Response exceeds 50,000 characters. Inline handoff omitted.', $renderer->formatTimeoutResult('scout', 60, str_repeat('x', 50001), null));
         $this->assertSame("Subagent scout was cancelled.\nagent_id: otter-4821\nStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $renderer->formatChildCancelledMessage('scout', 'otter-4821'));
-        $markdown = $renderer->buildHandoffMarkdown(AgentArtifactStatusEnum::Cancelled, 'stopped', null, null, agentId: 'otter-4821', agentName: 'scout');
+        $markdown = $renderer->buildHandoffMarkdown(AgentArtifactStatusEnum::Cancelled, 'stopped', null, agentId: 'otter-4821', agentName: 'scout');
         $this->assertStringContainsString("Agent: scout\nagent_id: otter-4821\n", $markdown);
         $this->assertStringNotContainsString('Artifact', $markdown);
         $this->assertStringNotContainsString('Agent run', $markdown);
@@ -79,7 +79,6 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
             status: AgentArtifactStatusEnum::Failed,
             summary: 'Codex WebSocket request frame could not be sent.',
             failureReason: 'Codex WebSocket request frame could not be sent.',
-            needsClarification: null,
             agentId: 'otter-4821',
             agentName: 'fork',
             childPresentation: $childPresentation,
@@ -106,7 +105,6 @@ final class SubagentChildRunHandoffRendererTest extends TestCase
             status: AgentArtifactStatusEnum::Failed,
             summary: 'failed',
             failureReason: 'failed',
-            needsClarification: null,
             agentId: 'otter-4821',
             agentName: 'scout',
             childPresentation: $childPresentation,

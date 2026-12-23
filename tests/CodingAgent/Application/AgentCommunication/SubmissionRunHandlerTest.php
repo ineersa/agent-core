@@ -19,6 +19,7 @@ use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionReceiptReposito
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionRunHandler;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
@@ -116,7 +117,8 @@ final class SubmissionRunHandlerTest extends IsolatedKernelTestCase
         $f = new SubmissionFixture($c);
         $receipt = $f->prepare();
         $f->register($receipt);
-        $c->get(DeferredSubagentBatchRepository::class)->reserveBatch('later-resume', $f->parent, 1, 'resume-call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $f->child, $f->artifact, 'scout', 'new task', 'model', 'medium'));
+        ChildRunFixture::registeredCall($c, $f->parent, 'resume-call');
+        $c->get(DeferredSubagentBatchRepository::class)->reserveBatch('later-resume', $f->parent, 1, 'resume-call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'new task', 'model', 'medium', resumeAfterSequence: 1));
         $f->append($f->parent, 4, 1, 'llm_step_completed', ['assistant_message' => ['tool_calls' => [['id' => 'resume-call'], ['id' => 'steer']]]]);
         $result = $c->get(SubmissionRunHandler::class)->handle(new AcceptSubmissionDTO($f->parent, $receipt->identity), $f->parentState);
         Assert::assertSame([], $result->events);

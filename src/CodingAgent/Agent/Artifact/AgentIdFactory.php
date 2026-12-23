@@ -7,8 +7,8 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
 /**
  * Derives the model-facing `agent_id` of a child, such as `otter-4821`.
  *
- * The handle is a function of the parent run ID and the child's position in
- * that parent's append-only registry, so it is never stored. The position maps
+ * The handle is a function of the parent run ID and the child's position among
+ * that parent's children. It is stored with the child's row. The position maps
  * to `(offset + STRIDE * position) mod capacity`, a bijection because STRIDE is
  * a prime that divides neither 10000 nor the animal count. Every position below
  * capacity therefore has its own handle within one parent, finished children
@@ -54,22 +54,5 @@ final class AgentIdFactory
         $value = ($offset + self::STRIDE * $position) % $capacity;
 
         return \sprintf('%s-%04d', self::ANIMALS[intdiv($value, self::NUMBERS)], $value % self::NUMBERS);
-    }
-
-    /**
-     * Index one parent's registry entries, in registry order, by their agent_id.
-     *
-     * @param list<AgentArtifactEntryDTO> $entries
-     *
-     * @return array<string, AgentArtifactEntryDTO>
-     */
-    public function index(string $parentRunId, array $entries): array
-    {
-        $index = [];
-        foreach ($entries as $position => $entry) {
-            $index[$this->forPosition($parentRunId, $position)] = $entry;
-        }
-
-        return $index;
     }
 }

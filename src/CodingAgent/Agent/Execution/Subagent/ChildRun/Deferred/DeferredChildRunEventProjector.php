@@ -6,15 +6,18 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
+use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
-use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Execution\SubagentChildToolProgressPresentationFormatter;
 use Ineersa\CodingAgent\Extension\ChildRun\Metadata\RunStartedMetadataDTO;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 
 /**
- * Incrementally reduces committed child event summaries into a compact lifecycle projection.
+ * Incrementally reduces committed child events into a compact lifecycle projection.
+ *
+ * The status follows the same events as the replayed run state.
  */
 final class DeferredChildRunEventProjector
 {
@@ -28,16 +31,15 @@ final class DeferredChildRunEventProjector
     }
 
     /**
-     * @param list<AfterTurnCommitEventSummary> $summaries Ordered, contiguous, seq > cursor
+     * @param list<RunEvent> $events Ordered, contiguous, seq > cursor
      */
     public function apply(
         DeferredChildRunLifecycleProjectionDTO $current,
-        array $summaries,
-        ?RunStatus $committedStatus,
-        int $committedTurnNo,
+        array $events,
     ): DeferredChildRunLifecycleProjectionDTO {
         $status = $current->childStatus;
         $turnNo = $current->childTurnNo;
+        $openQuestions = $current->openQuestions;
         $lastSeq = $current->lastCommittedSeq;
         $errorMessage = $current->errorMessage;
         $assistantResultText = $current->assistantResultText;
@@ -62,29 +64,29 @@ final class DeferredChildRunEventProjector
         /** @var array<string, DeferredPendingToolCallRowDTO> $pendingById */
         $pendingById = $current->pendingToolCalls;
 
-        // A resumed child is rebound as Running before follow_up is dispatched.
-        // The first post-resume commit only queues that command, so RunState still
-        // carries the child's previous terminal status. Preserve the wake boundary
-        // until a later status-setting event proves the resumed lifecycle state.
-        $endsWithQueuedFollowUpWake = false;
-
-        foreach ($summaries as $summary) {
-            $lastSeq = $summary->seq;
-            $payload = $summary->payload;
-            $type = $summary->type;
+        foreach ($events as $event) {
+            $lastSeq = $event->seq;
+            $turnNo = max($turnNo, $event->turnNo);
+            $payload = $event->payload;
+            $type = $event->type;
 
             if (RunEventTypeEnum::AgentCommandApplied->value === $type
                 && CoreCommandKind::Cancel === ($payload['kind'] ?? null)) {
                 $status = RunStatus::Cancelling;
+                $openQuestions = 0;
                 $errorMessage = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
-            if (RunEventTypeEnum::AgentCommandQueued->value === $type
-                && CoreCommandKind::FollowUp === ($payload['kind'] ?? null)) {
-                $status = RunStatus::Running;
-                $endsWithQueuedFollowUpWake = true;
+            if (RunEventTypeEnum::AgentCommandApplied->value === $type) {
+                $kind = \is_string($payload['kind'] ?? null) ? $payload['kind'] : null;
+                if (CoreCommandKind::HumanResponse === $kind) {
+                    $openQuestions = max(0, $openQuestions - 1);
+                    $status = $openQuestions > 0 ? RunStatus::WaitingHuman : RunStatus::Running;
+                } elseif (true === AgentCommandKindEnum::fromPayload($kind)?->appendsMessage()) {
+                    $openQuestions = 0;
+                    $status = RunStatus::Running;
+                }
                 continue;
             }
 
@@ -93,7 +95,6 @@ final class DeferredChildRunEventProjector
                     $turnNo = (int) $payload['turn_no'];
                 }
                 $status = RunStatus::Running;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
@@ -104,7 +105,6 @@ final class DeferredChildRunEventProjector
                 $reasoning = $metadata->reasoning ?? $reasoning;
                 $contextWindow = $metadata->contextWindow ?? $contextWindow;
                 $status = RunStatus::Running;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
@@ -156,7 +156,6 @@ final class DeferredChildRunEventProjector
                     }
                 }
                 $status = RunStatus::Running;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
@@ -179,12 +178,7 @@ final class DeferredChildRunEventProjector
                 if (\count($recentTools) > self::MAX_RECENT_TOOLS) {
                     $recentTools = \array_slice($recentTools, -self::MAX_RECENT_TOOLS);
                 }
-                // A tool can settle after canonical cancellation was applied.
-                // Its result does not revive the cancelled operation.
-                if (RunStatus::Cancelling !== $status) {
-                    $status = RunStatus::Running;
-                }
-                $endsWithQueuedFollowUpWake = false;
+                // Never a status: a result can settle after a cancellation or beside an open question.
                 continue;
             }
 
@@ -195,24 +189,23 @@ final class DeferredChildRunEventProjector
                     ? $error['user_message']
                     : (\is_string($error['message'] ?? null) ? $error['message'] : 'LLM worker failed.');
                 $status = RunStatus::Failed;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
             if (RunEventTypeEnum::WaitingHuman->value === $type) {
+                ++$openQuestions;
                 $status = RunStatus::WaitingHuman;
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
 
             if (RunEventTypeEnum::AgentEnd->value === $type) {
                 $reason = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
+                $openQuestions = 0;
                 $status = match ($reason) {
                     'cancelled' => RunStatus::Cancelled,
                     'failed' => RunStatus::Failed,
                     default => RunStatus::Completed,
                 };
-                $endsWithQueuedFollowUpWake = false;
                 continue;
             }
         }
@@ -226,14 +219,6 @@ final class DeferredChildRunEventProjector
             $lastPending = array_values($pendingById);
             $last = $lastPending[\count($lastPending) - 1];
             $activeToolLine = $last->displayLine;
-        }
-
-        if (null !== $committedStatus) {
-            $staleTerminalBeforeFollowUpDrain = $endsWithQueuedFollowUpWake && $committedStatus->isTerminal();
-            if (!$staleTerminalBeforeFollowUpDrain) {
-                $status = $committedStatus;
-            }
-            $turnNo = $committedTurnNo;
         }
 
         return new DeferredChildRunLifecycleProjectionDTO(
@@ -259,6 +244,7 @@ final class DeferredChildRunEventProjector
             pendingToolCalls: $pendingById,
             cacheReadTokens: $cacheReadTokens,
             cacheInputTokens: $cacheInputTokens,
+            openQuestions: $openQuestions,
         );
     }
 

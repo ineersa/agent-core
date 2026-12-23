@@ -13,6 +13,7 @@ use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredS
 use Ineersa\CodingAgent\Application\AgentCommunication\SubmissionFactory;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
 use Ineersa\CodingAgent\Session\CanonicalToolInvocationReader;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\SubmissionFixture;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Assert;
@@ -30,9 +31,10 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
         Assert::assertSame($first->identity, $outcome->deferredId);
         Assert::assertEquals($first, $f->prepare());
         Assert::assertNotSame($first->identity, $f->prepare(text: 'Different guidance')->identity);
-        self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('new-resume', $f->parent, 1, 'resume-call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO(1, $f->child, $f->artifact, 'scout', 'new task', 'model', 'medium'));
+        ChildRunFixture::registeredCall(self::getContainer(), $f->parent, 'resume-call');
+        self::getContainer()->get(DeferredSubagentBatchRepository::class)->reserveBatch('new-resume', $f->parent, 1, 'resume-call', 0, new \DateTimeImmutable('+1 hour'), new DeferredSubagentBatchChildIntentDTO($f->child, $f->artifact, 'scout', 'new task', 'model', 'medium', resumeAfterSequence: 1));
         $f->append($f->parent, 4, 1, 'llm_step_completed', ['assistant_message' => ['tool_calls' => [['id' => 'resume-call'], ['id' => 'steer']]]]);
-        // Rebinding uses native lifecycle metadata, not an invented run generation.
+        // The resume is the child's current invocation; no run generation is invented.
         Assert::assertNotSame($first->identity, $f->prepare()->identity);
     }
 
@@ -42,8 +44,7 @@ final class SubmissionFactoryTest extends IsolatedKernelTestCase
         $factory = self::getContainer()->get(SubmissionFactory::class);
         // Another parent's child is not addressable here, even by its real handle.
         $foreign = new SubmissionFixture(self::getContainer());
-        $foreignAgentId = self::getContainer()->get(AgentArtifactRegistry::class)->agentIds($foreign->parent);
-        foreach (['otter-0001', ...array_values($foreignAgentId)] as $agentId) {
+        foreach (['otter-0001', $foreign->agentId] as $agentId) {
             if ($agentId === $f->agentId) {
                 continue;
             }

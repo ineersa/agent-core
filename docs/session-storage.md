@@ -148,7 +148,7 @@ Default storage is project-local:
 .hatfield/sessions/<id>/events.jsonl   # canonical conversation history
 .hatfield/sessions/<id>/messenger-queue.sqlite  # session message queue (pending work)
 .hatfield/sessions/<id>/history-index.sqlite     # derived history index
-.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events, metadata and handoffs
+.hatfield/sessions/<id>/artifacts/agents/<artifact_id>/  # child events and handoffs
 ```
 
 `sessions.path` can override the session root. Keep runtime files out of Git.
@@ -186,6 +186,11 @@ has finished.
 
 If the session changes before the request runs, Hatfield refuses the stale
 request. Run `/repair` again to check the current session.
+
+While the session waits for subagents, `/repair` cancels those that have not
+finished, also one that is still working, and says so. Their calls end as
+cancelled. Repair cannot tell a working child from a stranded one, so do not use
+it to check on a running subagent.
 
 If a parent repair stops partway through cancelling deferred children, run
 `/repair` again. It checks which children still need attention, keeps completed

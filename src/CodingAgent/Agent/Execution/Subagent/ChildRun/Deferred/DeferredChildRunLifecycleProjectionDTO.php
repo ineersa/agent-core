@@ -78,6 +78,9 @@ final readonly class DeferredChildRunLifecycleProjectionDTO
         // rewinding the operational cursor, which is also the resume boundary.
         #[Assert\GreaterThanOrEqual(0)]
         public ?int $cacheInputTokens = null,
+        // Parallel tool calls can each wait for an answer. The child runs again after the last one.
+        #[Assert\GreaterThanOrEqual(0)]
+        public int $openQuestions = 0,
     ) {
         $model = trim($model);
         $reasoning = trim($reasoning);

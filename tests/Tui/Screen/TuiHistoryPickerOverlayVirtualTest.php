@@ -65,6 +65,7 @@ use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\OpenAIChatGPT\MessageItem;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Stamp\HandledStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
@@ -392,6 +393,7 @@ final class TuiHistoryPickerOverlayVirtualTest extends IsolatedKernelTestCase
             $container->get(SessionBootstrapProducer::class),
             $container->get(RunLockManager::class),
             $container->get(ApplicationDbTransactionInterface::class),
+            $container->get(ClockInterface::class),
         ));
     }
 

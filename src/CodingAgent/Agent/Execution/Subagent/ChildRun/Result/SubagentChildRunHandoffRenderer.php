@@ -18,7 +18,6 @@ final class SubagentChildRunHandoffRenderer
         AgentArtifactStatusEnum $status,
         ?string $summary,
         ?string $failureReason,
-        ?string $needsClarification,
         ?string $agentId = null,
         ?string $agentName = null,
         ?RunPresentationDTO $childPresentation = null,
@@ -38,7 +37,6 @@ final class SubagentChildRunHandoffRenderer
                 agentName: $agentName,
                 summary: $summary,
                 failureReason: $failureReason,
-                needsClarification: $needsClarification,
                 childPresentation: $childPresentation,
             );
         }
@@ -63,13 +61,6 @@ final class SubagentChildRunHandoffRenderer
             $lines[] = $failureReason;
         }
 
-        if (null !== $needsClarification) {
-            $lines[] = '';
-            $lines[] = '## Needs clarification';
-            $lines[] = '';
-            $lines[] = $needsClarification;
-        }
-
         return implode("\n", $lines)."\n";
     }
 
@@ -81,12 +72,12 @@ final class SubagentChildRunHandoffRenderer
             null === $agentId ? '' : "\nUse agent_retrieve (metadata/events/history) for partial child details.");
     }
 
-    public function formatChildCancelledMessage(string $displayName, string $agentId): string
+    public function formatChildCancelledMessage(string $displayName, ?string $agentId): string
     {
         return \sprintf("Subagent %s was cancelled.\n%sStatus: cancelled\nUse agent_retrieve (metadata/events/history) for partial child details.", $displayName, $this->agentIdLine($agentId));
     }
 
-    public function formatCompletedResult(string $displayName, string $agentId, string $model, string $reasoning, string $finalMessages): string
+    public function formatCompletedResult(string $displayName, ?string $agentId, string $model, string $reasoning, string $finalMessages): string
     {
         $text = \sprintf(
             "Subagent %s completed.\n%s%s\n\nHandoff:\n\n%s",
@@ -99,7 +90,7 @@ final class SubagentChildRunHandoffRenderer
         return $this->limitInlineHandoff($text, $agentId, 'completed', $this->modelLine($model, $reasoning));
     }
 
-    public function formatFailedResult(string $displayName, string $agentId, string $model, string $reasoning, string $errorMsg): string
+    public function formatFailedResult(string $displayName, ?string $agentId, string $model, string $reasoning, string $errorMsg): string
     {
         $text = \sprintf("Subagent %s failed: %s\n%s%s",
             $displayName, $errorMsg, $this->agentIdLine($agentId), $this->modelLine($model, $reasoning));
@@ -174,7 +165,6 @@ MD;
         ?string $agentName,
         ?string $summary,
         ?string $failureReason,
-        ?string $needsClarification,
         ?RunPresentationDTO $childPresentation,
     ): string {
         // Session 37: durable child state existed after Codex WebSocket send failure,
@@ -192,7 +182,7 @@ Status: failed
 ## Failure reason
 
 {failure_text}
-{needs_clarification_block}{partial_context_block}{retrieval_hint}
+{partial_context_block}{retrieval_hint}
 MD;
 
         $resultText = null !== $summary ? trim($summary) : '';
@@ -204,11 +194,6 @@ MD;
             $resultText = $failureText;
         }
 
-        $needsBlock = '';
-        if (null !== $needsClarification && '' !== trim($needsClarification)) {
-            $needsBlock = "\n## Needs clarification\n\n".trim($needsClarification)."\n";
-        }
-
         return $this->renderTerminalHandoffMarkdown(
             template: $template,
             agentId: $agentId,
@@ -218,7 +203,6 @@ MD;
             extraReplacements: [
                 '{result_text}' => $resultText,
                 '{failure_text}' => $failureText,
-                '{needs_clarification_block}' => $needsBlock,
             ],
         );
     }

@@ -43,10 +43,10 @@ final class SubagentChildExtensionMetadataTest extends IsolatedKernelTestCase
 
             public function __invoke(array $arguments): mixed
             {
-                return $this->factory->buildPrepared(
+                return $this->factory->build(
                     identity: new ChildRunIdentityDTO('parent-missing', 'child-missing', 'agent_missing', 'scout', 'task'),
                     definition: new AgentDefinitionDTO(name: 'scout', description: 'd', tools: ['read'], model: 'llama_cpp_test/test', extensions: ['MissingExtension'], inheritProjectContext: false, instructions: 'work'),
-                    allowedTools: ['read'], mcp: ['mode' => 'none', 'tools' => []], parentModel: 'llama_cpp_test/test',
+                    allowedTools: ['read'], mcp: ['mode' => 'none', 'tools' => []], launch: ['model' => 'llama_cpp_test/test', 'reasoning' => 'medium'],
                 );
             }
         };
@@ -71,7 +71,7 @@ final class SubagentChildExtensionMetadataTest extends IsolatedKernelTestCase
         $factory = self::getContainer()->get(SubagentChildLaunchInputFactory::class);
         \assert($factory instanceof SubagentChildLaunchInputFactory);
 
-        $prepared = $factory->buildPrepared(
+        $prepared = $factory->build(
             identity: new ChildRunIdentityDTO(
                 parentRunId: 'parent-ext-1',
                 childRunId: 'child-ext-1',
@@ -88,10 +88,10 @@ final class SubagentChildExtensionMetadataTest extends IsolatedKernelTestCase
                 instructions: 'do work'),
             allowedTools: ['read'],
             mcp: ['mode' => 'none', 'tools' => []],
-            parentModel: 'llama_cpp_test/test',
+            launch: ['model' => 'llama_cpp_test/test', 'reasoning' => 'medium'],
         );
 
-        $extensions = $prepared->startRunInput->metadata?->extensions;
+        $extensions = $prepared->metadata?->extensions;
         $this->assertIsArray($extensions);
         $this->assertSame([SafeGuardExtension::class], $extensions);
         $this->assertNotContains(ObservationalMemoryExtension::class, $extensions);

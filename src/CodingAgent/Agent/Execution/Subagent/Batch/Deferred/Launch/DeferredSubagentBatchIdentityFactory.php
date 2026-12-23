@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
+use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -22,11 +23,21 @@ final class DeferredSubagentBatchIdentityFactory
     }
 
     /**
+     * An invocation has one handoff, that of its recorded outcome. One written for an outcome that a parent cancel then
+     * replaced keeps its own id, and nothing refers to it.
+     */
+    public function handoffId(string $lifecycleId, AgentArtifactStatusEnum $outcome): string
+    {
+        return Uuid::v5(Uuid::fromString(Uuid::NAMESPACE_URL), $lifecycleId.'|'.$outcome->value)->toRfc4122();
+    }
+
+    /**
      * @return array{childRunId: string, artifactId: string}
      */
-    public function childIdentity(string $parentRunId, string $parentToolCallId, int $batchIndex): array
+    public function childIdentity(string $parentRunId, string $parentToolCallId): array
     {
-        $name = $parentRunId.'|'.$parentToolCallId.'|'.$batchIndex;
+        // The suffix is part of every stored child identity.
+        $name = $parentRunId.'|'.$parentToolCallId.'|1';
         $childRunId = Uuid::v5(Uuid::fromString(self::CHILD_NAMESPACE), $name)->toRfc4122();
         $artifactId = 'agent_'.substr(hash('sha256', $name.'|artifact'), 0, 16);
 

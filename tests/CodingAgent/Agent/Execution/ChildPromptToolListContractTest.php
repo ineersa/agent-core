@@ -16,7 +16,6 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Agent\ChildExtensionSelectionService;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionCatalog;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
@@ -24,7 +23,6 @@ use Ineersa\CodingAgent\Agent\Execution\AgentMcpToolsResolver;
 use Ineersa\CodingAgent\Agent\Execution\AgentPromptBuilder;
 use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\RunStartedMetadataReader;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Result\SubagentChildRunArtifactFinalizer;
 use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Config\AgentsConfig;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -43,9 +41,9 @@ use Ineersa\CodingAgent\Mcp\Tool\McpToolRegistrar;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Skills\SkillsContextBuilder;
 use Ineersa\CodingAgent\SystemPrompt\SystemPromptBuilder;
+use Ineersa\CodingAgent\Tests\Agent\Execution\Support\DeferredSubagentBatchLaunchServiceFactory;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PipelineCapturingAgentRunner;
 use Ineersa\CodingAgent\Tests\Agent\Execution\Support\PromptContractTestSupport;
-use Ineersa\CodingAgent\Tests\Agent\Execution\Support\SubagentExecutionServiceFactory;
 use Ineersa\CodingAgent\Tests\Support\Mcp\TestMcpConfigLoaderFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
@@ -110,7 +108,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
         $eventStore = new InMemoryEventStore();
         $runner = PipelineCapturingAgentRunner::create($eventStore);
         $metadata = new RunStartedMetadataReader($eventStore, AttributeSerializerValidatorTestFactory::denormalizer());
-        $service = SubagentExecutionServiceFactory::build([
+        $service = DeferredSubagentBatchLaunchServiceFactory::build([
             'catalog' => new AgentDefinitionCatalog([new AgentDefinitionDTO(name: 'lister', description: 'Lister', tools: $tools, instructions: 'List.')]),
             'policyResolver' => new AgentToolPolicyResolver($registry, new AgentMcpToolsResolver($store, $loader), new AgentsConfig()),
             'toolFilters' => $filters,
@@ -122,7 +120,6 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'eventStore' => $eventStore,
             'metadataReader' => $metadata,
             'relationshipReader' => StubRunRelationshipReader::topLevel(self::PARENT),
-            'childRunDirectory' => $container->get(AgentChildRunDirectory::class),
             'contextAccessor' => $container->get(StackToolExecutionContextAccessor::class),
             'logger' => $container->get('logger'),
             'agentsConfig' => new AgentsConfig(subagentToolTimeoutSeconds: 2),
@@ -132,7 +129,6 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             'hatfieldToolsContext' => $container->get(HatfieldToolsContextBuilder::class),
             'scratch' => $container->get(SessionScratchDirectory::class),
             'batchRepository' => $container->get(DeferredSubagentBatchRepository::class),
-            'artifactFinalizer' => $container->get(SubagentChildRunArtifactFinalizer::class),
             'childExtensionSelection' => $container->get(ChildExtensionSelectionService::class),
             'toolRegistry' => $registry,
         ], new ExecuteToolCall(self::PARENT, 1, 'list-step', 1, hash('sha256', 'list'), 'list-call', 'subagent', ['agent' => 'lister', 'task' => 'List tools'], 0, parentModel: 'test-model'));
@@ -140,7 +136,7 @@ final class ChildPromptToolListContractTest extends PerMethodIsolatedKernelTestC
             runId: self::PARENT, turnNo: 1, toolCallId: 'list-call', toolName: 'subagent',
             cancellationToken: new NullCancellationToken(), timeoutSeconds: 120, orderIndex: 0, parentModel: 'test-model',
             launchContext: new ToolLaunchContextDTO(producingRunId: self::PARENT, producingTurnNo: 1, producingModel: 'test-model', agentsContext: ''),
-        ), static fn () => $service->execute(self::PARENT, 'lister', 'List tools'));
+        ), static fn () => $service->launch('lister', 'List tools'));
 
         $child = $runner->lastStartInput?->runId;
         $this->assertNotNull($child);

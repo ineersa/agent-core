@@ -4,20 +4,13 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\CLI\Session;
 
-use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
 use Ineersa\AgentCore\Domain\Model\ResolvedModel;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ProviderRequestPreparedEvent;
-use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\PreparedEventStoreSeeder;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
-use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
-use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunEventStoreFactory;
-use Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber;
-use Ineersa\CodingAgent\Agent\Diagnostics\PromptCacheDiagnosticsStore;
-use Ineersa\CodingAgent\Agent\Diagnostics\SessionPromptCacheInspectionService;
 use Ineersa\CodingAgent\CLI\Session\SessionCacheInspectCommand;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\AiModelDefinition;
@@ -28,10 +21,13 @@ use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 use Ineersa\CodingAgent\Entity\HatfieldSession;
-use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
+use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsInvocationSubscriber;
+use Ineersa\CodingAgent\Session\Diagnostics\PromptCacheDiagnosticsStore;
+use Ineersa\CodingAgent\Session\Diagnostics\SessionPromptCacheInspectionService;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Session\SessionRunEventStore;
+use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use PHPUnit\Framework\Attributes\Test;
@@ -46,16 +42,6 @@ use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
-use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
-use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
-use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
-use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
-use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
-use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
-use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
-use Symfony\Component\Serializer\Serializer;
-use Symfony\Component\Validator\ValidatorBuilder;
 
 /**
  * Thesis A: opt-in diagnostics subscriber sees final prepared MessageBag/tools, writes parent/child
@@ -77,8 +63,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         }
 
         $hatfieldSessionStore = $this->sessionStoreForCwd($projectDir);
-        $registry = $this->artifactRegistry($hatfieldSessionStore);
-        $childDirectory = new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class), $registry);
+        $childDirectory = new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class));
         $diagStore = static::getContainer()->get(PromptCacheDiagnosticsStore::class);
         $dispatcher = new EventDispatcher();
         $dispatcher->addSubscriber(static::getContainer()->get('test.prompt_cache_diagnostics_invocation_subscriber'));
@@ -86,8 +71,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $this->dispatchPreparedRequest($dispatcher, $sessionId, 1, 'parent-step', 'openai-codex/gpt-5.6', 'openai-codex', 'system', 'secret', 'read', null);
         $childRunId = '0194eeee-aaaa-7bbb-8ccc-dddddddddddd';
         $artifactId = 'disabled-child';
-        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout');
-        $childDirectory->register($entry);
+        ChildRunFixture::create(static::getContainer(), $sessionId, $artifactId, $childRunId, 'scout');
         $this->dispatchPreparedRequest($dispatcher, $childRunId, 1, 'child-step', 'deepseek/deepseek-v4-flash', 'deepseek', 'system', 'secret', 'read', null);
 
         $this->assertSame([], $diagStore->readForRun($sessionId));
@@ -108,9 +92,8 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         }
 
         $hatfieldSessionStore = $this->sessionStoreForCwd($projectDir);
-        $registry = $this->artifactRegistry($hatfieldSessionStore);
-        $childDirectory = new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class), $registry);
-        $diagStore = $this->diagStore($hatfieldSessionStore, $registry, $childDirectory);
+        $childDirectory = new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class));
+        $diagStore = $this->diagStore($hatfieldSessionStore, $childDirectory);
         $catalog = new HatfieldModelCatalog(new AiConfig(
             providers: [
                 'openai-codex' => new AiProviderConfig(
@@ -177,16 +160,14 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
         $childRunId = '0194ffff-aaaa-7bbb-8ccc-dddddddddddd';
         $artifactId = 'scout-1';
-        $entry = $registry->create($sessionId, $artifactId, $childRunId, 'scout');
-        $childDirectory->register($entry);
+        ChildRunFixture::create(static::getContainer(), $sessionId, $artifactId, $childRunId, 'scout');
         $this->dispatchPreparedRequest($dispatcher, $childRunId, 1, 'child-step-1', 'deepseek/deepseek-v4-flash', 'deepseek', 'child system', 'child-secret-SHOULD-NOT-PRINT', 'read', null);
         $childRecords = $diagStore->readForRun($childRunId);
         $this->assertCount(1, $childRecords);
         $this->assertStringNotContainsString('child-secret-SHOULD-NOT-PRINT', json_encode($childRecords, \JSON_THROW_ON_ERROR));
 
-        $childStore = $this->childEventStoreFactory($hatfieldSessionStore)->create($sessionId, $childRunId, $artifactId);
-        PreparedEventStoreSeeder::append($childStore, RunEvent::forAppend($childRunId, 0, 'run_started', ['metadata' => ['model' => 'deepseek/deepseek-v4-flash']]));
-        PreparedEventStoreSeeder::append($childStore, RunEvent::forAppend($childRunId, 1, 'llm_step_completed', [
+        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRunId, 0, 'run_started', ['metadata' => ['model' => 'deepseek/deepseek-v4-flash']]));
+        PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($childRunId, 1, 'llm_step_completed', [
             'step_id' => 'child-step-1',
             'usage' => ['input_tokens' => 80, 'output_tokens' => 8, 'cache_read_tokens' => 60, 'cost' => 0.02],
         ]));
@@ -194,8 +175,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $service = new SessionPromptCacheInspectionService(
             $hatfieldSessionStore,
             $eventStore,
-            $registry,
-            $this->childEventStoreFactory($hatfieldSessionStore),
+            static::getContainer()->get(DeferredSubagentChildRepository::class),
             $diagStore,
             new TestLogger(),
         );
@@ -230,7 +210,6 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $sessionId = $this->seedSessionRow($projectDir);
         $hatfieldSessionStore = $this->sessionStoreForCwd($projectDir);
         $eventStore = $this->eventStore($hatfieldSessionStore);
-        $registry = $this->artifactRegistry($hatfieldSessionStore);
         PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($sessionId, 1, 'llm_step_completed', [
             'step_id' => 'usage-only-step',
             'usage' => ['input_tokens' => 10, 'output_tokens' => 1, 'cost' => 0.01],
@@ -239,9 +218,8 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $service = new SessionPromptCacheInspectionService(
             $hatfieldSessionStore,
             $eventStore,
-            $registry,
-            $this->childEventStoreFactory($hatfieldSessionStore),
-            $this->diagStore($hatfieldSessionStore, $registry),
+            static::getContainer()->get(DeferredSubagentChildRepository::class),
+            $this->diagStore($hatfieldSessionStore),
             new TestLogger(),
         );
         $tester = new CommandTester(new SessionCacheInspectCommand($service));
@@ -261,13 +239,11 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $projectDir = getcwd();
         $this->assertNotFalse($projectDir);
         $hatfieldSessionStore = $this->sessionStoreForCwd($projectDir);
-        $registry = $this->artifactRegistry($hatfieldSessionStore);
         $service = new SessionPromptCacheInspectionService(
             $hatfieldSessionStore,
             $this->eventStore($hatfieldSessionStore),
-            $registry,
-            $this->childEventStoreFactory($hatfieldSessionStore),
-            $this->diagStore($hatfieldSessionStore, $registry),
+            static::getContainer()->get(DeferredSubagentChildRepository::class),
+            $this->diagStore($hatfieldSessionStore),
             new TestLogger(),
         );
         $tester = new CommandTester(new SessionCacheInspectCommand($service));
@@ -290,9 +266,8 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
         $hatfieldSessionStore = $this->sessionStoreForCwd($projectDir);
         $eventStore = $this->eventStore($hatfieldSessionStore);
-        $registry = $this->artifactRegistry($hatfieldSessionStore);
         $pathResolver = new SessionAgentArtifactPathResolver($hatfieldSessionStore);
-        $diagStore = $this->diagStore($hatfieldSessionStore, $registry);
+        $diagStore = $this->diagStore($hatfieldSessionStore);
 
         PreparedEventStoreSeeder::append($eventStore, RunEvent::forAppend($sessionId, 1, 'llm_step_completed', [
             'step_id' => 'parent-step',
@@ -301,15 +276,15 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
         $childRunId = '0194aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee';
         $artifactId = 'corrupt-child';
-        $registry->create($sessionId, $artifactId, $childRunId, 'scout');
+        ChildRunFixture::create(static::getContainer(), $sessionId, $artifactId, $childRunId, 'scout');
+        mkdir(\dirname($pathResolver->eventsPath($sessionId, $artifactId)), recursive: true);
         file_put_contents($pathResolver->eventsPath($sessionId, $artifactId), "{not-json\n");
 
         $logger = new TestLogger();
         $service = new SessionPromptCacheInspectionService(
             $hatfieldSessionStore,
             $eventStore,
-            $registry,
-            $this->childEventStoreFactory($hatfieldSessionStore),
+            static::getContainer()->get(DeferredSubagentChildRepository::class),
             $diagStore,
             $logger,
         );
@@ -393,50 +368,16 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
 
     private function eventStore(HatfieldSessionStore $sessionStore): SessionRunEventStore
     {
-        return new SessionRunEventStore(
-            hatfieldSessionStore: $sessionStore,
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore()),
-            logger: new TestLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory());
-    }
-
-    private function artifactRegistry(HatfieldSessionStore $sessionStore): AgentArtifactRegistry
-    {
-        $serializer = new Serializer(
-            [new DateTimeNormalizer(), new BackedEnumNormalizer(), new ObjectNormalizer(classMetadataFactory: new ClassMetadataFactory(new AttributeLoader()), nameConverter: new MetadataAwareNameConverter(new ClassMetadataFactory(new AttributeLoader()), new CamelCaseToSnakeCaseNameConverter()))],
-            [new JsonEncoder()],
-        );
-
-        return new AgentArtifactRegistry(
-            pathResolver: new SessionAgentArtifactPathResolver($sessionStore),
-            serializer: $serializer,
-            validator: (new ValidatorBuilder())->enableAttributeMapping()->getValidator(),
-            lockFactory: new LockFactory(new FlockStore()),
-        );
-    }
-
-    private function childEventStoreFactory(HatfieldSessionStore $sessionStore): AgentChildRunEventStoreFactory
-    {
-        return new AgentChildRunEventStoreFactory(
-            pathResolver: new SessionAgentArtifactPathResolver($sessionStore),
-            eventPayloadNormalizer: new EventPayloadNormalizer(),
-            lockFactory: new LockFactory(new FlockStore()),
-            logger: new TestLogger(),
-            sequenceAllocator: new FileRunSequenceAllocator(),
-            presentations: HistoryEventStoreFactory::presentationFactory(),
-            readLocks: new RunLockManager(new LockFactory(new FlockStore()), lockKeyPrefix: 'hatfield-run-'));
+        return HistoryEventStoreFactory::create($sessionStore, logger: new TestLogger(), children: new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class)));
     }
 
     private function diagStore(
         HatfieldSessionStore $sessionStore,
-        AgentArtifactRegistry $registry,
         ?AgentChildRunDirectory $childDirectory = null,
     ): PromptCacheDiagnosticsStore {
         return new PromptCacheDiagnosticsStore(
             $sessionStore,
-            $childDirectory ?? new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class), $registry),
+            $childDirectory ?? new AgentChildRunDirectory(static::getContainer()->get(DeferredSubagentChildRepository::class)),
             new SessionAgentArtifactPathResolver($sessionStore),
             new TestLogger(),
         );

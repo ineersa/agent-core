@@ -63,7 +63,7 @@ final class PreparedEventStoreSeeder
             $store->appendTransition($events, $predecessor);
             $pending = $store->verifiedPendingTransition($runId);
         } else {
-            $pending = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId, [], $predecessor);
+            $pending = new VerifiedTransitionDTO(Uuid::v7()->toRfc4122(), $runId);
         }
         $plan = $container->get(TransitionPlanFactory::class)->create($runId, $pending, [], $actions);
         $container->get(LocalMetadataCoordinator::class)->apply($plan, static fn () => null);

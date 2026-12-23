@@ -4,136 +4,102 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch;
 
-use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Application\Tool\ToolContext;
+use Ineersa\AgentCore\Contract\Tool\ToolCallException;
+use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
+use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionCatalog;
+use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
+use Ineersa\CodingAgent\Agent\Execution\AgentDepthGuard;
+use Ineersa\CodingAgent\Agent\Execution\AgentToolPolicyResolver;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\PreparedAgentChildRunDTO;
-use Ineersa\CodingAgent\Agent\Execution\ChildRun\Lifecycle\ChildRunArtifactLifecycleService;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentBatchProjectionDTO;
-use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Projection\DeferredSubagentChildProjectionDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
-use Ineersa\CodingAgent\Agent\Execution\SubagentLaunchPreparationService;
+use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
 
 /**
- * Builds one-child launch plans and prepares their pending native work.
+ * Launch admission, the child's reserved identity, and its start input.
  */
-final class DeferredSubagentBatchPreparationService
+final readonly class DeferredSubagentBatchPreparationService
 {
     public function __construct(
-        private readonly RunOperationalStatusReaderInterface $statuses,
-        private readonly SubagentLaunchPreparationService $launchPreparation,
-        private readonly DeferredSubagentBatchIdentityFactory $identityFactory,
-        private readonly ChildRunArtifactLifecycleService $artifactLifecycle,
-        private readonly SubagentChildLaunchInputFactory $subagentLaunchInputFactory,
+        private RunRelationshipReaderInterface $relationshipReader,
+        private AgentDepthGuard $depthGuard,
+        private AgentDefinitionCatalog $catalog,
+        private AgentToolPolicyResolver $policyResolver,
+        private DeferredSubagentBatchIdentityFactory $identityFactory,
+        private SubagentChildLaunchInputFactory $launchInputFactory,
     ) {
     }
 
-    public function buildLaunchPlan(
-        string $parentRunId,
-        string $toolCallId,
+    public function requireLaunchableDefinition(string $parentRunId, string $agentName): AgentDefinitionDTO
+    {
+        try {
+            $this->relationshipReader->requireKnownTopLevel($parentRunId);
+        } catch (\RuntimeException $e) {
+            throw new ToolCallException($e->getMessage(), retryable: false);
+        }
+
+        $blockReason = $this->depthGuard->checkLaunchAllowed();
+        if (null !== $blockReason) {
+            throw new ToolCallException($blockReason, retryable: false);
+        }
+
+        try {
+            return $this->catalog->require($agentName);
+        } catch (\RuntimeException $e) {
+            throw new ToolCallException(\sprintf('Agent "%s" is not available: %s', $agentName, $e->getMessage()), retryable: false);
+        }
+    }
+
+    public function childIntent(
+        ToolContext $context,
+        AgentDefinitionDTO $definition,
         string $agentName,
         string $task,
-        ?string $parentModel = null,
-        ?ToolLaunchContextDTO $launchContext = null,
-        ?string $modelOverride = null,
-        ?string $reasoningOverride = null,
-        ?DeferredSubagentChildProjectionDTO $reservedChild = null,
-    ): DeferredSubagentBatchLaunchPlanDTO {
-        $this->launchPreparation->assertDepthAllowed($parentRunId);
+        ?string $modelOverride,
+        ?string $reasoningOverride,
+        ?DeferredSubagentChildProjectionDTO $reservedChild,
+    ): DeferredSubagentBatchChildIntentDTO {
+        $ids = $this->identityFactory->childIdentity($context->runId(), $context->toolCallId());
 
-        $lifecycleId = $this->identityFactory->batchLifecycleId($parentRunId, $toolCallId);
-        $taskText = trim($task);
-        $agentName = trim($agentName);
-        $definition = $this->launchPreparation->requireForegroundDefinition($agentName);
-        $ids = $this->identityFactory->childIdentity($parentRunId, $toolCallId, 1);
         // A redelivered invocation keeps the identity it reserved: resolving again
         // could clamp against a catalog that changed since.
         $launch = null !== $reservedChild
             ? ['model' => $reservedChild->launchModel, 'reasoning' => $reservedChild->launchReasoning]
-            : $this->subagentLaunchInputFactory->resolveLaunchIdentity(
+            : $this->launchInputFactory->resolveLaunchIdentity(
                 $definition,
-                $parentRunId,
-                $parentModel,
+                $context->runId(),
+                $context->parentModel(),
                 $modelOverride,
                 $reasoningOverride,
             );
-        $childIntent = new DeferredSubagentBatchChildIntentDTO(
-            batchIndex: 1,
+
+        return new DeferredSubagentBatchChildIntentDTO(
             childRunId: $ids['childRunId'],
             artifactId: $ids['artifactId'],
             agentName: $agentName,
-            task: $taskText,
+            task: $task,
             launchModel: $launch['model'],
             launchReasoning: $launch['reasoning'],
         );
-        $identity = new ChildRunIdentityDTO(
-            parentRunId: $parentRunId,
-            childRunId: $ids['childRunId'],
-            artifactId: $ids['artifactId'],
-            displayName: $agentName,
-            taskSummary: $taskText,
-            batchIndex: 1,
-        );
-
-        return new DeferredSubagentBatchLaunchPlanDTO(
-            lifecycleId: $lifecycleId,
-            childIntent: $childIntent,
-            definition: $definition,
-            identity: $identity,
-            parentModel: $parentModel,
-            launchContext: $launchContext,
-        );
     }
 
-    /**
-     * @throws DeferredSubagentBatchPreparationFailure
-     */
-    public function preparePendingChild(
-        string $parentRunId,
-        DeferredSubagentBatchProjectionDTO $projection,
-        DeferredSubagentBatchLaunchPlanDTO $plan,
-    ): ?PreparedAgentChildRunDTO {
-        $intent = $plan->childIntent;
-        if (DeferredSubagentChildLaunchStatusEnum::Reserved !== $projection->child()->launchStatus) {
-            return null;
-        }
+    public function startInput(
+        ChildRunIdentityDTO $identity,
+        AgentDefinitionDTO $definition,
+        DeferredSubagentBatchChildIntentDTO $intent,
+        ?ToolLaunchContextDTO $launchContext,
+    ): StartRunInput {
+        $policy = $this->policyResolver->resolve($definition, $identity->parentRunId);
 
-        if (null !== $this->statuses->findOperationalStatus($intent->childRunId)) {
-            return null;
-        }
-
-        $identity = $plan->identity;
-        $definition = $plan->definition ?? throw new \LogicException('Subagent launch requires a definition.');
-        try {
-            $this->launchPreparation->reserveIdentity($identity);
-            $prepared = $this->launchPreparation->prepareFromDefinition(
-                $parentRunId,
-                $definition,
-                $intent->agentName,
-                $intent->task,
-                $identity->artifactId,
-                $identity->childRunId,
-                skipReservation: true,
-                identityTemplate: $identity,
-                parentModel: $plan->parentModel,
-                launchContext: $plan->launchContext,
-                launch: ['model' => $intent->launchModel, 'reasoning' => $intent->launchReasoning],
-            );
-            $this->artifactLifecycle->ensureReservedPending($identity);
-
-            return $prepared;
-        } catch (\Throwable $e) {
-            throw new DeferredSubagentBatchPreparationFailure($e);
-        }
-    }
-
-    public function isLaunched(
-        string $parentRunId,
-        DeferredSubagentBatchProjectionDTO $projection,
-        DeferredSubagentBatchLaunchPlanDTO $plan,
-        ?PreparedAgentChildRunDTO $prepared,
-    ): bool {
-        return null !== $prepared || null !== $this->statuses->findOperationalStatus($plan->childIntent->childRunId);
+        return $this->launchInputFactory->build(
+            $identity,
+            $definition,
+            $policy['tools'],
+            $policy['mcp'],
+            ['model' => $intent->launchModel, 'reasoning' => $intent->launchReasoning],
+            $launchContext,
+        );
     }
 }
