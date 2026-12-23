@@ -158,9 +158,10 @@ final class ReadFileTool implements HatfieldToolProviderInterface
      */
     private function readSelectedContent(string $resolvedPath, ?int $offset, ?int $limit): \Generator
     {
+        error_clear_last();
         $handle = @fopen($resolvedPath, 'rb');
         if (false === $handle) {
-            throw new ToolCallException(\sprintf('Failed to read file "%s".', $resolvedPath), retryable: true, hint: 'Check file permissions and disk health.');
+            throw new ToolCallException(rtrim(\sprintf('Failed to read file "%s": %s', $resolvedPath, error_get_last()['message'] ?? ''), ': '), retryable: true, hint: 'Check file permissions and disk health.');
         }
 
         try {

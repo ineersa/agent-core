@@ -273,8 +273,9 @@ final class SessionResourceSamplerTask
             throw new \RuntimeException('DogStatsD socket unavailable.');
         }
         try {
+            error_clear_last();
             if (!stream_set_blocking($socket, false) || @fwrite($socket, $payload) !== \strlen($payload)) {
-                throw new \RuntimeException('DogStatsD datagram not sent.');
+                throw new \RuntimeException(rtrim('DogStatsD datagram not sent: '.(error_get_last()['message'] ?? ''), ': '));
             }
         } finally {
             fclose($socket);

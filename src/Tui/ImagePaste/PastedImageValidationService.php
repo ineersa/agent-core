@@ -45,9 +45,10 @@ final class PastedImageValidationService
             throw new \RuntimeException(\sprintf('Pasted image exceeds maximum size of %d bytes (actual: %d).', $this->imageConfig->maxBytes, $fileSize));
         }
 
+        error_clear_last();
         $fh = @fopen($path, 'rb');
         if (false === $fh) {
-            throw new \RuntimeException('Failed to open pasted image for validation.');
+            throw new \RuntimeException(rtrim('Failed to open pasted image for validation: '.(error_get_last()['message'] ?? ''), ': '));
         }
 
         $headerBytes = @fread($fh, 8192);
@@ -82,8 +83,18 @@ final class PastedImageValidationService
 
     public function isSupportedImageFile(string $path): bool
     {
+        error_clear_last();
         $header = @file_get_contents($path, false, null, 0, 8192);
-        if (false === $header || '' === $header) {
+        if (false === $header) {
+            $this->logger->warning('Pasted path could not be checked for an image', [
+                'component' => 'PastedImageValidationService',
+                'event_type' => 'image_path_paste_read_failed',
+                'error' => error_get_last()['message'] ?? null,
+            ]);
+
+            return false;
+        }
+        if ('' === $header) {
             return false;
         }
 
@@ -94,7 +105,7 @@ final class PastedImageValidationService
      * Centralizes structured, privacy-safe validation diagnostics for paste-time and submit-time checks.
      *
      * Callers surface user-visible errors locally; this method records the exception for observability
-     * without logging raw image bytes, paths beyond the event type, or clipboard content.
+     * without logging raw image bytes or clipboard content. A path appears only inside PHP's own reason.
      */
     public function logValidationFailure(string $eventType, \Throwable $e): void
     {

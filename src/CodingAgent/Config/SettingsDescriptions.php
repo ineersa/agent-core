@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Config;
 
+use Symfony\Component\Filesystem\Filesystem;
+
 final class SettingsDescriptions
 {
     /**
@@ -17,10 +19,7 @@ final class SettingsDescriptions
      */
     public function extract(string $defaultsPath, array $defaultsRaw): array
     {
-        $raw = @file_get_contents($defaultsPath);
-        if (false === $raw) {
-            throw new \RuntimeException(\sprintf('Unable to read defaults resource: %s', $defaultsPath));
-        }
+        $raw = (new Filesystem())->readFile($defaultsPath);
 
         $known = $this->knownPaths($defaultsRaw);
         $descriptions = [];

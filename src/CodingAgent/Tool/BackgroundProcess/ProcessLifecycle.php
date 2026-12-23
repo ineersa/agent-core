@@ -423,7 +423,17 @@ final class ProcessLifecycle
             return;
         }
 
-        @file_put_contents($statusPath, (string) (-1));
+        error_clear_last();
+        if (false === @file_put_contents($statusPath, (string) (-1))) {
+            $this->logger->warning('background_process.stop_marker_write_failed', [
+                'component' => 'tool.background_process',
+                'event_type' => 'background_process.stop_marker_write_failed',
+                'run_id' => null,
+                'session_id' => null,
+                'path' => $statusPath,
+                'error' => error_get_last()['message'] ?? null,
+            ]);
+        }
     }
 
     // ─── PGID resolution ─────────────────────────────────────────────
@@ -539,9 +549,10 @@ final class ProcessLifecycle
         $bgDir = $this->config->storageDir;
 
         if (!is_dir($bgDir)) {
+            error_clear_last();
             $created = @mkdir($bgDir, 0750, recursive: true);
             if (!$created && !is_dir($bgDir)) {
-                throw new \RuntimeException(\sprintf('Failed to create background process storage directory: %s', $bgDir));
+                throw new \RuntimeException(rtrim(\sprintf('Failed to create background process storage directory "%s": %s', $bgDir, error_get_last()['message'] ?? ''), ': '));
             }
         }
 

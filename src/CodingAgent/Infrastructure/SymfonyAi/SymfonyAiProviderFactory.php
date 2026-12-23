@@ -11,12 +11,15 @@ use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmCancelAwareHttpClient;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\Http\LlmHttpClientOptions;
 use Ineersa\Platform\Bridge\Generic\DurableResultConverter;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Bridge\Generic\Completions\ModelClient as GenericCompletionsModelClient;
 use Symfony\AI\Platform\Bridge\Generic\CompletionsModel;
 use Symfony\AI\Platform\Bridge\Generic\Embeddings\ModelClient as GenericEmbeddingsModelClient;
 use Symfony\AI\Platform\Bridge\Generic\Embeddings\ResultConverter as GenericEmbeddingsResultConverter;
 use Symfony\AI\Platform\Provider;
 use Symfony\AI\Platform\ProviderInterface;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\EventSourceHttpClient;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\RetryableHttpClient;
@@ -45,6 +48,7 @@ class SymfonyAiProviderFactory
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly iterable $builders = [],
         private readonly ?HttpClientInterface $httpClient = null,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -198,20 +202,31 @@ class SymfonyAiProviderFactory
 
         // Harden permissions: dir 0700, file 0600 for sensitive debug artifacts.
         $dir = \dirname($path);
-        if (!is_dir($dir) && !@mkdir($dir, 0o700, true) && !is_dir($dir)) {
-            throw new \RuntimeException(\sprintf('Cannot create capture directory "%s".', $dir));
-        }
+        (new Filesystem())->mkdir($dir, 0o700);
 
+        error_clear_last();
         $handle = @fopen($path, 'ab');
         if (false === $handle) {
-            throw new \RuntimeException(\sprintf('Cannot open capture file "%s" for writing.', $path));
+            throw new \RuntimeException(rtrim(\sprintf('Cannot open capture file "%s" for writing: %s', $path, error_get_last()['message'] ?? ''), ': '));
         }
         @chmod($path, 0o600);
 
-        $writeLine = static function (array $record) use ($handle): void {
+        $logger = $this->logger;
+        $writeFailed = false;
+        $writeLine = static function (array $record) use ($handle, $path, $logger, &$writeFailed): void {
             $line = json_encode($record, \JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE);
             if (false !== $line) {
-                @fwrite($handle, $line."\n");
+                error_clear_last();
+                if (\strlen($line) + 1 !== @fwrite($handle, $line."\n") && !$writeFailed) {
+                    // The capture is a debug aid: it must not fail the request. One warning per capture is enough.
+                    $writeFailed = true;
+                    $logger->warning('llm.raw_stream_capture.write_failed', [
+                        'component' => 'symfony_ai',
+                        'event_type' => 'llm.raw_stream_capture.write_failed',
+                        'path' => $path,
+                        'error' => error_get_last()['message'] ?? null,
+                    ]);
+                }
                 @fflush($handle);
             }
         };

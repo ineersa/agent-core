@@ -11,6 +11,7 @@ use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallDTO;
 use Ineersa\CodingAgent\Tool\Cli\DTO\CliToolCallReplyDTO;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolSurfaceModeEnum;
+use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\SqliteQueue\Messenger\TransportFactory;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
@@ -143,9 +144,6 @@ final readonly class HatfieldCliClient
         $shim = $bin.'/hatfield';
         try {
             if (!is_file($shim)) {
-                if (!is_dir($bin) && !@mkdir($bin, 0700) && !is_dir($bin)) {
-                    throw new \RuntimeException(\sprintf('Cannot create "%s".', $bin));
-                }
                 // `hatfield` in a session is always the session's own build. `mcp` and `tools` run in
                 // the session's project without ANSI codes, with "--" after the command name: Symfony
                 // Console answers --help/-h itself before any command runs, takes its own options
@@ -155,11 +153,7 @@ final readonly class HatfieldCliClient
                 // Neither sets APP_ENV/APP_DEBUG: a PHAR launch boots its own kernel only.
                 $launch = implode(' ', array_map(escapeshellarg(...), $this->runtime->executableCommand()));
                 $script = "#!/bin/sh\ncase \"\$1\" in\n  mcp|tools) group=\$1; shift; exec ".$launch.' --no-ansi '.escapeshellarg('--cwd='.$this->runtime->runtimeCwd())." \"\$group\" -- \"\$@\" ;;\nesac\nexec ".$launch." \"\$@\"\n";
-                $temporary = $shim.'.'.bin2hex(random_bytes(4));
-                if (false === @file_put_contents($temporary, $script) || !@chmod($temporary, 0700) || !@rename($temporary, $shim)) {
-                    @unlink($temporary);
-                    throw new \RuntimeException(\sprintf('Cannot write "%s".', $shim));
-                }
+                AtomicFileWriter::write($shim, $script, fileMode: 0700, directoryMode: 0700);
             }
         } catch (\RuntimeException $exception) {
             // Intentional degradation: the bash call still runs, without the CLI.

@@ -457,9 +457,10 @@ STRING;
                 // An interrupted write, an edit or a symlink occupies the name; the exclusive open needs it free.
                 @unlink($filePath);
             }
+            error_clear_last();
             $handle = @fopen($filePath, 'xb');
             if (false === $handle) {
-                throw new \RuntimeException('Failed to write output cap file.');
+                throw new \RuntimeException(rtrim('Failed to write output cap file: '.(error_get_last()['message'] ?? ''), ': '));
             }
             try {
                 $write($handle);
@@ -513,8 +514,9 @@ STRING;
     private function ensureStorageDirectory(): string
     {
         $root = $this->config->storageDir;
+        error_clear_last();
         if (!is_dir($root) && !@mkdir($root, 0750, true) && !is_dir($root)) {
-            throw new \RuntimeException('Failed to create output cap storage directory.');
+            throw new \RuntimeException(rtrim('Failed to create output cap storage directory: '.(error_get_last()['message'] ?? ''), ': '));
         }
 
         $canonicalRoot = $this->canonicalStorageRoot();
@@ -542,8 +544,9 @@ STRING;
         if (file_exists($scope) && !is_dir($scope)) {
             throw new \RuntimeException('Refusing non-directory output cap scope.');
         }
+        error_clear_last();
         if (!is_dir($scope) && !@mkdir($scope, 0750) && !is_dir($scope)) {
-            throw new \RuntimeException('Failed to create output cap run scope.');
+            throw new \RuntimeException(rtrim('Failed to create output cap run scope: '.(error_get_last()['message'] ?? ''), ': '));
         }
 
         $canonicalScope = realpath($scope);

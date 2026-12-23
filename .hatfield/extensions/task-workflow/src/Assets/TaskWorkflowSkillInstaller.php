@@ -72,7 +72,19 @@ final readonly class TaskWorkflowSkillInstaller
         }
 
         if (is_file($destinationSkill)) {
-            $installed = (string) @file_get_contents($destinationSkill);
+            try {
+                $installed = (new Filesystem())->readFile($destinationSkill);
+            } catch (IOExceptionInterface $exception) {
+                // An unread copy may hold local edits, so it is not replaced.
+                $this->logger->warning('task_workflow.assets.skill_read_failed', [
+                    'component' => 'task_workflow',
+                    'event_type' => 'task_workflow.assets.skill_read_failed',
+                    'path' => $relativePath,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                return;
+            }
             try {
                 $frontmatter = TaskWorkflowMarkdownFrontmatter::parse($installed)['frontmatter'];
                 $installedVersion = TaskWorkflowMarkdownFrontmatter::versionOf($installed);
