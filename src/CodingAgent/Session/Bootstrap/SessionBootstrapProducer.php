@@ -66,7 +66,7 @@ final class SessionBootstrapProducer
             $state = $this->registry->requireLoaded($runId);
             $result = $this->coordinator->display($state);
         } catch (RunContextNotLoadedException $exception) {
-            $this->logger->debug('session.bootstrap.cold_owner', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.cold_owner', 'exception_class' => $exception::class]);
+            $this->logger->debug('session.bootstrap.cold_owner', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.cold_owner', 'exception_class' => $exception::class, 'exception_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             $result = $this->coordinator->reconstruct(RunState::queued($runId), withTranscript: true);
             if (null === $result || $result->state->lastSeq < 1) {
                 throw new \RuntimeException('Bootstrap recovery produced no canonical state.');

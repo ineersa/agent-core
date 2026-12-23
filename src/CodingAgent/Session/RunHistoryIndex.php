@@ -130,7 +130,7 @@ final readonly class RunHistoryIndex
                     throw new \RuntimeException('Indexed prompt has no canonical human text.');
                 }
             } catch (\Throwable $exception) {
-                $this->logger->warning('history_index.prompt_read_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+                $this->logger->warning('history_index.prompt_read_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                 $this->markUnavailable($path, $runId);
                 throw $exception;
             }
@@ -335,7 +335,7 @@ final readonly class RunHistoryIndex
                 unset($record, $line);
             }
         } catch (\Throwable $exception) {
-            $this->logger->warning('history_index.record_read_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+            $this->logger->warning('history_index.record_read_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             $this->markUnavailable($path, $runId);
             throw $exception;
         } finally {
@@ -581,7 +581,7 @@ final readonly class RunHistoryIndex
                 if (!\in_array((int) $exception->getPrevious()?->getCode(), [1, 11, 26], true)) {
                     throw $exception;
                 }
-                $this->logger->warning('history_index.corrupt_rebuild', $this->context($runId) + ['exception_class' => $exception::class]);
+                $this->logger->warning('history_index.corrupt_rebuild', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                 $db->close();
                 (new Filesystem())->remove([$this->indexPath($path), $this->indexPath($path).'-wal', $this->indexPath($path).'-shm']);
                 $db = $this->connect($path);

@@ -352,6 +352,107 @@ final class SilentCatchFixture
         }
     }
 
+    public function logsClassAndMessageAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->logger->warning('work.failed', ['exception_class' => $e::class, 'error' => $e->getMessage()]);
+
+            throw $e;
+        }
+    }
+
+    public function logsAStoredContextAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $context = ['exception_class' => $e::class, 'error' => $e->getMessage()];
+            $this->logger->warning('work.failed', $context);
+
+            throw $e;
+        }
+    }
+
+    public function logsProgressAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->logger->info('work.cleanup_started');
+
+            throw $e;
+        }
+    }
+
+    public function namesTheClassOutsideALogAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->notifier->error('Work failed: '.$e::class);
+
+            throw $e;
+        }
+    }
+
+    public function logsTheClassInAClosureAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->defer(function () use ($e): void {
+                $this->logger->warning('work.failed', ['exception_class' => $e::class]);
+            });
+
+            throw $e;
+        }
+    }
+
+    public function logsTheClassAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->logger->warning('work.failed', ['exception_class' => $e::class]);
+
+            throw $e;
+        }
+    }
+
+    public function logsTheClassAndPassesTheException(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->logger->warning('work.failed', ['exception_class' => $e::class]);
+            $this->logFailure($e);
+        }
+    }
+
+    public function logsAStoredClassAndRethrows(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $class = get_debug_type($e);
+            $this->optionalLogger?->warning('work.failed', ['exception_class' => $class]);
+
+            throw $e;
+        }
+    }
+
+    public function logsTheMessageOnlyInASecondRecord(): void
+    {
+        try {
+            $this->work();
+        } catch (\RuntimeException $e) {
+            $this->logger->warning('work.failed', ['exception_class' => $e::class]);
+            $this->logger->warning('work.detail', ['error' => $e->getMessage()]);
+        }
+    }
+
     private function logFailure(\Throwable $exception): void
     {
     }

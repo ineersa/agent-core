@@ -21,11 +21,17 @@ use PHPStan\Testing\RuleTestCase;
  * throw or capture only inside a closure, a silent inner or sibling catch, and a
  * logger or other call that receives only the class, the code or fixed text.
  *
+ * In a catch that is otherwise handled, a PSR logger call that names the class must
+ * also carry the exception or its message. Allowed there: a progress record without
+ * the class, the class in another call or in a closure, and a stored context that
+ * holds both.
+ *
  * @extends RuleTestCase<NoSilentCatchRule>
  */
 final class NoSilentCatchRuleTest extends RuleTestCase
 {
     private const string MESSAGE = 'Catch block must rethrow, log through Psr\Log\LoggerInterface, pass the caught exception to a call, or return a typed result built from it.';
+    private const string CLASS_ONLY_MESSAGE = 'Log call names the exception class but not its message; add the message or pass the exception.';
 
     public function testReportsOnlyUnhandledCatches(): void
     {
@@ -49,6 +55,10 @@ final class NoSilentCatchRuleTest extends RuleTestCase
             [self::MESSAGE, 331], // class stored in a variable
             [self::MESSAGE, 341], // class only in another call
             [self::MESSAGE, 350], // fixed text without a variable
+            [self::CLASS_ONLY_MESSAGE, 418], // class only, then rethrow
+            [self::CLASS_ONLY_MESSAGE, 429], // get_class() only, exception passed elsewhere
+            [self::CLASS_ONLY_MESSAGE, 440], // stored class only, nullsafe logger
+            [self::CLASS_ONLY_MESSAGE, 451], // message only in a second record
         ]);
     }
 

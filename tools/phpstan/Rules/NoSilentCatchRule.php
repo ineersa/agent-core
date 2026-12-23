@@ -15,6 +15,7 @@ use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\Instanceof_;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\Throw_;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
@@ -27,8 +28,12 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitorAbstract;
 use PHPStan\Analyser\Scope;
+use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use PHPStan\Type\ObjectType;
+use PHPStan\Type\TypeCombinator;
+use Psr\Log\LoggerInterface;
 
 /**
  * Enforces the AGENTS.md rule that every caught exception is propagated, logged,
@@ -47,6 +52,11 @@ use PHPStan\Rules\RuleErrorBuilder;
  * it when the catch body assigned it from an expression that does.
  *
  * Presence anywhere in the body is enough; the rule is not path-sensitive.
+ *
+ * In a handled catch, each PSR logger call that names the class of the exception
+ * must also carry the exception or its message, whatever else the catch does.
+ * At most one error is reported per catch.
+ *
  * Expression types come from the scope at the try statement, so values assigned
  * inside the try or catch body are not resolved.
  *
@@ -56,6 +66,7 @@ final class NoSilentCatchRule implements Rule
 {
     public const string IDENTIFIER = 'hatfield.silentCatch';
     private const string MESSAGE = 'Catch block must rethrow, log through Psr\Log\LoggerInterface, pass the caught exception to a call, or return a typed result built from it.';
+    private const string CLASS_ONLY_MESSAGE = 'Log call names the exception class but not its message; add the message or pass the exception.';
 
     public function getNodeType(): string
     {
@@ -70,7 +81,7 @@ final class NoSilentCatchRule implements Rule
             if ($inner instanceof Throw_
                 || $this->passesException($inner, $carriers)
                 || ($inner instanceof Return_ && $this->isTypedFailureResult($inner, $carriers, $scope))) {
-                return [];
+                return $this->classOnlyLogError($nodes, $carriers, $scope);
             }
         }
 
@@ -79,6 +90,49 @@ final class NoSilentCatchRule implements Rule
                 ->identifier(self::IDENTIFIER)
                 ->build(),
         ];
+    }
+
+    /**
+     * @param list<Node>   $nodes
+     * @param list<string> $carriers
+     *
+     * @return list<IdentifierRuleError>
+     */
+    private function classOnlyLogError(array $nodes, array $carriers, Scope $scope): array
+    {
+        $classCarriers = [];
+        foreach ($nodes as $node) {
+            if ($node instanceof Assign && $node->var instanceof Variable && \is_string($node->var->name) && $this->namesClass([$node->expr], $carriers, $classCarriers)) {
+                $classCarriers[] = $node->var->name;
+            }
+            if (($node instanceof MethodCall || $node instanceof NullsafeMethodCall)
+                && !$node->isFirstClassCallable()
+                && $this->namesClass($node->getArgs(), $carriers, $classCarriers)
+                && !$this->carriesException($node->getArgs(), $carriers)
+                && (new ObjectType(LoggerInterface::class))->isSuperTypeOf(TypeCombinator::removeNull($scope->getType($node->var)))->yes()) {
+                return [RuleErrorBuilder::message(self::CLASS_ONLY_MESSAGE)->identifier(self::IDENTIFIER)->line($node->getStartLine())->build()];
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * @param array<Node>  $nodes
+     * @param list<string> $carriers
+     * @param list<string> $classCarriers variables that hold the class
+     */
+    private function namesClass(array $nodes, array $carriers, array $classCarriers): bool
+    {
+        foreach ($this->ownNodes($nodes) as $node) {
+            if (($node instanceof Variable && \in_array($node->name, $classCarriers, true))
+                || ($node instanceof ClassConstFetch && $this->carriesException([$node->class], $carriers))
+                || ($node instanceof FuncCall && self::isClassOrCode($node) && $this->carriesException($node->getArgs(), $carriers))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
