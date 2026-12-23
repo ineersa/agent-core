@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\PromptTemplate;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Markdown\MarkdownFrontmatterExtractor;
+use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -73,9 +75,13 @@ final class PromptTemplateFrontmatterParser
             } catch (\Throwable $e) {
                 // Invalid YAML → local degradation: return body with empty metadata
                 // and a diagnostic. The caller (loader) should log this.
+                if ($e instanceof ParseException) {
+                    // Keep the reason and line, not the template text around it.
+                    $e->setSnippet('');
+                }
                 $diagnostics[] = new PromptTemplateDiagnostic(
                     type: 'yaml_error',
-                    message: 'Prompt template frontmatter could not be parsed',
+                    message: \sprintf('Prompt template frontmatter of %s could not be parsed: %s', $filePath, DiagnosticMessageSanitizer::sanitize($e->getMessage())),
                     path: $filePath,
                 );
             }

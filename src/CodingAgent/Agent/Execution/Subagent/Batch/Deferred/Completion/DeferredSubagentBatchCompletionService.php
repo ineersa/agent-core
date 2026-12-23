@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
@@ -168,6 +169,7 @@ final readonly class DeferredSubagentBatchCompletionService
                 'child_run_id' => $identity->childRunId,
                 'artifact_id' => $identity->artifactId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
 
             return null;

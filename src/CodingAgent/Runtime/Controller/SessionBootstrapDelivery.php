@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Protocol\JsonlCodec;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -251,9 +252,9 @@ final class SessionBootstrapDelivery
     {
         $runId = $this->runId ?? '';
         $this->logger->warning('session.bootstrap.delivery_failed', ['run_id' => $runId, 'session_id' => $runId,
-            'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.delivery_failed', 'exception_class' => $exception::class]);
+            'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.delivery_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
         $this->cancel();
         $this->emitter->emitTransfer(new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, $runId, 0,
-            ['error' => 'Session bootstrap failed before attachment completed.']));
+            ['error' => rtrim('Session bootstrap failed before attachment completed. '.DiagnosticMessageSanitizer::sanitize($exception->getMessage()))]));
     }
 }

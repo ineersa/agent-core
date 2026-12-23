@@ -69,7 +69,7 @@ final class StepDispatcherTest extends TestCase
             $this->assertTrue($probe->acquire(), 'Messenger must not run under the owner lock.');
             $probe->release();
             if ($message === $first) {
-                throw new \RuntimeException('sensitive transport detail');
+                throw new \RuntimeException('database is locked');
             }
 
             return new Envelope($message);
@@ -84,6 +84,6 @@ final class StepDispatcherTest extends TestCase
         $this->assertSame('run-1', $outcomes[0]->runId);
         $this->assertSame(1, $outcomes[0]->accepted);
         $this->assertSame(1, $outcomes[0]->failed);
-        $this->assertStringNotContainsString('sensitive transport detail', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+        $this->assertSame('database is locked', $logger->records[0]['context']['error']);
     }
 }

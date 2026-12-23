@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Contract\Replay\RunStateRebuilderInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -127,7 +128,7 @@ final readonly class ToolPayloadAdmission
     }
 
     /** Propagate an unreadable active invocation without inventing its arguments. */
-    public function failedInvocation(ToolPayloadReferenceDTO $reference): ToolCallResult
+    public function failedInvocation(ToolPayloadReferenceDTO $reference, \Throwable $cause): ToolCallResult
     {
         $result = ['tool_name' => $reference->toolName];
         if ('shell' === $reference->kind) {
@@ -150,7 +151,7 @@ final readonly class ToolPayloadAdmission
             $reference->runId, $reference->turnNo, $reference->stepId,
             $reference->attempt, $reference->idempotencyKey,
             $reference->toolCallId, $reference->orderIndex, $result,
-        ))->withRepresentationFailure('Tool invocation data is missing or invalid.');
+        ))->withRepresentationFailure(rtrim('Tool invocation data is missing or invalid. '.DiagnosticMessageSanitizer::sanitize($cause->getMessage())));
     }
 
     /** Match the ordinary run processor's terminal-child release on owner no-ops. */
@@ -200,7 +201,7 @@ final readonly class ToolPayloadAdmission
             // Execution processes use the canonical index instead of an owner graph.
             $this->logger->debug('tool_payload.unloaded_admission', [
                 'run_id' => $runId, 'session_id' => $runId, 'component' => 'tool_payload',
-                'event_type' => 'tool_payload.unloaded_admission', 'exception_class' => $exception::class,
+                'event_type' => 'tool_payload.unloaded_admission', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return null;

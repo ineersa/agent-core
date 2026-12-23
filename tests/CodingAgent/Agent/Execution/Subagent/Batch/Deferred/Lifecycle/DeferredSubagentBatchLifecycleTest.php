@@ -759,7 +759,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $cleanupStore = null;
         if ($failCleanup) {
             $cleanupStore = $this->createMock(ToolLaunchInputStoreInterface::class);
-            $cleanupStore->expects($this->once())->method('delete')->willThrowException(new \RuntimeException('SECRET PATH AND INPUT CONTENT'));
+            $cleanupStore->expects($this->once())->method('delete')->willThrowException(new \RuntimeException('Launch input is locked'));
         }
         $delivery = $this->buildLifecycle($commandBus, launchInputStore: $cleanupStore, completionLogger: $logger);
         self::getContainer()->get(RunOperationalProjectionRepository::class)->replace(new RunState($parent, RunStatus::Running, model: 'deepseek/deepseek-v4-flash'));
@@ -801,7 +801,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertSame('deferred_subagent_batch.launch_input_cleanup_failed', $warnings[0]['message']);
             $this->assertSame(\RuntimeException::class, $warnings[0]['context']['exception_class']);
             $this->assertSame($parent, $warnings[0]['context']['run_id']);
-            $this->assertStringNotContainsString('SECRET', json_encode($warnings, \JSON_THROW_ON_ERROR));
+            $this->assertSame('Launch input is locked', $warnings[0]['context']['error']);
         } else {
             $this->assertFileDoesNotExist($inputPath);
         }
@@ -908,7 +908,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
     {
         $logger = new TestLogger();
         $events = $this->createMock(EventStoreInterface::class);
-        $events->expects($this->once())->method('latestSequenceFor')->willThrowException(new \RuntimeException('SECRET canonical read failed'));
+        $events->expects($this->once())->method('latestSequenceFor')->willThrowException(new \RuntimeException('Canonical read failed'));
         $child = '';
         $handoff = $this->deliverTerminalChild(RunStatus::Cancelled, static function (string $childRunId) use ($events, &$child): RunPresentationReader {
             $child = $childRunId;
@@ -921,7 +921,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $records = array_values(array_filter($logger->records, static fn (array $record): bool => 'deferred_subagent.child_state_load_failed' === $record['message']));
         $this->assertCount(1, $records);
         $this->assertSame($child, $records[0]['context']['child_run_id']);
-        $this->assertStringNotContainsString('SECRET', json_encode($logger->records, \JSON_THROW_ON_ERROR));
+        $this->assertSame('Canonical read failed', $records[0]['context']['error']);
     }
 
     #[TestWith(['subagent'])]

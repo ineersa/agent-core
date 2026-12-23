@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller\CommandHandler;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
 use Ineersa\CodingAgent\Runtime\Controller\SessionBootstrapDelivery;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
@@ -35,7 +36,7 @@ final readonly class BootstrapAppliedHandler
         } catch (\Throwable $exception) {
             $this->logger->warning('session.bootstrap.command_rejected', ['run_id' => $event->command->runId ?? '',
                 'session_id' => $event->command->runId ?? '', 'component' => 'session_bootstrap',
-                'event_type' => 'session.bootstrap.command_rejected', 'exception_class' => $exception::class]);
+                'event_type' => 'session.bootstrap.command_rejected', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             $event->emit(new RuntimeEvent(
                 RuntimeEventTypeEnum::CommandRejected->value, $event->command->runId ?? '', 0,
                 ['commandId' => $event->command->id, 'commandType' => $event->command->type, 'status' => 'rejected', 'reason' => 'Bootstrap command does not match an active complete transfer.']));

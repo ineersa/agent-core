@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Controller;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\Exception\MalformedToolResultException;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Ineersa\CodingAgent\Application\Message\DTO\DeliverBackgroundCompletionDTO;
@@ -107,6 +108,7 @@ final class BackgroundProcessCompletionPoller
                 'component' => 'bg_process_completion.poller',
                 'event_type' => 'bg_process_completion.child_list_failed',
                 'exception_class' => $e::class,
+                'exception' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
         }
 
@@ -160,6 +162,7 @@ final class BackgroundProcessCompletionPoller
                 'component' => 'bg_process_completion.poller',
                 'event_type' => 'background_completion.forwarding_retry_failed',
                 'exception_class' => $exception::class,
+                'exception' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
 
@@ -176,6 +179,7 @@ final class BackgroundProcessCompletionPoller
                     'run_id' => $process->sessionId,
                     'session_id' => $this->sessionId,
                     'exception_class' => $exception::class,
+                    'exception' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             });
         } catch (\Throwable $exception) {
@@ -185,6 +189,7 @@ final class BackgroundProcessCompletionPoller
                 'run_id' => $this->sessionId,
                 'session_id' => $this->sessionId,
                 'exception_class' => $exception::class,
+                'exception' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return;
@@ -257,6 +262,7 @@ final class BackgroundProcessCompletionPoller
                 'event_type' => 'bg_process_completion.malformed_output',
                 'process_pid' => $pid,
                 'run_id' => $sessionId,
+                'exception' => $e->getMessage(),
             ]);
         } catch (\Throwable $e) {
             $output = \sprintf('[Could not read log: %s]', $e->getMessage());

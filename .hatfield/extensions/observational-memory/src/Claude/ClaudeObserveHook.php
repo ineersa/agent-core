@@ -85,6 +85,7 @@ final readonly class ClaudeObserveHook
             }
         } catch (\Throwable $error) {
             // Intentional local degradation: the next turn's signal covers this one.
+            // A settings parser error may quote the Librarian token, so only the class is logged.
             $this->logger->warning('om.claude.observe_hook_failed', [
                 'component' => 'observational_memory', 'event_type' => 'om.claude.observe_hook_failed',
                 'run_id' => $sessionId, 'session_id' => $sessionId,

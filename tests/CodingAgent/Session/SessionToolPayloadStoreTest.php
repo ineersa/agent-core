@@ -306,7 +306,7 @@ final class SessionToolPayloadStoreTest extends IsolatedKernelTestCase
     {
         yield 'valid' => ['valid', null];
         yield 'malformed representation' => ['utf8', ToolResultText::FAILURE_MESSAGE];
-        yield 'normalizer exception' => ['throw', ToolResultText::INSPECTION_FAILURE_MESSAGE];
+        yield 'normalizer exception' => ['throw', ToolResultText::INSPECTION_FAILURE_MESSAGE.' Injected normalizer failure.'];
         yield 'UTF-8 exception' => ['throw-utf8', ToolResultText::FAILURE_MESSAGE];
         yield 'non-array representation' => ['non-array', ToolResultText::INSPECTION_FAILURE_MESSAGE];
     }

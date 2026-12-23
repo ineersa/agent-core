@@ -50,6 +50,7 @@ final readonly class OmBeforeCompactionHook implements BeforeCompactionHookInter
                 'run_id' => $context->runId,
                 'session_id' => $context->runId,
                 'exception_class' => $e::class,
+                'error' => $e->getMessage(),
             ]);
 
             return BeforeCompactionHookResultDTO::continue();

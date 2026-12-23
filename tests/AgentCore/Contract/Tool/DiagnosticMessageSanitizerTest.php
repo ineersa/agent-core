@@ -33,6 +33,11 @@ final class DiagnosticMessageSanitizerTest extends TestCase
         $this->assertStringContainsString($box, $sanitized);
     }
 
+    public function testInvalidUtf8IsReplacedInsteadOfThrowing(): void
+    {
+        $this->assertSame('Cannot open /tmp/?.txt', DiagnosticMessageSanitizer::sanitize("Cannot open /tmp/\xFF.txt"));
+    }
+
     public static function messages(): iterable
     {
         yield 'credentials in diagnostic formats' => [

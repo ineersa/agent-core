@@ -510,6 +510,21 @@ final class JsonlProcessAgentSessionClientEventBufferTest extends IsolatedKernel
         $this->assertSame([], iterator_to_array($client->events($generatedRunId)));
     }
 
+    public function testUndecodableControllerLineIsLoggedWithoutItsContent(): void
+    {
+        $logger = new TestLogger();
+        $client = $this->createIdleClient($logger);
+        $this->injectStdoutJsonlLines($client, ['{"type":"private-content', $this->jsonlEvent(RuntimeEventTypeEnum::TurnStarted->value, 'parent-run', 1)]);
+
+        $this->assertCount(1, iterator_to_array($client->events('parent-run')));
+
+        $records = array_values(array_filter($logger->records, static fn (array $record): bool => 'jsonl_client.malformed_stdout' === ($record['context']['event_type'] ?? null)));
+        $this->assertCount(1, $records);
+        $this->assertSame(24, $records[0]['context']['line_bytes']);
+        $this->assertNotSame('', $records[0]['context']['error']);
+        $this->assertStringNotContainsString('private-content', json_encode($records, \JSON_THROW_ON_ERROR));
+    }
+
     public function testAttachClearsStaleObservedChildRunIds(): void
     {
         $client = $this->createIdleClient();

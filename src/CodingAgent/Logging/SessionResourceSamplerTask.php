@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Logging;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Process\Process;
@@ -68,6 +69,7 @@ final class SessionResourceSamplerTask
                 'session_id' => $this->sessionId,
                 'phase' => $phase,
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
     }

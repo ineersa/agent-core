@@ -73,7 +73,7 @@ final class ProcessMemorySnapshotLoggerTest extends TestCase
         $logger = new class extends AbstractLogger {
             public function log($level, \Stringable|string $message, array $context = []): void
             {
-                throw new \RuntimeException('disk full: /secret/path and prompt text');
+                throw new \RuntimeException("disk full\ntoken=private-value");
             }
         };
         $snapshot = new ProcessMemorySnapshotLogger($logger);
@@ -94,8 +94,7 @@ final class ProcessMemorySnapshotLoggerTest extends TestCase
         $this->assertStringContainsString('event_type=tui.resume.mounted', $contents);
         $this->assertStringContainsString('component=tui', $contents);
         $this->assertStringContainsString('exception_class=RuntimeException', $contents);
-        $this->assertStringNotContainsString('disk full', $contents);
-        $this->assertStringNotContainsString('/secret/path', $contents);
-        $this->assertStringNotContainsString('prompt text', $contents);
+        $this->assertStringContainsString('error=disk full token=<redacted>', $contents);
+        $this->assertStringNotContainsString('private-value', $contents);
     }
 }

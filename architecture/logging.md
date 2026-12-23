@@ -226,6 +226,12 @@ flowchart TB
   The application processor and handler do not enforce universal payload redaction.
 - JSON exception formatting includes stack traces. Exception messages and extension
   log calls can still expose sensitive values.
+- A log record about a caught exception carries its message, not only its class. Core
+  code redacts and bounds it with `DiagnosticMessageSanitizer`. The exceptions are
+  catches whose message may quote settings or credentials; they say so in a comment.
+- PHP warnings and notices are logged at their own level. A call silenced with `@` is
+  not logged; its caller reports the failure. Only a debug kernel records it, at debug
+  level.
 - Datadog regex masking happens after local file creation. It covers known patterns,
   not arbitrary private data, and cannot sanitize an already-written local file.
 - Raw provider stream capture (`castor run:agent-capture`, or

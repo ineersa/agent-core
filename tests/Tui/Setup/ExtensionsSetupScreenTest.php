@@ -193,6 +193,44 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         }
     }
 
+    public function testRefusedActionShowsItsReason(): void
+    {
+        $notice = new TextWidget('');
+        $screen = new ExtensionsSetupScreen(self::getContainer()->get(ExtensionsSetupFlow::class), new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        (new \ReflectionProperty($screen, 'notice'))->setValue($screen, $notice);
+
+        (new \ReflectionMethod($screen, 'attempt'))->invoke($screen, static fn () => throw new \RuntimeException('composer.json is not readable.'));
+
+        $this->assertStringContainsString('Action failed. composer.json is not readable. Check the configuration', $notice->getText());
+    }
+
+    public function testRefusedEditShowsItsReason(): void
+    {
+        $flow = clone self::getContainer()->get(ExtensionsSetupFlow::class);
+        $cfg = new TaskWorkflowConfiguration();
+        foreach (['configuration' => $cfg, 'class' => 'fixture-task-workflow', 'key' => 'task_workflow'] as $property => $value) {
+            (new \ReflectionProperty($flow, $property))->setValue($flow, $value);
+        }
+        // Agents need the parent extension, so saving this combination is refused.
+        $flow->members = ['parent' => 'false', 'agents' => 'false', 'addition' => 'false'];
+        (new \ReflectionMethod($flow, 'collectNodes'))->invoke($flow, $cfg->getConfigTreeBuilder()->buildTree());
+        $terminal = new VirtualTerminal(columns: 120, rows: 40);
+        $tui = new Tui(terminal: $terminal);
+        $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        $pane = new ContainerWidget();
+        $tui->add($pane);
+        $screen->mount($tui, $pane, $tui->stop(...));
+        (new \ReflectionMethod($screen, 'showForm'))->invoke($screen, 'fixture-task-workflow');
+        $tui->start();
+        try {
+            $this->activateField($tui, $terminal, 'agents');
+            $notice = (new \ReflectionProperty($screen, 'notice'))->getValue($screen);
+            $this->assertStringContainsString('Not saved. Enable the parent extension before selecting it for agents. Check the setting', $notice->getText());
+        } finally {
+            $tui->stop();
+        }
+    }
+
     protected function afterKernelBoot(): void
     {
         $classCwd = $this->isolatedCwd();

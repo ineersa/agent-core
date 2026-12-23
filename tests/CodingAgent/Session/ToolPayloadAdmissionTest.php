@@ -48,8 +48,9 @@ final class ToolPayloadAdmissionTest extends TestCase
         $events->method('latestSequenceFor')->willReturn(7);
         $admission = $this->admission($this->state($call), $replay, $events);
 
-        $failure = $admission->failedInvocation($this->reference($call));
+        $failure = $admission->failedInvocation($this->reference($call), new \RuntimeException('Active tool data is missing.'));
         $this->assertTrue($failure->isError);
+        $this->assertSame('Tool invocation data is missing or invalid. Active tool data is missing.', $failure->result['content'][0]['text']);
         $this->assertTrue($failure->result['standalone']);
         $this->assertArrayNotHasKey('arguments', $failure->result);
     }
@@ -63,7 +64,7 @@ final class ToolPayloadAdmissionTest extends TestCase
         $events = $this->events();
         $events->method('latestSequenceFor')->willReturn(7);
 
-        $this->assertFalse($this->admission($state, $replay, $events)->failedInvocation($this->reference($call))->result['standalone']);
+        $this->assertFalse($this->admission($state, $replay, $events)->failedInvocation($this->reference($call), new \RuntimeException('Active tool data is missing.'))->result['standalone']);
     }
 
     public function testLoadedDeferredProducerAvoidsQueuedReplay(): void

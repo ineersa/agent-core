@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Application\Handler\Exception\HumanInputRedriveException;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
@@ -535,7 +536,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->rejectCommand(
                 $state,
                 $message,
-                'human_response rejected: tool-call resume failed ('.$exception::class.').',
+                'human_response rejected: tool-call resume failed: '.DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             );
         }
 

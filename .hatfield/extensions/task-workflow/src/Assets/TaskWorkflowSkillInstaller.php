@@ -82,6 +82,7 @@ final readonly class TaskWorkflowSkillInstaller
                     'event_type' => 'task_workflow.assets.skill_installed_version_invalid',
                     'path' => $relativePath,
                     'exception_class' => $exception::class,
+                    'error' => $exception->getMessage(),
                 ]);
                 $installedVersion = null;
                 $frontmatter = [];
@@ -116,6 +117,7 @@ final readonly class TaskWorkflowSkillInstaller
                 'event_type' => 'task_workflow.assets.skill_write_failed',
                 'path' => $relativePath,
                 'exception_class' => $exception::class,
+                'error' => $exception->getMessage(),
             ]);
         }
     }

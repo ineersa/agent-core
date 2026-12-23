@@ -540,7 +540,7 @@ final class Hatfield360Extension implements ConfigurableExtensionInterface, Even
         } catch (\Throwable $exception) {
             $this->logger?->warning('hatfield_360.title_refresh_failed', [
                 'component' => 'hatfield_360', 'event_type' => 'title_refresh_failed',
-                'run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'exception_class' => $exception::class,
+                'run_id' => $this->sessionId, 'session_id' => $this->sessionId, 'exception_class' => $exception::class, 'error' => $exception->getMessage(),
             ]);
 
             return;

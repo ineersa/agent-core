@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion
 
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
@@ -95,6 +96,7 @@ final readonly class DeferredSubagentBatchCompletionDispatcher
                 'component' => 'agent.execution',
                 'event_type' => 'deferred_subagent_batch.launch_input_cleanup_failed',
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\ImagePaste;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -281,12 +282,13 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
 
         try {
             $process->wait();
-        } catch (ProcessTimedOutException) {
+        } catch (ProcessTimedOutException $e) {
             $this->logger->info('Clipboard backend timed out', [
                 'component' => 'ClipboardImageReader',
                 'event_type' => 'clipboard_backend_timeout',
                 'backend' => $backend['name'],
                 'timeout_seconds' => self::PROCESS_TIMEOUT,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             $this->cancel();
 

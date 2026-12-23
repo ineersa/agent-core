@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tool;
 
 use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Application\BackgroundProcess\BashProcessActionEnum;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\BashProcessSnapshotDTO;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO;
@@ -780,6 +781,7 @@ final class BackgroundProcessManager
                     'session_id' => $runId,
                     'run_id' => $runId,
                     'exception_class' => $exception::class,
+                    'message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                 ]);
             }
         }

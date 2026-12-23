@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Application;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\ProcessReloadIntentDTO;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -209,7 +210,7 @@ final class TuiSessionSwitchService
             } catch (\Throwable $exception) {
                 $this->logger->warning('tui.bootstrap.switch_cancel_failed', ['run_id' => $this->state->handle->runId,
                     'session_id' => $this->state->sessionId, 'component' => 'tui', 'event_type' => 'tui.bootstrap.switch_cancel_failed',
-                    'exception_class' => $exception::class]);
+                    'exception_class' => $exception::class, 'exception_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             }
 
             return;

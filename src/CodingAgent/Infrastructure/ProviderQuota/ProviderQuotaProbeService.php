@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Infrastructure\ProviderQuota;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Config\Ai\SecretResolver;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Runtime\Contract\ProviderQuotaReportDTO;
@@ -134,7 +135,7 @@ final class ProviderQuotaProbeService
         } catch (TransportExceptionInterface $e) {
             $this->logger->warning('Provider quota probe degraded', [
                 'component' => 'provider_quota_probe', 'event_type' => 'transport_failed',
-                'provider' => $provider, 'exception_class' => $e::class,
+                'provider' => $provider, 'exception_class' => $e::class, 'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
 
             return [null, null];
@@ -150,7 +151,7 @@ final class ProviderQuotaProbeService
         } catch (\Throwable $e) {
             $this->logger->warning('Provider quota probe degraded', [
                 'component' => 'provider_quota_probe', 'event_type' => 'malformed_response',
-                'provider' => $provider, 'exception_class' => $e::class,
+                'provider' => $provider, 'exception_class' => $e::class, 'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
 
             return [$status, null];

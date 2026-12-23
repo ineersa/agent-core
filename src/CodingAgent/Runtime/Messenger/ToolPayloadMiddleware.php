@@ -9,6 +9,7 @@ use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionRepositoryInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Message\CompleteDeferredToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
@@ -89,10 +90,10 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
                     $this->logger->warning('tool_payload.invocation_read_failed', [
                         'run_id' => $message->runId(), 'session_id' => $message->runId(),
                         'tool_call_id' => $message->reference->toolCallId, 'component' => 'tool_payload',
-                        'event_type' => 'tool_payload.invocation_read_failed', 'exception_class' => $exception::class,
+                        'event_type' => 'tool_payload.invocation_read_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
 
-                    return $this->admission->failedInvocation($message->reference);
+                    return $this->admission->failedInvocation($message->reference, $exception);
                 }
                 if (!$body instanceof ExecuteToolCall && !$body instanceof ExecuteShellToolCall && !$body instanceof ToolCallResult) {
                     throw new ToolPayloadException('Transport reference does not identify tool invocation or result data.');
@@ -130,7 +131,7 @@ final class ToolPayloadMiddleware implements MiddlewareInterface
                     $this->logger->warning('runtime.result_send_failed', [
                         'run_id' => $message->runId(), 'session_id' => $message->runId(),
                         'tool_call_id' => $message->reference->toolCallId, 'component' => 'tool_payload',
-                        'event_type' => 'runtime.result_send_failed', 'exception_class' => $exception::class,
+                        'event_type' => 'runtime.result_send_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
 

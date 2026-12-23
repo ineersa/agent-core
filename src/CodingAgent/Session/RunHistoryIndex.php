@@ -10,6 +10,7 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception as DbalException;
 use Ineersa\AgentCore\Application\Handler\Exception\RunStateDuplicateSequenceReplayException;
 use Ineersa\AgentCore\Application\Replay\ReplayLifecycleStatus;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -48,7 +49,7 @@ final readonly class RunHistoryIndex
         } catch (\Throwable $exception) {
             // Index failure cannot undo canonical publication. Historical readers must
             // rebuild this disposable file before using it again, never trust stale rows.
-            $this->logger->warning('history_index.publication_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+            $this->logger->warning('history_index.publication_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             $this->markUnavailable($path, $runId);
         }
     }
@@ -457,7 +458,7 @@ final readonly class RunHistoryIndex
 
             return $state;
         } catch (\JsonException|\UnexpectedValueException $exception) {
-            $this->logger->warning('history_index.presentation_invalid_rebuild', $this->context($runId) + ['exception_class' => $exception::class]);
+            $this->logger->warning('history_index.presentation_invalid_rebuild', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
 
             return null;
         }
@@ -491,7 +492,7 @@ final readonly class RunHistoryIndex
         try {
             (new Filesystem())->dumpFile($this->indexPath($path).'.unavailable', '1');
         } catch (\Throwable $exception) {
-            $this->logger->warning('history_index.unavailable_marker_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+            $this->logger->warning('history_index.unavailable_marker_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
         }
     }
 
@@ -571,7 +572,7 @@ final readonly class RunHistoryIndex
                                 && ($boundary['seq'] ?? null) === (int) $meta['last_seq'] && ($boundary['run_id'] ?? null) === $runId;
                         }
                     } catch (\RuntimeException|\JsonException $exception) {
-                        $this->logger->warning('history_index.invalid_boundary_rebuild', $this->context($runId) + ['exception_class' => $exception::class]);
+                        $this->logger->warning('history_index.invalid_boundary_rebuild', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                         $valid = false;
                     }
                     unset($line, $boundary);
@@ -609,7 +610,7 @@ final readonly class RunHistoryIndex
                     $projector->restore($presentation['projection']);
                 } catch (\Throwable $exception) {
                     // This view is disposable independently of scalar locations.
-                    $this->logger->warning('history_index.presentation_invalid_rebuild', $this->context($runId) + ['exception_class' => $exception::class]);
+                    $this->logger->warning('history_index.presentation_invalid_rebuild', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                     $presentation = null;
                 }
             }
@@ -690,7 +691,7 @@ final readonly class RunHistoryIndex
                             } catch (\Throwable $exception) {
                                 // A malformed presentation payload must not poison
                                 // unrelated location or admission lookups.
-                                $this->logger->warning('history_index.presentation_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+                                $this->logger->warning('history_index.presentation_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                                 $presentationFailed = true;
                             }
                         }
@@ -716,7 +717,7 @@ final readonly class RunHistoryIndex
                         $position = $plan->positionTurnNo;
                         $presentationFailed = false;
                     } catch (\Throwable $exception) {
-                        $this->logger->warning('history_index.presentation_failed', $this->context($runId) + ['exception_class' => $exception::class]);
+                        $this->logger->warning('history_index.presentation_failed', $this->context($runId) + ['exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
                         $presentationFailed = true;
                     }
                 }

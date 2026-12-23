@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session\Diagnostics;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
@@ -82,6 +83,7 @@ final class PromptCacheDiagnosticsStore
                     'event_type' => 'session.prompt_cache_diagnostics.line_unreadable',
                     'run_id' => $runId,
                     'exception_class' => $e::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
                 continue;
             }

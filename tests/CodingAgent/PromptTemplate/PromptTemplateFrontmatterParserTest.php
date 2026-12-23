@@ -105,6 +105,8 @@ final class PromptTemplateFrontmatterParserTest extends TestCase
         $this->assertCount(1, $result['diagnostics']);
         $this->assertSame('yaml_error', $result['diagnostics'][0]->type);
         $this->assertSame('/test/bad-template.md', $result['diagnostics'][0]->path);
+        $this->assertStringStartsWith('Prompt template frontmatter of /test/bad-template.md could not be parsed: Unterminated quoted string.', $result['diagnostics'][0]->message);
+        $this->assertStringNotContainsString('unclosed', $result['diagnostics'][0]->message);
     }
 
     public function testDescriptionEmptyStringIgnored(): void

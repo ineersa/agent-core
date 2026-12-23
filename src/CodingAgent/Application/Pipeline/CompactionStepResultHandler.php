@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Application\Pipeline\RunMessageHandlerLogComponentInterfac
 use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -90,7 +91,7 @@ final class CompactionStepResultHandler implements RunMessageHandler, RunMessage
                 'step_id' => $message->stepId(),
                 'error_code' => $message->error['code'] ?? 'unknown',
                 'retryable' => (bool) ($message->error['retryable'] ?? false),
-                // Do NOT log raw error message — may contain provider URLs.
+                'error' => \is_string($message->error['message'] ?? null) ? DiagnosticMessageSanitizer::sanitize($message->error['message']) : null,
                 'has_user_message' => isset($message->error['user_message']) && '' !== $message->error['user_message'],
             ]);
             $userMessage = \is_string($message->error['user_message'] ?? null) && '' !== $message->error['user_message']

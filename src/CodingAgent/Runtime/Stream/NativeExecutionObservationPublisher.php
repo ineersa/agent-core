@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\Stream;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentChildRunDirectory;
 use Ineersa\CodingAgent\Repository\RunOperationalProjectionRepository;
@@ -48,7 +49,7 @@ final readonly class NativeExecutionObservationPublisher
         } catch (\Throwable $exception) {
             $this->logger->warning('background_job.observation_failed', [
                 'component' => 'background_job', 'event_type' => 'observation_failed',
-                'run_id' => $sessionId, 'session_id' => $sessionId, 'exception_class' => $exception::class,
+                'run_id' => $sessionId, 'session_id' => $sessionId, 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
     }
@@ -97,7 +98,7 @@ final readonly class NativeExecutionObservationPublisher
         } catch (\Throwable $exception) {
             $this->logger->warning('child_execution.observation_failed', [
                 'component' => 'child_execution', 'event_type' => 'observation_failed',
-                'run_id' => $event->runId, 'session_id' => $event->runId, 'exception_class' => $exception::class,
+                'run_id' => $event->runId, 'session_id' => $event->runId, 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
         }
     }

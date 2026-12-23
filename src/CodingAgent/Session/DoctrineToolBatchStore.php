@@ -9,6 +9,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Coordination\DTO\VerifiedTransitionDTO;
@@ -337,7 +338,7 @@ final readonly class DoctrineToolBatchStore implements ToolBatchStoreInterface
             try {
                 $payloads->deleteCall($runId, $id);
             } catch (\Throwable $exception) {
-                $this->logger->warning('tool_payload.cleanup_failed', ['run_id' => $runId, 'session_id' => $runId, 'tool_call_id' => $id, 'component' => 'tool_batch', 'event_type' => 'tool_payload.cleanup_failed', 'exception_class' => $exception::class]);
+                $this->logger->warning('tool_payload.cleanup_failed', ['run_id' => $runId, 'session_id' => $runId, 'tool_call_id' => $id, 'component' => 'tool_batch', 'event_type' => 'tool_payload.cleanup_failed', 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             }
         }
     }

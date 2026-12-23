@@ -356,6 +356,44 @@ final class LoadedResourcesSummaryBuilderTest extends TestCase
         $this->assertSame($loser, $agents->conflicts[0]->loserPath);
     }
 
+    #[Test]
+    public function testLoadProblemsOfPromptsAndAgentsAreShownWithTheirReason(): void
+    {
+        $template = $this->tmpDir.'/broken.md';
+        file_put_contents($template, "---\ndescription: [\n---\nBody\n");
+        $pathResolver = new SettingsPathResolver($this->tmpDir, $this->tmpDir.'/home');
+        $builder = new LoadedResourcesSummaryBuilder(
+            agentsContextDiscovery: new AgentsContextDiscovery(pathResolver: $pathResolver, appConfig: $this->appConfig($this->tmpDir)),
+            skillDiscovery: $this->emptySkillDiscovery($this->tmpDir),
+            promptTemplateLoader: new PromptTemplateLoader(
+                promptsConfig: new PromptsConfig([$template]),
+                runtimeConfig: new PromptTemplatesRuntimeConfig(),
+                pathResolver: $pathResolver,
+                cwd: $this->tmpDir,
+                frontmatterParser: new PromptTemplateFrontmatterParser(new MarkdownFrontmatterExtractor()),
+                logger: new NullLogger(),
+            ),
+            agentDefinitionDiscovery: new AgentDefinitionDiscovery(
+                agentsConfig: new AgentsConfig(paths: [$this->tmpDir.'/missing-agents']),
+                pathResolver: $pathResolver,
+                parser: $this->agentDefinitionParser(),
+                cwd: $this->tmpDir,
+            ),
+            extensionManager: $this->emptyExtensionManager(),
+        );
+
+        $summary = $builder->build([], []);
+
+        $prompts = $this->sectionByLabel($summary, 'Prompts')->conflicts;
+        $this->assertCount(1, $prompts);
+        $this->assertSame('broken.md', $prompts[0]->name);
+        $this->assertStringContainsString('could not be parsed: Malformed inline YAML string', $prompts[0]->message);
+        $agents = $this->sectionByLabel($summary, 'Agents')->conflicts;
+        $this->assertCount(1, $agents);
+        $this->assertSame('missing-agents', $agents[0]->name);
+        $this->assertSame('Agent definition path not found: '.$this->tmpDir.'/missing-agents', $agents[0]->message);
+    }
+
     private function sectionByLabel(LoadedResourcesSummaryDTO $summary, string $label): LoadedResourceSectionDTO
     {
         foreach ($summary->sections as $section) {

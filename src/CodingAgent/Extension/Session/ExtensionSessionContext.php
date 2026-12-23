@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Extension\Session;
 
 use Ineersa\AgentCore\Contract\EventStoreInterface;
 use Ineersa\AgentCore\Contract\RunOperationalStatusReaderInterface;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Runtime\BackgroundWorkSnapshotProvider;
@@ -74,7 +75,7 @@ final readonly class ExtensionSessionContext implements SessionContextInterface
         } catch (\Throwable $exception) {
             $this->logger->warning('extension.background_inventory_unavailable', [
                 'component' => 'extension_session_context', 'event_type' => 'background_inventory_unavailable',
-                'run_id' => $sessionId, 'session_id' => $sessionId, 'exception_class' => $exception::class,
+                'run_id' => $sessionId, 'session_id' => $sessionId, 'exception_class' => $exception::class, 'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return new BackgroundSnapshotDTO($sessionId, null, null);

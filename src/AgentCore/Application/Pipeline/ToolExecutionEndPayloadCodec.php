@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\AgentCore\Application\Pipeline;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -98,7 +99,7 @@ final readonly class ToolExecutionEndPayloadCodec
         } catch (\Throwable $exception) {
             $failure = $exception instanceof \JsonException && \JSON_ERROR_UTF8 === $exception->getCode()
                 ? ToolResultText::FAILURE_MESSAGE
-                : ToolResultText::INSPECTION_FAILURE_MESSAGE;
+                : rtrim(ToolResultText::INSPECTION_FAILURE_MESSAGE.' '.DiagnosticMessageSanitizer::sanitize($exception->getMessage()));
 
             return [$result->withRepresentationFailure($failure), null];
         }

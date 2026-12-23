@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool\ImageProcessing;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Filesystem\Exception\IOException;
@@ -467,6 +468,7 @@ final class ImageAttachmentProcessor
                 'file' => $filePath,
                 'orientation' => $orientation,
                 'error_class' => $exception::class,
+                'error_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return $gd;

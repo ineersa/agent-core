@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tool;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Application\BackgroundProcess\DTO\RequestBashBackgroundDTO;
 use Ineersa\CodingAgent\Tool\DTO\BashBackgroundRequestDTO;
 use Psr\Log\LoggerInterface;
@@ -32,6 +33,7 @@ final readonly class BashBackgroundRequestService
                 'run_id' => $runId,
                 'session_id' => $runId,
                 'exception_class' => $exception::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
             ]);
 
             return null;

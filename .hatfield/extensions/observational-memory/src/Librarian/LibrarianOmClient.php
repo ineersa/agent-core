@@ -139,6 +139,7 @@ final readonly class LibrarianOmClient
                 'end_seq' => $endSeq,
                 'http_status' => $status,
                 'exception_class' => $error::class,
+                'error' => $error->getMessage(),
             ]);
 
             return null;

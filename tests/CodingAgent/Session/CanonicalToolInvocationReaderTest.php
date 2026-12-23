@@ -126,7 +126,7 @@ final class CanonicalToolInvocationReaderTest extends IsolatedKernelTestCase
         $this->logger->records = [];
         for ($i = 0; $i < 8; ++$i) {
             $this->assertTrue($admission->accepts($this->reference($call), false));
-            $this->assertFalse($admission->failedInvocation($this->reference($call))->result['standalone']);
+            $this->assertFalse($admission->failedInvocation($this->reference($call), new \RuntimeException('Tool data is missing.'))->result['standalone']);
         }
         $reads = array_values(array_filter($this->logger->records, static fn (array $record): bool => 'history_index.physical_read' === $record['message']));
         $this->assertCount(16, $reads);

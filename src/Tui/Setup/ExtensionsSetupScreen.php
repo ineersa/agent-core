@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Setup;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\CLI\Extensions\Exception\ExtensionSetupRefusalException;
 use Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow;
 use Ineersa\Tui\Theme\ThemeColorEnum;
@@ -276,8 +277,9 @@ final class ExtensionsSetupScreen
             } catch (\Throwable $error) {
                 $this->flow->members = $members;
                 $value = $before;
+                // A schema's message may quote the entered value, which can be a secret field: show it, do not log it.
                 $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class]);
-                $this->notice->setText($this->theme->error('Not saved. Check the setting or target YAML.'));
+                $this->notice->setText($this->theme->error('Not saved. '.DiagnosticMessageSanitizer::sanitize($error->getMessage()).' Check the setting or target YAML.'));
             } finally {
                 $settings->updateValue($path, $display($value));
                 if ($clear) {
@@ -297,8 +299,8 @@ final class ExtensionsSetupScreen
         try {
             $action();
         } catch (\Throwable $error) {
-            $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class]);
-            $this->notice->setText($this->theme->error('Action failed. Check the configuration or package availability.'));
+            $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class, 'error' => DiagnosticMessageSanitizer::sanitize($error->getMessage())]);
+            $this->notice->setText($this->theme->error('Action failed. '.DiagnosticMessageSanitizer::sanitize($error->getMessage()).' Check the configuration or package availability.'));
         }
     }
 }

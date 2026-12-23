@@ -325,6 +325,29 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
         ));
     }
 
+    public function testRefusedToolCallResumeNamesTheReason(): void
+    {
+        $runId = 'run-hitl-unknown-batch';
+        $state = RunStateBuilder::running($runId)
+            ->withStatus(RunStatus::WaitingHuman)
+            ->withTurnNo(1)
+            ->withActiveStepId('tools')
+            ->withLastSeq(8)
+            ->withPendingToolCalls(['call' => false])
+            ->withPendingHumanInputRequests([PendingHumanInputRequestDTO::toolCallFromPayload(
+                ['question_id' => 'q', 'prompt' => 'Continue?'],
+                ['run_id' => $runId, 'turn_no' => 1, 'step_id' => 'tools', 'tool_call_id' => 'call'],
+            )])
+            ->build();
+
+        $result = $this->applyHandler()->handle($this->humanResponse($runId, 'q', 'yes'), $state);
+
+        $this->assertSame(
+            'human_response rejected: tool-call resume failed: Cannot resume tool-execution human input for unknown batch run=run-hitl-unknown-batch turn=1 step=tools.',
+            $result->nextState?->errorMessage,
+        );
+    }
+
     private function waitingState(string $runId, string $questionId): RunState
     {
         return RunStateBuilder::running($runId)

@@ -35,7 +35,8 @@ final class DiagnosticMessageSanitizer
 
     public static function sanitize(string $message, int $maxLength = self::MAX_LENGTH): string
     {
-        return u(self::redact($message))->truncate($maxLength, '...')->toString();
+        // Paths and process output may hold invalid UTF-8, which u() rejects with an exception.
+        return u(mb_scrub(self::redact($message), 'UTF-8'))->truncate($maxLength, '...')->toString();
     }
 
     /** @return list<array{class: class-string, message: string, file: string, line: int}> */

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Extension;
 
 use HelgeSverre\Toon\Toon;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Run\PendingHumanInputRequestDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
@@ -92,6 +93,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'tool_call_id' => $toolCall->getId(),
                         'run_id' => $context->runId ?? '',
                         'error_type' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
                 }
 
@@ -176,6 +178,7 @@ final readonly class ExtensionToolHookEventSubscriber implements EventSubscriber
                         'tool_call_id' => $toolCall->getId(),
                         'run_id' => $context->runId ?? '',
                         'error_type' => $exception::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($exception->getMessage()),
                     ]);
 
                     return;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Skills;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
@@ -268,6 +269,7 @@ final class SkillDiscovery
                     'component' => 'skills.discovery',
                     'event_type' => 'skill_path_classification_skipped',
                     'exception_class' => $e::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
             }
 

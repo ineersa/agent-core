@@ -225,6 +225,7 @@ final class PromptTemplateLoader
                 'component' => 'prompt_template_loader',
                 'event_type' => 'prompt_template.frontmatter_parse_failed',
                 'path' => $filePath,
+                'error' => $diag->message,
             ]);
         }
 

@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Session;
 
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
@@ -121,6 +122,7 @@ final class SessionCatalogRecoveryService
                         'session_id' => $sessionId,
                         'run_id' => $sessionId,
                         'exception_class' => $e::class,
+                        'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                         'reason' => 'unrecoverable_orphan',
                     ]);
 

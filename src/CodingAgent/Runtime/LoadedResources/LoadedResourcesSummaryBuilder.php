@@ -182,14 +182,12 @@ final readonly class LoadedResourcesSummaryBuilder
 
         $conflicts = [];
         foreach ($result->diagnostics as $diagnostic) {
-            if ('collision' !== $diagnostic->type) {
-                continue;
-            }
             $conflicts[] = new LoadedResourceConflictDTO(
-                name: $diagnostic->name,
+                name: '' !== $diagnostic->name ? $diagnostic->name : basename($diagnostic->path),
                 winnerPath: $diagnostic->winnerPath,
                 loserPath: $diagnostic->loserPath,
-                message: $diagnostic->message,
+                // A parser message may span lines; the header renders one line.
+                message: preg_replace('/\s+/', ' ', $diagnostic->message) ?? $diagnostic->message,
             );
         }
 
@@ -213,14 +211,12 @@ final readonly class LoadedResourcesSummaryBuilder
 
         $conflicts = [];
         foreach ($catalog->diagnostics() as $diagnostic) {
-            if ('collision' !== $diagnostic->type) {
-                continue;
-            }
             $conflicts[] = new LoadedResourceConflictDTO(
-                name: $diagnostic->name,
+                name: '' !== $diagnostic->name ? $diagnostic->name : basename($diagnostic->path),
                 winnerPath: $diagnostic->winnerPath,
                 loserPath: $diagnostic->loserPath,
-                message: $diagnostic->message,
+                // A parser message may span lines; the header renders one line.
+                message: preg_replace('/\s+/', ' ', $diagnostic->message) ?? $diagnostic->message,
             );
         }
 

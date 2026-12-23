@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Session\Bootstrap;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Launch\DeferredSubagentBatchLaunchStatusEnum;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
@@ -93,7 +94,7 @@ final class SessionBootstrapProducer
             // Seal fails visibly after policy completes; no partial view is published.
             $this->projectionFailure = $exception;
             $this->blocks = [];
-            $this->logger->warning('session.bootstrap.projection_failed', ['run_id' => $published->event->runId, 'session_id' => $published->event->runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.projection_failed', 'exception_class' => $exception::class]);
+            $this->logger->warning('session.bootstrap.projection_failed', ['run_id' => $published->event->runId, 'session_id' => $published->event->runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.projection_failed', 'exception_class' => $exception::class, 'exception_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
         }
     }
 

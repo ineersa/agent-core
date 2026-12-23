@@ -551,8 +551,7 @@ final class LlmPlatformAdapterTest extends TestCase
 
     /**
      * Swallowed diagnostic failures are logged as intentional local
-     * degradation with only stable structural fields — exception objects,
-     * messages, bodies, and headers never reach the logs.
+     * degradation with their redacted message.
      */
     public function testDiagnosticFailuresAreLoggedSafelyWithoutSensitiveContent(): void
     {
@@ -566,9 +565,9 @@ final class LlmPlatformAdapterTest extends TestCase
 
         // Scenario A: every diagnostic stage fails.
         $httpResponse = $this->createStub(ResponseInterface::class);
-        $httpResponse->method('getStatusCode')->willThrowException(new \RuntimeException('STATUS_'.$secret));
-        $httpResponse->method('getHeaders')->willThrowException(new \RuntimeException('HEADERS_'.$secret));
-        $httpResponse->method('getContent')->willThrowException(new \RuntimeException('BODY_'.$secret));
+        $httpResponse->method('getStatusCode')->willThrowException(new \RuntimeException('Status failed: token='.$secret));
+        $httpResponse->method('getHeaders')->willThrowException(new \RuntimeException('Headers failed: token='.$secret));
+        $httpResponse->method('getContent')->willThrowException(new \RuntimeException('Body failed: token='.$secret));
 
         $diag = $method->invoke($adapter, new DeferredResult(
             new ResultConverter(),
@@ -604,7 +603,11 @@ final class LlmPlatformAdapterTest extends TestCase
 
         $encoded = json_encode($logger->records);
         $this->assertIsString($encoded);
-        $this->assertStringNotContainsString($secret, $encoded, 'Sensitive exception/header/body text must never reach diagnostic logs.');
+        $this->assertStringNotContainsString($secret, $encoded, 'Credentials in an exception message must not reach diagnostic logs.');
+        $this->assertSame(
+            ['Status failed: token=<redacted>', 'Headers failed: token=<redacted>', 'Body failed: token=<redacted>'],
+            array_column(array_column($logger->records, 'context'), 'error'),
+        );
     }
 
     private function invokeWithCancelBeforeFailure(bool $duringStream, \Throwable $failure, LoggerInterface $logger): PlatformInvocationResult

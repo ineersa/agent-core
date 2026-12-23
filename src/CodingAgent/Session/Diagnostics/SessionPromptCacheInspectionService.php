@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Session\Diagnostics;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactEntryDTO;
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
@@ -76,6 +77,7 @@ final class SessionPromptCacheInspectionService
                 'run_id' => $entry->agentRunId,
                 'artifact_id' => $entry->artifactId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             $events = [];
         }
@@ -90,6 +92,7 @@ final class SessionPromptCacheInspectionService
                 'run_id' => $entry->agentRunId,
                 'artifact_id' => $entry->artifactId,
                 'exception_class' => $e::class,
+                'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
             ]);
             $diagnostics = [];
         }

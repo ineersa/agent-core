@@ -15,6 +15,12 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- Failures say why. Log entries that named only an exception class now contain its
+  message, with credentials removed, and PHP warnings and notices are logged. Errors
+  shown for rejected or failed tool calls, a history selection, an extension setup
+  action, a session start and a Grok sign-in add the original reason to their text.
+- The startup header lists every problem found while loading prompt templates and
+  agents, with its reason. Until now it showed only name conflicts.
 - `sudo` is refused even when a SafeGuard allowlist entry matches the command.
 - Viewing an image no longer hangs when the image cache cannot be written or no
   size fits the provider limit. The original file is used, with a warning.

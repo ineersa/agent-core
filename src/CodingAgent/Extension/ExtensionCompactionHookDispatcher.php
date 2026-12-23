@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Extension;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Compaction\CompactionHookResultDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
@@ -65,6 +66,7 @@ final readonly class ExtensionCompactionHookDispatcher
                     'turn_no' => $context->turnNo,
                     'hook_class' => $hook::class,
                     'exception_class' => $e::class,
+                    'error' => DiagnosticMessageSanitizer::sanitize($e->getMessage()),
                 ]);
 
                 $merged->cancelReason = 'extension_hook_failed: '.$hook::class;

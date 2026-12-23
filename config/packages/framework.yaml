@@ -9,7 +9,12 @@ framework:
     http_method_override: false
     handle_all_throwables: true
     php_errors:
+        # This map replaces Symfony's default: an error type that is not listed is not logged.
         log:
+            !php/const E_WARNING: warning
+            !php/const E_USER_WARNING: warning
+            !php/const E_NOTICE: notice
+            !php/const E_USER_NOTICE: notice
             !php/const E_USER_DEPRECATED: debug
 
     # CLI-only — disable HTTP/routing stack

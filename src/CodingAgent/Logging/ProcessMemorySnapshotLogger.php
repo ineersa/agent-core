@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Logging;
 
+use Ineersa\AgentCore\Contract\Tool\DiagnosticMessageSanitizer;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Psr\Log\LoggerInterface;
@@ -50,10 +51,11 @@ final readonly class ProcessMemorySnapshotLogger
             $safeComponent = preg_replace('/[^a-zA-Z0-9._-]/', '_', $component) ?? 'unknown';
             $safeClass = preg_replace('/[^a-zA-Z0-9_\\\\]/', '_', $e::class) ?? 'Throwable';
             error_log(\sprintf(
-                'process.memory.checkpoint_failed event_type=%s component=%s exception_class=%s',
+                'process.memory.checkpoint_failed event_type=%s component=%s exception_class=%s error=%s',
                 $safeEvent,
                 $safeComponent,
                 $safeClass,
+                preg_replace('/\s+/', ' ', DiagnosticMessageSanitizer::sanitize($e->getMessage())),
             ));
         }
     }

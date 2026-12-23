@@ -344,7 +344,7 @@ final class ToolExecutor implements ToolExecutorInterface
                 ? ToolResultText::FAILURE_MESSAGE
                 : (ToolResultText::failureMessage($exception->getMessage()) ?? ($exception instanceof ToolCallException
                     ? DiagnosticMessageSanitizer::sanitize($exception->getMessage())
-                    : 'Tool call failed: its result could not be processed.'));
+                    : rtrim('Tool call failed: its result could not be processed. '.DiagnosticMessageSanitizer::sanitize($exception->getMessage()))));
             $failureDetails = [
                 'retryable' => false,
                 'error_type' => $exception::class,
