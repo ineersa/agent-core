@@ -133,6 +133,50 @@ final class ObservationalMemoryPluginLauncherTest extends OmTestCase
         $this->assertStringContainsString('om.agy.observe_hook_failed', $process->getErrorOutput());
     }
 
+    public function testInstallationWhoseHostDoesNotLoadIsNotMarkedCompleteAndInstallsAgain(): void
+    {
+        $dataDir = $this->directory.'/plugin-data';
+        mkdir($dataDir, 0o700);
+        $installed = '<?php require_once '.var_export($this->projectAutoload(), true).";\n";
+        // The Extension API interface as an older mirror would ship it: it still
+        // declares a method this plugin's host no longer implements.
+        $mismatched = $installed
+            ."spl_autoload_register(static function (string \$class): void {\n"
+            ."    if ('Ineersa\\\\Hatfield\\\\ExtensionApi\\\\Exec\\\\ExecInterface' === \$class) {\n"
+            ."        eval('namespace Ineersa\\\\Hatfield\\\\ExtensionApi\\\\Exec; interface ExecInterface { public function removedFromThisPlugin(): void; }');\n"
+            ."    }\n"
+            ."}, true, true);\n";
+        $env = $this->isolatedEnv([
+            'HOME' => $this->directory,
+            'CLAUDE_PLUGIN_DATA' => $dataDir,
+            'CLAUDE_PROJECT_DIR' => $this->directory,
+            'COMPOSER_BINARY' => $this->fakeComposer($dataDir, $mismatched),
+        ]);
+
+        // Hooks and the MCP server share the installation.
+        foreach (['observational-memory-mcp', 'observational-memory-hook'] as $previousRuns => $entryPoint) {
+            $process = new Process([\PHP_BINARY, $this->pluginRoot().'/claude/bin/'.$entryPoint], $this->directory, $env, '', 10.0);
+            $process->run();
+
+            $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertSame('', $process->getOutput());
+            $this->assertStringContainsString('ExecInterface::removedFromThisPlugin', $process->getErrorOutput());
+            $this->assertStringContainsString('observational-memory: the installed Extension API does not match this plugin version; the next start installs again', $process->getErrorOutput());
+            $this->assertSame([], glob($dataDir.'/install/*/install.complete'));
+            $this->assertCount($previousRuns + 1, (array) file($dataDir.'/composer-runs'));
+        }
+
+        // The mirror caught up: the next start repairs the same installation, and later starts reuse it.
+        $this->fakeComposer($dataDir, $installed);
+        foreach ([1, 2] as $start) {
+            $responses = $this->runMcpLauncher($this->directory, $env);
+            $this->assertSame('observational-memory', $responses[1]['result']['serverInfo']['name']);
+            $this->assertCount(1, (array) glob($dataDir.'/install/*/install.complete'));
+            $this->assertCount(3, (array) file($dataDir.'/composer-runs'), 'start '.$start);
+        }
+        $this->assertCount(1, array_unique((array) file($dataDir.'/composer-runs')));
+    }
+
     public static function entryPoints(): iterable
     {
         yield 'mcp server' => ['observational-memory-mcp'];
@@ -181,13 +225,37 @@ final class ObservationalMemoryPluginLauncherTest extends OmTestCase
         $hash = hash('sha256', $composerJsonText.(string) file_get_contents($pluginRoot.'/composer.json'));
         $installDir = $dataDir.'/install/'.$hash;
         mkdir($installDir.'/vendor', 0o700, true);
-        $projectAutoload = \dirname($pluginRoot).'/vendor/autoload.php';
+        file_put_contents($installDir.'/vendor/autoload.php', '<?php require_once '.var_export($this->projectAutoload(), true).";\n");
+        file_put_contents($installDir.'/install.complete', '');
+    }
+
+    private function projectAutoload(): string
+    {
+        $projectAutoload = \dirname($this->pluginRoot()).'/vendor/autoload.php';
         if (!is_file($projectAutoload)) {
-            $projectAutoload = \dirname($pluginRoot, 3).'/vendor/autoload.php';
+            $projectAutoload = \dirname($this->pluginRoot(), 3).'/vendor/autoload.php';
         }
         $this->assertFileExists($projectAutoload);
-        file_put_contents($installDir.'/vendor/autoload.php', '<?php require_once '.var_export($projectAutoload, true).";\n");
-        file_put_contents($installDir.'/install.complete', '');
+
+        return $projectAutoload;
+    }
+
+    /**
+     * Writes an executable stand-in for Composer: it records each run in
+     * $dataDir/composer-runs and writes $autoload as the installation's
+     * vendor/autoload.php.
+     */
+    private function fakeComposer(string $dataDir, string $autoload): string
+    {
+        $path = $dataDir.'/fake-composer';
+        file_put_contents($path, '#!'.\PHP_BINARY."\n<?php\n"
+            .'$dir = substr((string) current(preg_grep(\'/^--working-dir=/\', $argv)), strlen(\'--working-dir=\'));'."\n"
+            .'file_put_contents('.var_export($dataDir.'/composer-runs', true).', $dir."\\n", FILE_APPEND);'."\n"
+            .'is_dir($dir.\'/vendor\') || mkdir($dir.\'/vendor\', 0700, true);'."\n"
+            .'file_put_contents($dir.\'/vendor/autoload.php\', '.var_export($autoload, true).');'."\n");
+        chmod($path, 0o700);
+
+        return $path;
     }
 
     /**
