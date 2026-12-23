@@ -75,7 +75,7 @@ final class DeferredChildRunEventProjector
                 && CoreCommandKind::Cancel === ($payload['kind'] ?? null)) {
                 $status = RunStatus::Cancelling;
                 $openQuestions = 0;
-                $errorMessage = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
+                $errorMessage = \is_string($payload['reason'] ?? null) ? $payload['reason'] : $errorMessage;
                 continue;
             }
 
@@ -218,6 +218,10 @@ final class DeferredChildRunEventProjector
             if (RunEventTypeEnum::AgentEnd->value === $type) {
                 $reason = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
                 $openQuestions = 0;
+                if ('failed' === $reason && \is_string($payload['error'] ?? null)) {
+                    // The failure outranks the reason of a cancellation it interrupted.
+                    $errorMessage = $payload['error'];
+                }
                 $status = match ($reason) {
                     'cancelled' => RunStatus::Cancelled,
                     'failed' => RunStatus::Failed,
