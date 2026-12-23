@@ -184,7 +184,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
     private function pollOperationalStatus(): void
     {
         $context = $this->context;
-        if ($context->state->draft || !$context->state->sessionReady || microtime(true) - $this->lastStatusPoll < 0.5) {
+        if ($context->state->draft || !$context->state->sessionReady || hrtime(true) / 1_000_000_000 - $this->lastStatusPoll < 0.5) {
             return;
         }
         $runId = $context->state->handle->runId ?? $context->state->sessionId;
@@ -201,7 +201,7 @@ final class BackgroundProcessCommandHandler implements SlashCommandHandler
 
             return;
         }
-        $this->lastStatusPoll = microtime(true);
+        $this->lastStatusPoll = hrtime(true) / 1_000_000_000;
         try {
             $observedChildren = $context->state->subagentLiveCatalog->activeRunIds();
             $snapshot = $context->client->backgroundWork($runId, $this->requested?->processId, $observedChildren);

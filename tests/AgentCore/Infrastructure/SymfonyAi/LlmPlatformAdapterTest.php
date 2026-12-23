@@ -6,6 +6,7 @@ namespace Ineersa\AgentCore\Tests\Infrastructure\SymfonyAi;
 
 use Ineersa\AgentCore\Application\Handler\ExecuteLlmStepWorker;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
+use Ineersa\AgentCore\Contract\Hook\CancellationTokenInterface;
 use Ineersa\AgentCore\Contract\Hook\LlmRequestRetryObserverInterface;
 use Ineersa\AgentCore\Contract\Hook\LlmStreamObserverInterface;
 use Ineersa\AgentCore\Contract\Tool\ActiveToolSet;
@@ -14,7 +15,9 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationInput;
+use Ineersa\AgentCore\Domain\Model\ModelInvocationOptions;
 use Ineersa\AgentCore\Domain\Model\ModelInvocationRequest;
+use Ineersa\AgentCore\Domain\Model\PlatformInvocationResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
@@ -31,6 +34,7 @@ use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -259,6 +263,32 @@ final class LlmPlatformAdapterTest extends TestCase
         $this->assertSame('aborted', $result->stopReason);
         $this->assertNull($result->error);
         $this->assertSame('partial', $result->assistantMessage?->asText());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testProviderErrorDuringRequestedCancelIsLoggedAndStaysAborted(bool $duringStream): void
+    {
+        $logger = new TestLogger();
+        $result = $this->invokeWithCancelBeforeFailure($duringStream, new \RuntimeException('Provider quota exhausted.'), $logger);
+
+        $this->assertSame('aborted', $result->stopReason);
+        $this->assertNull($result->error);
+        $records = array_values(array_filter($logger->records, static fn (array $record): bool => 'llm.provider.error_during_cancel' === $record['message']));
+        $this->assertCount(1, $records);
+        $this->assertSame('warning', $records[0]['level']);
+        $this->assertSame('run-cancel-error', $records[0]['context']['run_id']);
+        $this->assertSame(\RuntimeException::class, $records[0]['context']['error_type']);
+        $this->assertSame('Provider quota exhausted.', $records[0]['context']['error_message']);
+    }
+
+    public function testCancellationWithoutItsPreviousExceptionIsNotLoggedAsProviderError(): void
+    {
+        $logger = new TestLogger();
+        $result = $this->invokeWithCancelBeforeFailure(true, new TransportException(LlmStreamCancelledException::MESSAGE), $logger);
+
+        $this->assertSame('aborted', $result->stopReason);
+        $this->assertSame([], array_filter($logger->records, static fn (array $record): bool => 'llm.provider.error_during_cancel' === $record['message']));
     }
 
     public function testStreamFailureKeepsPartialContentWithoutRetainingDeltaObjects(): void
@@ -575,6 +605,34 @@ final class LlmPlatformAdapterTest extends TestCase
         $encoded = json_encode($logger->records);
         $this->assertIsString($encoded);
         $this->assertStringNotContainsString($secret, $encoded, 'Sensitive exception/header/body text must never reach diagnostic logs.');
+    }
+
+    private function invokeWithCancelBeforeFailure(bool $duringStream, \Throwable $failure, LoggerInterface $logger): PlatformInvocationResult
+    {
+        $cancelled = false;
+        $token = $this->createStub(CancellationTokenInterface::class);
+        $token->method('isCancellationRequested')->willReturnCallback(static function () use (&$cancelled): bool {
+            return $cancelled;
+        });
+        $platform = $this->createStub(SymfonyPlatformInterface::class);
+        $platform->method('invoke')->willReturnCallback(static function () use (&$cancelled, $duringStream, $failure): DeferredResult {
+            if (!$duringStream) {
+                $cancelled = true;
+                throw $failure;
+            }
+
+            return self::deferredStream(static function () use (&$cancelled, $failure): \Generator {
+                yield new TextDelta('partial');
+                $cancelled = true;
+                throw $failure;
+            });
+        });
+
+        return $this->createAdapter($platform, logger: $logger)->invoke(new ModelInvocationRequest(
+            model: 'gpt-test',
+            input: new ModelInvocationInput(runId: 'run-cancel-error', messages: []),
+            options: new ModelInvocationOptions(cancelToken: $token),
+        ));
     }
 
     private function createAdapter(SymfonyPlatformInterface $platform, int $maxRetries = 0, ?LoggerInterface $logger = null, ?DynamicToolDescriptionProcessor $processor = null): LlmPlatformAdapter

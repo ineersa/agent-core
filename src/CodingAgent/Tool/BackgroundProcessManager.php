@@ -695,7 +695,8 @@ final class BackgroundProcessManager
         }
     }
 
-    public function stopByRecordId(int $recordId, ?string $sessionId = null, bool $waitForExit = true): StopResult
+    /** @param int|null $deadlineNanoseconds hrtime(true) that ends the wait earlier than the stop grace */
+    public function stopByRecordId(int $recordId, ?string $sessionId = null, bool $waitForExit = true, ?int $deadlineNanoseconds = null): StopResult
     {
         if ($recordId <= 0) {
             throw new \RuntimeException(\sprintf('Invalid record ID %d for stop.', $recordId));
@@ -706,7 +707,7 @@ final class BackgroundProcessManager
             throw new \RuntimeException(\sprintf('No background process found with record ID %d for this session.', $recordId));
         }
 
-        return $this->stopProcessRecord($recordId, $runId, $waitForExit);
+        return $this->stopProcessRecord($recordId, $runId, $waitForExit, $deadlineNanoseconds);
     }
 
     /**
@@ -728,10 +729,11 @@ final class BackgroundProcessManager
      * Stop unreported wrappers after launchers stop; only deletion erases replay evidence.
      *
      * @param list<string> $runIds
+     * @param int|null     $deadlineNanoseconds hrtime(true) that ends each wait earlier than the stop grace
      *
      * @return int Number of sidecars whose cleanup failed
      */
-    public function cleanupSessionSidecars(array $runIds, bool $permanentDeletion = false): int
+    public function cleanupSessionSidecars(array $runIds, bool $permanentDeletion = false, ?int $deadlineNanoseconds = null): int
     {
         if ([] === $runIds) {
             return 0;
@@ -753,7 +755,7 @@ final class BackgroundProcessManager
             $statusPath = substr($file->getPathname(), 0, -4).'.status';
             $logPath = substr($file->getPathname(), 0, -4).'.log';
             try {
-                $this->lifecycle->withSidecarLock($statusPath, function () use ($runId, $statusPath, $logPath, $permanentDeletion): void {
+                $this->lifecycle->withSidecarLock($statusPath, function () use ($runId, $statusPath, $logPath, $permanentDeletion, $deadlineNanoseconds): void {
                     if (null !== $this->store->recordIdForStatusPath($statusPath, $runId)) {
                         return; // A failed row cleanup must retain its native evidence.
                     }
@@ -764,7 +766,7 @@ final class BackgroundProcessManager
                     if (null === $pid) {
                         throw new \RuntimeException('Session native cleanup cannot establish wrapper ownership.');
                     }
-                    $this->lifecycle->stopProcess($pid, $this->lifecycle->ownedPgid($pid, $statusPath), $statusPath);
+                    $this->lifecycle->stopProcess($pid, $this->lifecycle->ownedPgid($pid, $statusPath), $statusPath, deadlineNanoseconds: $deadlineNanoseconds);
                     if ($permanentDeletion && !$this->lifecycle->deleteLockedRecordSidecars($logPath, $statusPath)) {
                         throw new \RuntimeException('Session native sidecar cleanup failed.');
                     }
@@ -1018,7 +1020,7 @@ final class BackgroundProcessManager
     /**
      * Native stop supervision retains only immutable snapshots across yields.
      */
-    private function stopProcessRecord(int $recordId, string $runId, bool $waitForExit = true): StopResult
+    private function stopProcessRecord(int $recordId, string $runId, bool $waitForExit = true, ?int $deadlineNanoseconds = null): StopResult
     {
         $identity = $this->processDecision($recordId, $runId, BashProcessActionEnum::Observe);
         if (null === $identity) {
@@ -1027,7 +1029,7 @@ final class BackgroundProcessManager
 
         // Maintenance must not delete completion evidence between the owner
         // decision and native signalling. Owner decisions do not take this lock.
-        return $this->lifecycle->withSidecarLock($identity->statusPath, function () use ($recordId, $runId, $waitForExit): StopResult {
+        return $this->lifecycle->withSidecarLock($identity->statusPath, function () use ($recordId, $runId, $waitForExit, $deadlineNanoseconds): StopResult {
             $process = $this->processDecision($recordId, $runId, BashProcessActionEnum::Stop);
             if (null === $process) {
                 throw new \RuntimeException('Background process is no longer available.');
@@ -1056,7 +1058,7 @@ final class BackgroundProcessManager
                 return new StopResult(pgid: $pgid, alreadyFinished: false, signalSent: $signalSent);
             }
             if ($graceSeconds > 0) {
-                $deadlineNs = $this->timeoutGraceDeadlines[$recordId];
+                $deadlineNs = min($this->timeoutGraceDeadlines[$recordId], $deadlineNanoseconds ?? \PHP_INT_MAX);
                 while (hrtime(true) < $deadlineNs) {
                     if (null !== $this->lifecycle->readStatusFile($statusPath) || !$this->lifecycle->isAlive($pid)) {
                         break;

@@ -32,6 +32,17 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A subagent call sent to the background with Ctrl+B keeps its deadline when the
   tool worker crashed just before. Until now its child could run past the deadline
   until the session was opened again.
+- Quitting stops all background jobs of the session. Until now jobs were stopped
+  one after another, so jobs that ignored the stop signal could leave later ones
+  running.
+- The last output of a worker that has just exited is no longer lost. The screen
+  could stay on "Working..." because of it.
+- A background job result or agent message that arrives during compaction is
+  handled when the compaction ends or is cancelled, instead of waiting for your
+  next message.
+- A provider error that arrives while a run is being cancelled is written to the
+  log instead of being dropped.
+- The terminal interface keeps updating when the system clock is set back.
 - `view_image` in a subagent checks the model the subagent runs on. Until now it
   checked the default model, and refused images a vision model could take.
 - Saving a sign-in no longer replaces an `auth.json` that cannot be read, which lost

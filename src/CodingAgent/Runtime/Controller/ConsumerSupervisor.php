@@ -102,6 +102,9 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
     /** @var array<string, string> consumerKey => bounded stderr tail */
     private array $stderrTails = [];
 
+    /** @var array<string, string> consumerKey => stdout of an exited consumer, not yet delivered */
+    private array $exitedStdout = [];
+
     /** Set by shutdown() to prevent pending delay callbacks from launching new consumers. */
     private bool $shuttingDown = false;
 
@@ -215,19 +218,19 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
      */
     public function readIncrementalStdoutByConsumer(): iterable
     {
-        foreach ($this->consumers as $key => $process) {
-            if (!$process->isRunning()) {
-                continue;
-            }
+        // Older than anything the replacement under the same key wrote.
+        foreach ($this->exitedStdout as $key => $chunk) {
+            unset($this->exitedStdout[$key]);
+            yield $key => $chunk;
+        }
 
+        // An exited process still holds what it wrote last; supervise() forgets it later.
+        foreach ($this->consumers as $key => $process) {
             $this->drainAndClearStderr($key, $process);
 
-            $chunk = $process->getIncrementalOutput();
+            $chunk = $this->drainStdout($process);
             if ('' !== $chunk) {
                 yield $key => $chunk;
-                // ConsumerStdoutPoller owns partial-line buffering; drop Symfony's
-                // cumulative stdout so idle polling does not retain the full bus.
-                $process->clearOutput();
             }
         }
     }
@@ -244,6 +247,9 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
 
             $exitCode = $process->getExitCode();
             $this->drainAndClearStderr($key, $process);
+            // The newline ends a line the process left unfinished, also one already
+            // read, so it cannot join the first line of the replacement.
+            $this->exitedStdout[$key] = ($this->exitedStdout[$key] ?? '').$this->drainStdout($process)."\n";
             $stderr = $this->stderrTails[$key] ?? '';
             if ('' === $stderr) {
                 $stderr = $process->getErrorOutput();
@@ -446,6 +452,18 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         if (null !== $this->onConsumerAbandoned) {
             ($this->onConsumerAbandoned)($key, $transportName, $error);
         }
+    }
+
+    private function drainStdout(Process $process): string
+    {
+        $chunk = $process->getIncrementalOutput();
+        // ConsumerStdoutPoller owns partial-line buffering; drop Symfony's
+        // cumulative stdout so idle polling does not retain the full bus.
+        // Clear before handing the chunk out: the reader may suspend, and a
+        // status check meanwhile can append output that a later clear would drop.
+        $process->clearOutput();
+
+        return $chunk;
     }
 
     private function drainAndClearStderr(string $key, Process $process): void

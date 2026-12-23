@@ -18,6 +18,8 @@ final class ControllerSessionShutdownEvent extends Event
     public function __construct(
         public readonly string $sessionId,
         public readonly bool $permanentDeletion = false,
+        /** Shared shutdown deadline as microtime(true); listeners may keep a short minimum grace past it. Null keeps their own grace. */
+        public readonly ?float $deadline = null,
     ) {
         if ('' === $sessionId) {
             throw new \InvalidArgumentException('Controller session ID must not be empty.');
