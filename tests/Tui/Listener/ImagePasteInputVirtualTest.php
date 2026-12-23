@@ -15,6 +15,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\Tui\Command\SlashCommandCatalog;
 use Ineersa\Tui\Completion\SlashCommandCompletionProvider;
+use Ineersa\Tui\ImagePaste\ClipboardImageReadOutcomeEnum;
 use Ineersa\Tui\ImagePaste\ClipboardImageReadResultDTO;
 use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
@@ -200,6 +201,61 @@ final class ImagePasteInputVirtualTest extends TestCase
 
         $this->assertArrayNotHasKey(1, $state->pastedImagePendingByIndex);
         $this->assertNull($state->pastedImagePasteInProgressIndex);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideFailedImageReads(): iterable
+    {
+        yield 'no image in the clipboard' => ['no-image'];
+        yield 'image without a file' => ['no-path'];
+        yield 'invalid image' => ['invalid'];
+    }
+
+    #[Test]
+    #[DataProvider('provideFailedImageReads')]
+    public function removingAFailedPlaceholderLeavesTheCursorAtTheEnd(string $failure): void
+    {
+        $invalid = $this->tempDir.'/invalid.png';
+        file_put_contents($invalid, 'not an image');
+        $result = match ($failure) {
+            'no-image' => ClipboardImageReadResultDTO::noImage('no image'),
+            'no-path' => new ClipboardImageReadResultDTO(ClipboardImageReadOutcomeEnum::Image),
+            default => ClipboardImageReadResultDTO::image($invalid),
+        };
+
+        $harness = new VirtualTuiHarness(sessionId: 'paste-cursor');
+        $state = new TuiSessionState('paste-cursor');
+        $state->nextPastedImageIndex = 2;
+        $ticks = new TuiTickDispatcher();
+        $context = $this->buildTuiContext()
+            ->withTui($harness->tui())
+            ->withState($state)
+            ->withScreen($harness->screen())
+            ->withTicks($ticks)
+            ->build();
+        $listener = new ImagePasteInputListener(
+            new FakeClipboardImageReader($result),
+            new PastedImageValidationService(new ImageToolConfig(), new TestLogger()),
+            new TranscriptBlockFactory(),
+            new TestLogger(),
+        );
+        $listener->register($context);
+        $harness->startInputLoop();
+        try {
+            $pasted = implode("\n", range(1, 12));
+            $harness->sendInput("\x1b[200~".$pasted."\x1b[201~");
+            $harness->sendInput(' [Image #1] fix this ');
+            $harness->sendInput("\x16");
+            $editor = $harness->screen()->promptEditor()->getWidget();
+            $this->assertSame($pasted.' [Image #1] fix this [Image #2]', $editor->getText());
+
+            $this->dispatchTicks($ticks, 1);
+            $harness->sendInput('X');
+
+            $this->assertSame($pasted.' [Image #1] fix this X', $editor->getText());
+        } finally {
+            $harness->stopInputLoop();
+        }
     }
 
     #[Test]

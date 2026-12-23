@@ -94,7 +94,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
 
             if (ClipboardImageReadOutcomeEnum::Image !== $terminal->outcome) {
                 if ($placeholderStillPresent) {
-                    $editor->getWidget()->setText(str_replace($placeholder, '', $editorText));
+                    $editor->typeText(str_replace($placeholder, '', $editorText));
                 }
                 self::appendSystemMessage(
                     $state,
@@ -120,7 +120,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
             $tempPath = $terminal->tempPath;
             if (null === $tempPath) {
                 if ($placeholderStillPresent) {
-                    $editor->getWidget()->setText(str_replace($placeholder, '', $editorText));
+                    $editor->typeText(str_replace($placeholder, '', $editorText));
                 }
                 $screen->requestRender();
 
@@ -146,7 +146,7 @@ final class ImagePasteInputListener implements TuiListenerRegistrar
             } catch (\Throwable $e) {
                 $validationService->logValidationFailure('clipboard_paste_validation_failed', $e);
                 @unlink($tempPath);
-                $editor->getWidget()->setText(str_replace($placeholder, '', $editor->getWidget()->getText()));
+                $editor->typeText(str_replace($placeholder, '', $editorText));
                 self::appendSystemMessage($state, $screen, $blockFactory, $e->getMessage());
                 $screen->requestRender();
 

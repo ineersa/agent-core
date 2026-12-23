@@ -64,7 +64,6 @@ final class SubagentLiveViewStateTest extends TestCase
         ]);
         $view->childLastSeq = 2;
         $view->childQueuedUserMessages = ['k1' => 'steer next'];
-        $view->lastLiveWorkingMessage = 'working';
 
         $view->exit();
 
@@ -73,7 +72,6 @@ final class SubagentLiveViewStateTest extends TestCase
         $this->assertSame([], $view->childTranscript());
         $this->assertSame(0, $view->childLastSeq);
         $this->assertSame([], $view->childQueuedUserMessages);
-        $this->assertNull($view->lastLiveWorkingMessage);
         $this->assertSame(RunActivityStateEnum::Idle, $view->childActivity);
     }
 

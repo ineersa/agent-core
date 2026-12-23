@@ -37,7 +37,6 @@ final class AgentsMainCommandHandlerTest extends TestCase
             1,
             'deepseek/deepseek-v4-flash',
             'medium'));
-        $state->subagentLiveView->lastLiveWorkingMessage = 'Child agent working...';
 
         $screen = $this->screen();
         $screen->setStatus('agents-live', 'stale live text');

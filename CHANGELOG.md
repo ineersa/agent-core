@@ -10,6 +10,15 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A subagent call sent to the background with Ctrl+B keeps its deadline when the
   tool worker crashed just before. Until now its child could run past the deadline
   until the session was opened again.
+- Accepting a completion with the cursor inside the text no longer garbles the
+  prompt. The completion replaces the end of the text and the cursor follows it.
+- When a pasted image cannot be read, removing its placeholder leaves the cursor
+  at the end of the prompt instead of the start.
+- A refused or failed input in a subagent's view no longer leaves a running
+  spinner behind. Send and cancel failures stay in the status panel until the next
+  submit.
+- A subagent's view no longer stays on "working" after the subagent ended when a
+  later event of the same batch could not be shown.
 - The observational-memory plugin for Claude Code and AGY no longer stays broken
   after it was installed with an Extension API that does not match it. It reports
   the error, and the next start installs again.

@@ -28,7 +28,9 @@ use Ineersa\Tui\Command\TranscriptMessage;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\ImagePaste\PastedImageSubmissionService;
 use Ineersa\Tui\ImagePaste\PastedImageValidationService;
+use Ineersa\Tui\Listener\RuntimeQuestionEventHandler;
 use Ineersa\Tui\Listener\SubmitListener;
+use Ineersa\Tui\Listener\TickPollListener;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
 use Ineersa\Tui\Question\QuestionRequest;
@@ -38,15 +40,18 @@ use Ineersa\Tui\Runtime\SubagentLiveStatusEnum;
 use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
+use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Tui\Event\SubmitEvent;
+use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Tui\Tui;
 
 final class SubmitListenerSubagentLiveInputTest extends TestCase
@@ -109,11 +114,60 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
 
         $screen = $this->dispatchSubmit('continue after completion');
 
-        $this->assertStringContainsString('/agents-main', $this->liveWorkingMessage($screen));
-        $this->assertStringContainsString('finished', strtolower($this->liveWorkingMessage($screen)));
+        $this->assertSame('', $this->liveWorkingMessage($screen));
         $this->assertNotEmpty($this->state->subagentLiveView->childTranscript());
+        $this->assertStringContainsString('finished', $this->state->subagentLiveView->childTranscript()[0]->text);
+        $this->assertStringContainsString('/agents-main', $this->state->subagentLiveView->childTranscript()[0]->text);
         $this->assertSame(TranscriptBlockKindEnum::Error, $this->state->subagentLiveView->childTranscript()[0]->kind);
         $this->assertSame(RunActivityStateEnum::Completed, $this->state->subagentLiveView->childActivity);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function provideInputRefusedInFinishedChildView(): iterable
+    {
+        yield 'text' => ['continue', 'This subagent has finished.'];
+        yield 'command' => ['/new', 'Leave subagent live view first'];
+    }
+
+    #[Test]
+    #[DataProvider('provideInputRefusedInFinishedChildView')]
+    public function refusalInFinishedChildViewStaysReadableWithoutSpinner(string $input, string $notice): void
+    {
+        $this->enterLiveView('child-run-1', RunActivityStateEnum::Completed, SubagentLiveStatusEnum::Completed);
+        $this->client->expects($this->never())->method('send');
+        $harness = new VirtualTuiHarness();
+
+        $screen = $this->dispatchSubmit($input, $harness);
+
+        $this->assertSame('', $screen->workingMessage(), 'A working message would keep the spinner running.');
+        $this->assertStringContainsString($notice, $harness->plainScreenText());
+        $this->assertStringContainsString('● idle', $harness->plainScreenText());
+    }
+
+    #[Test]
+    public function failedSendToChildStaysReadableAfterTheNextTick(): void
+    {
+        $this->client->expects($this->once())->method('send')->willThrowException(new \RuntimeException('pipe is closed'));
+        $harness = new VirtualTuiHarness();
+
+        $screen = $this->dispatchSubmit('next step please', $harness);
+
+        $this->assertSame('Child agent working...', $screen->workingMessage());
+        $this->assertStringContainsString('Failed to send to subagent: pipe is closed', $harness->plainScreenText());
+    }
+
+    #[Test]
+    public function missingChildSelectionStaysReadableAfterTheNextTick(): void
+    {
+        $this->client->expects($this->never())->method('send');
+        $this->state->subagentLiveView->selected = null;
+        $this->state->subagentLiveView->childActivity = RunActivityStateEnum::Idle;
+        $harness = new VirtualTuiHarness();
+
+        $screen = $this->dispatchSubmit('next step please', $harness);
+
+        $this->assertSame('', $screen->workingMessage());
+        $this->assertStringContainsString('No subagent selected for live view.', $harness->plainScreenText());
     }
 
     #[Test]
@@ -124,14 +178,12 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
 
         foreach (['/new', '/resume sid', '/tasks', '/rename x', '!pwd'] as $text) {
             $screen = $this->dispatchSubmit($text);
-            $this->assertStringContainsString('/agents-main', $this->liveWorkingMessage($screen), $text);
+            $this->assertSame('', $this->liveWorkingMessage($screen), $text);
             $this->assertSame(0, $this->handlerCalls[$text] ?? 0, $text);
             $this->assertNotEmpty($this->state->subagentLiveView->childTranscript(), $text);
-            $this->assertSame(
-                TranscriptBlockKindEnum::Error,
-                $this->state->subagentLiveView->childTranscript()[\count($this->state->subagentLiveView->childTranscript()) - 1]->kind,
-                $text,
-            );
+            $block = $this->state->subagentLiveView->childTranscript()[\count($this->state->subagentLiveView->childTranscript()) - 1];
+            $this->assertSame(TranscriptBlockKindEnum::Error, $block->kind, $text);
+            $this->assertStringContainsString('/agents-main', $block->text, $text);
         }
     }
 
@@ -231,12 +283,12 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
         return $screen->workingMessage();
     }
 
-    private function dispatchSubmit(string $text): ChatScreen
+    /** With a harness, one tick runs before the submit and one after it. */
+    private function dispatchSubmit(string $text, ?VirtualTuiHarness $harness = null): ChatScreen
     {
-        $tui = new Tui();
-        $theme = new TuiTheme(new ThemePalette('test'));
-        $promptEditor = new PromptEditor();
-        $screen = new ChatScreen($theme, $this->state->sessionId, $promptEditor);
+        $tui = $harness?->tui() ?? new Tui();
+        $screen = $harness?->screen() ?? new ChatScreen(new TuiTheme(new ThemePalette('test')), $this->state->sessionId, new PromptEditor());
+        $promptEditor = $screen->promptEditor();
         $promptEditor->getWidget()->setText($text);
 
         $context = $this->buildTuiContext()
@@ -273,10 +325,17 @@ final class SubmitListenerSubagentLiveInputTest extends TestCase
             ),
         );
         $listener->register($context);
+        if (null !== $harness) {
+            (new TickPollListener(new RuntimeQuestionEventHandler()))->register($context);
+            $context->ticks->dispatch(new TickEvent());
+        }
 
         $listeners = $tui->getEventDispatcher()->getListeners(SubmitEvent::class);
         $this->assertNotEmpty($listeners);
         ($listeners[0])(new SubmitEvent($promptEditor->getWidget(), $text));
+        if (null !== $harness) {
+            $context->ticks->dispatch(new TickEvent());
+        }
 
         return $screen;
     }
