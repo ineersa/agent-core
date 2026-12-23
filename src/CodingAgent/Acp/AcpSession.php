@@ -106,6 +106,9 @@ final class AcpSession
     /** An isolated session was given its one prompt: it takes no other, whatever became of that one. */
     private bool $prompted = false;
 
+    /** The client chose the model of the session. */
+    private bool $modelChosen = false;
+
     /** A cancel that came while a prompt was starting: it reaches the turn once it runs. */
     private bool $cancelWhenRunning = false;
 
@@ -190,10 +193,16 @@ final class AcpSession
         return $this->isolated;
     }
 
-    /** Whether the session is new: no prompt started its run yet. */
-    public function isDraft(): bool
+    /** Records that the client chose the model of the session, whichever it is. */
+    public function modelChosen(): void
     {
-        return AcpSessionStateEnum::Draft === $this->state;
+        $this->modelChosen = true;
+    }
+
+    /** Whether the session is new and runs on the default model: no prompt started it and the client chose no model. */
+    public function isDraftOnDefaultModel(): bool
+    {
+        return AcpSessionStateEnum::Draft === $this->state && !$this->modelChosen;
     }
 
     /** Whether the session failed. It refuses further work with its error until the client loads it again. */

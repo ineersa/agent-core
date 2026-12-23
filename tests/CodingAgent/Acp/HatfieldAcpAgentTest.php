@@ -1082,11 +1082,12 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         // second prompt reads what is left of the first turn before its own.
         $completed = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, '', 1, [])];
         $first = [$completed, [], $completed];
-        [$second, $third] = [[$completed], [$completed]];
+        [$second, $third, $fourth] = [[$completed], [$completed], [$completed]];
         $agent = $this->agentOverRuntimes([
             $this->runtimeThatRuns($started, $first),
             $this->runtimeThatRuns($started, $second),
             $this->runtimeThatRuns($started, $third),
+            $this->runtimeThatRuns($started, $fourth),
         ], transport: $transport);
         $agent->initialize(new InitializeRequest(1, new ClientCapabilities(
             session: new ClientSessionCapabilities(notices: new NoticeCapabilities()),
@@ -1102,6 +1103,11 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $onItsOwn = $this->newSession($agent);
             self::set($agent, $onItsOwn, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/thinking');
             self::prompt($agent, $onItsOwn);
+
+            // It chose the replacement itself.
+            $onTheReplacement = $this->newSession($agent);
+            self::set($agent, $onTheReplacement, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test');
+            self::prompt($agent, $onTheReplacement);
 
             // The process was started with --model.
             $agent->bind($this->connection($transport), '9.9.9', new AcpProcessOptions(model: new AiModelReference('llama_cpp_test', 'test')));

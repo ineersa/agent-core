@@ -260,6 +260,10 @@ final class HatfieldAcpAgent extends Agent
             default => throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Unknown session config option "%s": this agent has "%s" and "%s".', $request->configId, AcpConfigOptionMapper::MODEL, AcpConfigOptionMapper::EFFORT))),
         };
 
+        if (AcpConfigOptionMapper::MODEL === $request->configId) {
+            $session->modelChosen();
+        }
+
         return new SetSessionConfigOptionResponse(configOptions: $this->configOptions->for($sessionId));
     }
 
@@ -282,7 +286,7 @@ final class HatfieldAcpAgent extends Agent
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, 'The prompt carries no text: an isolated session takes one prompt, which must have text.'));
         }
 
-        if ($session->isDraft()) {
+        if (null === $this->options?->model && $session->isDraftOnDefaultModel()) {
             $this->tellReplacedDefaultModel($session);
         }
 
@@ -302,12 +306,9 @@ final class HatfieldAcpAgent extends Agent
     private function tellReplacedDefaultModel(AcpSession $session): void
     {
         $stale = $this->appConfig->staleDefaultModel;
-        $effective = $this->appConfig->ai?->defaultModel;
-        if (null === $stale || null !== $this->options?->model || $effective !== $this->sessionStore->findModelMetadata($session->sessionId())?->model) {
-            return;
+        if (null !== $stale) {
+            $session->tell([new Notice(NoticeSeverity::Warning, 'Default model', \sprintf('%s: unavailable — using %s', $stale, $this->appConfig->ai?->defaultModel))]);
         }
-
-        $session->tell([new Notice(NoticeSeverity::Warning, 'Default model', \sprintf('%s: unavailable — using %s', $stale, $effective))]);
     }
 
     private function advertisePromptTemplates(string $sessionId): void
