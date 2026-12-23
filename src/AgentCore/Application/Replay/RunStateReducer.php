@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Application\Replay;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
-use Ineersa\AgentCore\Contract\Compaction\CompactionTriggerEnum;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -91,7 +90,6 @@ final readonly class RunStateReducer
             RunEventTypeEnum::RunStarted->value => $this->applyRunStarted($event, $state, $messages),
             RunEventTypeEnum::TurnAdvanced->value => $this->applyTurnAdvanced($payload, $state),
             RunEventTypeEnum::AgentCommandApplied->value => $this->applyAgentCommandApplied($payload, $state, $messages),
-            RunEventTypeEnum::AgentCommandRejected->value => $this->applyCommandRejected($payload, $state),
             RunEventTypeEnum::LlmStepCompleted->value => $this->applyLlmStepCompleted($payload, $state, $messages, $pendingToolCalls, $completedToolResultsByCallId),
             RunEventTypeEnum::LlmStepFailed->value => $this->applyLlmStepFailed($payload, $state),
             RunEventTypeEnum::LlmStepAborted->value => $state->with(['currentOperation' => null]),
@@ -103,6 +101,8 @@ final readonly class RunStateReducer
             RunEventTypeEnum::AgentEnd->value => $this->applyAgentEnd($payload, $state, $pendingToolCalls),
             RunEventTypeEnum::ToolExecutionUpdate->value,
             RunEventTypeEnum::AgentCommandQueued->value => $this->applyNoMutation($event, $state),
+            // A rejected command is not a run error; the event carries the reason.
+            RunEventTypeEnum::AgentCommandRejected->value => $this->applyNoMutation($event, $state),
             RunEventTypeEnum::ContextCompactionRequested->value => $this->applyNoMutation($event, $state),
             RunEventTypeEnum::ContextCompactionStarted->value => $this->applyContextCompactionStarted($payload, $state),
             RunEventTypeEnum::ContextCompacted->value => $this->applyContextCompacted($payload, $state, $messages),
@@ -284,15 +284,13 @@ final readonly class RunStateReducer
             return $state->with($changes);
         }
 
-        // Only explicit deferred repair can revive an idle terminal owner without
-        // a message. Historical generic continue commands remain unsupported.
         if ('continue' === $kind) {
-            return 'deferred_continuation' === ($payload['reason'] ?? null)
-                && \in_array($state->status, [RunStatus::Completed, RunStatus::Failed], true)
-                && null === $state->currentOperation
-                && !\in_array(false, $state->pendingToolCalls, true)
-                && [] === $state->pendingShellToolCalls
-                && [] === $state->pendingHumanInputRequests
+            $hasOpenWork = null !== $state->currentOperation
+                || \in_array(false, $state->pendingToolCalls, true)
+                || [] !== $state->pendingShellToolCalls
+                || [] !== $state->pendingHumanInputRequests;
+
+            return ReplayLifecycleStatus::resumesEndedRun($payload, $state->status, $hasOpenWork)
                 ? $state->with(['status' => RunStatus::Running, 'errorMessage' => null])
                 : $state;
         }
@@ -380,22 +378,12 @@ final readonly class RunStateReducer
                     static fn (CurrentToolCallDTO $toolCall): CurrentToolCallDTO => $toolCall->withStatus(RunOperationalToolCallStatusEnum::Cancelled),
                     $state->currentToolCalls,
                 ),
-                'errorMessage' => $reason,
+                'errorMessage' => $reason ?? $state->errorMessage,
                 'pendingHumanInputRequests' => [],
             ]);
         }
 
         return $state;
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function applyCommandRejected(array $payload, RunState $state): RunState
-    {
-        $reason = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
-
-        return $state->with(['errorMessage' => $reason ?? $state->errorMessage]);
     }
 
     /**
@@ -686,12 +674,12 @@ final readonly class RunStateReducer
      * on top of the compacted checkpoint.
      *
      * Clearing activeStepId mirrors the live CompactionStepResultHandler
-     * which sets activeStepId: null on success — compaction is a one-shot
-     * cycle and no AdvanceRun follows to reset the step.
+     * which sets activeStepId: null on success: a leftover compaction step
+     * would block the next automatic compaction.
      *
-     * Resolves Compacting status based on trigger:
-     * - auto → Running (the follow-up AdvanceRun effect continues the LLM turn)
-     * - manual → Completed (the /compact command runs on an already-completed run)
+     * Resolves Compacting status based on continue_after_compaction, not trigger:
+     * - true → Running (the follow-up AdvanceRun effect continues the held LLM turn)
+     * - false → Completed (maintenance on a run that had already ended)
      *
      * @param array<string, mixed> $payload
      * @param list<AgentMessage>   $messages
@@ -716,7 +704,6 @@ final readonly class RunStateReducer
             }
         }
 
-        $trigger = \is_string($payload['trigger'] ?? null) ? $payload['trigger'] : CompactionTriggerEnum::Manual->value;
         $continueAfterCompaction = (bool) ($payload['continue_after_compaction'] ?? false);
         $finalStatus = ReplayLifecycleStatus::afterCompaction($continueAfterCompaction);
 
@@ -735,17 +722,14 @@ final readonly class RunStateReducer
      * Dual-emitter semantics:
      * - CompactRunHandler structural failures (before worker dispatch)
      *   have no step_id; they preserve activeStepId and prior status.
-     * - CompactionStepResultHandler post-start failures include step_id
-     *   and trigger.  When step_id matches the active step AND reason is
-     *   not stale_result, the step is cleared and Compacting resolves:
-     *   auto → Running, manual → Completed.
-     * - stale_result: step_id matches but result is non-current.
-     *   activeStepId is preserved (a newer in-flight compaction may be
-     *   active).  If status is Compacting, resolve to Running so the
-     *   state is not stuck in an unrecoverable terminal.
-     * - step_id mismatch: the failure is for an old/crossed step.
-     *   activeStepId is preserved.  If status is Compacting, resolve to
-     *   Running.
+     * - CompactionStepResultHandler post-start failures include step_id.
+     *   When it matches the active step, the step is cleared and Compacting
+     *   resolves by continue_after_compaction: true → Running, false →
+     *   Completed.  While cancelling, the status is kept and the agent_end
+     *   that follows ends the run.
+     * - stale_result or a step_id mismatch: only in logs up to v0.0.8, live
+     *   handlers now ignore such results without an event.  activeStepId is
+     *   preserved and Compacting resolves to Running so the run is not stuck.
      *
      * Messages are never mutated by context_compaction_failed.
      *
@@ -774,9 +758,8 @@ final readonly class RunStateReducer
         //   continue_after_compaction flag to distinguish pre-LLM guard
         //   failures (stay Running so turn can proceed) from maintenance
         //   failures (return to Completed).
-        // - stale_result or step_id mismatch: always resolve to Running.
-        //   The live handler treats stale as non-current without looking at
-        //   trigger; mismatch means a newer compaction is in flight.
+        // - stale_result or step_id mismatch (logs up to v0.0.8): always
+        //   resolve to Running.
         $decision = ReplayLifecycleStatus::compactionFailure($state->status, $state->activeStepId, $payload);
         $isTerminal = $decision['terminal'];
         $resolveCompacting = $decision['status'];
@@ -792,10 +775,8 @@ final readonly class RunStateReducer
             ]);
         }
 
-        // Step_id mismatch OR stale_result: preserve activeStepId.
-        // Resolve Compacting to Running if stuck (stale or crossed step
-        // arrived while a newer compaction may be in flight).  The newer
-        // compaction's own started event will set Compacting again.
+        // Step_id mismatch OR stale_result: preserve activeStepId and resolve
+        // Compacting to Running so the run is not stuck.
         return $state->with([
             'status' => $resolveCompacting,
         ]);

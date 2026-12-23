@@ -381,7 +381,7 @@ final class ToolCallHumanInputSuspensionTest extends TestCase
         ), $state);
         $this->assertSame(RunStatus::WaitingHuman, $result->nextState?->status);
         $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $result->events[0]->type ?? null);
-        $this->assertStringContainsString('continuation_ref', (string) $result->nextState?->errorMessage);
+        $this->assertStringContainsString('continuation_ref', $result->events[0]->payload['reason'] ?? '');
     }
 
     public function testSuspensionThenTerminalToolCallResultsBothCommitDespiteSharedExecuteKey(): void
