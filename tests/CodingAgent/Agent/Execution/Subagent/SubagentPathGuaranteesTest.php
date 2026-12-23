@@ -15,6 +15,7 @@ use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\StartRun;
 use Ineersa\AgentCore\Domain\Message\ToolPayloadMessage;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Lifecycle\DeliverDeferredSubagentBatchLifecycleMessage;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressDeliveryService;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
@@ -378,6 +379,46 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->time->sleep(self::PAST_DEADLINE);
         $this->path->pump();
         $this->assertStopRequested($child);
+    }
+
+    /** The background request completes the registration, so the redelivered call does not announce it any more. */
+    public function testChildSentToTheBackgroundByHandKeepsItsDeadlineWhenTheToolWorkerDies(): void
+    {
+        $this->path->modelCalls($this->parent, ['call-1' => ['subagent', ['agent' => 'scout', 'task' => 'inspect']]]);
+        // The registration is stored. Its announcement sends this wake-up first, and the deadline after it.
+        $this->path->killToolWorkerAt(DeliverDeferredSubagentBatchLifecycleMessage::class, false);
+        $this->path->pump();
+        $background = self::getContainer()->get(ChildInvocationBackgroundService::class);
+        $candidates = $background->candidates($this->parent);
+        $this->assertCount(1, $candidates);
+        $this->assertTrue($background->request($this->parent, ['lifecycle_id' => $candidates[0]->lifecycleId, 'tool_call_id' => 'call-1']));
+        $this->path->pump();
+        $this->path->redeliverTool();
+        $this->assertDelivered('call-1', 'moved to background');
+        $child = $this->childRunId();
+        $this->assertTrue($this->path->awaitsModel($child));
+
+        $this->time->sleep(self::PAST_DEADLINE);
+        $this->path->pump();
+        $this->assertStopRequested($child);
+    }
+
+    public function testParentGoesOnWhenTheDeadlineOfABackgroundedCallCannotBeSent(): void
+    {
+        $this->launch();
+        $background = self::getContainer()->get(ChildInvocationBackgroundService::class);
+        $this->assertTrue($background->request($this->parent, ['lifecycle_id' => $background->candidates($this->parent)[0]->lifecycleId, 'tool_call_id' => 'call-1']));
+        // The deadline is the first wake-up that the background request sends.
+        $this->path->beforeOwnerSend(function (object $message): void {
+            if ($message instanceof DeliverDeferredSubagentBatchLifecycleMessage) {
+                $this->path->beforeOwnerSend(null);
+                throw new \RuntimeException('database is locked');
+            }
+        });
+        $this->path->pump();
+
+        $this->assertDelivered('call-1', 'moved to background');
+        $this->assertTrue($this->path->awaitsModel($this->parent));
     }
 
     public function testBackgroundCompletionIsDeliveredOnce(): void
