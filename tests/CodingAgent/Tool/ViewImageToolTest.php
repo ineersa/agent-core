@@ -20,20 +20,23 @@ use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\ConversationHistoryConversion;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
+use Ineersa\CodingAgent\Config\Ai\AiConfig;
+use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
+use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\ImageToolConfig;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
 use Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ImageProcessing\ImageGatingConvertHook;
-use Ineersa\CodingAgent\Tool\ImageProcessing\RunVisionCheckService;
 use Ineersa\CodingAgent\Tool\NestedToolExecutor;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use Ineersa\CodingAgent\Tool\ViewImageTool;
-use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver;
 use Symfony\AI\Platform\Message\Content\Image;
@@ -53,7 +56,7 @@ use Symfony\Component\Validator\ValidatorBuilder;
  * @covers \Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageConverter
  * @covers \Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer
  */
-final class ViewImageToolTest extends TestCase
+final class ViewImageToolTest extends IsolatedKernelTestCase
 {
     private StackToolExecutionContextAccessor $contextAccessor;
     private ToolRuntime $toolRuntime;
@@ -63,6 +66,7 @@ final class ViewImageToolTest extends TestCase
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->contextAccessor = new StackToolExecutionContextAccessor();
         $this->toolRuntime = new ToolRuntime($this->contextAccessor);
 
@@ -78,12 +82,14 @@ final class ViewImageToolTest extends TestCase
             $this->toolRuntime,
             $this->imageConfig,
             $this->contextAccessor,
+            $this->createStub(ImageCapabilityCheckerInterface::class),
         );
     }
 
     protected function tearDown(): void
     {
         $this->rmDir($this->tmpDir);
+        parent::tearDown();
     }
 
     /* ── definition() tests ── */
@@ -149,7 +155,7 @@ final class ViewImageToolTest extends TestCase
             require $argv[1];
             $context = new Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor();
             $config = new Ineersa\CodingAgent\Config\ImageToolConfig();
-            $tool = new Ineersa\CodingAgent\Tool\ViewImageTool(new Ineersa\CodingAgent\Tool\ToolRuntime($context), $config, $context, processor: new Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor($config));
+            $tool = new Ineersa\CodingAgent\Tool\ViewImageTool(new Ineersa\CodingAgent\Tool\ToolRuntime($context), $config, $context, new Ineersa\CodingAgent\Tool\ImageProcessing\CodingAgentImageCapabilityChecker(null), new Ineersa\CodingAgent\Tool\ImageProcessing\ImageAttachmentProcessor($config));
             echo $tool(new Ineersa\CodingAgent\Tool\Arguments\ViewImageArgumentsDTO(path: $argv[2]))->content[0]['text'];
             PHP;
 
@@ -295,7 +301,7 @@ final class ViewImageToolTest extends TestCase
     public function testRejectsFileExceedingMaxBytes(): void
     {
         $smallConfig = new ImageToolConfig(maxBytes: 50, maxWidth: 4096, maxHeight: 2000);
-        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor);
+        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor, $this->createStub(ImageCapabilityCheckerInterface::class));
 
         $img = imagecreatetruecolor(1, 1);
         $imagePath = $this->tmpDir.'/large.png';
@@ -313,7 +319,7 @@ final class ViewImageToolTest extends TestCase
     public function testAcceptsFileWithinMaxBytes(): void
     {
         $largeConfig = new ImageToolConfig(maxBytes: 50_000_000, maxWidth: 4096, maxHeight: 2000);
-        $tool = new ViewImageTool($this->toolRuntime, $largeConfig, $this->contextAccessor);
+        $tool = new ViewImageTool($this->toolRuntime, $largeConfig, $this->contextAccessor, $this->createStub(ImageCapabilityCheckerInterface::class));
 
         $imagePath = $this->tmpDir.'/ok.png';
         $this->createPng1x1($imagePath);
@@ -327,7 +333,7 @@ final class ViewImageToolTest extends TestCase
     public function testRejectsImageExceedingMaxWidth(): void
     {
         $smallConfig = new ImageToolConfig(maxBytes: 10_485_760, maxWidth: 2, maxHeight: 2000);
-        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor);
+        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor, $this->createStub(ImageCapabilityCheckerInterface::class));
 
         $imagePath = $this->tmpDir.'/wide.png';
         $img = imagecreatetruecolor(10, 1);
@@ -345,7 +351,7 @@ final class ViewImageToolTest extends TestCase
     public function testRejectsImageExceedingMaxHeight(): void
     {
         $smallConfig = new ImageToolConfig(maxBytes: 10_485_760, maxWidth: 4096, maxHeight: 2);
-        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor);
+        $tool = new ViewImageTool($this->toolRuntime, $smallConfig, $this->contextAccessor, $this->createStub(ImageCapabilityCheckerInterface::class));
 
         $imagePath = $this->tmpDir.'/tall.png';
         $img = imagecreatetruecolor(1, 10);
@@ -382,48 +388,34 @@ final class ViewImageToolTest extends TestCase
         }
     }
 
-    public function testNonVisionModelIsRejectedByValidation(): void
+    /**
+     * The run ID of a subagent is a UUID, which names no session: the model checked is the one that made the call,
+     * not the default model.
+     */
+    #[TestWith(['llama_cpp_test/test', 'llama_cpp_test/vision', true])]
+    #[TestWith(['llama_cpp_test/vision', 'llama_cpp_test/test', false])]
+    public function testTheModelThatMadeTheCallDecidesWhetherASubagentMayViewAnImage(string $defaultModel, string $callingModel, bool $allowed): void
     {
-        $imagePath = $this->tmpDir.'/nonvision.png';
+        $imagePath = $this->tmpDir.'/subagent.png';
         $this->createPng1x1($imagePath);
+        $appConfig = self::getContainer()->get(AppConfig::class);
+        [$ai, $catalog] = [$appConfig->ai, $appConfig->catalog];
+        $appConfig->ai = new AiConfig(defaultModel: $defaultModel, defaultReasoning: $ai->defaultReasoning, providers: $ai->providers, favoriteModels: $ai->favoriteModels);
+        $appConfig->catalog = new HatfieldModelCatalog($appConfig->ai);
+        $tool = self::getContainer()->get(ViewImageTool::class);
+        $context = new ToolContext('0198c0de-0000-7000-8000-000000000001', 1, 'call-1', 'view_image', $this->createToken(false), 30, parentModel: $callingModel);
 
-        $visionCheck = $this->createStub(RunVisionCheckService::class);
-        $visionCheck->method('isModelVisionCapable')->willReturn(false);
-        $tool = new ViewImageTool($this->toolRuntime, $this->imageConfig, $this->contextAccessor, $visionCheck);
-
-        $token = $this->createStub(CancellationTokenInterface::class);
-        $token->method('isCancellationRequested')->willReturn(false);
-        $context = new ToolContext('run-nonvision', 1, 'call-nonvision', 'view_image', $token, 30);
-
+        $error = null;
         try {
-            $this->contextAccessor->with($context, static function () use ($tool, $imagePath): void {
-                ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
-            });
-            $this->fail('Expected ToolCallException');
+            self::getContainer()->get(StackToolExecutionContextAccessor::class)->with($context, static fn (): ToolResult => $tool(new ViewImageArgumentsDTO(path: $imagePath)));
         } catch (ToolCallException $e) {
-            $this->assertStringContainsString('does not support image input', $e->getMessage());
-            $this->assertStringContainsString('Switch to a vision-capable model', $e->getMessage());
+            $error = $e->getMessage();
+        } finally {
+            $appConfig->ai = $ai;
+            $appConfig->catalog = $catalog;
         }
-    }
 
-    public function testVisionCapableModelPassesValidation(): void
-    {
-        $imagePath = $this->tmpDir.'/vision.png';
-        $this->createPng1x1($imagePath);
-
-        $visionCheck = $this->createStub(RunVisionCheckService::class);
-        $visionCheck->method('isModelVisionCapable')->willReturn(true);
-        $tool = new ViewImageTool($this->toolRuntime, $this->imageConfig, $this->contextAccessor, $visionCheck);
-
-        $token = $this->createStub(CancellationTokenInterface::class);
-        $token->method('isCancellationRequested')->willReturn(false);
-        $context = new ToolContext('run-vision', 1, 'call-vision', 'view_image', $token, 30);
-
-        $result = $this->contextAccessor->with($context, static function () use ($tool, $imagePath): ToolResult {
-            return ($tool)(new ViewImageArgumentsDTO(path: $imagePath));
-        });
-
-        $this->assertSame('image/png', $result->structuredContent['media_type']);
+        $this->assertSame($allowed ? null : 'The active model does not support image input. Switch to a vision-capable model to use view_image.', $error);
     }
 
     /* ── Cancellation tests ── */
@@ -464,7 +456,7 @@ final class ViewImageToolTest extends TestCase
         $resultStore = new ToolExecutionResultStore();
         $contextAccessor = new StackToolExecutionContextAccessor();
         $toolRuntime = new ToolRuntime($contextAccessor);
-        $tool = new ViewImageTool($toolRuntime, $this->imageConfig, $contextAccessor);
+        $tool = new ViewImageTool($toolRuntime, $this->imageConfig, $contextAccessor, $this->createStub(ImageCapabilityCheckerInterface::class));
         $registry = new ToolRegistry([$tool]);
         $toolbox = new RegistryBackedToolbox(
             $registry,
@@ -935,6 +927,22 @@ final class ViewImageToolTest extends TestCase
         $result = ($this->viewImageTool)(new ViewImageArgumentsDTO(path: $imagePath))->structuredContent;
 
         $this->assertSame('image/png', $result['media_type'], 'Tool should succeed when no vision check service is configured');
+    }
+
+    /** The project offers a vision model next to its text-only default model. */
+    protected static function configureIsolatedProjectBeforeKernelBoot(string $classCwd): void
+    {
+        file_put_contents($classCwd.'/.hatfield/settings.yaml', <<<'YAML'
+
+                vision:
+                    id: vision
+                    name: vision
+                    context_window: 8192
+                    max_tokens: 1024
+                    input: [text, image]
+                    tool_calling: true
+
+YAML, \FILE_APPEND);
     }
 
     private function validateDto(object $dto): array

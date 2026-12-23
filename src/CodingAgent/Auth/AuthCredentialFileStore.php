@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Auth;
 
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\CodingAgent\Utility\AtomicFileWriterException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 
 /**
@@ -82,18 +83,23 @@ final class AuthCredentialFileStore
     }
 
     /**
+     * Only a missing or blank file holds no credentials. Anything else that cannot be read throws, so that no
+     * save replaces credentials it did not see.
+     *
      * @return array<string, mixed>
+     *
+     * @throws \RuntimeException with the path and the reason when the file cannot be read
      */
     public function readAll(): array
     {
         $path = $this->authJsonPath;
 
-        if (!@is_readable($path)) {
+        if (!file_exists($path)) {
             return [];
         }
 
-        $content = @file_get_contents($path);
-        if (false === $content || '' === trim($content)) {
+        $content = (new Filesystem())->readFile($path);
+        if ('' === trim($content)) {
             return [];
         }
 
@@ -103,7 +109,11 @@ final class AuthCredentialFileStore
             throw new \RuntimeException(\sprintf('Corrupt auth.json at %s: %s', $path, $e->getMessage()), previous: $e);
         }
 
-        return \is_array($data) ? $data : [];
+        if (!\is_array($data)) {
+            throw new \RuntimeException(\sprintf('Corrupt auth.json at %s: expected a JSON object, got %s.', $path, get_debug_type($data)));
+        }
+
+        return $data;
     }
 
     /**

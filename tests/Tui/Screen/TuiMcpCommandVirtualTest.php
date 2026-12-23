@@ -83,7 +83,7 @@ final class TuiMcpCommandVirtualTest extends TestCase
             ],
         ], \JSON_THROW_ON_ERROR));
 
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $store->write('mcp-virtual', new McpToolCatalogDTO(
             runId: 'mcp-virtual',
             generation: 1,

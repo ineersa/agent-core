@@ -353,6 +353,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             new NullLogger(),
             mcpConfigLoader: self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: self::getContainer()->get(PromptTemplateService::class),
+            appConfig: self::getContainer()->get(AppConfig::class),
         );
         $agent->bind($this->connection($transport), '9.9.9');
         $request = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
@@ -1070,6 +1071,57 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         }
     }
 
+    public function testAReplacedDefaultModelIsToldOnceAtTheFirstPromptOfASessionThatUsesIt(): void
+    {
+        $appConfig = self::getContainer()->get(AppConfig::class);
+        $appConfig->staleDefaultModel = 'openai/gpt-5';
+        $this->offerAModelWithThinkingLevels();
+        $transport = new RecordingAcpTransport();
+        $started = [];
+        // What the runtime of each session reports: its turn ends. The first one is prompted twice, and its
+        // second prompt reads what is left of the first turn before its own.
+        $completed = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, '', 1, [])];
+        $first = [$completed, [], $completed];
+        [$second, $third, $fourth] = [[$completed], [$completed], [$completed]];
+        $agent = $this->agentOverRuntimes([
+            $this->runtimeThatRuns($started, $first),
+            $this->runtimeThatRuns($started, $second),
+            $this->runtimeThatRuns($started, $third),
+            $this->runtimeThatRuns($started, $fourth),
+        ], transport: $transport);
+        $agent->initialize(new InitializeRequest(1, new ClientCapabilities(
+            session: new ClientSessionCapabilities(notices: new NoticeCapabilities()),
+        )));
+
+        try {
+            $onTheDefault = $this->newSession($agent);
+            $this->assertSame([], $transport->sessionUpdates());
+            self::prompt($agent, $onTheDefault);
+            self::prompt($agent, $onTheDefault);
+
+            // The client chose a model for this one before it prompted.
+            $onItsOwn = $this->newSession($agent);
+            self::set($agent, $onItsOwn, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/thinking');
+            self::prompt($agent, $onItsOwn);
+
+            // It chose the replacement itself.
+            $onTheReplacement = $this->newSession($agent);
+            self::set($agent, $onTheReplacement, AcpConfigOptionMapper::MODEL, 'llama_cpp_test/test');
+            self::prompt($agent, $onTheReplacement);
+
+            // The process was started with --model.
+            $agent->bind($this->connection($transport), '9.9.9', new AcpProcessOptions(model: new AiModelReference('llama_cpp_test', 'test')));
+            self::prompt($agent, $this->newSession($agent));
+        } finally {
+            $appConfig->staleDefaultModel = null;
+        }
+
+        $this->assertSame(
+            [[$onTheDefault, ['sessionUpdate' => 'notice', 'severity' => 'warning', 'title' => 'Default model', 'description' => 'openai/gpt-5: unavailable — using llama_cpp_test/test']]],
+            array_map(static fn (array $sent): array => [$sent['sessionId'], $sent['update']], $transport->sessionUpdates()),
+        );
+    }
+
     /** @return list<string> */
     private static function refusedServerNamesIn(TestLogger $logger): array
     {
@@ -1189,6 +1241,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $logger,
             $mcpConfigLoader ?? self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: $promptTemplates ?? self::getContainer()->get(PromptTemplateService::class),
+            appConfig: self::getContainer()->get(AppConfig::class),
         );
         $agent->bind($this->connection($transport), '9.9.9');
 
