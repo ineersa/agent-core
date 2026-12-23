@@ -599,7 +599,7 @@ final class McpToolRegistrarTest extends TestCase
         );
         $project = TestDirectoryIsolation::createProjectTempDir('mcp-output-schema');
         try {
-            $store = new SessionFileMcpToolCatalogStore($project);
+            $store = new SessionFileMcpToolCatalogStore($project.'/.hatfield/sessions');
             $store->write('run-1', $makeCatalog(null));
             $registrar = new McpToolRegistrar($store, $this->registry, $this->makeInvoker(), $this->logger);
             $registrar->registerUsingCatalogFrom('run-1', 'run-1');

@@ -446,12 +446,6 @@ parameters:
 			path: src/CodingAgent/Tool/ViewImageTool.php
 
 		-
-			message: '#^Constructor parameter \$visionCheck of Ineersa\\CodingAgent\\Tool\\ViewImageTool is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
-			identifier: hatfield.nullableCollaborator
-			count: 1
-			path: src/CodingAgent/Tool/ViewImageTool.php
-
-		-
 			message: '#^Constructor parameter \$logger of Ineersa\\Platform\\Bridge\\Generic\\DurableResultConverter is a nullable collaborator with a null default; inject a required service or a null object instead\.$#'
 			identifier: hatfield.nullableCollaborator
 			count: 1

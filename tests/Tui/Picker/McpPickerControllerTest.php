@@ -75,7 +75,7 @@ final class McpPickerControllerTest extends TestCase
     {
         $name = "broken\x1b[31m";
         $this->writeMcpJson([$name => ['url' => 'https://example.test'], 'pending' => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $store->write('run', McpToolCatalogDTO::empty('run', 2));
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
@@ -115,7 +115,7 @@ final class McpPickerControllerTest extends TestCase
         }
         $this->writeMcpJson($servers);
         $paths = new SettingsPathResolver($this->projectRoot, $this->homeDir);
-        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions'));
         foreach ([40, 80, 200] as $columns) {
             $harness = new VirtualTuiHarness(columns: $columns, sessionId: 'run');
             $state = new TuiSessionState('run');
@@ -135,7 +135,7 @@ final class McpPickerControllerTest extends TestCase
     {
         $name = 'Provider "A"';
         $this->writeMcpJson([$name => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $state = new TuiSessionState('run');
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
@@ -179,7 +179,7 @@ final class McpPickerControllerTest extends TestCase
         $definition = $loader->load()->servers[$name];
         $sdkStorage = $storage->forServer($definition);
         $sdkStorage->saveClientRegistration('https://example.test', new ClientRegistration('fixture-client'));
-        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot));
+        $provider = $this->provider(new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions'));
         $state = new TuiSessionState('run');
         $harness = new VirtualTuiHarness(sessionId: 'run');
         $harness->startInputLoop();
@@ -281,7 +281,7 @@ final class McpPickerControllerTest extends TestCase
         $locator->method('command')->willReturn([\PHP_BINARY, '-r', $script, '--', 'tcp://'.$endpoint, json_encode(['type' => 'authorization_url', 'url' => $url], \JSON_THROW_ON_ERROR), $outcome]);
         $process = new McpAuthProcess(new RuntimeProcessConfig($locator, $this->projectRoot));
         $this->writeMcpJson(['browser' => ['url' => 'https://example.test']]);
-        $store = new SessionFileMcpToolCatalogStore($this->projectRoot);
+        $store = new SessionFileMcpToolCatalogStore($this->projectRoot.'/.hatfield/sessions');
         $store->write('run', new McpToolCatalogDTO(generation: 1, servers: ['browser' => new McpServerCatalogEntryDTO('browser', 'http', McpServerCatalogStatusEnum::NEEDS_AUTH)]));
         $state = new TuiSessionState('run');
         $provider = $this->provider($store);

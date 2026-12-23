@@ -190,6 +190,12 @@ final class AcpSession
         return $this->isolated;
     }
 
+    /** Whether the session is new: no prompt started its run yet. */
+    public function isDraft(): bool
+    {
+        return AcpSessionStateEnum::Draft === $this->state;
+    }
+
     /** Whether the session failed. It refuses further work with its error until the client loads it again. */
     public function isFailed(): bool
     {

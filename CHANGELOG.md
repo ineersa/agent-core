@@ -10,6 +10,22 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - A subagent call sent to the background with Ctrl+B keeps its deadline when the
   tool worker crashed just before. Until now its child could run past the deadline
   until the session was opened again.
+- `view_image` in a subagent checks the model the subagent runs on. Until now it
+  checked the default model, and refused images a vision model could take.
+- Saving a sign-in no longer replaces an `auth.json` that cannot be read, which lost
+  the credentials of the other providers. The error names the file and the reason.
+- A path setting such as `~bob/data` is refused, and `~.cache` is a relative name.
+  Until now both silently became a path beside your home directory.
+- The MCP tool catalog of a session is kept under `sessions.path` like its other
+  files, not always under `.hatfield/sessions`.
+- Compaction counts tool calls and all thinking. `/compact` no longer refuses a
+  session full of large edits, and `compaction.keep_recent_tokens` keeps about as
+  much as it says.
+- ACP clients are told when `ai.default_model` is unavailable and another model is
+  used, as the TUI does at startup.
+- `/repair` keeps the name of a tool call that never started.
+- A compaction that an extension cancelled is shown as "Compaction cancelled: …"
+  with its reason, not as a failure.
 
 ## 0.5.1 (2026-12-23)
 

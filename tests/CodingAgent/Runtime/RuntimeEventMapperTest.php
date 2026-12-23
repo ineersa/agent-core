@@ -741,9 +741,30 @@ final class RuntimeEventMapperTest extends TestCase
         $this->assertSame(RuntimeEventTypeEnum::CompactionFailed->value, $result->type);
         $this->assertSame('empty_summary', $result->payload['reason']);
         $this->assertSame(
-            'Compaction failed: The model returned an empty summary.',
+            'Compaction failed: summarization model returned an empty summary.',
             $result->payload['error'],
         );
+    }
+
+    public function testACompactionCancelledByAHookIsShownWithTheMessageOfTheHandler(): void
+    {
+        $result = $this->mapper->toRuntimeEvent($this->runEvent('context_compaction_failed', [
+            'reason' => 'hook_cancelled: Not now.',
+            'message' => 'Compaction cancelled: Not now.',
+            'messages_replaced' => false,
+        ]));
+
+        $this->assertNotNull($result);
+        $this->assertSame('hook_cancelled: Not now.', $result->payload['reason']);
+        $this->assertSame('Compaction cancelled: Not now.', $result->payload['error']);
+    }
+
+    public function testACompactionFailureWithoutAMessageIsShownWithTheTextOfItsReason(): void
+    {
+        $result = $this->mapper->toRuntimeEvent($this->runEvent('context_compaction_failed', ['reason' => 'empty_summary']));
+
+        $this->assertNotNull($result);
+        $this->assertSame('Compaction failed: The model returned an empty summary.', $result->payload['error']);
     }
 
     /**

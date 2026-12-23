@@ -1028,7 +1028,7 @@ services:
   # MCP lifecycle message handler is auto-discovered via #[AsMessageHandler]
   # and autowired.  McpConnectionManagerInterface is resolved via the
   # alias above; only McpToolCatalogStoreInterface needs explicit wiring
-  # (SessionFileMcpToolCatalogStore with projectCwd).
+  # (SessionFileMcpToolCatalogStore with the sessions directory).
   Ineersa\CodingAgent\Mcp\Handler\McpInitializeSessionHandler:
     arguments:
       $catalogStore: '@Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore'
@@ -1037,10 +1037,10 @@ services:
   Ineersa\CodingAgent\Mcp\Client\McpConnectionManagerInterface:
     alias: Ineersa\CodingAgent\Mcp\Client\McpConnectionManager
 
-  ## MCP session-file catalog store — needs explicit $projectCwd
+  ## MCP session-file catalog store — in the configured sessions directory
   Ineersa\CodingAgent\Mcp\Catalog\SessionFileMcpToolCatalogStore:
     arguments:
-      $projectCwd: '%app.cwd%'
+      $sessionsBasePath: '@=service("Ineersa\\CodingAgent\\Session\\HatfieldSessionStore").resolveSessionsBasePath()'
 
   # Defer only these consumers' optional graphs, retaining the shared services.
   # Lazy current([service]) factories resolve the original instance on first use.
