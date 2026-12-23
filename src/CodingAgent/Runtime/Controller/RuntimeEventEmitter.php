@@ -178,8 +178,10 @@ final class RuntimeEventEmitter
     /**
      * Finish any started JSONL line and the terminal frame within the shared
      * shutdown deadline. Discard unsent bootstrap frames and success callbacks.
+     *
+     * @param int $deadlineNanoseconds hrtime(true) value
      */
-    public function shutdown(float $deadline = 0.0, ?RuntimeEvent $terminal = null): void
+    public function shutdown(int $deadlineNanoseconds = 0, ?RuntimeEvent $terminal = null): void
     {
         if (null !== $terminal && !$this->shuttingDown && null !== $this->stdout) {
             $this->cancelBootstrapOutput();
@@ -198,7 +200,7 @@ final class RuntimeEventEmitter
                 $this->onDrained = $enqueueTerminal;
             }
             try {
-                $drained->getFuture()->await(new TimeoutCancellation(max(0.0, $deadline - microtime(true))));
+                $drained->getFuture()->await(new TimeoutCancellation(max(0, $deadlineNanoseconds - hrtime(true)) / 1_000_000_000));
             } catch (\Throwable $exception) {
                 // Broken/backpressured stdout cannot extend the process deadline.
                 $this->logger->warning('session.terminal_output_failed', [

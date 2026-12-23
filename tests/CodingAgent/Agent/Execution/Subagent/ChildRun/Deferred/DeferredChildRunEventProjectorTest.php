@@ -48,6 +48,20 @@ final class DeferredChildRunEventProjectorTest extends TestCase
         }
     }
 
+    public function testAFailureWhileCancellingReplacesTheFirstCancelReason(): void
+    {
+        $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));
+        $cancelling = $projector->apply(new DeferredChildRunLifecycleProjectionDTO(RunStatus::Running, 1, 10, 'test/model', 'medium'), [
+            self::event(11, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => CoreCommandKind::Cancel, 'reason' => 'Stop.']),
+            self::event(12, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => CoreCommandKind::Cancel]),
+        ]);
+        $this->assertSame('Stop.', $cancelling->errorMessage);
+
+        $failed = $projector->apply($cancelling, [self::event(13, RunEventTypeEnum::AgentEnd->value, ['reason' => 'failed', 'error' => 'Worker crashed.'])]);
+        $this->assertSame(RunStatus::Failed, $failed->childStatus);
+        $this->assertSame('Worker crashed.', $failed->errorMessage);
+    }
+
     public function testCanonicalRunStartedModelOverridesStaleDefinitionAndSurvivesResume(): void
     {
         $projector = new DeferredChildRunEventProjector(AttributeSerializerValidatorTestFactory::denormalizer(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()));

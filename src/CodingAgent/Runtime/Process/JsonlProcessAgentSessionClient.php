@@ -329,10 +329,10 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
         // Read events until run_started arrives.
         $timeout = 15.0;
-        $start = microtime(true);
+        $deadlineNanoseconds = hrtime(true) + (int) ($timeout * 1_000_000_000);
 
         try {
-            while (microtime(true) - $start < $timeout) {
+            while (hrtime(true) < $deadlineNanoseconds) {
                 $foundStarted = false;
 
                 foreach ($this->readEventBatch() as $event) {
@@ -868,7 +868,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
      */
     private function enforceRestartRateLimit(): void
     {
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
 
         // Prune timestamps outside the sliding window.
         foreach ($this->restartTimestamps as $i => $ts) {
@@ -899,9 +899,9 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
         }
 
         $timeout = 15.0;
-        $start = microtime(true);
+        $deadlineNanoseconds = hrtime(true) + (int) ($timeout * 1_000_000_000);
 
-        while (microtime(true) - $start < $timeout) {
+        while (hrtime(true) < $deadlineNanoseconds) {
             foreach ($this->readEventBatch() as $event) {
                 if ('runtime.ready' === $event->type) {
                     $this->runtimeReadyReceived = true;
@@ -927,8 +927,8 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
     private function waitForBackgroundStopResult(RuntimeCommand $command): bool
     {
-        $deadline = microtime(true) + 15;
-        while (microtime(true) < $deadline) {
+        $deadlineNanoseconds = hrtime(true) + 15_000_000_000;
+        while (hrtime(true) < $deadlineNanoseconds) {
             $result = null;
             foreach ($this->readEventBatch() as $event) {
                 if (($event->payload['commandId'] ?? null) === $command->id
@@ -964,9 +964,9 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
     private function waitForRepairResult(string $commandId, string $runId): RepairResult
     {
         $timeout = 15.0;
-        $start = microtime(true);
+        $deadlineNanoseconds = hrtime(true) + (int) ($timeout * 1_000_000_000);
 
-        while (microtime(true) - $start < $timeout) {
+        while (hrtime(true) < $deadlineNanoseconds) {
             $repairResultEvent = null;
             foreach ($this->readEventBatch() as $event) {
                 if ((RuntimeEventTypeEnum::SessionRepairCompleted->value === $event->type
@@ -1042,7 +1042,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             return;
         }
 
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
         $shouldLog = !$this->eventBufferCapacityActive
             || null === $this->eventBufferCapacityLastLoggedAt
             || ($now - $this->eventBufferCapacityLastLoggedAt) >= self::EVENT_BUFFER_WATERMARK_LOG_INTERVAL_SECONDS;
@@ -1074,7 +1074,7 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
             return;
         }
 
-        $now = microtime(true);
+        $now = hrtime(true) / 1_000_000_000;
         $shouldLog = !$this->eventBufferWatermarkActive
             || null === $this->eventBufferWatermarkLastLoggedAt
             || ($now - $this->eventBufferWatermarkLastLoggedAt) >= self::EVENT_BUFFER_WATERMARK_LOG_INTERVAL_SECONDS;
@@ -1430,8 +1430,8 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
 
         if ($this->isProcessRunning()) {
             @proc_terminate($this->process, \SIGTERM);
-            $deadline = microtime(true) + self::CONTROLLER_STOP_GRACE_SECONDS;
-            while ($this->isProcessRunning() && microtime(true) < $deadline) {
+            $deadlineNanoseconds = hrtime(true) + (int) (self::CONTROLLER_STOP_GRACE_SECONDS * 1_000_000_000);
+            while ($this->isProcessRunning() && hrtime(true) < $deadlineNanoseconds) {
                 usleep(50_000);
             }
             if ($this->isProcessRunning()) {

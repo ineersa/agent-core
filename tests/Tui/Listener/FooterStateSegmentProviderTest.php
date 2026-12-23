@@ -248,13 +248,13 @@ class FooterStateSegmentProviderTest extends TestCase
         $state->footerModel = 'm';
         $provider = new FooterStateSegmentProvider($state);
 
-        $state->sessionStartTime = microtime(true) - 30.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 30.0;
         $this->assertSame('⏱ 0m', $this->elapsedSegmentText($provider));
 
-        $state->sessionStartTime = microtime(true) - 125.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 125.0;
         $this->assertSame('⏱ 2m', $this->elapsedSegmentText($provider));
 
-        $state->sessionStartTime = microtime(true) - 3665.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 3665.0;
         $this->assertSame('⏱ 1h1m', $this->elapsedSegmentText($provider));
     }
 
@@ -265,13 +265,13 @@ class FooterStateSegmentProviderTest extends TestCase
         $state->footerModel = 'm';
         $provider = new FooterStateSegmentProvider($state);
 
-        $state->sessionStartTime = microtime(true) - 75.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 75.0;
         $first = $provider->footerFingerprint();
 
-        $state->sessionStartTime = microtime(true) - 105.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 105.0;
         $this->assertSame($first, $provider->footerFingerprint());
 
-        $state->sessionStartTime = microtime(true) - 125.0;
+        $state->sessionStartTime = hrtime(true) / 1_000_000_000 - 125.0;
         $this->assertNotSame($first, $provider->footerFingerprint());
     }
 

@@ -165,7 +165,7 @@ final class RuntimeEventEmitterTest extends TestCase
             $reflection->getProperty('pending')->setValue($emitter, $pending);
             $reflection->getProperty('pendingBytes')->setValue($emitter, \strlen($pending[0]['line']));
             $emitter->whenDrained($after);
-            $emitter->shutdown(microtime(true) + 1, new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['error' => 'broker died', 'fatal' => true]));
+            $emitter->shutdown(hrtime(true) + 1_000_000_000, new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['error' => 'broker died', 'fatal' => true]));
             // Collect remaining bytes after the writer finishes, without another loop tick.
             $wire .= stream_get_contents($reader);
             $lines = explode("\n", trim($wire));
@@ -198,7 +198,7 @@ final class RuntimeEventEmitterTest extends TestCase
             $emitter->emitTransfer(new RuntimeEvent(RuntimeEventTypeEnum::BootstrapEnd->value, 'run', 0, []), static function () use (&$completed): void { $completed = true; });
             $reflection->getMethod('flushBootstrap')->invoke($emitter);
             $emitter->emitTransfer(new RuntimeEvent(RuntimeEventTypeEnum::SessionReady->value, 'run', 0, []));
-            $emitter->shutdown(microtime(true) + 1, new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['fatal' => true]));
+            $emitter->shutdown(hrtime(true) + 1_000_000_000, new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['fatal' => true]));
             $this->assertFalse($completed, 'The callback queued before shutdown must not resume a successful attachment.');
             stream_set_blocking($reader, false);
             $this->assertStringNotContainsString('session.ready', stream_get_contents($reader));
@@ -228,7 +228,7 @@ final class RuntimeEventEmitterTest extends TestCase
                 }
             }
             $this->assertSame(0, $written, 'The socket must be backpressured before testing the deadline.');
-            $emitter->shutdown(microtime(true), new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['fatal' => true]));
+            $emitter->shutdown(hrtime(true), new RuntimeEvent(RuntimeEventTypeEnum::ProtocolError->value, '', 0, ['fatal' => true]));
             $this->assertTrue($emitter->isShuttingDown());
             $this->assertSame([], $reflection->getProperty('pending')->getValue($emitter));
             $this->assertNull($reflection->getProperty('writeWatcher')->getValue($emitter));

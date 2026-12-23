@@ -92,9 +92,9 @@ final class RuntimeEventPoller
                     return null;
                 }
                 if (0.0 === $state->bootstrapStartedAt) {
-                    $state->bootstrapStartedAt = microtime(true);
+                    $state->bootstrapStartedAt = $now;
                 }
-                if (microtime(true) - $state->bootstrapStartedAt > 60) {
+                if ($now - $state->bootstrapStartedAt > 60) {
                     throw new RuntimeTransportException('Session bootstrap timed out. Reload to attach again.');
                 }
             }

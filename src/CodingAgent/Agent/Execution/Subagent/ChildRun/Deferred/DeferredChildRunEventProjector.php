@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred;
 
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
+use Ineersa\AgentCore\Application\Replay\ReplayLifecycleStatus;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
@@ -74,18 +75,34 @@ final class DeferredChildRunEventProjector
                 && CoreCommandKind::Cancel === ($payload['kind'] ?? null)) {
                 $status = RunStatus::Cancelling;
                 $openQuestions = 0;
-                $errorMessage = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
+                $errorMessage = \is_string($payload['reason'] ?? null) ? $payload['reason'] : $errorMessage;
                 continue;
             }
 
             if (RunEventTypeEnum::AgentCommandApplied->value === $type) {
                 $kind = \is_string($payload['kind'] ?? null) ? $payload['kind'] : null;
                 if (CoreCommandKind::HumanResponse === $kind) {
-                    $openQuestions = max(0, $openQuestions - 1);
+                    if (0 === $openQuestions) {
+                        // A late answer to a cancelled question changes nothing.
+                        continue;
+                    }
+                    --$openQuestions;
                     $status = $openQuestions > 0 ? RunStatus::WaitingHuman : RunStatus::Running;
                 } elseif (true === AgentCommandKindEnum::fromPayload($kind)?->appendsMessage()) {
                     $openQuestions = 0;
                     $status = RunStatus::Running;
+                } elseif (ReplayLifecycleStatus::resumesEndedRun($payload, $status, [] !== $pendingById || $openQuestions > 0)) {
+                    $status = RunStatus::Running;
+                }
+                continue;
+            }
+
+            if (RunEventTypeEnum::HistoryPositionSet->value === $type) {
+                // Mirror execution replay: a selected position never carries work over.
+                if ('history_select' === ($payload['reason'] ?? null)) {
+                    $status = RunStatus::Completed;
+                    $pendingById = [];
+                    $openQuestions = 0;
                 }
                 continue;
             }
@@ -201,6 +218,10 @@ final class DeferredChildRunEventProjector
             if (RunEventTypeEnum::AgentEnd->value === $type) {
                 $reason = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
                 $openQuestions = 0;
+                if ('failed' === $reason && \is_string($payload['error'] ?? null)) {
+                    // The failure outranks the reason of a cancellation it interrupted.
+                    $errorMessage = $payload['error'];
+                }
                 $status = match ($reason) {
                     'cancelled' => RunStatus::Cancelled,
                     'failed' => RunStatus::Failed,

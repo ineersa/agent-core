@@ -115,6 +115,8 @@ final class RunPresentationProjector
                     $this->status = RunStatus::Running;
                 } elseif ('cancel' === $kind) {
                     $this->status = RunStatus::Cancelling;
+                } elseif (ReplayLifecycleStatus::resumesEndedRun($payload, $this->status, \in_array(false, $this->pending, true) || [] !== $this->shells || [] !== $this->questions)) {
+                    $this->status = RunStatus::Running;
                 }
                 if ($append || 'cancel' === $kind) {
                     $this->questions = [];
@@ -193,6 +195,16 @@ final class RunPresentationProjector
                 }
                 $this->activeStep = null;
                 $this->questions = [];
+                break;
+            case RunEventTypeEnum::HistoryPositionSet->value:
+                // Mirror execution replay: a selected position never carries work over.
+                if ('history_select' === ($payload['reason'] ?? null)) {
+                    $this->status = RunStatus::Completed;
+                    $this->pending = [];
+                    $this->shells = [];
+                    $this->completed = [];
+                    $this->questions = [];
+                }
                 break;
         }
     }

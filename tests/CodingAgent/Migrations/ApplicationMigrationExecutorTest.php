@@ -52,6 +52,18 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
         parent::tearDown();
     }
 
+    /** Startup applies only the listed migrations, in this order; an unlisted file never runs in a packaged build. */
+    public function testEveryMigrationFileIsListedInVersionOrder(): void
+    {
+        $files = glob(\dirname(__DIR__, 3).'/migrations/application/*.php');
+        $this->assertNotEmpty($files);
+
+        $this->assertSame(
+            array_map(static fn (string $file): string => 'DoctrineMigrations\\'.basename($file, '.php'), $files),
+            (new \ReflectionClassConstant(ApplicationMigrationExecutor::class, 'KNOWN_MIGRATIONS'))->getValue(),
+        );
+    }
+
     #[TestWith([false])]
     #[TestWith([true])]
     public function testBashRebuildPreservesRetiredRecordHighWater(bool $survivingRow): void

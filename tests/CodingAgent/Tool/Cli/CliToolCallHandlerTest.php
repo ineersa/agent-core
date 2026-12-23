@@ -113,7 +113,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             } else {
                 $_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT'] = self::$previousEndpoint;
             }
-            self::$broker->shutdownUntil(microtime(true) + 5.0);
+            self::$broker->shutdownUntil(hrtime(true) + 5_000_000_000);
             self::$broker = null;
             // The shim directory the bash calls created beside the broker endpoint.
             $bin = self::$paths->endpointDirectory().'/bin';

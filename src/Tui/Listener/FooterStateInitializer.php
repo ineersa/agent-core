@@ -57,7 +57,7 @@ final readonly class FooterStateInitializer
         }
 
         if (0.0 === $state->sessionStartTime) {
-            $state->sessionStartTime = microtime(true);
+            $state->sessionStartTime = hrtime(true) / 1_000_000_000;
         }
 
         $cwd = getcwd();

@@ -110,7 +110,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
         $this->assertSame('ah_head', $result->nextState?->pendingHumanInputRequests[0]->questionId);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $result->events[0]->type);
-        $this->assertStringContainsString('question_id', (string) $result->nextState?->errorMessage);
+        $this->assertStringContainsString('question_id', $result->events[0]->payload['reason'] ?? '');
         $this->assertCount(1, $result->postCommitActions);
         $this->assertInstanceOf(RejectCommandDTO::class, $result->postCommitActions[0]);
     }
@@ -230,7 +230,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
         $this->assertSame('ah_expected', $result->nextState?->pendingHumanInputRequests[0]->questionId);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $result->events[0]->type);
-        $this->assertStringContainsString('question_id', (string) $result->nextState?->errorMessage);
+        $this->assertStringContainsString('question_id', $result->events[0]->payload['reason'] ?? '');
     }
 
     public function testLateAnswerLogsStructuredNoOp(): void
@@ -344,7 +344,7 @@ final class PendingHumanInputAnswerValidationTest extends TestCase
 
         $this->assertSame(
             'human_response rejected: tool-call resume failed: Cannot resume tool-execution human input for unknown batch run=run-hitl-unknown-batch turn=1 step=tools.',
-            $result->nextState?->errorMessage,
+            $result->events[0]->payload['reason'] ?? null,
         );
     }
 

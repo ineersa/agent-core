@@ -105,7 +105,7 @@ final class LlmFiberConsumeIdleWaitTest extends TestCase
             $this->assertSame([['tool']], $relay->waitAnyQueues);
         } finally {
             $receiver?->close();
-            $supervisor->shutdownUntil(microtime(true) + 5.0);
+            $supervisor->shutdownUntil(hrtime(true) + 5_000_000_000);
         }
     }
 

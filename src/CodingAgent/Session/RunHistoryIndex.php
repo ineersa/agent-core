@@ -34,7 +34,7 @@ final readonly class RunHistoryIndex
     public const int PAGE_SIZE = 32;
     public const int PREVIEW_BYTES = 240;
     // Includes presentation snapshot semantics, not just the SQL schema.
-    private const int VERSION = 13;
+    private const int VERSION = 14;
 
     public function __construct(private LockFactory $locks, private LoggerInterface $logger)
     {

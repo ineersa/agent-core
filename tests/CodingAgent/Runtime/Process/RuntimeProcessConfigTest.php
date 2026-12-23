@@ -235,7 +235,7 @@ PHP);
                 $added = [...$added, ...self::added($before, self::readDump($this->tmpDir.'/consumer-'.$transport.'.json'))];
             }
         } finally {
-            $supervisor->shutdownUntil(microtime(true));
+            $supervisor->shutdownUntil(hrtime(true));
         }
 
         return $added;

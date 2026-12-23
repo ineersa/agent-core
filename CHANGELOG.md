@@ -56,7 +56,11 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   next message.
 - A provider error that arrives while a run is being cancelled is written to the
   log instead of being dropped.
+- After an internal worker failure, a new message continues the session without
+  reopening it.
 - The terminal interface keeps updating when the system clock is set back.
+- Changing the system clock no longer stops a session that is starting, ends the
+  shutdown grace early or reports "Session bootstrap timed out".
 - `view_image` in a subagent checks the model the subagent runs on. Until now it
   checked the default model, and refused images a vision model could take.
 - Saving a sign-in no longer replaces an `auth.json` that cannot be read, which lost
