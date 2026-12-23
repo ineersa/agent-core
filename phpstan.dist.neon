@@ -13,6 +13,14 @@ services:
             sourceDirectory: %currentWorkingDirectory%/src
         tags:
             - phpstan.rules.rule
+    -
+        class: Ineersa\Tools\PHPStan\Rules\NoDroppedPhpReasonRule
+        arguments:
+            sourceDirectories:
+                - %currentWorkingDirectory%/src
+                - %currentWorkingDirectory%/.hatfield/extensions
+        tags:
+            - phpstan.rules.rule
 
 parameters:
     level: 6
@@ -50,3 +58,36 @@ parameters:
             identifier: hatfield.silentCatch
             path: .castor/*
             reportUnmatched: false
+        # An MCP config file that cannot be read counts as absent by decision.
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Mcp/Config/McpConfigLoader.php
+            count: 1
+        # The index is rebuilt when the old one cannot be compared.
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/CLI/FileMentionIndexBuilder.php
+            count: 1
+        # The read tool opens the file again and reports the reason.
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Tool/Validation/ReadFile/ReadFileTargetValidator.php
+            count: 1
+        # A directory may disappear during the scan; the total is reported as partial.
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Session/HatfieldSessionStore.php
+            count: 1
+        # In the next three, another method reads error_get_last() for the same call.
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Runtime/Protocol/JsonlCodec.php
+            count: 1
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Tool/Edit/PatchApplier.php
+            count: 1
+        -
+            identifier: hatfield.droppedPhpReason
+            path: src/CodingAgent/Tool/NativeSidecarLockPruneTask.php
+            count: 2

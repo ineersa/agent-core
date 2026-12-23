@@ -164,6 +164,27 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         }
     }
 
+    public function testSessionDirectoryThatCannotBeCreatedIsReportedWithTheReason(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $this->store->createSession('First');
+        $base = $this->store->resolveSessionsBasePath();
+        $this->assertSame($base, realpath($base));
+        $baseMode = fileperms($base) & 0o777;
+        chmod($base, 0o500);
+        try {
+            $this->store->createSession('Second');
+            $this->fail('A session without a directory must not be created.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Permission denied', $exception->getMessage());
+            $this->assertStringNotContainsString('already exists', $exception->getMessage());
+        } finally {
+            chmod($base, $baseMode);
+        }
+    }
+
     public function testFilesystemRemovalFailureDoesNotPublishDeletion(): void
     {
         if (0 === posix_geteuid()) {

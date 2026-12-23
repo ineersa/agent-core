@@ -88,9 +88,10 @@ final class PatchApplier
 
             // Keep the inode (including hardlinks/symlinks) and do not truncate
             // before the inode lock and final cancellation checkpoint succeed.
+            error_clear_last();
             $stream = @fopen($targetPath, 'r+b');
             if (false === $stream) {
-                throw new ToolCallException(\sprintf('[E_PATCH_WRITE] Failed to open "%s" for writing.', $targetPath), retryable: true);
+                throw new ToolCallException(rtrim(\sprintf('[E_PATCH_WRITE] Failed to open "%s" for writing: %s', $targetPath, error_get_last()['message'] ?? ''), ': '), retryable: true);
             }
             $startedAt = $this->clock->now();
             $attempts = 0;
@@ -231,6 +232,8 @@ final class PatchApplier
             return;
         }
 
+        // The rollback below has its own outcome.
+        $reason = error_get_last()['message'] ?? '';
         $restored = $this->replaceStreamContents($stream, $originalContent);
         $rollbackOk = false !== $restored && $restored === \strlen($originalContent);
         $rollbackStatus = $rollbackOk
@@ -238,15 +241,17 @@ final class PatchApplier
             : 'Rollback may be incomplete (write failure or short write) — verify file integrity with read or git diff.';
 
         if (false === $written) {
-            throw new ToolCallException(\sprintf('[E_PATCH_WRITE] Failed to write patched content to "%s": write returned false (permission/disk error). %s', $targetPath, $rollbackStatus), retryable: true, hint: 'Check file permissions and disk space, then retry.');
+            throw new ToolCallException(\sprintf('[E_PATCH_WRITE] Failed to write patched content to "%s": %s. %s', $targetPath, '' === $reason ? 'write returned false' : $reason, $rollbackStatus), retryable: true, hint: 'Check file permissions and disk space, then retry.');
         }
 
-        throw new ToolCallException(\sprintf('[E_PATCH_WRITE] Failed to write patched content to "%s": short write (%d of %d bytes). %s', $targetPath, $written, \strlen($patchedContent), $rollbackStatus), retryable: true, hint: 'Check file permissions and disk space, then retry.');
+        throw new ToolCallException(\sprintf('[E_PATCH_WRITE] Failed to write patched content to "%s": %s. %s', $targetPath, rtrim(\sprintf('short write (%d of %d bytes): %s', $written, \strlen($patchedContent), $reason), ': '), $rollbackStatus), retryable: true, hint: 'Check file permissions and disk space, then retry.');
     }
 
     /** @param resource $stream */
     private function replaceStreamContents($stream, string $content): int|false
     {
+        // writeBytesInPlace() reports PHP's reason.
+        error_clear_last();
         if (!rewind($stream)) {
             return false;
         }

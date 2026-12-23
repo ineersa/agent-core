@@ -90,9 +90,10 @@ final class BuiltinDocsCatalog
                 $absolutePath = $file->getPathname();
                 $this->assertCandidateContainedInRoot($absolutePath, $rootResolved, $id);
 
+                error_clear_last();
                 $raw = @file_get_contents($absolutePath);
                 if (false === $raw) {
-                    throw new BuiltinDocsCatalogException(\sprintf('Unable to read documentation file "%s".', $absolutePath));
+                    throw new BuiltinDocsCatalogException(rtrim(\sprintf('Unable to read documentation file "%s": %s', $absolutePath, error_get_last()['message'] ?? ''), ': '));
                 }
 
                 $parsed = $this->parseCandidate($raw, $id, $absolutePath);

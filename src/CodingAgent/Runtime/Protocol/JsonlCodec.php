@@ -53,6 +53,8 @@ final class JsonlCodec
     /**
      * Write a complete JSONL line, retrying short positive writes.
      *
+     * After false, error_get_last() holds PHP's reason, or null when PHP gave none.
+     *
      * @param resource $stream
      */
     public static function write($stream, string $line): bool
@@ -61,6 +63,7 @@ final class JsonlCodec
         $length = \strlen($line);
 
         while ($offset < $length) {
+            error_clear_last();
             $written = @fwrite($stream, substr($line, $offset));
             if (false === $written || 0 === $written) {
                 return false;

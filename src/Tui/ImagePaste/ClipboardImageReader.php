@@ -45,6 +45,8 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
 
     private bool $writeFailed = false;
 
+    private ?string $writeError = null;
+
     /** @var array{name: string, argv: list<string>}|null */
     private ?array $backend = null;
 
@@ -83,11 +85,13 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
             return ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.');
         }
 
+        error_clear_last();
         $fileHandle = @fopen($tempPath, 'wb');
         if (false === $fileHandle) {
+            $reason = error_get_last()['message'] ?? null;
             @unlink($tempPath);
 
-            return ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.');
+            return ClipboardImageReadResultDTO::failed(rtrim('Failed to stage clipboard image: '.$reason, ': '), $reason);
         }
 
         try {
@@ -103,6 +107,7 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
             $this->tooLarge = false;
             $this->timedOut = false;
             $this->writeFailed = false;
+            $this->writeError = null;
 
             return null;
         } catch (\Throwable $e) {
@@ -204,9 +209,11 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
             return;
         }
 
+        error_clear_last();
         $bytesWritten = @fwrite($this->fileHandle, $buffer);
         if (false === $bytesWritten) {
             $this->writeFailed = true;
+            $this->writeError = error_get_last()['message'] ?? null;
             $this->stopCaptureProcess($process);
         } else {
             $this->bytesWritten += $bytesWritten;
@@ -274,9 +281,10 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
         }
 
         if ($this->writeFailed) {
+            $reason = $this->writeError;
             $this->cancel();
 
-            return ClipboardImageReadResultDTO::failed('Failed to stage clipboard image.');
+            return ClipboardImageReadResultDTO::failed(rtrim('Failed to stage clipboard image: '.$reason, ': '), $reason);
         }
 
         try {
@@ -345,6 +353,7 @@ final class ClipboardImageReader implements ClipboardImageReaderInterface
         $this->tooLarge = false;
         $this->timedOut = false;
         $this->writeFailed = false;
+        $this->writeError = null;
     }
 
     private function closeFileHandle(): void

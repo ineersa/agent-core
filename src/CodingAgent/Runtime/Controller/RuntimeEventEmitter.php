@@ -238,17 +238,19 @@ final class RuntimeEventEmitter
         if ([] === $this->pending || null === $this->stdout) {
             return;
         }
+        error_clear_last();
         $written = @fwrite($this->stdout, $this->pending[0]['line']);
         if (false === $written) {
+            $reason = error_get_last()['message'] ?? null;
             $runId = $this->pending[0]['run_id'];
             $this->logger->error('session.bootstrap.stdout_failed', ['run_id' => $runId, 'session_id' => $runId,
-                'component' => 'RuntimeEventEmitter', 'event_type' => 'session.bootstrap.stdout_failed']);
+                'component' => 'RuntimeEventEmitter', 'event_type' => 'session.bootstrap.stdout_failed', 'error' => $reason]);
             $drain = $this->terminalDrain;
             $this->shutdown();
             if (null !== $drain) {
                 // Resume the owning shutdown before it stops the loop: consumers,
                 // broker and lifecycle listeners still need to be cleaned up.
-                $drain->error(new RuntimeTransportException('Terminal stdout disconnected.'));
+                $drain->error(new RuntimeTransportException(rtrim('Terminal stdout disconnected: '.$reason, ': ')));
 
                 return;
             }

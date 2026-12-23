@@ -51,8 +51,16 @@ final class ImageAttachmentProcessor
      */
     public function process(string $filePath, string $mediaType, int $width, int $height): array
     {
+        error_clear_last();
         $fileSize = @filesize($filePath);
         if (false === $fileSize) {
+            $this->logger?->warning('Image size could not be read — falling back to original file.', [
+                'component' => 'image_attachment_processor',
+                'event_type' => 'image.size_read_failed',
+                'file' => $filePath,
+                'error_message' => error_get_last()['message'] ?? null,
+            ]);
+
             return self::original($filePath, $mediaType, $width, $height, 0);
         }
 
@@ -243,8 +251,16 @@ final class ImageAttachmentProcessor
      */
     private function processWithGd(string $filePath, string $mediaType, int $width, int $height, int $fileSize): array
     {
+        error_clear_last();
         $gd = $this->loadGdImage($filePath, $mediaType);
         if (null === $gd) {
+            $this->logger?->warning('Image processing failed — falling back to original file.', [
+                'component' => 'image_attachment_processor',
+                'event_type' => 'image.process_failed',
+                'file' => $filePath,
+                'error_message' => error_get_last()['message'] ?? null,
+            ]);
+
             return self::original($filePath, $mediaType, $width, $height, $fileSize);
         }
 

@@ -9,6 +9,7 @@ use Ineersa\Tui\Completion\FileMentionIndexReader;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Finder\SplFileInfo as FinderSplFileInfo;
 use Symfony\Component\Lock\LockFactory;
@@ -264,6 +265,7 @@ final class FileMentionIndexBuilder
     private function scanAndWrite(bool $scheduled): ?int
     {
         // Compare against a regular file only. A link must be replaced, never followed.
+        // An index that cannot be opened is not compared: this scan replaces it.
         $current = $scheduled && !is_link($this->indexPath) && is_file($this->indexPath)
             ? @fopen($this->indexPath, 'rb') : false;
         $lines = $this->indexLines();
@@ -307,13 +309,11 @@ final class FileMentionIndexBuilder
     private function publish(\Generator $lines, $current, int $matched): void
     {
         $tmpPath = $this->indexPath.'.tmp.'.getmypid().'.'.hrtime(true);
-        $tmpDir = \dirname($tmpPath);
-        if (!is_dir($tmpDir)) {
-            @mkdir($tmpDir, 0755, true);
-        }
+        (new Filesystem())->mkdir(\dirname($tmpPath), 0755);
+        error_clear_last();
         $handle = @fopen($tmpPath, 'xb');
         if (false === $handle) {
-            throw new \RuntimeException("Cannot open temp index file for writing: {$tmpPath}");
+            throw new \RuntimeException(rtrim(\sprintf('Cannot open temp index file "%s" for writing: %s', $tmpPath, error_get_last()['message'] ?? ''), ': '));
         }
 
         try {
@@ -335,8 +335,9 @@ final class FileMentionIndexBuilder
                 fclose($handle);
             }
 
+            error_clear_last();
             if (!@rename($tmpPath, $this->indexPath)) {
-                throw new \RuntimeException("Failed to atomically move file mention index from '{$tmpPath}' to '{$this->indexPath}'.");
+                throw new \RuntimeException(rtrim(\sprintf('Failed to atomically move file mention index from "%s" to "%s": %s', $tmpPath, $this->indexPath, error_get_last()['message'] ?? ''), ': '));
             }
         } catch (\Throwable $e) {
             @unlink($tmpPath);

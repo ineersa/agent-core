@@ -55,6 +55,26 @@ final class AtomicFileWriterTest extends TestCase
         $this->assertSame([], glob($this->tmpDir.'/*.tmp.*') ?: [], 'Temp file must be cleaned on rename failure');
     }
 
+    public function testWriteFailureNamesTheReason(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        // An older, unrelated warning must not be taken for the reason.
+        @file_get_contents($this->tmpDir.'/unrelated');
+        chmod($this->tmpDir, 0500);
+
+        try {
+            AtomicFileWriter::write($this->tmpDir.'/settings.json', 'content');
+            $this->fail('Expected AtomicFileWriterException on write failure');
+        } catch (AtomicFileWriterException $exception) {
+            $this->assertSame('write', $exception->stage);
+            $this->assertStringContainsString('Permission denied', $exception->getMessage());
+        } finally {
+            chmod($this->tmpDir, 0700);
+        }
+    }
+
     public function testOverlongBasenameFailsAtWriteStageWithTypedExceptionAndNoTemp(): void
     {
         // A basename over NAME_MAX (255) fails fopen deterministically.

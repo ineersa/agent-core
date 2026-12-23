@@ -8,6 +8,8 @@ use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\CodingAgent\Utility\AtomicFileWriterException;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Uid\UuidV7;
 
@@ -41,7 +43,7 @@ final class AgentArtifactRegistry
         try {
             AtomicFileWriter::write($path, $content, fileMode: SessionAgentArtifactPathResolver::FILE_PERMISSIONS);
         } catch (AtomicFileWriterException $exception) {
-            throw new \RuntimeException(\sprintf('Failed to write handoff "%s" for artifact "%s" parent "%s".', $handoffId, $artifactId, $parentRunId), previous: $exception);
+            throw new \RuntimeException(\sprintf('Failed to write handoff "%s" for artifact "%s" parent "%s": %s', $handoffId, $artifactId, $parentRunId, $exception->getMessage()), previous: $exception);
         }
 
         return $content;
@@ -84,6 +86,8 @@ final class AgentArtifactRegistry
      * live controls (cancellation, steering, child notices) apply to that continuation as to
      * any child launched here. It grants nothing to earlier activities: their batch lifecycle
      * and origin checks stay with the callers, and other children keep their binding.
+     *
+     * @throws \RuntimeException when the lifetimes cannot be read or written: an unbound child could not be controlled
      */
     public function bindToCurrentParentLifetime(string $parentRunId, string $artifactId): void
     {
@@ -93,7 +97,7 @@ final class AgentArtifactRegistry
             $lifetimes['artifact_lifetimes'][$artifactId] = $lifetimes['current_id'];
 
             return $lifetimes;
-        });
+        }, required: true);
     }
 
     /**
@@ -104,7 +108,7 @@ final class AgentArtifactRegistry
     {
         $lifetimes = $this->readLifetimes($parentRunId);
 
-        return null !== $lifetimes['current_id'] && $lifetimes['current_id'] === ($lifetimes['artifact_lifetimes'][$artifactId] ?? null);
+        return null !== ($lifetimes['current_id'] ?? null) && $lifetimes['current_id'] === ($lifetimes['artifact_lifetimes'][$artifactId] ?? null);
     }
 
     private function handoffPath(string $parentRunId, string $artifactId, string $handoffId): string
@@ -115,39 +119,55 @@ final class AgentArtifactRegistry
     }
 
     /** @param \Closure(array{current_id: ?string, artifact_lifetimes: array<string, string>}): array{current_id: ?string, artifact_lifetimes: array<string, string>} $change */
-    private function changeLifetimes(string $parentRunId, \Closure $change): void
+    private function changeLifetimes(string $parentRunId, \Closure $change, bool $required = false): void
     {
         $lock = $this->lockFactory->createLock("hatfield-agent-artifacts-{$parentRunId}");
         while (!$lock->acquire()) {
             delay(0.02);
         }
         try {
+            $lifetimes = $this->readLifetimes($parentRunId, $required);
+            if (null === $lifetimes) {
+                // Writing now would replace lifetimes nobody has seen. A binding has thrown by now; a session
+                // start goes on without a new lifetime, because the session itself must still open.
+                return;
+            }
             AtomicFileWriter::write(
                 $this->lifetimesPath($parentRunId),
-                json_encode($change($this->readLifetimes($parentRunId)), \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT)."\n",
+                json_encode($change($lifetimes), \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT)."\n",
                 fileMode: SessionAgentArtifactPathResolver::FILE_PERMISSIONS,
             );
         } catch (AtomicFileWriterException|\JsonException $exception) {
-            throw new \RuntimeException(\sprintf('Failed to write agent parent lifetime for "%s".', $parentRunId), previous: $exception);
+            throw new \RuntimeException(\sprintf('Failed to write agent parent lifetime for "%s": %s', $parentRunId, $exception->getMessage()), previous: $exception);
         } finally {
             $lock->release();
         }
     }
 
-    /** @return array{current_id: ?string, artifact_lifetimes: array<string, string>} */
-    private function readLifetimes(string $parentRunId): array
+    /**
+     * @return array{current_id: ?string, artifact_lifetimes: array<string, string>}|null null when the file exists and cannot be read
+     *
+     * @throws IOException instead of null when $required
+     */
+    private function readLifetimes(string $parentRunId, bool $required = false): ?array
     {
         $path = $this->lifetimesPath($parentRunId);
         $stored = [];
         if (is_file($path)) {
             try {
-                $stored = json_decode((string) @file_get_contents($path), true, 512, \JSON_THROW_ON_ERROR);
-            } catch (\JsonException $exception) {
+                $stored = json_decode((new Filesystem())->readFile($path), true, 512, \JSON_THROW_ON_ERROR);
+            } catch (IOException|\JsonException $exception) {
+                if ($required && $exception instanceof IOException) {
+                    throw $exception;
+                }
                 // Unknown lifetimes refuse the controls that need one; the session itself must still open.
                 $this->logger->warning('agent_artifacts.lifetimes_unreadable', [
                     'run_id' => $parentRunId, 'component' => 'agent.artifact', 'event_type' => 'agent_artifacts.lifetimes_unreadable',
                     'exception_class' => $exception::class, 'error' => $exception->getMessage(),
                 ]);
+                if ($exception instanceof IOException) {
+                    return null;
+                }
             }
         }
         $id = static fn (mixed $value): bool => \is_string($value) && '' !== $value;
