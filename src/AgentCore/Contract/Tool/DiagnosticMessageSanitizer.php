@@ -27,7 +27,8 @@ final class DiagnosticMessageSanitizer
         ['/[?&]secret=\S+/i', 'secret=<redacted>'],
         ['/[?&]token=\S+/i', 'token=<redacted>'],
         ['/[?&]password=\S+/i', 'password=<redacted>'],
-        ['/(api[-_]?key|token|password|secret|encrypted_content|prompt_cache_key)\s*["\']?\s*[:=]\s*("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|[^\s,"\'}]+)/i', '$1=<redacted>'],
+        // Possessive: backtracking over a long quoted value exhausts the PCRE stack and leaves it unredacted.
+        ['/(api[-_]?key|token|password|secret|encrypted_content|prompt_cache_key)\s*["\']?\s*[:=]\s*("(?:\\\\.|[^"\\\\])*+"|\'(?:\\\\.|[^\'\\\\])*+\'|[^\s,"\'}]+)/i', '$1=<redacted>'],
         ['#(https?://)[^\s/@]+:[^\s/@]+@#i', '$1<redacted>@'],
         ['/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/', '<redacted>'],
         ['/\bsk-[A-Za-z0-9_-]+\b/', '<redacted>'],

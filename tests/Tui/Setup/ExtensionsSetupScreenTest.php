@@ -231,6 +231,28 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         }
     }
 
+    public function testRefusedHiddenValueIsNotShown(): void
+    {
+        $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
+        $terminal = new VirtualTerminal(columns: 150, rows: 40);
+        $tui = new Tui(terminal: $terminal);
+        $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
+        $pane = new ContainerWidget();
+        $tui->add($pane);
+        $screen->mount($tui, $pane, $tui->stop(...));
+        $tui->start();
+        try {
+            $terminal->simulateInput("\r");
+            $this->editField($tui, $terminal, 'allow_command_patterns', '{auth: private-value');
+            $notice = (new \ReflectionProperty($screen, 'notice'))->getValue($screen)->getText();
+            $this->assertStringContainsString('Not saved.', $notice);
+            $this->assertStringContainsString('may quote a hidden value', $notice);
+            $this->assertStringNotContainsString('private-value', $notice);
+        } finally {
+            $tui->stop();
+        }
+    }
+
     protected function afterKernelBoot(): void
     {
         $classCwd = $this->isolatedCwd();

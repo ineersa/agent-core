@@ -221,6 +221,7 @@ final class ExtensionsSetupScreen
             $group = substr($path, 0, (int) strrpos($path, '.'));
             $before = $members[$path] ?? $pending[$group][$path] ?? $initial[$path];
             $display = static fn (string $text): string => isset($hidden[$path]) ? ('' === $text ? '(not configured)' : '(configured)') : $text;
+            $edits = [];
             try {
                 if ($clear && ($this->flow->nodes[$path] ?? null) instanceof ArrayNode) {
                     $value = $before;
@@ -235,7 +236,6 @@ final class ExtensionsSetupScreen
                 if ($before === $value) {
                     return;
                 }
-                $edits = [];
                 if (isset($members[$path])) {
                     $this->flow->members[$path] = $value;
                     if (\in_array($path, ['parent', 'addition'], true) && 'false' === $this->flow->members['parent'] && 'true' !== ($this->flow->members['addition'] ?? null)) {
@@ -277,9 +277,12 @@ final class ExtensionsSetupScreen
             } catch (\Throwable $error) {
                 $this->flow->members = $members;
                 $value = $before;
-                // A schema's message may quote the entered value, which can be a secret field: show it, do not log it.
+                // A parser or schema message may quote the entered value: never log it, and do not show it for a hidden field.
+                $reason = [] === array_intersect_key($hidden, $edits + [$path => $value])
+                    ? DiagnosticMessageSanitizer::sanitize($error->getMessage())
+                    : 'The reason is not shown because it may quote a hidden value ('.$error::class.').';
                 $this->logger->notice('extension.setup.refused', ['component' => 'extensions_setup', 'event_type' => 'extension.setup.refused', 'exception_class' => $error::class]);
-                $this->notice->setText($this->theme->error('Not saved. '.DiagnosticMessageSanitizer::sanitize($error->getMessage()).' Check the setting or target YAML.'));
+                $this->notice->setText($this->theme->error('Not saved. '.$reason.' Check the setting or target YAML.'));
             } finally {
                 $settings->updateValue($path, $display($value));
                 if ($clear) {
