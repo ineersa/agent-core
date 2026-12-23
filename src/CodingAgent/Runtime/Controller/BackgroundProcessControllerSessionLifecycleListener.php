@@ -36,8 +36,10 @@ final class BackgroundProcessControllerSessionLifecycleListener
     #[AsEventListener(event: ControllerSessionShutdownEvent::class)]
     public function onSessionShutdown(ControllerSessionShutdownEvent $event): void
     {
+        // Consumers stop first and can use up the whole deadline. Jobs still share
+        // one second to clean up after TERM; the parent's 7s stop budget covers it.
         $deadlineNanoseconds = null === $event->deadline ? null
-            : hrtime(true) + (int) (max(0.0, $event->deadline - microtime(true)) * 1_000_000_000);
+            : hrtime(true) + (int) (max(1.0, $event->deadline - microtime(true)) * 1_000_000_000);
         $this->cleanup($event->sessionId, 'shutdown', $event->permanentDeletion, $deadlineNanoseconds);
     }
 

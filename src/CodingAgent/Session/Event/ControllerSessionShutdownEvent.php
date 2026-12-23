@@ -18,7 +18,7 @@ final class ControllerSessionShutdownEvent extends Event
     public function __construct(
         public readonly string $sessionId,
         public readonly bool $permanentDeletion = false,
-        /** microtime(true) at which listeners must stop waiting for processes; null keeps their own grace. */
+        /** Shared shutdown deadline as microtime(true); listeners may keep a short minimum grace past it. Null keeps their own grace. */
         public readonly ?float $deadline = null,
     ) {
         if ('' === $sessionId) {
