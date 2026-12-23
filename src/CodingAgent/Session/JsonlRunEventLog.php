@@ -250,9 +250,10 @@ final class JsonlRunEventLog
                 }
                 (new Filesystem())->dumpFile($savedPath, $tail['line']);
             }
+            error_clear_last();
             $handle = @fopen($path, 'r+b');
             if (false === $handle) {
-                throw new \RuntimeException('Cannot open canonical log to cut its incomplete tail.');
+                throw new \RuntimeException(rtrim('Cannot open canonical log to cut its incomplete tail: '.(error_get_last()['message'] ?? ''), ': '));
             }
             try {
                 if (!ftruncate($handle, $tail['offset'])) {
@@ -306,10 +307,17 @@ final class JsonlRunEventLog
      */
     public function reverseLines(string $path, ?JsonlPhysicalReadObservation $observation = null): iterable
     {
+        error_clear_last();
         $handle = @fopen($path, 'rb');
         if (false === $handle) {
+            $reason = error_get_last()['message'] ?? '';
             $observation?->finish(reachedEof: false, earlyExit: false);
+            clearstatcache(true, $path);
+            if (file_exists($path)) {
+                throw new \RuntimeException(rtrim(\sprintf('Cannot open the event log "%s": %s', $path, $reason), ': '));
+            }
 
+            // Only a run that has not started has no log.
             return;
         }
 
@@ -430,10 +438,17 @@ final class JsonlRunEventLog
     /** @return \Generator<int, array{offset: int, length: int, line: string}> */
     public function locatedLines(string $path, int $startOffset = 0, ?JsonlPhysicalReadObservation $observation = null, ?int $endOffset = null): iterable
     {
+        error_clear_last();
         $handle = @fopen($path, 'rb');
         if (false === $handle) {
+            $reason = error_get_last()['message'] ?? '';
             $observation?->finish(reachedEof: false, earlyExit: false);
+            clearstatcache(true, $path);
+            if (file_exists($path)) {
+                throw new \RuntimeException(rtrim(\sprintf('Cannot open the event log "%s": %s', $path, $reason), ': '));
+            }
 
+            // Only a run that has not started has no log.
             return;
         }
 
@@ -487,9 +502,10 @@ final class JsonlRunEventLog
     /** @return array{device: int, inode: int, end_offset: int} */
     public function committedIdentity(string $path): array
     {
+        error_clear_last();
         $handle = @fopen($path, 'rb');
         if (false === $handle) {
-            throw new \RuntimeException('Cannot open canonical archive.');
+            throw new \RuntimeException(rtrim('Cannot open canonical archive: '.(error_get_last()['message'] ?? ''), ': '));
         }
         try {
             $stat = fstat($handle);
@@ -507,9 +523,10 @@ final class JsonlRunEventLog
      * @return \Generator<int, string> */
     public function linesAt(string $path, iterable $locations, JsonlPhysicalReadObservation $observation): iterable
     {
+        error_clear_last();
         $handle = @fopen($path, 'rb');
         if (false === $handle) {
-            throw new \RuntimeException('Cannot open indexed canonical records.');
+            throw new \RuntimeException(rtrim('Cannot open indexed canonical records: '.(error_get_last()['message'] ?? ''), ': '));
         }
         $completed = false;
         try {

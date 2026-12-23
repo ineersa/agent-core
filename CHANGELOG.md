@@ -15,6 +15,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- A failed read or write now says why, for example "Permission denied" or "No space
+  left on device", in tool results, error messages and the log. Creating a session no
+  longer reports every failure as "path already exists".
+- A session event log that exists but cannot be read is an error. Until now the
+  session looked empty.
+- An agent lifetimes file or an installed task-workflow skill that cannot be read is
+  kept, with a warning in the log. Until now it was overwritten.
 - `sudo` is refused even when a SafeGuard allowlist entry matches the command.
 - Viewing an image no longer hangs when the image cache cannot be written or no
   size fits the provider limit. The original file is used, with a warning.

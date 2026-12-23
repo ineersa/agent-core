@@ -8,6 +8,8 @@ use Ineersa\CodingAgent\Session\SessionAgentArtifactPathResolver;
 use Ineersa\CodingAgent\Utility\AtomicFileWriter;
 use Ineersa\CodingAgent\Utility\AtomicFileWriterException;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Uid\UuidV7;
 
@@ -41,7 +43,7 @@ final class AgentArtifactRegistry
         try {
             AtomicFileWriter::write($path, $content, fileMode: SessionAgentArtifactPathResolver::FILE_PERMISSIONS);
         } catch (AtomicFileWriterException $exception) {
-            throw new \RuntimeException(\sprintf('Failed to write handoff "%s" for artifact "%s" parent "%s".', $handoffId, $artifactId, $parentRunId), previous: $exception);
+            throw new \RuntimeException(\sprintf('Failed to write handoff "%s" for artifact "%s" parent "%s": %s', $handoffId, $artifactId, $parentRunId, $exception->getMessage()), previous: $exception);
         }
 
         return $content;
@@ -104,7 +106,7 @@ final class AgentArtifactRegistry
     {
         $lifetimes = $this->readLifetimes($parentRunId);
 
-        return null !== $lifetimes['current_id'] && $lifetimes['current_id'] === ($lifetimes['artifact_lifetimes'][$artifactId] ?? null);
+        return null !== ($lifetimes['current_id'] ?? null) && $lifetimes['current_id'] === ($lifetimes['artifact_lifetimes'][$artifactId] ?? null);
     }
 
     private function handoffPath(string $parentRunId, string $artifactId, string $handoffId): string
@@ -122,32 +124,40 @@ final class AgentArtifactRegistry
             delay(0.02);
         }
         try {
+            $lifetimes = $this->readLifetimes($parentRunId);
+            if (null === $lifetimes) {
+                // Writing now would replace lifetimes nobody has seen. The controls that need one stay refused.
+                return;
+            }
             AtomicFileWriter::write(
                 $this->lifetimesPath($parentRunId),
-                json_encode($change($this->readLifetimes($parentRunId)), \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT)."\n",
+                json_encode($change($lifetimes), \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT)."\n",
                 fileMode: SessionAgentArtifactPathResolver::FILE_PERMISSIONS,
             );
         } catch (AtomicFileWriterException|\JsonException $exception) {
-            throw new \RuntimeException(\sprintf('Failed to write agent parent lifetime for "%s".', $parentRunId), previous: $exception);
+            throw new \RuntimeException(\sprintf('Failed to write agent parent lifetime for "%s": %s', $parentRunId, $exception->getMessage()), previous: $exception);
         } finally {
             $lock->release();
         }
     }
 
-    /** @return array{current_id: ?string, artifact_lifetimes: array<string, string>} */
-    private function readLifetimes(string $parentRunId): array
+    /** @return array{current_id: ?string, artifact_lifetimes: array<string, string>}|null null when the file exists and cannot be read */
+    private function readLifetimes(string $parentRunId): ?array
     {
         $path = $this->lifetimesPath($parentRunId);
         $stored = [];
         if (is_file($path)) {
             try {
-                $stored = json_decode((string) @file_get_contents($path), true, 512, \JSON_THROW_ON_ERROR);
-            } catch (\JsonException $exception) {
+                $stored = json_decode((new Filesystem())->readFile($path), true, 512, \JSON_THROW_ON_ERROR);
+            } catch (IOException|\JsonException $exception) {
                 // Unknown lifetimes refuse the controls that need one; the session itself must still open.
                 $this->logger->warning('agent_artifacts.lifetimes_unreadable', [
                     'run_id' => $parentRunId, 'component' => 'agent.artifact', 'event_type' => 'agent_artifacts.lifetimes_unreadable',
                     'exception_class' => $exception::class, 'error' => $exception->getMessage(),
                 ]);
+                if ($exception instanceof IOException) {
+                    return null;
+                }
             }
         }
         $id = static fn (mixed $value): bool => \is_string($value) && '' !== $value;

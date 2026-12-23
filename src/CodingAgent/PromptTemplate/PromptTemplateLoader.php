@@ -7,6 +7,8 @@ namespace Ineersa\CodingAgent\PromptTemplate;
 use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
 
 /**
@@ -197,11 +199,12 @@ final class PromptTemplateLoader
         }
 
         // Read file.
-        $raw = @file_get_contents($filePath);
-        if (false === $raw) {
+        try {
+            $raw = (new Filesystem())->readFile($filePath);
+        } catch (IOException $exception) {
             $diagnostics[] = new PromptTemplateDiagnostic(
                 type: 'read_error',
-                message: \sprintf('Could not read prompt template: %s', $filePath),
+                message: \sprintf('Could not read prompt template: %s', $exception->getMessage()),
                 path: $filePath,
             );
 
@@ -209,6 +212,7 @@ final class PromptTemplateLoader
                 'component' => 'prompt_template_loader',
                 'event_type' => 'prompt_template.read_error',
                 'path' => $filePath,
+                'error' => $exception->getMessage(),
             ]);
 
             return;

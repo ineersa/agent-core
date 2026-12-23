@@ -10,6 +10,8 @@ use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
 use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Promotes staged pasted images into session attachments and rewrites editor text.
@@ -110,18 +112,12 @@ final class PastedImageSubmissionService
 
         try {
             foreach ($plans as $plan) {
-                $temp = $this->stageToTempDestination($plan['pending']->stagedPath, $plan['destination']);
-                if (null === $temp) {
-                    throw new \RuntimeException('Failed to stage pasted image into session attachments.');
-                }
-                $tempDestinations[] = $temp;
+                $tempDestinations[] = $this->stageToTempDestination($plan['pending']->stagedPath, $plan['destination']);
             }
 
             foreach ($plans as $i => $plan) {
                 $temp = $tempDestinations[$i];
-                if (!@rename($temp, $plan['destination'])) {
-                    throw new \RuntimeException('Failed to finalize pasted image attachment.');
-                }
+                (new Filesystem())->rename($temp, $plan['destination'], true);
                 @chmod($plan['destination'], 0o600);
                 $finalizedDestinations[] = $plan['destination'];
             }
@@ -191,18 +187,19 @@ final class PastedImageSubmissionService
      * temp files and any destinations created in this invocation are unlinked; original staged
      * files and pending entries stay intact for retry. Pre-existing attachment files are never touched.
      */
-    private function stageToTempDestination(string $source, string $destination): ?string
+    private function stageToTempDestination(string $source, string $destination): string
     {
         $dir = \dirname($destination);
-        if (!is_dir($dir) && !@mkdir($dir, 0o700, true) && !is_dir($dir)) {
-            return null;
-        }
+        $filesystem = new Filesystem();
+        $filesystem->mkdir($dir, 0o700);
 
         $temp = $dir.'/.'.basename($destination).'.'.bin2hex(random_bytes(4)).'.tmp';
-        if (!@copy($source, $temp)) {
+        try {
+            $filesystem->copy($source, $temp);
+        } catch (IOException $exception) {
             @unlink($temp);
 
-            return null;
+            throw $exception;
         }
         @chmod($temp, 0o600);
 

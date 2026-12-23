@@ -79,7 +79,7 @@ final readonly class SessionBootstrapSpoolStore
                         throw new \LengthException('Bootstrap spool exceeds its transfer budget.');
                     }
                     if (!JsonlCodec::write($stream, $line)) {
-                        throw new \RuntimeException('Cannot write bootstrap spool.');
+                        throw new \RuntimeException(rtrim('Cannot write bootstrap spool: '.(error_get_last()['message'] ?? ''), ': '));
                     }
                     hash_update($hash, $line);
                 }

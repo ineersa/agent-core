@@ -85,9 +85,10 @@ final class ViewImageTool implements HatfieldToolProviderInterface
                 throw new ToolCallException(\sprintf('Image file "%s" exceeds maximum allowed size of %d bytes (actual: %d bytes).', $resolvedPath, $this->config->maxBytes, $fileSize), retryable: false, hint: 'Resize the image or increase the max_bytes setting.');
             }
 
+            error_clear_last();
             $fh = @fopen($resolvedPath, 'rb');
             if (false === $fh) {
-                throw new ToolCallException(\sprintf('Failed to open file "%s" for reading.', $resolvedPath), retryable: true, hint: 'Check file permissions and that the file is not locked by another process.');
+                throw new ToolCallException(rtrim(\sprintf('Failed to open file "%s" for reading: %s', $resolvedPath, error_get_last()['message'] ?? ''), ': '), retryable: true, hint: 'Check file permissions and that the file is not locked by another process.');
             }
 
             $headerBytes = @fread($fh, 8192);

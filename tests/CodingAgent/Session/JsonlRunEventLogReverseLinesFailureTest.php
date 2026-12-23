@@ -307,7 +307,6 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
     #[TestWith(['late-short-events'], 'short read after the first complete lines')]
     #[TestWith(['late-short-events-gone'], 'short read, and the path of the log fails as well')]
     #[TestWith(['failread'], 'failed read')]
-    #[TestWith(['failopen'], 'failed open')]
     public function testEventsAfterACursorAreNotReturnedFromAnIncompleteScan(string $mode): void
     {
         $store = $this->storeOn($mode);
@@ -315,6 +314,27 @@ final class JsonlRunEventLogReverseLinesFailureTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('could not be read back to event 1');
         $store->readAfterSeq('run', 1);
+    }
+
+    #[TestWith(['reverseLines'])]
+    #[TestWith(['forwardLines'])]
+    public function testALogThatCannotBeOpenedIsNotARunWithoutEvents(string $method): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $dir = TestDirectoryIsolation::createProjectTempDir('jsonl-unreadable');
+        $path = $dir.'/events.jsonl';
+        file_put_contents($path, '{"seq":1}'."\n");
+        chmod($path, 0);
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('Permission denied');
+            iterator_to_array($this->log()->{$method}($path), false);
+        } finally {
+            TestDirectoryIsolation::removeDirectory($dir);
+        }
     }
 
     public function testEventsAfterACursorNeedNoReadBeforeIt(): void

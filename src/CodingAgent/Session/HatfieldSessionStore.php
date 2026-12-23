@@ -504,9 +504,7 @@ final class HatfieldSessionStore
         $sessionDir = $this->getSessionDir($sessionId);
         $attachments = $sessionDir.'/attachments';
         if (!is_dir($attachments)) {
-            if (!@mkdir($attachments, 0o700, true) && !is_dir($attachments)) {
-                throw new \RuntimeException(\sprintf('Failed to create session attachments directory for session "%s".', $sessionId));
-            }
+            (new Filesystem())->mkdir($attachments, 0o700);
         }
         @chmod($attachments, 0o700);
 
@@ -783,12 +781,15 @@ final class HatfieldSessionStore
         $sessionPath = $this->getSessionDir($sessionId);
         $parent = \dirname($sessionPath);
 
-        if (!is_dir($parent) && !@mkdir($parent, 0777, true) && !is_dir($parent)) {
-            throw new \RuntimeException(\sprintf('Failed to create sessions parent directory for session "%s" at "%s".', $sessionId, $parent));
-        }
+        (new Filesystem())->mkdir($parent, 0777);
 
         // Atomic exclusive create of the leaf session directory itself.
+        error_clear_last();
         if (!@mkdir($sessionPath, 0777)) {
+            if (!file_exists($sessionPath) && !is_link($sessionPath)) {
+                throw new \RuntimeException(rtrim(\sprintf('Failed to create session "%s" at "%s": %s', $sessionId, $sessionPath, error_get_last()['message'] ?? ''), ': '));
+            }
+
             throw new \RuntimeException(\sprintf('Refusing to create session "%s": path already exists at "%s".', $sessionId, $sessionPath));
         }
 

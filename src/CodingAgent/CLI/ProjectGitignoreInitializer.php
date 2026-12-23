@@ -36,13 +36,14 @@ GITIGNORE;
 
         // Exclusive creation leaves existing project rules untouched, even when
         // two Hatfield processes start in the same directory concurrently.
+        error_clear_last();
         $handle = @fopen($path, 'xb');
         if (false === $handle) {
             if (file_exists($path)) {
                 return;
             }
 
-            throw new \RuntimeException(\sprintf('Unable to create project gitignore at "%s".', $path));
+            throw new \RuntimeException(rtrim(\sprintf('Unable to create project gitignore at "%s": %s', $path, error_get_last()['message'] ?? ''), ': '));
         }
 
         try {
