@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Config\Ai\AiProviderConfig;
 use Ineersa\CodingAgent\Infrastructure\SymfonyAi\OpenCodeGo\OpenCodeGoSymfonyAiProviderBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Symfony\AI\Platform\Message\Message;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -24,7 +23,7 @@ final class OpenCodeGoSymfonyAiProviderBuilderTest extends TestCase
         putenv(null === $environment ? 'HATFIELD_TEST_GO_MISSING_KEY' : 'HATFIELD_TEST_GO_MISSING_KEY='.$environment);
         $http = new MockHttpClient();
         try {
-            $provider = (new OpenCodeGoSymfonyAiProviderBuilder(new EventDispatcher(), new NullLogger()))->build(new AiProviderConfig(
+            $provider = (new OpenCodeGoSymfonyAiProviderBuilder(new EventDispatcher()))->build(new AiProviderConfig(
                 id: 'opencode-go', type: 'opencode-go', baseUrl: 'https://example.test', apiKey: 'env:HATFIELD_TEST_GO_MISSING_KEY',
                 models: [$model => new AiModelDefinition(id: $model)],
             ), $http);

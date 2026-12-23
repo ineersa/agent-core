@@ -157,9 +157,9 @@ final class ViewImageTool implements HatfieldToolProviderInterface
 
             if (null !== $processed && isset($processed['exceeds_encoded_limit']) && $processed['exceeds_encoded_limit']) {
                 $result['exceeds_encoded_limit'] = true;
-                if (isset($processed['warning']) && \is_string($processed['warning'])) {
-                    $result['warning'] = $processed['warning'];
-                }
+            }
+            if (isset($processed['warning'])) {
+                $result['warning'] = $processed['warning'];
             }
 
             $text = \sprintf('Image attached: %s (%s, %dx%d, %d bytes).', $effectivePath, $effectiveMediaType, $effectiveWidth, $effectiveHeight, $effectiveBytes);

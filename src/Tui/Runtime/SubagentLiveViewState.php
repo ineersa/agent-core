@@ -33,12 +33,6 @@ final class SubagentLiveViewState
     public array $childQueuedUserMessages = [];
 
     /**
-     * Last combined parent|child working line pushed to ChatScreen while live view is active.
-     * Avoids per-tick widget invalidation when the message is unchanged (terminal flicker).
-     */
-    public ?string $lastLiveWorkingMessage = null;
-
-    /**
      * Transient picker overlay feedback (e.g. child export path). Shown in the picker header
      * and preserved across tick working-message updates while the picker is open.
      */
@@ -141,7 +135,6 @@ final class SubagentLiveViewState
         $this->childLastPoll = 0.0;
         $this->childQueuedUserMessages = [];
         $this->childActivity = RunActivityStateEnum::Idle;
-        $this->lastLiveWorkingMessage = null;
         $this->llmRetryWorkingMessage = null;
     }
 

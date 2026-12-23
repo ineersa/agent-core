@@ -92,7 +92,7 @@ final readonly class RunStateReducer
             RunEventTypeEnum::TurnAdvanced->value => $this->applyTurnAdvanced($payload, $state),
             RunEventTypeEnum::AgentCommandApplied->value => $this->applyAgentCommandApplied($payload, $state, $messages),
             RunEventTypeEnum::AgentCommandRejected->value => $this->applyCommandRejected($payload, $state),
-            RunEventTypeEnum::LlmStepCompleted->value => $this->applyLlmStepCompleted($payload, $state, $messages, $pendingToolCalls),
+            RunEventTypeEnum::LlmStepCompleted->value => $this->applyLlmStepCompleted($payload, $state, $messages, $pendingToolCalls, $completedToolResultsByCallId),
             RunEventTypeEnum::LlmStepFailed->value => $this->applyLlmStepFailed($payload, $state),
             RunEventTypeEnum::LlmStepAborted->value => $state->with(['currentOperation' => null]),
             RunEventTypeEnum::ToolExecutionStart->value => $this->applyToolExecutionStart($payload, $pendingToolCalls, $state),
@@ -159,6 +159,12 @@ final readonly class RunStateReducer
         // (StartRunHandler normalizes the StartRunPayload into the event).
         $innerPayload = \is_array($payload['payload'] ?? null) ? $payload['payload'] : [];
         $rawMessages = \is_array($innerPayload['messages'] ?? null) ? $innerPayload['messages'] : [];
+
+        // Same rule as StartRunHandler: a shell-only session already holds the
+        // context committed on attach, and the start payload carries it again.
+        if ([] !== $rawMessages) {
+            $messages = [];
+        }
 
         foreach ($rawMessages as $rawMessage) {
             if (!\is_array($rawMessage)) {
@@ -393,17 +399,22 @@ final readonly class RunStateReducer
     }
 
     /**
-     * @param array<string, mixed> $payload
-     * @param list<AgentMessage>   $messages
-     * @param array<string, bool>  $pendingToolCalls
+     * @param array<string, mixed>          $payload
+     * @param list<AgentMessage>            $messages
+     * @param array<string, bool>           $pendingToolCalls
+     * @param array<string, ToolCallResult> $completedToolResultsByCallId
      */
-    private function applyLlmStepCompleted(array $payload, RunState $state, array &$messages, array &$pendingToolCalls): RunState
+    private function applyLlmStepCompleted(array $payload, RunState $state, array &$messages, array &$pendingToolCalls, array &$completedToolResultsByCallId): RunState
     {
         // Reset pending tool calls before processing the current step's calls.
         // This matches LlmStepResultHandler, which replaces pendingToolCalls
         // with the current assistant message's tool calls rather than
         // accumulating across steps.
         $pendingToolCalls = [];
+        // Results of a batch that a failure left uncommitted must not join the
+        // new batch. They are kept until here, not cleared when the run ends,
+        // because repair commits such a batch after the terminal event.
+        $completedToolResultsByCallId = [];
 
         $assistantPayload = \is_array($payload['assistant_message'] ?? null) ? $payload['assistant_message'] : null;
         $currentToolCalls = [];

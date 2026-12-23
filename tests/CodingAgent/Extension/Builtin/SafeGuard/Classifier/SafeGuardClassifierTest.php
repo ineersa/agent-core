@@ -8,6 +8,7 @@ use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Classifier\SafeGuardClassifi
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardDecisionKind;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardPolicy;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -67,6 +68,91 @@ final class SafeGuardClassifierTest extends TestCase
         $decision = $this->classifier->classify('bash', ['command' => 'rm -rf /tmp/cached'], $this->cwd, $policy);
 
         $this->assertSame(SafeGuardDecisionKind::Allow, $decision->kind);
+    }
+
+    /** @param list<string> $allowed */
+    #[DataProvider('allowlistedCommandProvider')]
+    public function testBashAllowlistEntryExemptsTheCommandsItTouches(array $allowed, string $command): void
+    {
+        $decision = $this->classifier->classify('bash', ['command' => $command], $this->cwd, new SafeGuardPolicy(allowCommandPatterns: $allowed));
+
+        $this->assertSame(SafeGuardDecisionKind::Allow, $decision->kind);
+    }
+
+    /** @return iterable<string, array{list<string>, string}> */
+    public static function allowlistedCommandProvider(): iterable
+    {
+        yield 'case and whitespace' => [['RM  -rf build'], "rm\t-rf   Build"];
+        yield 'arguments around the match' => [['-rf build'], 'rm -v -rf build/cache'];
+        yield 'redirection' => [['rm -rf build'], 'rm -rf build 2>&1'];
+        yield 'redirection to a file' => [['rm -rf build'], 'rm -rf build &> clean.log'];
+        yield 'chained to a safe command' => [['rm -rf build'], 'cd app && rm -rf build && ls'];
+        yield 'every occurrence' => [['rm -rf build'], 'rm -rf build; ls; rm -rf build'];
+        yield 'one entry per command' => [['rm -rf build', 'rm -rf dist'], 'rm -rf build; rm -rf dist'];
+        yield 'command substitution' => [['rm -rf build'], 'echo $(rm -rf build)'];
+        yield 'entry with separator' => [['cd app && rm -rf build'], 'cd app && rm -rf build'];
+        yield 'entry with pipe spans parts' => [['env | grep path'], 'env | grep PATH'];
+        yield 'entry with substitution' => [['rm -rf $(pwd)'], 'rm -rf $(pwd)/build'];
+        yield 'variable as an argument' => [['rm -rf build'], 'rm -rf build/${name}'];
+        yield 'entry with newline' => [["cd app\nrm -rf build"], "cd app\nrm -rf build"];
+        yield 'overlapping occurrences' => [['rm a; rm a'], 'rm a; rm a; rm a'];
+    }
+
+    /** @param list<string> $allowed */
+    #[DataProvider('commandOutsideAllowlistEntryProvider')]
+    public function testBashAllowlistEntryDoesNotExemptOtherCommands(array $allowed, string $command, SafeGuardDecisionKind $kind): void
+    {
+        $decision = $this->classifier->classify('bash', ['command' => $command], $this->cwd, new SafeGuardPolicy(
+            allowCommandPatterns: $allowed,
+            dangerousCommandPatterns: ['risky tool'],
+        ));
+
+        $this->assertSame($kind, $decision->kind);
+        $this->assertSame($command, $decision->triggerInput);
+    }
+
+    /** @return iterable<string, array{list<string>, string, SafeGuardDecisionKind}> */
+    public static function commandOutsideAllowlistEntryProvider(): iterable
+    {
+        $destructive = SafeGuardDecisionKind::Destructive;
+        yield 'sudo in the entry' => [['sudo id'], 'sudo id', SafeGuardDecisionKind::HardBlock];
+        yield 'chained sudo' => [['git status'], 'git status && sudo id', SafeGuardDecisionKind::HardBlock];
+        foreach (['semicolon' => 'git status; rm -rf x', 'and' => 'git status && rm -rf x', 'or' => 'git status || rm -rf x', 'pipe' => 'git status | rm -rf x', 'background' => 'git status & rm -rf x', 'newline' => "git status\nrm -rf x"] as $name => $command) {
+            yield $name => [['git status'], $command, $destructive];
+        }
+        yield 'before the entry' => [['git status'], 'rm -rf x; git status', $destructive];
+        yield 'dollar substitution' => [['git status'], 'git status $(rm -rf x)', $destructive];
+        yield 'backtick substitution' => [['git status'], 'git status `rm -rf x`', $destructive];
+        yield 'process substitution' => [['git status'], 'git status <(rm -rf x)', $destructive];
+        yield 'function substitution' => [['git status'], 'git status ${ rm -rf x; }', $destructive];
+        yield 'function substitution over a newline' => [['git status'], "git status \${\nrm -rf x\n}", $destructive];
+        yield 'around a substitution' => [['git status'], 'rm -rf $(git status)', $destructive];
+        yield 'substitution as an argument' => [['$(pwd)'], 'rm -rf $(pwd)', $destructive];
+        yield 'entry ending with a separator' => [['git status &&'], 'git status && rm -rf x', $destructive];
+        yield 'only a separator' => [['&&'], 'ls && rm -rf x', $destructive];
+        yield 'words joined over a newline' => [['ls rm'], "ls\nrm -rf x", $destructive];
+        yield 'empty entry' => [['', '  '], 'rm -rf x', $destructive];
+        yield 'dangerous git' => [['git status'], 'git status; git rebase main', SafeGuardDecisionKind::DangerousGit];
+        yield 'env at the start' => [['git status'], 'env; git status', SafeGuardDecisionKind::SensitiveInfo];
+        yield 'env piped' => [['git status'], 'git status; env | sort', SafeGuardDecisionKind::SensitiveInfo];
+        yield 'custom pattern' => [['git status'], 'git status; Risky   tool', SafeGuardDecisionKind::CustomDangerous];
+    }
+
+    public function testBashRemovedAllowlistedCommandDoesNotMoveEnvToTheStart(): void
+    {
+        $decision = $this->classifier->classify('bash', ['command' => "rm -rf build\nenv"], $this->cwd, new SafeGuardPolicy(allowCommandPatterns: ['rm -rf build']));
+
+        // Without the entry only rm is flagged here: env counts at the start of a command line or before a pipe.
+        $this->assertSame(SafeGuardDecisionKind::Allow, $decision->kind);
+    }
+
+    public function testBashEvidenceKeepsOffsetsIntoTheWholeCommand(): void
+    {
+        $command = 'echo é && git status; rm -rf x';
+
+        $decision = $this->classifier->classify('bash', ['command' => $command], $this->cwd, new SafeGuardPolicy(allowCommandPatterns: ['git status']));
+
+        $this->assertSame([['start' => strpos($command, 'rm'), 'length' => 2]], $decision->matchSpans);
     }
 
     public function testBashCustomDangerous(): void

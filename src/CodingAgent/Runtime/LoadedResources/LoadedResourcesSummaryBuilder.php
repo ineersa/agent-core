@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\Runtime\LoadedResources;
 
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDiscovery;
 use Ineersa\CodingAgent\Config\Ai\AiCatalog;
+use Ineersa\CodingAgent\Config\Ai\Exception\InvalidAiCatalogException;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateLoader;
@@ -68,8 +69,18 @@ final readonly class LoadedResourcesSummaryBuilder
 
     private function buildAiCatalogSection(): ?LoadedResourceSectionDTO
     {
-        if (true !== $this->aiCatalog?->isBundledNewerThanUser()) {
+        if (null === $this->aiCatalog) {
             return null;
+        }
+
+        try {
+            if (!$this->aiCatalog->isBundledNewerThanUser()) {
+                return null;
+            }
+            $message = 'update available — run `hatfield providers:update`';
+        } catch (InvalidAiCatalogException $exception) {
+            // The parser quotes file content, which may span lines; the header renders one line.
+            $message = 'using the bundled catalog — '.preg_replace('/\s+/', ' ', $exception->getMessage());
         }
 
         // Message-only conflict branch in LoadedResourcesWidget::formatConflict
@@ -82,7 +93,7 @@ final readonly class LoadedResourcesSummaryBuilder
                     name: 'AI Catalog',
                     winnerPath: '',
                     loserPath: '',
-                    message: 'update available — run `hatfield providers:update`',
+                    message: $message,
                 ),
             ],
         );

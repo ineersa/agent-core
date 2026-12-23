@@ -6,8 +6,10 @@ namespace Ineersa\Tui\Tests\Editor;
 
 use Ineersa\Tui\Editor\PromptEditor;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\EditorWidget;
 
 #[CoversClass(PromptEditor::class)]
@@ -77,9 +79,6 @@ final class PromptEditorTest extends TestCase
     #[Test]
     public function acceptCompletionReplacesSuffix(): void
     {
-        // Use typeText so the cursor is at end — this matches the
-        // real TUI flow where the user types text character-by-character
-        // before triggering completion.
         $this->editor->typeText('/he');
 
         $this->editor->acceptCompletion(
@@ -149,8 +148,7 @@ final class PromptEditorTest extends TestCase
     public function acceptCompletionMultiByteSuffix(): void
     {
         // Suffix containing a multi-byte emoji.
-        // Must use typeText so cursor is at end and the grapheme-aware
-        // Backspace correctly deletes the emoji (4 bytes, 1 grapheme).
+        // The grapheme-aware Backspace deletes the emoji (4 bytes, 1 grapheme).
         $this->editor->typeText('/he😀');
 
         $this->editor->acceptCompletion(
@@ -166,7 +164,6 @@ final class PromptEditorTest extends TestCase
     public function acceptCompletionCarriesTrailingTextForNonSuffix(): void
     {
         // Non-suffix replacement: carry over text after replaced range.
-        // Must use typeText so cursor is at end.
         $this->editor->typeText('abc_def');
 
         $this->editor->acceptCompletion(
@@ -209,5 +206,66 @@ final class PromptEditorTest extends TestCase
         // Cursor must be at the end: further typing appends after line2.
         $this->editor->getWidget()->handleInput('!');
         $this->assertSame("line1\nline2!", $this->editor->getWidget()->getText());
+    }
+
+    /** @return iterable<string, array{string, string, int, string, string}> */
+    public static function provideCompletionsWithCursorInsideText(): iterable
+    {
+        yield 'slash command' => ['/model', "\x1b[D\x1b[D", 0, '/model ', '/model '];
+        yield 'file mention' => ['hello @src', "\x1b[D\x1b[D", 6, '@src/Tui/ ', 'hello @src/Tui/ '];
+        yield 'cursor on an earlier line' => ["one\n\ntwo @src", "\x1b[A\x1b[A\x1b[H", 9, '@src/Tui/ ', "one\n\ntwo @src/Tui/ "];
+        yield 'cursor in the middle of a middle line' => ["one\ntwo\n@src", "\x1b[A\x1b[D\x1b[D", 8, '@src/Tui/ ', "one\ntwo\n@src/Tui/ "];
+        yield 'cursor at the end' => ["one\n\n@src", "\x1b[F", 5, '@src/Tui/ ', "one\n\n@src/Tui/ "];
+        yield 'wrapped lines' => [
+            str_repeat('wrapped words ', 10)."\n".str_repeat('more words ', 10).'@src', "\x1b[H\x1b[A\x1b[A\x1b[A", 251, '@src/Tui/ ',
+            str_repeat('wrapped words ', 10)."\n".str_repeat('more words ', 10).'@src/Tui/ ',
+        ];
+        yield 'non-ASCII prefix' => ['grüße 😀 @src', "\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D", 13, '@src/Tui/ ', 'grüße 😀 @src/Tui/ '];
+    }
+
+    #[Test]
+    #[DataProvider('provideCompletionsWithCursorInsideText')]
+    public function acceptCompletionReplacesTheTokenWhereverTheCursorIs(string $text, string $keys, int $start, string $insert, string $expected): void
+    {
+        $widget = $this->editor->getWidget();
+        $this->editor->typeText($text);
+        // Rendering sets the width that Up and Down wrap to.
+        $widget->render(new RenderContext(20, 24));
+        foreach (explode("\x1b", substr($keys, 1)) as $key) {
+            $widget->handleInput("\x1b".$key);
+        }
+
+        $this->editor->acceptCompletion($start, \strlen($text) - $start, $insert);
+        $this->assertSame($expected, $widget->getText());
+
+        $widget->handleInput('!');
+        $this->assertSame($expected.'!', $widget->getText(), 'The cursor must follow the inserted text.');
+    }
+
+    #[Test]
+    public function acceptCompletionKeepsPastedTextMarker(): void
+    {
+        $widget = $this->editor->getWidget();
+        $pasted = implode("\n", range(1, 12));
+        $widget->handleInput("\x1b[200~".$pasted."\x1b[201~");
+        $widget->handleInput(' @src');
+        $widget->handleInput("\x1b[H");
+
+        $this->editor->acceptCompletion(\strlen($pasted) + 1, 4, '@src/Tui/ ');
+
+        $this->assertSame($pasted.' @src/Tui/ ', $widget->getText());
+        $this->assertStringContainsString('[paste #1', implode('', $widget->render(new RenderContext(100, 24))));
+    }
+
+    #[Test]
+    public function typeTextLeavesCursorAtEndOfWrappedLines(): void
+    {
+        $text = str_repeat('wrapped words ', 10)."\n".str_repeat('more words ', 10)."\nend";
+        $this->editor->getWidget()->render(new RenderContext(20, 24));
+
+        $this->editor->typeText($text);
+        $this->editor->getWidget()->handleInput('!');
+
+        $this->assertSame($text.'!', $this->editor->getWidget()->getText());
     }
 }

@@ -689,7 +689,7 @@ final class SubmitListener implements TuiListenerRegistrar
     ): void {
         $child = $state->subagentLiveView->selected;
         if (null === $child) {
-            $screen->setWorkingMessage('No subagent selected for live view.');
+            $screen->setTransientStatus('subagent-error', 'No subagent selected for live view.');
 
             return;
         }
@@ -713,12 +713,10 @@ final class SubmitListener implements TuiListenerRegistrar
                 $state->subagentLiveView->childActivity = RunActivityStateEnum::Starting;
             }
 
-            // Let TickPollListener re-apply the computed parent|child working line on the next tick.
-            $state->subagentLiveView->lastLiveWorkingMessage = null;
-
+            // Shown until TickPollListener re-applies the computed parent|child working line on the next tick.
             $screen->setWorkingMessage($policy->dispatchConfirmationMessage($commandType, $child->agentName));
         } catch (\Throwable $e) {
-            $screen->setWorkingMessage('Failed to send to subagent: '.$e->getMessage());
+            $screen->setTransientStatus('subagent-error', 'Failed to send to subagent: '.$e->getMessage());
             $logger->error('SubmitListener: child live steer/follow_up failed', [
                 'component' => 'SubmitListener',
                 'event_type' => 'child_live_dispatch_failed',
@@ -743,7 +741,6 @@ final class SubmitListener implements TuiListenerRegistrar
             \count($state->subagentLiveView->childTranscript()) + 1,
         ));
         $screen->setTranscriptBlocks($state->subagentLiveView->childTranscript());
-        $screen->setWorkingMessage($message);
     }
 
     private static function showLiveViewTerminalChildInput(
@@ -759,7 +756,6 @@ final class SubmitListener implements TuiListenerRegistrar
             \count($state->subagentLiveView->childTranscript()) + 1,
         ));
         $screen->setTranscriptBlocks($state->subagentLiveView->childTranscript());
-        $screen->setWorkingMessage($message);
     }
 
     private static function blockForTranscriptMessage(

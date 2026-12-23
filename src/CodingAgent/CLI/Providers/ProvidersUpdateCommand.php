@@ -6,6 +6,7 @@ namespace Ineersa\CodingAgent\CLI\Providers;
 
 use Ineersa\CodingAgent\Config\Ai\AiCatalog;
 use Ineersa\CodingAgent\Config\Ai\AiCompatibility;
+use Ineersa\CodingAgent\Config\Ai\Exception\InvalidAiCatalogException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Style\SymfonyStyle;
@@ -15,6 +16,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * Rebase ~/.hatfield/ai-catalog.yaml onto the bundled default, then refresh
  * allowlisted metadata for models already in the catalog. New upstream ids are
  * printed as availability hints — never auto-added. Soft-fails offline (exit 0).
+ * A broken user catalog is refused (exit 1): rebasing it would drop its models.
  * Sole product network I/O for models.dev. Connection fields never come from upstream.
  */
 #[AsCommand(name: 'providers:update', description: 'Refresh the user AI catalog from the bundled default and models.dev')]
@@ -58,7 +60,13 @@ final class ProvidersUpdateCommand
         try {
             $this->aiCatalog->ensureUserCatalog();
 
-            $bundled = $this->aiCatalog->readBundledCatalog();
+            try {
+                $bundled = $this->aiCatalog->readBundledCatalog();
+            } catch (InvalidAiCatalogException $e) {
+                $io->error([$e->getMessage(), \sprintf('This is the catalog that comes with Hatfield. %s was left unchanged.', $userPath)]);
+
+                return Command::FAILURE;
+            }
             if (null === $bundled) {
                 $io->warning('Bundled AI catalog is missing or unreadable; nothing to update.');
 
@@ -118,6 +126,13 @@ final class ProvidersUpdateCommand
             foreach ($stats['unmapped'] as $providerId) {
                 $io->warning(\sprintf('skipped (no upstream mapping): %s', $providerId));
             }
+        } catch (InvalidAiCatalogException $e) {
+            $io->error([
+                $e->getMessage(),
+                'The file was left unchanged. Correct it, or delete it to start again from the bundled catalog.',
+            ]);
+
+            return Command::FAILURE;
         } catch (\Throwable $e) {
             $io->warning(\sprintf('providers:update failed (%s); left %s untouched.', $e->getMessage(), $userPath));
         }
