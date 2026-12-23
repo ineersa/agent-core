@@ -8,7 +8,13 @@ use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
 use Ineersa\AgentCore\Contract\Exception\RunContextNotLoadedException;
 use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Progress\DeferredSubagentBatchProgressSnapshotFactory;
+use Ineersa\CodingAgent\Agent\Tool\AgentResumeToolHandler;
+use Ineersa\CodingAgent\Agent\Tool\SubagentToolHandler;
+use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
+use Ineersa\CodingAgent\Runtime\Projection\SubagentProgressDisplayFormatter;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
+use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\Event\RunEventPublishedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -37,6 +43,9 @@ final class SessionBootstrapProducer
         private readonly LoggerInterface $logger,
         private readonly SessionBootstrapEmissionGate $emissionGate,
         private readonly SessionHistoryProvider $history,
+        private readonly DeferredSubagentBatchRepository $subagentCalls,
+        private readonly DeferredSubagentBatchProgressSnapshotFactory $subagentProgress,
+        private readonly SubagentProgressDisplayFormatter $subagentProgressFormatter,
     ) {
     }
 
@@ -108,6 +117,18 @@ final class SessionBootstrapProducer
                 $turn = $resume['selected_prompt_turn_no'];
                 $resume['editor_prompt_text'] = 0 === $turn ? '' : $this->history->promptText($runId, $turn);
                 unset($resume['selected_prompt_turn_no']);
+            }
+            // The progress of a running subagent call is not stored, and an attaching screen drops the update sent
+            // at start-up. A settled call keeps the card of its own result, whatever its child did later.
+            foreach ($this->blocks as $index => $block) {
+                if (!$block->streaming || TranscriptBlockKindEnum::ToolResult !== $block->kind || !\in_array($block->meta['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)) {
+                    continue;
+                }
+                $call = $this->subagentCalls->findByParentRunAndToolCall($runId, $block->meta['tool_call_id']);
+                if (null !== $call?->child) {
+                    $progress = $this->subagentProgress->build($call);
+                    $this->blocks[$index] = $block->with(text: $this->subagentProgressFormatter->format($progress), meta: ['subagent_progress' => $progress] + $block->meta);
+                }
             }
 
             return $this->spools->seal($runId, $cut['sequence'], $cut['end_offset'], $cut['anchor'], $this->blocks,
