@@ -12,16 +12,17 @@ use Ineersa\Tui\Question\QuestionOption;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Question\QuestionRequest;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\ThemeColorEnum;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
 use Ineersa\Tui\Transcript\ThemeStyleSheetFactory;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Tui\Event\SubmitEvent;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Render\Renderer;
 use Symfony\Component\Tui\Tui;
-use Symfony\Component\Tui\Widget\EditorWidget;
 use Symfony\Component\Tui\Widget\MarkdownWidget;
 use Symfony\Component\Tui\Widget\SelectListWidget;
 use Symfony\Component\Tui\Widget\TextWidget;
@@ -69,26 +70,6 @@ class QuestionControllerTest extends TestCase
         $this->controller->close();
         $this->controller->close();
         $this->assertFalse($this->controller->isOpen());
-    }
-
-    // ── Focus restoration (__other__ escape hatch) ──
-
-    #[Test]
-    public function testEditorWidgetIsAccessibleWhenScreenInjected(): void
-    {
-        // The __other__ escape hatch calls screen->setFocus(screen->editorWidget())
-        // after close(). This test verifies that editorWidget() is accessible
-        // through a ChatScreen with a PromptEditor injected.
-        //
-        // Full SelectListWidget event dispatch requires Symfony Tui
-        // infrastructure (tui->mount(), insertOverlayBeforeEditor) and is
-        // not unit-testable without it. This test at minimum proves the
-        // editorWidget() call path does not crash.
-        // Verify editorWidget() path (called by __other__ handler)
-        $editorWidget = $this->screen->editorWidget();
-        $this->assertInstanceOf(EditorWidget::class, $editorWidget);
-
-        // Close lifecycle is tested by other tests (testCloseIsSafeWhenNotOpen).
     }
 
     // ── Build items ──
@@ -563,40 +544,58 @@ class QuestionControllerTest extends TestCase
     #[Test]
     public function testAwaitingFreeFormLifecycleAfterDismiss(): void
     {
-        // The awaitingFreeForm flag protects TickPollListener's per-tick
-        // re-open guard: after __other__ dismiss, actionRequired() is
-        // still true but isAwaitingFreeForm() is also true, so the guard
-        // does NOT re-open the overlay. After coordinator->answer() (which
-        // calls close()), the flag is reset to false.
-        //
-        // The dismissToEditor() path cannot call open() first because
-        // QuestionController::open() requires a fully mounted ChatScreen
-        // (Symfony Tui tree) to call insertOverlayBeforeEditor().
-        // Instead we set isOpen=true via reflection to prove the flag
-        // lifecycle contract.
+        $harness = new VirtualTuiHarness(columns: 80, rows: 24, sessionId: 'question-other');
+        $screen = $harness->screen();
+        $coordinator = new QuestionCoordinator();
+        $controller = new QuestionController($coordinator, $screen);
 
-        $ctrlRef = new \ReflectionClass($this->controller);
+        $answered = null;
+        $request = new QuestionRequest(
+            requestId: 'other-virtual',
+            kind: QuestionKind::Choice,
+            prompt: 'Pick one or type your own',
+            choices: [new QuestionOption(label: 'Preset choice')],
+            allowOther: true,
+        );
+        $coordinator->enqueue($request, static function (mixed $value) use (&$answered): void {
+            $answered = $value;
+        });
 
-        // Thesis 1: Default state
-        $this->assertFalse($this->controller->isAwaitingFreeForm());
-        $this->assertFalse($this->controller->isOpen());
+        $harness->tui()->addListener(static function (SubmitEvent $event) use ($screen, $coordinator, $controller): void {
+            $text = $screen->extract();
+            if ('' !== $text && $coordinator->actionRequired()) {
+                $coordinator->answer($text);
+                $controller->close();
+            }
+        });
 
-        // Set isOpen=true to simulate an open overlay
-        $isOpenProp = $ctrlRef->getProperty('isOpen');
-        $isOpenProp->setValue($this->controller, true);
-        $this->assertTrue($this->controller->isOpen());
+        $harness->startInputLoop();
+        try {
+            $controller->open($request);
+            $this->assertTrue($controller->isOpen());
+            $this->assertFalse($controller->isAwaitingFreeForm());
 
-        // Invoke dismissToEditor via reflection (the __other__ escape hatch)
-        $dismiss = new \ReflectionMethod($this->controller, 'dismissToEditor');
-        $dismiss->invoke($this->controller);
+            // Select "Type your answer" via real keyboard navigation and Enter.
+            $harness->sendInput("\x1b[B");
+            $harness->sendInput("\r");
 
-        $this->assertTrue($this->controller->isAwaitingFreeForm(), 'After __other__ dismiss, awaitingFreeForm must be true');
-        $this->assertFalse($this->controller->isOpen(), 'After __other__ dismiss, overlay must be closed');
+            $this->assertFalse($controller->isOpen(), 'After __other__ dismiss, overlay must be closed');
+            $this->assertTrue($controller->isAwaitingFreeForm(), 'After __other__ dismiss, awaitingFreeForm must be true');
+            $this->assertTrue($coordinator->actionRequired());
+            $this->assertSame('Type your answer and press Enter', $screen->status('action'));
 
-        // Simulate what happens when SubmitListener answers: close() is called
-        $this->controller->close();
+            // Focus moved to the editor: real key input types and submits the answer.
+            $harness->sendInput('Custom answer');
+            $harness->sendInput("\r");
 
-        $this->assertFalse($this->controller->isAwaitingFreeForm(), 'After close(), awaitingFreeForm must be reset to false');
+            $this->assertSame('Custom answer', $answered);
+            $this->assertFalse($coordinator->actionRequired());
+            $this->assertFalse($controller->isOpen());
+            $this->assertFalse($controller->isAwaitingFreeForm(), 'After answering in editor, awaitingFreeForm must be reset to false');
+            $this->assertNull($screen->status('action'));
+        } finally {
+            $harness->stopInputLoop();
+        }
     }
 
     #[Test]

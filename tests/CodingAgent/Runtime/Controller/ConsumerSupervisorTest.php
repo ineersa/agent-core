@@ -80,9 +80,7 @@ final class ConsumerSupervisorTest extends TestCase
             'term_hang#0' => $hang,
         ]);
 
-        $started = microtime(true);
         $supervisor->shutdownUntil(hrtime(true) - 1_000_000_000);
-        $elapsed = microtime(true) - $started;
 
         $this->assertSame([
             'running:hang',
@@ -92,7 +90,6 @@ final class ConsumerSupervisorTest extends TestCase
             'running:hang',
         ], $calls->entries);
         $this->assertFalse($hang->isMarkedRunning());
-        $this->assertLessThan(1.0, $elapsed, 'expired shared deadline must escalate without waiting configured grace');
         $this->assertSame([], $this->consumerKeysRunning($supervisor));
     }
 

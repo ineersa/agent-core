@@ -731,8 +731,8 @@ final class SessionCompactorTest extends TestCase
     }
 
     /**
-     * Thesis: Orphan retained tool result is unsafe — prepare() succeeds
-     * with orphan group early in history.
+     * Thesis: An orphaned tool result makes every boundary unsafe,
+     * so compaction is refused with NoSafeBoundary.
      */
     public function testOrphanRetainedToolResultUnsafe(): void
     {
@@ -742,25 +742,17 @@ final class SessionCompactorTest extends TestCase
         );
 
         $messages = [];
-        $messages[] = $this->makeAssistantWithToolCalls(['orphan_tc']);
-        $messages[] = $this->makeToolResult('orphan_tc');
-
         for ($i = 0; $i < 15; ++$i) {
             $messages[] = $this->makeMessage('user', str_repeat('x', 200));
             $messages[] = $this->makeMessage('assistant', str_repeat('y', 200));
         }
 
+        $messages[] = $this->makeToolResult('orphan_tc');
+
         $result = $this->compactor->prepare($messages, $tightSettings);
 
-        $this->assertTrue($result->isReady(), 'Compaction should succeed with orphan tool group early in history');
-        $this->assertNotNull($result->retainedTailMessages);
-
-        foreach ($result->retainedTailMessages as $msg) {
-            $this->assertFalse(
-                'tool' === $msg->role && 'orphan_tc' === $msg->toolCallId,
-                'Orphan tool result must not appear in retained tail',
-            );
-        }
+        $this->assertFalse($result->isReady());
+        $this->assertSame(CompactionSkipReasonEnum::NoSafeBoundary->value, $result->failureReason);
     }
 
     // ── Immutable prologue ──────────────────────────────────────────

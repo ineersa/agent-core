@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
@@ -906,7 +907,7 @@ class McpInitializeSessionHandlerTest extends TestCase
 
         return new McpConnectionManager(
             TestMcpConfigLoaderFactory::create($pathResolver, $this->projectDir),
-            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
+            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem())), new ApplicationBuildIdentity('dev', 'unknown')),
             $this->logger,
         );
     }

@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
@@ -89,25 +90,30 @@ class McpConnectionManagerTest extends TestCase
         $this->logger = new TestLogger();
         $this->manager = new McpConnectionManager(
             $configLoader,
-            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
+            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem())), new ApplicationBuildIdentity('dev', 'unknown')),
             $this->logger,
         );
     }
 
     protected function tearDown(): void
     {
-        // Disconnect all clients to clean up any lingering processes
+        $firstError = null;
+
         try {
-            $this->manager->disconnectAll('test-run');
-            $this->manager->disconnectAll('test-run-fail');
-            $this->manager->disconnectAll('test-run-empty');
-            $this->manager->disconnectAll('test-run-http');
-            $this->manager->disconnectAll('test-run-http-session');
-        } catch (\Throwable) {
-            // Best-effort cleanup
+            foreach (['test-run', 'test-run-fail', 'test-run-empty', 'test-run-http', 'test-run-http-session'] as $runId) {
+                try {
+                    $this->manager->disconnectAll($runId);
+                } catch (\Throwable $e) {
+                    $firstError ??= $e;
+                }
+            }
+        } finally {
+            TestDirectoryIsolation::removeDirectory($this->projectDir);
         }
 
-        TestDirectoryIsolation::removeDirectory($this->projectDir);
+        if (null !== $firstError) {
+            throw $firstError;
+        }
     }
 
     public function testDiscoverStdioServerReturnsConnectedWithTools(): void

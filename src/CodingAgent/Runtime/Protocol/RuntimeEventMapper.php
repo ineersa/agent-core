@@ -835,8 +835,9 @@ final class RuntimeEventMapper
     }
 
     /**
-     * Legacy fallback: extract text from the normalized assistant_message
-     * payload array produced by AgentMessageNormalizer::assistantMessagePayload().
+     * Extract text from the normalized assistant_message payload array produced
+     * by AgentMessageNormalizer::assistantMessagePayload(). This is the normal
+     * text path for providers that do not emit separate text events.
      *
      * @param mixed $assistantMessage Typically array{content: list<array{type: string, text: string}>}
      */

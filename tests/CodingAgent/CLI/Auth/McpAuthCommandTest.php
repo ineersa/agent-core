@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\CLI\Auth;
 
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\CLI\Auth\McpAuthCommand;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
@@ -41,7 +42,7 @@ final class McpAuthCommandTest extends TestCase
                     'public' => ['url' => $origin.'/mcp'],
                     'wrong-issuer' => ['url' => $remote, 'oauth' => ['issuer' => 'https://wrong-issuer.test']],
                 ]], \JSON_THROW_ON_ERROR));
-                $auth = new McpAuthCommand($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
+                $auth = new McpAuthCommand($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage), new ApplicationBuildIdentity('dev', 'unknown')), $logger);
                 $output = $this->createStub(OutputInterface::class);
                 $callback = null;
                 $messages = [];
@@ -77,7 +78,7 @@ final class McpAuthCommandTest extends TestCase
                 $this->assertTrue($storage->exists($definition));
                 $beforeHandoff = stream_get_contents($stderr);
                 $this->assertSame(1, substr_count($beforeHandoff, 'oauth-fixture: /register'));
-                $manager = new McpConnectionManager($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage)), $logger);
+                $manager = new McpConnectionManager($loader, new McpSdkClientFactory(new McpAuthenticatorFactory($storage), new ApplicationBuildIdentity('dev', 'unknown')), $logger);
                 $handoff = $manager->discoverServer('fixture-handoff', $definition);
                 $this->assertSame('needs_auth', $handoff['status']);
                 $this->assertStringContainsString('hatfield mcp:auth oauth', $handoff['errorMessage']);
