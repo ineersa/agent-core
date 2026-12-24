@@ -2202,12 +2202,13 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         await([$turn, async($cancellation->cancel(...))]);
 
         $close = async($session->close(...));
-        $end = async(function () use ($sessionId, &$calls): void {
-            $calls[] = 'ended';
-            $this->reads = [[]];
-            $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
-        });
-        await([$close, $end], new TimeoutCancellation(4));
+        // The turn is still read after the close was asked for: the runtime was not stopped.
+        $taken = $this->readsTaken;
+        $this->observed->awaitState(fn (): bool => $this->readsTaken >= $taken + 2, 'The close did not wait for the turn.');
+        $calls[] = 'ended';
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        await([$close], new TimeoutCancellation(4));
 
         $this->assertSame(['ended', 'shutdown'], $calls);
     }
