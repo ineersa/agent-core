@@ -5,6 +5,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Added
+
+- **An ACP client can set how long the calls to its MCP servers may take.** A server in
+  `mcpServers` takes `"_meta": { "hatfield.timeoutMs": 600000 }`, the `timeoutMs` of
+  `mcp.json`; until now the limit was always 30 seconds. See
+  [ACP agent](docs/acp.md#mcp-servers).
+
 ### Changed
 
 - **A SafeGuard `allow_command_patterns` entry now matches only at the start of a

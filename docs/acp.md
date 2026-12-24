@@ -297,6 +297,18 @@ A stdio server from a client is a command Hatfield starts on the client's word. 
 `SHELL`, `TERM` and `USER`). The variables the client sets are added over that default
 environment and win by name.
 
+A call to a server from a client may take up to 30 seconds. A server with slower tools sets its own
+limit in its `_meta`, in milliseconds. It is the `timeoutMs` of a server in
+[`mcp.json`](mcp.md#configuration-files), for both kinds of server:
+
+```json
+{ "type": "http", "name": "workspace", "url": "http://127.0.0.1:8765/mcp", "headers": [],
+  "_meta": { "hatfield.timeoutMs": 600000 } }
+```
+
+The limit is part of the declaration: a value that is no positive integer refuses the server, and a
+`session/load` of an [open session](#load-an-open-session) must give the same one.
+
 - The servers belong to that session alone, beside the ones configured for the
   project in the [MCP settings](mcp.md). Another session of the same agent has
   none of them. `session/load` takes them the same way, and a session continued
