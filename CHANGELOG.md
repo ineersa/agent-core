@@ -19,6 +19,7 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - Blank or non-string entries in `tui.theme_paths` now stop startup with an error naming the setting instead of being skipped silently.
 - Sending a message to a failed run whose last tool call has no result is now refused with a hint to run `/repair` instead of damaging the session or being ignored after reload.
 - A message that Hatfield refuses is now shown in the transcript with the reason and its text instead of disappearing.
+- Finished replies and thinking blocks now always show their full text on screen instead of occasionally dropping the last streamed characters.
 
 ## 0.5.4 (2026-12-23)
 

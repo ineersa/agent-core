@@ -190,33 +190,28 @@ final readonly class AssistantStreamProjectionSubscriber implements EventSubscri
 
         $event->state->finalizeMessageBlocks($messageId);
 
-        // ── Reconstruct canonical thinking block ──
+        // ── Reconstruct or complete canonical thinking block ──
         //
         // Streaming thinking deltas are not persisted in events.jsonl.
         // On replay the canonical llm_step_completed carries
         // details.thinking with the full thinking text.  Create a
         // non-streaming, not collapsed AssistantThinking block so resume
-        // shows the same thinking content the user saw in the live TUI.
+        // shows the same thinking content the user saw in the live TUI,
+        // or update the single live block when compaction dropped unread
+        // trailing deltas.
         // (Display collapse is a local rendering policy, not a projection
         // concern — see tui.transcript.thinking.visible.)
         //
         // Thinking is created FIRST so it appears before assistant text
         // and tool-call blocks, matching live projection order.
         $canonicalThinking = (string) ($p['details']['thinking'] ?? '');
-        if ('' !== $canonicalThinking
-            && !$event->state->hasBlockOfKindForMessageId($messageId, TranscriptBlockKindEnum::AssistantThinking)
-        ) {
-            $thinkingBlockId = 'think_'.$messageId;
-            $event->state->addBlock(new TranscriptBlock(
-                id: $thinkingBlockId,
-                kind: TranscriptBlockKindEnum::AssistantThinking,
-                runId: $event->runId(),
-                seq: $event->state->nextSeq(),
-                text: $canonicalThinking,
-                meta: $event->state->buildAssistantMeta($p),
-                streaming: false,
-            ));
-        }
+        $this->reconcileMessageBlock(
+            $event,
+            $messageId,
+            TranscriptBlockKindEnum::AssistantThinking,
+            'think_'.$messageId,
+            $canonicalThinking,
+        );
 
         if (isset($p['content'])) {
             $ids = [];
@@ -251,32 +246,25 @@ final readonly class AssistantStreamProjectionSubscriber implements EventSubscri
             return;
         }
 
-        // ── Reconstruct canonical (non-streaming) text block ──
+        // ── Reconstruct or complete canonical (non-streaming) text block ──
         //
-        // When the live streaming path already produced a text block,
-        // hasBlockOfKindForMessageId returns true and we skip.  On
-        // replay (no streaming deltas in events.jsonl) there are no
-        // blocks yet, so we create the non-streaming text block from
-        // the canonical llm_step_completed text.
+        // On replay (no streaming deltas in events.jsonl) there are no
+        // blocks yet, so create the non-streaming text block from the
+        // canonical llm_step_completed text. On the live path, per-run
+        // compaction drops unread trailing deltas once message_completed
+        // arrives; update the single existing block to the full text.
         //
         // We check specifically for AssistantMessage kind because
         // thinking and tool-call blocks (reconstructed above) also
         // carry the message_id and would cause a false positive.
         $text = (string) ($p['text'] ?? '');
-        if ('' !== $text
-            && !$event->state->hasBlockOfKindForMessageId($messageId, TranscriptBlockKindEnum::AssistantMessage)
-        ) {
-            $blockId = 'msg_'.$messageId;
-            $event->state->addBlock(new TranscriptBlock(
-                id: $blockId,
-                kind: TranscriptBlockKindEnum::AssistantMessage,
-                runId: $event->runId(),
-                seq: $event->state->nextSeq(),
-                text: $text,
-                meta: $event->state->buildAssistantMeta($p),
-                streaming: false,
-            ));
-        }
+        $this->reconcileMessageBlock(
+            $event,
+            $messageId,
+            TranscriptBlockKindEnum::AssistantMessage,
+            'msg_'.$messageId,
+            $text,
+        );
 
         // ── Reconstruct canonical tool-call blocks ──
         //
@@ -318,6 +306,46 @@ final readonly class AssistantStreamProjectionSubscriber implements EventSubscri
                 'stop_reason' => (string) ($p['stop_reason'] ?? 'error'),
             ],
         ));
+    }
+
+    /**
+     * Reconcile a canonical text or thinking block on message completion without
+     * overwriting multi-block messages or repainting unchanged completed blocks.
+     */
+    private function reconcileMessageBlock(
+        TranscriptProjectionEvent $event,
+        string $messageId,
+        TranscriptBlockKindEnum $kind,
+        string $newBlockId,
+        string $text,
+    ): void {
+        if ('' === $text) {
+            return;
+        }
+
+        $state = $event->state;
+        if (!$state->hasBlockOfKindForMessageId($messageId, $kind)) {
+            $state->addBlock(new TranscriptBlock(
+                id: $newBlockId,
+                kind: $kind,
+                runId: $event->runId(),
+                seq: $state->nextSeq(),
+                text: $text,
+                meta: $state->buildAssistantMeta($event->payload()),
+                streaming: false,
+            ));
+
+            return;
+        }
+
+        $matches = array_values(array_filter(
+            $state->blocks(),
+            static fn (TranscriptBlock $block): bool => $block->kind === $kind
+                && ($block->meta['message_id'] ?? '') === $messageId,
+        ));
+        if (1 === \count($matches) && ($matches[0]->text !== $text || $matches[0]->streaming)) {
+            $state->updateBlock($matches[0]->id, $matches[0]->with(text: $text)->finalize());
+        }
     }
 
     /** @param array<string, mixed> $call */
