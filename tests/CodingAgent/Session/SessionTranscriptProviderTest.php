@@ -50,6 +50,26 @@ final class SessionTranscriptProviderTest extends IsolatedKernelTestCase
         $this->assertSame([], $provider->transcriptAtPosition($this->runId, 0)->transcriptBlocks);
     }
 
+    public function testAReadThroughAnEventLeavesOutWhatIsStoredAfterIt(): void
+    {
+        $provider = $this->createProvider([
+            $this->runEvent('run_started', 1, 0, ['payload' => ['messages' => []]]),
+            $this->turnAdvanced(2, 1),
+            $this->runEvent('llm_step_completed', 3, 1, ['step_id' => 'step-1'] + $this->assistantPayload('First answer')),
+            $this->turnAdvanced(4, 2),
+            $this->runEvent('llm_step_completed', 5, 2, ['step_id' => 'step-2'] + $this->assistantPayload('Second answer')),
+        ]);
+        $texts = fn (?int $throughSeq): array => array_map(
+            static fn (TranscriptBlock $block): string => $block->text,
+            $provider->transcriptAtPosition($this->runId, null, $throughSeq)->transcriptBlocks,
+        );
+
+        $this->assertSame([], $texts(0));
+        $this->assertSame(['First answer'], $texts(4));
+        $this->assertSame(['First answer', 'Second answer'], $texts(5));
+        $this->assertSame($texts(null), $texts(99));
+    }
+
     public function testDisplayDoesNotReplayExecutionOnlyHumanResponseValidation(): void
     {
         $provider = $this->createProvider([

@@ -341,6 +341,29 @@ load with the original message: the controller emits a non-fatal
 The session is then failed, so `HatfieldAcpAgent::loadSession` does not keep it:
 a second `session/load` attaches a new session to the stored one.
 
+### A session that is open
+
+`HatfieldAcpAgent::loadSession()` answers the load of a session the registry holds with
+`AcpSession::replay()`, on the runtime it has: nothing is attached. The servers of the request are
+compared with those the session was given, by name and whatever the order of their variables or
+headers, and a system prompt with the stored one; others are refused in a message that names no value.
+A session that is still loading is refused, and one that failed is replaced as before.
+
+Two things keep live updates and the replay apart:
+
+- The replay takes the place of the read in progress (`AcpSession::$reading`), after the one before it
+  ended. Pushing waits for the client, and the repeater and a prompt that comes meanwhile find the read
+  taken: no event is handled before the replay ended.
+- The replay ends with the last event the session handled (`$reportedSeq`, given to
+  `SessionTranscriptProvider::transcriptAtPosition()` as `throughSeq`). `run_control` stores an event before
+  the controller's pipe delivers it, so the store may be ahead: what it holds beyond that point is read
+  from the pipe after the replay. Each stored event reaches the client by one of the two ways.
+
+The trackers of the turn stay as they are. A message is stored when it is complete, so the replay of a turn
+lacks the one that streams, and the stream goes on from where the client was. `AcpHistoryReplayer` shows a
+call without a stored result as `in_progress` while a turn runs, since its end follows, and the session
+notes it as announced: the stream may bring its announcement or its arguments later than its start.
+
 ## Model and reasoning effort
 
 `session/new` and `session/load` answer the session's `configOptions` from
@@ -581,6 +604,23 @@ still running. `AcpAgentProcess` then shuts every session down: one that was
 never prompted has its draft deleted, the others stop their controller through
 the session client, which waits for its exit. Sessions, controllers and
 consumers are children of the ACP process, so nothing outlives it.
+
+`session/close` (`AcpSession::close()`) ends one session the same way, with its work
+cancelled first. It cancels the running turn as `session/cancel` does and waits up to 5
+seconds for the runtime to report its end, so that the run is stored as cancelled and a
+later load finds no turn to go on with. It then stops polling, lets the read or the
+replay in progress end, answers a prompt that is still pending as `cancelled`, and calls
+`shutdown()`. The controller releases the lock of the session before it exits and the
+session client waits for that exit, so the answer to the close means the session is
+free. A prompt that is still starting has not reached the runtime: it finds the close
+and is answered as `cancelled`. Every close of a session waits for the same one, and the
+agent takes the session out of the registry only after it.
+
+A controller gives its consumers 5 seconds in all to exit. A consumer that is told to stop
+while it still starts remembers the signal and stops as soon as its worker exists
+(`LlmFiberConsumeCommand`, as Symfony's own command does). An MCP consumer that waits for a
+server that does not answer takes the whole 5 seconds and is killed, so a disconnect or a
+close can take that long.
 
 With `--temporary` every draft is created temporary, and `session/load` is
 refused with `invalid params` before anything is attached or created. A

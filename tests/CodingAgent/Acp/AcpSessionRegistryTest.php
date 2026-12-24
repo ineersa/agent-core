@@ -49,6 +49,19 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
         $this->assertSame([], $registry->all());
     }
 
+    public function testASessionThatWasReplacedDoesNotTakeItsSuccessorOutOfTheRegistry(): void
+    {
+        $registry = new AcpSessionRegistry();
+        $replaced = $this->session('1');
+        $successor = $this->session('1');
+        $registry->add($replaced);
+        $registry->add($successor);
+
+        $registry->remove($replaced);
+
+        $this->assertSame($successor, $registry->find('1'));
+    }
+
     public function testClearEmptiesTheRegistry(): void
     {
         $registry = new AcpSessionRegistry();

@@ -5,6 +5,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Added
+
+- **`hatfield acp` closes a session and loads one that is open.** `session/close` stops
+  the processes of one session and frees their memory, while the agent and its other
+  sessions stay. `session/load` of an open session replays its conversation, also during
+  a turn; until now it was refused. See [ACP agent](docs/acp.md#load-an-open-session).
+
 ### Changed
 
 - **A SafeGuard `allow_command_patterns` entry no longer covers a whole chained

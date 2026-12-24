@@ -8,6 +8,8 @@ use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\DeferredCancellation;
 use Amp\DeferredFuture;
+use Amp\Future;
+use Amp\TimeoutCancellation;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\ConnectionClosedException;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
@@ -19,7 +21,9 @@ use Ineersa\AcpSdk\Schema\RequestPermissionRequest;
 use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
+use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\StopReason;
+use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
@@ -65,6 +69,12 @@ final class AcpSession
 {
     private const float POLL_INTERVAL = 0.02;
 
+    /**
+     * How long a close waits for the turn it cancelled to end. A turn that takes longer is stopped with the
+     * runtime, as a disconnect stops one.
+     */
+    private const float CLOSE_CANCEL_GRACE = 5.0;
+
     private const string CONTINUATION_NOTICE = 'Background work finished, the agent continues by itself';
     private const string FAILED_CONTINUATION_NOTICE = 'The agent failed as it continued by itself';
 
@@ -87,6 +97,15 @@ final class AcpSession
     private array $openQuestions = [];
 
     private ?SessionBootstrapDescriptorDTO $bootstrapDescriptor = null;
+
+    /** The last stored event the client was told of, live or by a replay: a replay ends with it, and what follows comes live. */
+    private int $reportedSeq = 0;
+
+    /** @var Future<void>|null The close of the session, from when it was asked for: every close waits for the same one */
+    private ?Future $closing = null;
+
+    /** @var DeferredFuture<null>|null Completed once the turn a close cancelled ended, or nothing can report its end */
+    private ?DeferredFuture $turnOver = null;
     private ?string $pollWatcher = null;
 
     /**
@@ -211,6 +230,22 @@ final class AcpSession
         return AcpSessionStateEnum::Failed === $this->state;
     }
 
+    /** Whether the session is loading its stored conversation, and is not open yet. */
+    public function isLoading(): bool
+    {
+        return AcpSessionStateEnum::Loading === $this->state;
+    }
+
+    /**
+     * Whether the servers are those the session was opened with, whatever their order and that of their variables.
+     *
+     * @param list<array<string, mixed>> $clientMcpServers Each server in the shape of a configured one
+     */
+    public function hasMcpServers(array $clientMcpServers): bool
+    {
+        return self::byName($clientMcpServers) === self::byName($this->clientMcpServers);
+    }
+
     /**
      * Whether the configuration of the session can change now.
      *
@@ -265,6 +300,10 @@ final class AcpSession
             // The client's request that created or loaded the session was answered by now.
             foreach ($this->untold as $notice) {
                 $this->push($notice);
+                if (null !== $this->closing) {
+                    // Closed while the client took the notice: the prompt never reached the runtime.
+                    return StopReason::Cancelled;
+                }
             }
             $this->untold = [];
             $starts = AcpSessionStateEnum::Draft === $this->state;
@@ -273,13 +312,17 @@ final class AcpSession
             } else {
                 // A read in progress holds events from before the turn and may wait for the client to take what
                 // it reports: it ends first, so none of them is handled as an event of the turn.
-                while (null !== ($reading = $this->reading)) {
-                    $reading->getFuture()->await($cancellation);
+                $this->awaitReading($cancellation);
+                if (null !== $this->closing) {
+                    return StopReason::Cancelled;
                 }
                 // A controller that crashed since the last turn is replaced by this read, while the session is
                 // idle, so the turn runs on the one that took over. Replaced in the send instead, it would
                 // report the session again once the turn runs, which fails the turn.
                 $this->drain();
+                if (null !== $this->closing) {
+                    return StopReason::Cancelled;
+                }
                 if (AcpSessionStateEnum::Failed === $this->state) {
                     // The read failed the session: its error is the prompt's. Nothing else changed the state meanwhile,
                     // this prompt being the only reader, and its own marker must not refuse it.
@@ -370,6 +413,62 @@ final class AcpSession
     }
 
     /**
+     * Replays the stored conversation of a session that is open, and returns once the client took it. The runtime
+     * is neither attached again nor disturbed.
+     *
+     * The replay holds the read of the runtime, so no live update comes in the middle of it, and it ends with the
+     * last event the session reported: the store may be ahead of what was read, and what follows comes live. A
+     * message that is still streaming is in no stored event, so the part the client got before is not in it.
+     *
+     * @throws JsonRpcException   when the session failed or closes, or its history cannot be read
+     * @throws CancelledException when the request is cancelled
+     */
+    public function replay(Cancellation $cancellation): void
+    {
+        $this->awaitReading($cancellation);
+        if (null !== $this->closing) {
+            throw new JsonRpcException($this->closingError());
+        }
+        if (AcpSessionStateEnum::Failed === $this->state) {
+            throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
+        }
+        if (AcpSessionStateEnum::Draft === $this->state) {
+            // Never prompted: nothing is stored.
+            return;
+        }
+
+        $reading = $this->reading = new DeferredFuture();
+        try {
+            $snapshot = $this->transcripts->transcriptAtPosition($this->sessionId, null, $this->reportedSeq);
+            foreach ($this->replayer->replay($snapshot, $this->promptPending() || $this->continuing) as $update) {
+                if ($update instanceof ToolCall && ToolCallStatus::InProgress === $update->status) {
+                    // The stream of the model may still announce the call or its arguments: the client has both.
+                    $this->toolCalls->announce($update->toolCallId, $update->title);
+                    $this->toolCalls->arguments($update->toolCallId, $update->title, []);
+                }
+                $this->push($update);
+            }
+        } catch (\RuntimeException|\LengthException $e) {
+            throw new JsonRpcException($this->internalError($e->getMessage()));
+        } finally {
+            $this->reading = null;
+            $reading->complete();
+        }
+    }
+
+    /**
+     * Closes the session and returns once its runtime stopped, which is when another load can take it: its running
+     * work is cancelled as session/cancel does, and a pending prompt is answered as cancelled.
+     *
+     * @throws JsonRpcException when the runtime cannot be stopped or the session cannot be deleted
+     */
+    public function close(): void
+    {
+        $this->closing ??= async($this->stopWorkAndRuntime(...));
+        $this->closing->await();
+    }
+
+    /**
      * Cancels the turn the runtime is running for the session, if any: the one a prompt started, or the one the
      * agent started by itself. One that comes while a prompt is still starting reaches the turn once it runs. A
      * notification carries no failure, so one is logged.
@@ -383,21 +482,7 @@ final class AcpSession
             return;
         }
 
-        if (!$this->promptPending() && !$this->continuing) {
-            return;
-        }
-
-        if ($this->promptPending() && !$this->promptSubmitted) {
-            // The runtime did not take the message of the prompt yet: it refuses that message because it takes the
-            // cancel, and that refusal must not fail the prompt.
-            $this->cancelWhileQueued = true;
-        }
-
-        try {
-            $this->client->cancel($this->sessionId);
-        } catch (\Throwable $e) {
-            $this->logger->error('acp.session.cancel_failed', $this->logContext('acp.session.cancel_failed', ['exception' => $e]));
-        }
+        $this->cancelTurn();
     }
 
     /**
@@ -439,12 +524,13 @@ final class AcpSession
 
     /**
      * Stops the session's runtime. A session that was never prompted is removed rather than left as an empty draft.
-     * A temporary session is deleted once its runtime stopped: it ended with the connection of its client.
+     * A temporary session is deleted once its runtime stopped: it ended with the connection of its client, or was
+     * closed by it.
      */
-    public function shutdown(): void
+    public function shutdown(string $reason = 'The ACP connection closed before the session ended its work.'): void
     {
         $this->stopPolling();
-        $this->endPending($this->internalError('The ACP connection closed before the session ended its work.'));
+        $this->endPending($this->internalError($reason));
 
         if (AcpSessionStateEnum::Draft === $this->state) {
             $this->sessionStore->deleteDraft($this->sessionId);
@@ -461,6 +547,64 @@ final class AcpSession
         }
     }
 
+    private function cancelTurn(): void
+    {
+        if (!$this->promptPending() && !$this->continuing) {
+            return;
+        }
+
+        if ($this->promptPending() && !$this->promptSubmitted) {
+            // The runtime did not take the message of the prompt yet: it refuses that message because it takes the
+            // cancel, and that refusal must not fail the prompt.
+            $this->cancelWhileQueued = true;
+        }
+
+        try {
+            $this->client->cancel($this->sessionId);
+        } catch (\Throwable $e) {
+            $this->logger->error('acp.session.cancel_failed', $this->logContext('acp.session.cancel_failed', ['exception' => $e]));
+        }
+    }
+
+    private function stopWorkAndRuntime(): void
+    {
+        if ($this->promptPending() || $this->continuing) {
+            // The run records its cancellation before its processes stop, so a later load finds no turn to go on with.
+            $this->turnOver = new DeferredFuture();
+            $this->cancelTurn();
+            try {
+                $this->turnOver->getFuture()->await(new TimeoutCancellation(self::CLOSE_CANCEL_GRACE));
+            } catch (CancelledException $e) {
+                $this->logger->warning('acp.session.close_cancel_timeout', $this->logContext('acp.session.close_cancel_timeout', ['exception' => $e]));
+            }
+        }
+
+        $this->stopPolling();
+        // A read or a replay in progress ends first: nothing about the session follows the answer to its close.
+        $this->awaitReading();
+        $turn = $this->turn;
+        $this->turn = null;
+        $turn?->complete(StopReason::Cancelled);
+
+        try {
+            $this->shutdown('The session was closed.');
+        } catch (\RuntimeException $e) {
+            throw new JsonRpcException($this->internalError($e->getMessage()));
+        } finally {
+            // Whatever still holds the session finds it over, and a load may take its place even when this failed.
+            $this->failure = $this->closingError();
+            $this->state = AcpSessionStateEnum::Failed;
+        }
+    }
+
+    /** Waits for the read of the runtime in progress, or the replay that holds it, to end. */
+    private function awaitReading(?Cancellation $cancellation = null): void
+    {
+        while (null !== ($reading = $this->reading)) {
+            $reading->getFuture()->await($cancellation);
+        }
+    }
+
     private function start(string $text): void
     {
         $this->sessionStore->promoteDraft($this->sessionId, $text);
@@ -472,6 +616,9 @@ final class AcpSession
 
     private function handle(RuntimeEvent $event): void
     {
+        // An attached session is ready with everything stored up to that point, which its load replays.
+        $readySeq = RuntimeEventTypeEnum::SessionReady->value === $event->type ? $event->payload['canonical_seq'] ?? 0 : 0;
+        $this->reportedSeq = max($this->reportedSeq, $event->seq, \is_int($readySeq) ? $readySeq : 0);
         $this->acknowledgeOfferedView($event);
 
         if (AcpSessionStateEnum::Loading === $this->state) {
@@ -590,6 +737,7 @@ final class AcpSession
             $this->promptSubmitted = false;
             $this->cancelWhileQueued = false;
             $turn?->complete($result->stopReason);
+            $this->turnIsOver();
         }
     }
 
@@ -790,6 +938,9 @@ final class AcpSession
     /** @throws JsonRpcException when the session failed earlier or is busy */
     private function assertCanPrompt(): void
     {
+        if (null !== $this->closing) {
+            throw new JsonRpcException($this->closingError());
+        }
         if (AcpSessionStateEnum::Failed === $this->state) {
             throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
         }
@@ -1115,12 +1266,47 @@ final class AcpSession
             EventLoop::cancel($this->pollWatcher);
             $this->pollWatcher = null;
         }
+        // Nothing reports the end of a turn anymore.
+        $this->turnIsOver();
+    }
+
+    private function turnIsOver(): void
+    {
+        $over = $this->turnOver;
+        $this->turnOver = null;
+        $over?->complete();
     }
 
     /** Whether a prompt waits for the end of its turn. */
     private function promptPending(): bool
     {
         return null !== $this->turn;
+    }
+
+    private function closingError(): Error
+    {
+        return new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is closed. Load it again to continue.', $this->sessionId));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $servers
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function byName(array $servers): array
+    {
+        $byName = [];
+        foreach ($servers as $server) {
+            foreach (['env', 'headers'] as $map) {
+                if (isset($server[$map])) {
+                    ksort($server[$map], \SORT_STRING);
+                }
+            }
+            $byName[$server['name']] = $server;
+        }
+        ksort($byName, \SORT_STRING);
+
+        return $byName;
     }
 
     private function internalError(string $message): Error

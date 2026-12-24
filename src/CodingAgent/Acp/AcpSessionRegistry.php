@@ -24,7 +24,10 @@ final class AcpSessionRegistry
 
     public function remove(AcpSession $session): void
     {
-        unset($this->sessions[$session->sessionId()]);
+        // Only while the entry is this session: a load may have put another one in its place.
+        if ($session === $this->find($session->sessionId())) {
+            unset($this->sessions[$session->sessionId()]);
+        }
     }
 
     /** @return list<AcpSession> */

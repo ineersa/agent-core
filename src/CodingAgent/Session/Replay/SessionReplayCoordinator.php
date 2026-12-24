@@ -94,18 +94,20 @@ final readonly class SessionReplayCoordinator
      * Explicit display-only history read, with no execution-state reconstruction.
      *
      * @param int|null $positionTurnNo Turn to read the display at; null reads the current history
+     * @param int|null $throughSeq     Last event to read, for a reader that gets the later ones live; null reads all
      *
      * @return list<TranscriptBlock>
      */
-    public function transcriptAtPosition(string $runId, ?int $positionTurnNo): array
+    public function transcriptAtPosition(string $runId, ?int $positionTurnNo, ?int $throughSeq = null): array
     {
         $source = $this->eventStore->historySource($runId);
         $cut = $source->log->historyCut($source->path, $runId, $positionTurnNo);
-        if (null === $cut) {
+        $sequence = min($cut['sequence'] ?? 0, $throughSeq ?? \PHP_INT_MAX);
+        if (null === $cut || $sequence < 1) {
             return [];
         }
         $projector = new TranscriptProjector($this->eventDispatcher);
-        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $runId, $cut['sequence'], $cut['anchor']), null, $cut['sequence']) as $event) {
+        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $runId, $sequence, $cut['anchor']), null, $sequence) as $event) {
             unset($event);
         }
 

@@ -82,7 +82,8 @@ does not resolve it.
 - `session/load` resumes a stored session and replays its conversation before it answers: user and
   assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
   the session, the request is answered with a JSON-RPC error that carries the original message, and
-  the session can be loaded again.
+  the session can be loaded again. A session that is open already is
+  [replayed](#load-an-open-session), and [`session/close`](#close-a-session) ends one.
 - Every session runs in the project directory of the agent process. A `session/new` or
   `session/load` for another directory is refused with both directories named.
 - `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
@@ -115,6 +116,46 @@ does not resolve it.
 
 Without `--temporary`, sessions created over ACP are ordinary stored sessions: the terminal can
 resume them later. A session that was never prompted is removed when the connection closes.
+
+### Load an open session
+
+`session/load` of a session this agent already holds replays the stored conversation and answers
+with the current `configOptions`, as any load does. Its runtime is not restarted, and a running turn
+is not disturbed. A chat page that reloads can show its chat again this way.
+
+- **Idle:** the whole conversation is replayed.
+- **During a turn:** what the turn has stored so far is replayed, a tool call that still runs with the
+  status `in_progress`. Then the load is answered and the updates of the turn go on; its
+  `session/prompt` is answered as usual. No update comes twice or in the middle of the replay.
+  The message that is streaming at that moment is not stored yet: the replay leaves it out, and what
+  follows is only the rest of it. An update may name a tool call the replay did not hold for the same
+  reason. A client that shows the replay as the conversation loads the session again when the turn
+  ends, and has all of it.
+- A question the client was already asked stays open and is not asked again.
+- The session keeps the MCP servers and the system prompt it has. Give the same `mcpServers` and
+  either the same `systemPrompt` or none. Others are refused with `invalid params`: close the
+  session first, then load it with the new ones.
+- A session that is still loading is refused with `invalid params`, and one that another process
+  has open with an error.
+
+### Close a session
+
+The agent advertises `sessionCapabilities.close: {}`. `session/close` ends a session and frees its
+processes and memory, while the agent and its other sessions stay. Each open session that was
+prompted or loaded holds several processes, so a client with many chats should close those nobody uses.
+
+- Running work is cancelled as with `session/cancel`: a pending `session/prompt` is answered with
+  `cancelled` and an open question to the client is withdrawn. A turn that does not end within 5
+  seconds is stopped with its processes.
+- The answer comes once the runtime has stopped. The session can then be loaded again at once, by
+  this agent or another process. This usually takes about a second, and up to 12 when a turn or an
+  MCP server does not stop by itself.
+- The stored conversation stays. A session that was never prompted and a
+  [temporary session](#temporary-sessions) are deleted, as when the client disconnects.
+- Closing a session that is unknown or already closed gets the same empty answer.
+
+A client that disconnects should give the agent up to 10 seconds to exit before it kills it: a session
+whose MCP server does not answer takes 5 seconds to stop, and the sessions stop one after the other.
 
 ## Model and reasoning effort
 
@@ -156,7 +197,8 @@ to, and it belongs to the session: any front-end that continues the session keep
 stored text and sends nothing for it, the terminal when it resumes the session included.
 
 - At `session/new`, the text is stored with the new session.
-- At `session/load`, a `systemPrompt` replaces the text the session had. A load
+- At `session/load`, a `systemPrompt` replaces the text the session had, unless the
+  session is [open](#load-an-open-session) in this agent, which keeps its text. A load
   without the field keeps it: a client that sends the prompt once keeps it on every
   later load, and one that sends it on each load can change it. The text is stored
   once the session's runtime owns the session and before it attaches it, so a load
@@ -205,7 +247,7 @@ An isolated session takes one prompt of text blocks. Each of these is refused wi
   not used up, so the client can still send its prompt.
 - A second prompt, whether sent while the first runs or after it ended.
 
-The session is temporary: when the client disconnects, its row, its session directory
+The session is temporary: when the client closes it or disconnects, its row, its session directory
 and its scratch directory are deleted. Deleted content is removed as any deleted
 database row or file is, not overwritten. The client's text, the prompt and the
 answer are never logged.
@@ -267,7 +309,7 @@ environment and win by name.
 session](session-storage.md#temporary-sessions): it never appears in a session
 listing and cannot be resumed. When the client disconnects, the agent stops the
 runtime of each of its sessions and deletes the session with its directory,
-whether or not it was prompted. A session a crash or a kill left behind is
+whether or not it was prompted; `session/close` does the same for one session. A session a crash or a kill left behind is
 removed by the scheduled cleanup after a day.
 
 While the agent runs with `--temporary`, `session/load` is answered with
@@ -311,7 +353,7 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
   Terminal-only commands such as `/model`, `/usage`, and extension slash commands have no effect
   over ACP and are not advertised.
 - While a session's controller starts, on a prompt that begins a session, on `session/load`, after
-  a controller that crashed and while the runtime of a failed session stops, the agent answers
+  a controller that crashed and while the runtime of a failed or closed session stops, the agent answers
   nothing else until the controller is up or down.
 - A subagent that already waits for a human when a session is loaded is not asked: the runtime
   reports that a subagent waits when it starts waiting and does not report it again. A turn that

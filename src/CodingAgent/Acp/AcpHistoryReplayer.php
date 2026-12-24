@@ -27,19 +27,33 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
  */
 final class AcpHistoryReplayer
 {
-    /** @return list<SessionUpdate> */
-    public function replay(SessionTranscriptSnapshotDTO $snapshot): array
+    /**
+     * @param bool $turnRuns A turn of the session runs: a call without a result is still in progress, and the
+     *                       updates of the turn complete it. Otherwise nothing follows, and the call is shown as over.
+     *
+     * @return list<SessionUpdate>
+     */
+    public function replay(SessionTranscriptSnapshotDTO $snapshot, bool $turnRuns = false): array
     {
+        // Where the last result of each call is: a provider may use the id of a call again in a later turn.
+        $results = [];
+        foreach ($turnRuns ? $snapshot->transcriptBlocks : [] as $index => $block) {
+            if (TranscriptBlockKindEnum::ToolResult === $block->kind && !$block->streaming) {
+                $results[self::toolCallId($block->id, $block->meta)] = $index;
+            }
+        }
+
         $updates = [];
-        foreach ($snapshot->transcriptBlocks as $block) {
-            $updates = [...$updates, ...$this->block($block)];
+        foreach ($snapshot->transcriptBlocks as $index => $block) {
+            $inProgress = $turnRuns && ($results[self::toolCallId($block->id, $block->meta)] ?? -1) < $index;
+            $updates = [...$updates, ...$this->block($block, $inProgress)];
         }
 
         return $updates;
     }
 
     /** @return list<SessionUpdate> */
-    private function block(TranscriptBlock $block): array
+    private function block(TranscriptBlock $block, bool $inProgress): array
     {
         $meta = $block->meta;
 
@@ -47,8 +61,8 @@ final class AcpHistoryReplayer
             TranscriptBlockKindEnum::UserMessage => '' === $block->text ? [] : [new UserMessageChunk(new Text($block->text))],
             TranscriptBlockKindEnum::AssistantMessage => '' === $block->text ? [] : [new AgentMessageChunk(new Text($block->text))],
             TranscriptBlockKindEnum::AssistantThinking => '' === $block->text ? [] : [new AgentThoughtChunk(new Text($block->text))],
-            TranscriptBlockKindEnum::ToolCall => $this->toolCall($block->id, $meta),
-            TranscriptBlockKindEnum::ToolResult => $this->toolResult($block->id, $meta),
+            TranscriptBlockKindEnum::ToolCall => $this->toolCall($block->id, $meta, $inProgress),
+            TranscriptBlockKindEnum::ToolResult => $inProgress && $block->streaming ? [] : $this->toolResult($block->id, $meta),
             default => [],
         };
     }
@@ -58,7 +72,7 @@ final class AcpHistoryReplayer
      *
      * @return list<SessionUpdate>
      */
-    private function toolCall(string $blockId, array $meta): array
+    private function toolCall(string $blockId, array $meta, bool $inProgress): array
     {
         $toolCallId = self::toolCallId($blockId, $meta);
         $name = \is_string($meta['tool_name'] ?? null) ? $meta['tool_name'] : '';
@@ -69,7 +83,7 @@ final class AcpHistoryReplayer
                 toolCallId: $toolCallId,
                 title: \is_array($arguments) ? AcpToolCallTracker::title($name, $arguments) : $name,
                 kind: AcpToolCallTracker::kind($name),
-                status: ToolCallStatus::Completed,
+                status: $inProgress ? ToolCallStatus::InProgress : ToolCallStatus::Completed,
                 rawInput: \is_array($arguments) ? AcpToolCallTracker::rawInput($arguments) : null,
             ),
         ];

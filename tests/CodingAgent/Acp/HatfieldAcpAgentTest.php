@@ -14,6 +14,8 @@ use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\ClientCapabilities;
 use Ineersa\AcpSdk\Schema\ClientSessionCapabilities;
+use Ineersa\AcpSdk\Schema\CloseSessionRequest;
+use Ineersa\AcpSdk\Schema\CloseSessionResponse;
 use Ineersa\AcpSdk\Schema\ContentBlock\Image;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
@@ -34,6 +36,7 @@ use Ineersa\AcpSdk\Schema\NewSessionRequest;
 use Ineersa\AcpSdk\Schema\NoticeCapabilities;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
+use Ineersa\AcpSdk\Schema\SessionCloseCapabilities;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
@@ -235,12 +238,12 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 loadSession: true,
                 // The MCP servers a client may give: those Hatfield's MCP client has a transport for.
                 mcpCapabilities: new McpCapabilities(http: true, sse: false),
-                sessionCapabilities: new SessionCapabilities(systemPrompt: new SessionSystemPromptCapabilities()),
+                sessionCapabilities: new SessionCapabilities(close: new SessionCloseCapabilities(), systemPrompt: new SessionSystemPromptCapabilities()),
             ),
             $response->agentCapabilities,
         );
         $wire = json_encode($response->agentCapabilities->jsonSerialize(), \JSON_THROW_ON_ERROR);
-        $this->assertStringContainsString('"sessionCapabilities":{"systemPrompt":{}}', $wire);
+        $this->assertStringContainsString('"sessionCapabilities":{"systemPrompt":{},"close":{}}', $wire);
         $this->assertStringNotContainsString('override', $wire);
         $this->assertStringContainsString('"mcpCapabilities":{"http":true,"sse":false}', $wire);
         $this->assertNull($response->authMethods);
@@ -392,6 +395,100 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $transport->sessionUpdates(),
         );
         $session->shutdown();
+    }
+
+    public function testAnOpenSessionIsLoadedAgainWithoutItsRuntimeAndOtherServersOrAnotherPromptAreRefused(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        PreparedEventStoreSeeder::append(
+            self::getContainer()->get(PreparedTransitionEventStoreInterface::class),
+            RunEvent::forAppend($sessionId, 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'Read notes.txt']),
+        );
+        $transport = new RecordingAcpTransport();
+        $logger = new TestLogger();
+        // One runtime alone: a load that asked for another would fail.
+        $agent = $this->agentOverRuntimes([$this->attachingClient($sessionId)], logger: $logger, transport: $transport);
+        $request = static fn (array $env, ?string $prompt): LoadSessionRequest => new LoadSessionRequest(
+            mcpServers: [new StdioServer(name: 'echo', command: 'php', args: ['server.php'], env: array_map(
+                static fn (string $name, string $value): EnvVariable => new EnvVariable($name, $value), array_keys($env), $env,
+            ))],
+            cwd: (string) getcwd(),
+            sessionId: $sessionId,
+            systemPrompt: null === $prompt ? null : new SystemPrompt(mode: SystemPromptMode::Append, content: [new Text($prompt)]),
+        );
+        $env = ['TOKEN' => 'first-secret', 'MODE' => 'quiet'];
+        $loaded = self::load($agent, $request($env, 'Answer in French.'));
+        $replayed = $transport->sessionUpdates();
+        $this->assertCount(1, $replayed);
+
+        // The same values in another order, and no system prompt at all, are those the session has.
+        foreach (['Answer in French.', null] as $prompt) {
+            $transport->sent = [];
+            $this->assertEquals($loaded, self::load($agent, $request(array_reverse($env, true), $prompt)));
+            $this->assertSame($replayed, $transport->sessionUpdates());
+        }
+
+        $transport->sent = [];
+        $otherServers = $this->refused(static fn () => self::load($agent, $request(['TOKEN' => 'second-secret', 'MODE' => 'quiet'], null)));
+        $otherPrompt = $this->refused(static fn () => self::load($agent, $request($env, 'Answer in German.')));
+        foreach (['mcpServers' => $otherServers, 'systemPrompt' => $otherPrompt] as $what => $refusal) {
+            $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
+            $this->assertStringContainsString($what, $refusal->error->message);
+            $this->assertStringContainsString('session/close', $refusal->error->message);
+        }
+        $said = $otherServers->error->message.$otherPrompt->error->message.print_r($logger->records, true);
+        foreach (['first-secret', 'second-secret', 'French', 'German'] as $value) {
+            $this->assertStringNotContainsString($value, $said);
+        }
+        $this->assertSame([], $transport->sessionUpdates());
+        $this->assertSame('Answer in French.', $store->findClientSystemPrompt($sessionId));
+    }
+
+    public function testAClosedSessionIsLoadedAgainOnAnotherRuntimeAndClosingItTwiceOrAnUnknownOneAnswersTheSame(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $stopped = 0;
+        $runtime = $this->attachingClient($sessionId);
+        $runtime->method('shutdown')->willReturnCallback(static function () use (&$stopped): void {
+            ++$stopped;
+        });
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$runtime, $this->attachingClient($sessionId)], registry: $registry);
+        $load = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
+        self::load($agent, $load);
+
+        $this->assertEquals(new CloseSessionResponse(), $agent->closeSession(new CloseSessionRequest($sessionId)));
+        $this->assertSame(1, $stopped);
+        $this->assertNull($registry->find($sessionId));
+        $this->assertEquals(new CloseSessionResponse(), $agent->closeSession(new CloseSessionRequest($sessionId)));
+        $this->assertEquals(new CloseSessionResponse(), $agent->closeSession(new CloseSessionRequest('999999')));
+        $this->assertSame(1, $stopped);
+
+        self::load($agent, $load);
+        $this->assertFalse($registry->find($sessionId)?->isFailed() ?? true);
+    }
+
+    public function testASessionThatIsStillLoadingIsNotLoadedTwiceAndCanBeClosed(): void
+    {
+        $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('Read notes.txt');
+        // A runtime that attached and does not report the session ready.
+        $runtime = $this->createMock(AgentSessionClient::class);
+        $runtime->method('attach')->willReturn(new RunHandle($sessionId));
+        $runtime->method('events')->willReturn([]);
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$runtime], registry: $registry);
+        $request = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
+
+        $first = async(fn (): JsonRpcException => $this->refused(static fn () => $agent->loadSession($request, new NullCancellation())));
+        $second = async(fn (): JsonRpcException => $this->refused(static fn () => $agent->loadSession($request, new NullCancellation())));
+        $close = async(static fn () => $agent->closeSession(new CloseSessionRequest($sessionId)));
+        [$closed, $refused] = await([$first, $second, $close], new TimeoutCancellation(5));
+
+        $this->assertStringContainsString('is already loading', $refused->error->message);
+        $this->assertSame('The session was closed.', $closed->error->message);
+        $this->assertNull($registry->find($sessionId));
     }
 
     public function testSessionLoadIsRefusedWhileTheProcessServesTemporarySessions(): void
