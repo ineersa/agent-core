@@ -28,7 +28,6 @@ use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
-use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -146,16 +145,13 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->applyCompactCommand($state, $message);
         }
 
-        if (RunStatus::Failed === $state->status && $this->hasMissingToolResults($state)) {
+        $refusal = $this->toolCallSequenceValidator->missingToolResultsRefusal($state);
+        if (null !== $refusal) {
             if (CoreCommandKind::AppendMessage === $message->kind) {
                 return $this->enqueueCommand($state, $message, advance: false);
             }
 
-            return $this->rejectCommand(
-                $state,
-                $message,
-                'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
-            );
+            return $this->rejectCommand($state, $message, $refusal);
         }
 
         return $this->enqueueCommand($state, $message);
@@ -213,26 +209,6 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             events: [$queuedEvent],
             postCommitActions: $postCommitActions,
         );
-    }
-
-    private function hasMissingToolResults(RunState $state): bool
-    {
-        try {
-            $this->toolCallSequenceValidator->validate($state->messages);
-
-            return false;
-        } catch (MalformedToolCallSequenceException $exception) {
-            $this->logger->debug('Failed run tool-call sequence check found a violation.', [
-                'component' => 'apply_command_handler',
-                'event_type' => 'apply.failed_run_sequence_violation',
-                'run_id' => $state->runId,
-                'session_id' => $state->runId,
-                'violation_type' => $exception->violationType,
-                'error_message' => $exception->getMessage(),
-            ]);
-
-            return 'missing_tool_results' === $exception->violationType;
-        }
     }
 
     /** An active run drains queued commands itself at its next safe boundary. */

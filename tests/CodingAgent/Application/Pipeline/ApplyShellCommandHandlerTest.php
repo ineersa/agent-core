@@ -126,6 +126,38 @@ final class ApplyShellCommandHandlerTest extends TestCase
             ],
             'expectedStatus' => RunStatus::Running,
         ];
+
+        yield 'cancelled_child_turn' => [
+            'status' => RunStatus::Cancelled,
+            'turnNo' => 1,
+            'lastSeq' => 5,
+            'expectedOwningTurn' => 6,
+            'expectedCommandTurn' => 1,
+            'expectedStandalone' => true,
+            'expectedEventTypes' => [
+                RunEventTypeEnum::AgentCommandApplied->value,
+                RunEventTypeEnum::TurnAdvanced->value,
+                RunEventTypeEnum::HistoryPositionSet->value,
+                RunEventTypeEnum::ToolExecutionStart->value,
+            ],
+            'expectedStatus' => RunStatus::Running,
+        ];
+
+        yield 'failed_without_unfinished_tool_call' => [
+            'status' => RunStatus::Failed,
+            'turnNo' => 1,
+            'lastSeq' => 5,
+            'expectedOwningTurn' => 6,
+            'expectedCommandTurn' => 1,
+            'expectedStandalone' => true,
+            'expectedEventTypes' => [
+                RunEventTypeEnum::AgentCommandApplied->value,
+                RunEventTypeEnum::TurnAdvanced->value,
+                RunEventTypeEnum::HistoryPositionSet->value,
+                RunEventTypeEnum::ToolExecutionStart->value,
+            ],
+            'expectedStatus' => RunStatus::Running,
+        ];
     }
 
     /**
@@ -513,6 +545,63 @@ final class ApplyShellCommandHandlerTest extends TestCase
         }
         $handler = new ApplyShellCommandHandler(new EventFactory(), $events, AttributeSerializerValidatorTestFactory::create()[0], $this->sources());
         $this->assertSame([], $handler->handle(new ApplyShellCommand('collision-shell', 1, 'step', 1, 'key', '!printf once'), new RunState(runId: 'collision-shell', status: RunStatus::Running, turnNo: 1, lastSeq: 2))->effects);
+    }
+
+    public function testDuplicateSuppressionRunsBeforeFailedRunRefusal(): void
+    {
+        $applied = new RunEvent('dup-failed', 1, 1, RunEventTypeEnum::AgentCommandApplied->value, ['kind' => 'shell_command', 'idempotency_key' => 'applied-key', 'text' => '!ls']);
+        $events = new InMemoryEventStore();
+        $this->appendHistory($applied);
+        $events->seed($applied);
+        $handler = new ApplyShellCommandHandler(new EventFactory(), $events, AttributeSerializerValidatorTestFactory::create()[0], $this->sources());
+        $state = new RunState(
+            runId: 'dup-failed',
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 3,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'call-1', 'name' => 'read', 'arguments' => []]]]),
+            ],
+        );
+
+        $result = $handler->handle(new ApplyShellCommand('dup-failed', 1, 'step', 1, 'applied-key', '!ls'), $state);
+
+        $this->assertNull($result->nextState);
+        $this->assertSame([], $result->events);
+        $this->assertSame([], $result->effects);
+    }
+
+    public function testRejectedShellCommandKeyIsNotTreatedAsApplied(): void
+    {
+        $rejected = new RunEvent('rejected-shell', 1, 1, RunEventTypeEnum::AgentCommandRejected->value, [
+            'kind' => 'shell_command',
+            'idempotency_key' => 'retry-key',
+            'reason' => 'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+            'text' => '!ls',
+        ]);
+        $events = new InMemoryEventStore();
+        $this->appendHistory($rejected);
+        $events->seed($rejected);
+        $handler = new ApplyShellCommandHandler(new EventFactory(), $events, AttributeSerializerValidatorTestFactory::create()[0], $this->sources());
+        $state = new RunState(
+            runId: 'rejected-shell',
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 2,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'call-1', 'name' => 'read', 'arguments' => []]]]),
+                new AgentMessage('tool', [['type' => 'text', 'text' => 'Repaired.']], toolCallId: 'call-1', isError: true),
+            ],
+        );
+
+        $result = $handler->handle(new ApplyShellCommand('rejected-shell', 1, 'step', 1, 'retry-key', '!ls'), $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Running, $result->nextState->status);
+        $this->assertCount(1, $result->effects);
+        $this->assertInstanceOf(ExecuteShellToolCall::class, $result->effects[0]);
     }
 
     public function testMissingIndexedEvidenceFailsClosed(): void

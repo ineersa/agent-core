@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\AgentCore\Infrastructure\SymfonyAi;
 
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Run\RunState;
+use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
 
 /**
@@ -26,11 +28,21 @@ use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequen
  */
 final class AgentMessageToolCallSequenceValidator
 {
+    public const string FAILED_RUN_MISSING_TOOL_RESULTS_REASON = 'The last run failed before a tool call returned its result. Run /repair, then send the message again.';
+
     /** @var list<string> open batch of tool_call_ids expected to be satisfied */
     private array $openToolCallIds = [];
 
     /** @var array<string, true> tool_call_ids already satisfied in the current/recent batch */
     private array $satisfiedToolCallIds = [];
+
+    public function missingToolResultsRefusal(RunState $state): ?string
+    {
+        return RunStatus::Failed === $state->status
+            && 'missing_tool_results' === $this->firstViolation($state->messages)?->violationType
+            ? self::FAILED_RUN_MISSING_TOOL_RESULTS_REASON
+            : null;
+    }
 
     /**
      * Validate message sequence. Throws on first violation.
@@ -41,12 +53,26 @@ final class AgentMessageToolCallSequenceValidator
      */
     public function validate(array $messages): void
     {
+        $violation = $this->firstViolation($messages);
+        if (null !== $violation) {
+            throw $violation;
+        }
+    }
+
+    /**
+     * @param list<AgentMessage> $messages
+     */
+    public function firstViolation(array $messages): ?MalformedToolCallSequenceException
+    {
         $this->openToolCallIds = [];
         $this->satisfiedToolCallIds = [];
 
         foreach ($messages as $index => $message) {
             if ('tool' === $message->role) {
-                $this->validateToolMessage($index, $message);
+                $violation = $this->validateToolMessage($index, $message);
+                if (null !== $violation) {
+                    return $violation;
+                }
 
                 continue;
             }
@@ -60,7 +86,7 @@ final class AgentMessageToolCallSequenceValidator
                     // a previous assistant message, that is a violation
                     // (previous batch was never closed with tool results).
                     if ([] !== $this->openToolCallIds) {
-                        throw MalformedToolCallSequenceException::unclosedBatch($index, $message->role, \count($this->openToolCallIds), $this->openToolCallIds);
+                        return MalformedToolCallSequenceException::unclosedBatch($index, $message->role, \count($this->openToolCallIds), $this->openToolCallIds);
                     }
 
                     // Reset satisfied tracking for the new batch.
@@ -78,7 +104,7 @@ final class AgentMessageToolCallSequenceValidator
             // the previous assistant's tool_calls were never answered
             // by tool results before the next user/system message.
             if ([] !== $this->openToolCallIds) {
-                throw MalformedToolCallSequenceException::unclosedBatch($index, $message->role, \count($this->openToolCallIds), $this->openToolCallIds);
+                return MalformedToolCallSequenceException::unclosedBatch($index, $message->role, \count($this->openToolCallIds), $this->openToolCallIds);
             }
 
             // Batch fully consumed, reset satisfied tracking so orphan
@@ -89,8 +115,10 @@ final class AgentMessageToolCallSequenceValidator
 
         // End of messages with an unclosed tool-call batch.
         if ([] !== $this->openToolCallIds) {
-            throw MalformedToolCallSequenceException::missingToolResults(\count($messages), \count($this->openToolCallIds), $this->openToolCallIds);
+            return MalformedToolCallSequenceException::missingToolResults(\count($messages), \count($this->openToolCallIds), $this->openToolCallIds);
         }
+
+        return null;
     }
 
     /**
@@ -134,10 +162,8 @@ final class AgentMessageToolCallSequenceValidator
     /**
      * @param int          $index   Message index in the sequence
      * @param AgentMessage $message The tool result message
-     *
-     * @throws MalformedToolCallSequenceException
      */
-    private function validateToolMessage(int $index, AgentMessage $message): void
+    private function validateToolMessage(int $index, AgentMessage $message): ?MalformedToolCallSequenceException
     {
         $toolCallId = $message->toolCallId;
 
@@ -149,10 +175,10 @@ final class AgentMessageToolCallSequenceValidator
             if ([] !== $this->openToolCallIds) {
                 // An open batch expects tool results, but this tool
                 // message has no call ID — treat as orphan.
-                throw MalformedToolCallSequenceException::orphanToolMessage($index, $toolCallId, $this->openToolCallIds);
+                return MalformedToolCallSequenceException::orphanToolMessage($index, $toolCallId, $this->openToolCallIds);
             }
 
-            return;
+            return null;
         }
 
         // Check for duplicate before orphan/unknown — a tool_call_id
@@ -160,11 +186,11 @@ final class AgentMessageToolCallSequenceValidator
         // duplicate even if the open batch is now empty (all expected
         // results received).
         if (isset($this->satisfiedToolCallIds[$toolCallId])) {
-            throw MalformedToolCallSequenceException::duplicateToolResult($index, $toolCallId, $this->openToolCallIds);
+            return MalformedToolCallSequenceException::duplicateToolResult($index, $toolCallId, $this->openToolCallIds);
         }
 
         if ([] === $this->openToolCallIds) {
-            throw MalformedToolCallSequenceException::orphanToolMessage($index, $toolCallId, $this->openToolCallIds);
+            return MalformedToolCallSequenceException::orphanToolMessage($index, $toolCallId, $this->openToolCallIds);
         }
 
         $foundIndex = array_search($toolCallId, $this->openToolCallIds, true);
@@ -172,11 +198,13 @@ final class AgentMessageToolCallSequenceValidator
         if (false === $foundIndex) {
             // Unknown tool_call_id — not in the expected batch
             // and not previously satisfied.
-            throw MalformedToolCallSequenceException::unknownToolCallId($index, $toolCallId, $this->openToolCallIds);
+            return MalformedToolCallSequenceException::unknownToolCallId($index, $toolCallId, $this->openToolCallIds);
         }
 
         unset($this->openToolCallIds[$foundIndex]);
         $this->openToolCallIds = array_values($this->openToolCallIds);
         $this->satisfiedToolCallIds[$toolCallId] = true;
+
+        return null;
     }
 }

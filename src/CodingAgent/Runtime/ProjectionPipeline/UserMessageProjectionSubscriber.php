@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
@@ -42,18 +43,25 @@ final readonly class UserMessageProjectionSubscriber implements EventSubscriberI
     {
         $p = $event->payload();
         $rejection = $p[self::RAW_PAYLOAD_KEY] ?? null;
-        if (RunEventTypeEnum::AgentCommandRejected->value !== ($p[self::RAW_TYPE_KEY] ?? null)
-            || !\is_array($rejection)
-            || !\in_array($rejection['kind'] ?? null, [CoreCommandKind::Steer, CoreCommandKind::FollowUp], true)
-            || !\is_array($rejection['message'] ?? null)) {
+        if (RunEventTypeEnum::AgentCommandRejected->value !== ($p[self::RAW_TYPE_KEY] ?? null) || !\is_array($rejection)) {
+            return;
+        }
+
+        $kind = $rejection['kind'] ?? null;
+        $userText = match (true) {
+            \in_array($kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp], true) && \is_array($rejection['message'] ?? null) => \is_array($rejection['message']['content'] ?? null)
+                ? MessageContentText::joinTextParts($rejection['message']['content'], "\n")
+                : '',
+            AgentCommandKindEnum::ShellCommand->value === $kind && \is_string($rejection['text'] ?? null) => $rejection['text'],
+            default => null,
+        };
+        if (null === $userText) {
             return;
         }
 
         $reason = \is_string($rejection['reason'] ?? null) && '' !== trim($rejection['reason'])
             ? trim($rejection['reason'])
             : 'Command was rejected.';
-        $content = $rejection['message']['content'] ?? [];
-        $userText = \is_array($content) ? MessageContentText::joinTextParts($content, "\n") : '';
         $text = 'Message not sent: '.$reason.('' !== $userText ? "\n\n".$userText : '');
 
         $state = $event->state;

@@ -37,9 +37,11 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\CompactionStepResult;
 use Ineersa\AgentCore\Domain\Message\CompactRun;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -59,6 +61,7 @@ use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunEventProjector;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Deferred\DeferredChildRunLifecycleProjectionDTO;
+use Ineersa\CodingAgent\Application\Pipeline\ApplyShellCommandHandler;
 use Ineersa\CodingAgent\Application\Pipeline\CompactionStepResultHandler;
 use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
@@ -67,7 +70,13 @@ use Ineersa\CodingAgent\Config\TuiConfig;
 use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Runtime\Messenger\WorkerFailedEventSubscriber;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
+use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Session\History\RunPresentationProjector;
+use Ineersa\CodingAgent\Session\JsonlRunEventLog;
+use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
@@ -268,6 +277,66 @@ final class LiveReplayStateTest extends TestCase
         $this->assertSame(RunStatus::Running, $this->run->live->status);
     }
 
+    /** @param \Closure(self): void $work */
+    #[DataProvider('interruptedWork')]
+    public function testFailedRunWithoutUnfinishedToolCallAcceptsShellCommand(\Closure $work): void
+    {
+        $this->start(child: false);
+        $work($this);
+        $this->failWorker();
+        $failedTurn = $this->run->live->turnNo;
+
+        $command = new ApplyShellCommand($this->run->runId, $failedTurn, 'shell-1', 1, 'shell-clean-failed', '!ls');
+        $result = $this->run->handle($this->shellHandler(), $command);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Running, $result->nextState->status);
+        $this->assertGreaterThan($failedTurn, $result->nextState->turnNo);
+        $this->assertCount(1, $result->effects);
+        $this->assertInstanceOf(ExecuteShellToolCall::class, $result->effects[0]);
+        $this->assertSame(RunEventTypeEnum::AgentCommandApplied->value, $result->events[0]->type);
+        $this->assertOtherReducersAgree();
+    }
+
+    #[DataProvider('restartModes')]
+    public function testShellCommandRefusedAfterWorkerFailureDuringToolCall(bool $restart): void
+    {
+        [$live, $replayed, $events] = $this->failWorkerDuringToolCall();
+        $state = $restart ? $replayed : $live;
+        $command = new ApplyShellCommand($this->run->runId, $state->turnNo, 'shell-1', 1, 'shell-refused-key', '!ls');
+
+        $result = $this->shellHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Failed, $result->nextState->status);
+        $this->assertEquals($state->messages, $result->nextState->messages);
+        $this->assertSame([], $result->effects);
+        $this->assertSame([], $result->nextState->pendingShellToolCalls);
+        $this->assertCount(1, $result->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $result->events[0]->type);
+        $this->assertSame('shell_command', $result->events[0]->payload['kind']);
+        $this->assertSame(
+            'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+            $result->events[0]->payload['reason'],
+        );
+        $this->assertSame('shell-refused-key', $result->events[0]->payload['idempotency_key']);
+        $this->assertSame('!ls', $result->events[0]->payload['text']);
+
+        $allEvents = [...$events, ...$this->roundTripEvents($result->events)];
+        $replayedAfter = LiveReplayRun::reducer()->replay(RunState::queued($this->run->runId), $allEvents);
+        $this->assertSame(RunStatus::Failed, $replayedAfter->status);
+        $this->assertEquals($state->messages, $replayedAfter->messages);
+        if ($restart) {
+            $this->assertEquals($result->nextState, $replayedAfter);
+        }
+
+        $projector = new RunPresentationProjector(new ReplayAssistantMessageFactory(), new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()), 0, 800);
+        foreach ($allEvents as $event) {
+            $projector->observe($event);
+        }
+        $this->assertSame(RunStatus::Failed, $projector->presentation(0, $allEvents[array_key_last($allEvents)]->seq)->status);
+    }
+
     #[DataProvider('unfinishedToolCallUserMessages')]
     public function testMessageRefusedAfterWorkerFailureDuringToolCall(string $kind, bool $restart): void
     {
@@ -372,6 +441,31 @@ final class LiveReplayStateTest extends TestCase
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $result->events[0]->type);
         $this->assertTrue(array_any($result->postCommitActions, static fn (object $action): bool => $action instanceof DispatchCoordinationMessageDTO));
+    }
+
+    public function testUnclosedBatchOnFailedRunAcceptsShellCommandAsBefore(): void
+    {
+        $state = new RunState(
+            runId: $this->run->runId,
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 5,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'a', 'name' => 'read', 'arguments' => ['path' => 'a']]]]),
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Already behind the open call.']]),
+            ],
+            model: 'test/model',
+        );
+        $command = new ApplyShellCommand($this->run->runId, $state->turnNo, 'shell-1', 1, 'shell-unclosed', '!ls');
+
+        $result = $this->shellHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Running, $result->nextState->status);
+        $this->assertCount(1, $result->effects);
+        $this->assertInstanceOf(ExecuteShellToolCall::class, $result->effects[0]);
+        $this->assertSame(RunEventTypeEnum::AgentCommandApplied->value, $result->events[0]->type);
     }
 
     public function testRejectedMessage(): void
@@ -721,6 +815,20 @@ final class LiveReplayStateTest extends TestCase
         return new ApplyCommandHandler(
             commandStore: $this->run->commands, eventFactory: new EventFactory(), messageNormalizer: new AgentMessageNormalizer(),
             toolBatchCollector: $this->run->batches, logger: new NullLogger(), serializer: AttributeSerializerValidatorTestFactory::serializer(), maxPendingCommands: 10,
+        );
+    }
+
+    private function shellHandler(): ApplyShellCommandHandler
+    {
+        $log = new JsonlRunEventLog(new EventPayloadNormalizer(), new LockFactory(new InMemoryStore()), new FileRunSequenceAllocator(), new EventLogMaxSeqBootstrapReader(), new NullLogger(), presentations: HistoryEventStoreFactory::presentationFactory());
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willReturn(new RunHistorySourceDTO($log, '/nonexistent/events.jsonl'));
+
+        return new ApplyShellCommandHandler(
+            new EventFactory(),
+            new InMemoryEventStore(),
+            AttributeSerializerValidatorTestFactory::serializer(),
+            $sources,
         );
     }
 
