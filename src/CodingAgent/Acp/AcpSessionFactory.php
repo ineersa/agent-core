@@ -90,6 +90,7 @@ final class AcpSessionFactory
             transcripts: $this->transcripts,
             sessionStore: $this->sessionStore,
             logger: $this->logger,
+            modelResolver: $this->modelResolver,
             clientMcpServers: $clientMcpServers,
             isolated: $isolated,
         );

@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Added
+
+- **`hatfield acp` reports how full the context window is.** After each model answer and at the end of
+  `session/load` the client gets the standard `usage_update` with the numbers of the terminal's
+  footer. See [context use](docs/acp.md#context-use).
+
 ## 0.6.0 (2026-12-24)
 
 ### Breaking changes

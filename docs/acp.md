@@ -140,6 +140,24 @@ is not disturbed. A chat page that reloads can show its chat again this way.
 - A session that is still loading is refused with `invalid params`, and one that another process
   has open with an error.
 
+### Context use
+
+The agent tells how full the context window is with the standard `usage_update`: `used` is the number of
+input tokens of the last model answer, and `size` is the context window of the session's model. They are
+the numbers of the terminal's footer. No `cost` is sent.
+
+```json
+{ "sessionUpdate": "usage_update", "used": 48210, "size": 262144 }
+```
+
+- **During a turn:** after each model answer, so several times in a turn with tool calls, and before
+  `session/prompt` is answered. It may come before the first update of a tool call of that answer.
+- **On `session/load`:** once, as the last update of the replay, before the load is answered.
+- **Not sent** when the provider reports no token count or the model has no `context_window`. A client keeps
+  the last value it got.
+- **After a compaction or a model change** the numbers follow with the next model answer.
+- A subagent has a context of its own, which is not reported.
+
 ### Close a session
 
 The agent advertises `sessionCapabilities.close: {}`. `session/close` ends a session and frees its

@@ -18,6 +18,7 @@ use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UsageUpdate;
 use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\ToolCallContent\Content;
 use Ineersa\AcpSdk\Transport\ProcessTransport;
@@ -295,6 +296,17 @@ abstract class AcpProcessTestCase extends ControllerReplayE2eTestCase
     protected static function agentText(array $updates): string
     {
         return implode('', self::agentMessages($updates));
+    }
+
+    /**
+     * The updates without those of the context use. A model answer and its stream come by two routes, so its
+     * context use may be told before the call it announces.
+     *
+     * @return list<SessionUpdate>
+     */
+    protected static function withoutContextUse(array $updates): array
+    {
+        return array_values(array_filter($updates, static fn (SessionUpdate $update): bool => !$update instanceof UsageUpdate));
     }
 
     /** @return list<ToolCallUpdate> */

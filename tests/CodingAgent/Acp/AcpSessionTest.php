@@ -8,6 +8,7 @@ use Amp\CancelledException;
 use Amp\DeferredCancellation;
 use Amp\NullCancellation;
 use Amp\TimeoutCancellation;
+use Doctrine\DBAL\Connection;
 use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
@@ -24,6 +25,7 @@ use Ineersa\CodingAgent\Acp\AcpHistoryReplayer;
 use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -637,11 +639,14 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             'subagent_progress' => ['status' => 'waiting_human', 'agent_run_id' => 126],
         ]);
         $this->subagentProgress($sessionId, 'waiting_human');
+        // Its model answers fill its own context, not the one of the session.
+        $this->subagentReports('124', RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-1', 'usage' => ['input_tokens' => 900]]);
         $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-3'] + self::questionPayload());
         $this->subagentReports('124', RuntimeEventTypeEnum::HumanInputRequested, ['question_id' => 'q-7', 'prompt' => 'And now?'] + self::questionPayload());
 
         $this->assertSame(StopReason::EndTurn, $this->prompt($session, 'Look around'));
 
+        $this->assertNotContains('usage_update', array_map(static fn (array $params): string => $params['update']['sessionUpdate'], $this->transport->sessionUpdates()));
         // The client is asked about the session it knows, told which subagent asks, as the TUI labels the question.
         $this->assertSame('elicitation/create', $this->requests()[0]['method']);
         $form = $this->requests()[0]['params'];
@@ -2314,6 +2319,72 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
     }
 
+    public function testTheContextUseIsToldAfterEachModelAnswerThatReportsItAndBeforeThePromptEnds(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $turn = async(fn (): StopReason => $this->prompt($session, 'Thank it'));
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Thank it']);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-1', 'text' => 'One.', 'usage' => ['input_tokens' => 1200, 'output_tokens' => 30]]);
+        // Neither an answer without a count nor one of zero says how full the context is.
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-2', 'text' => 'Two.']);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-3', 'text' => 'Three.', 'usage' => ['input_tokens' => 0]]);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-4', 'text' => 'Four.', 'usage' => ['input_tokens' => 1500]]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $this->assertSame(StopReason::EndTurn, await([$turn], new TimeoutCancellation(4))[0]);
+        $this->assertSame(
+            ['One.', ['sessionUpdate' => 'usage_update', 'used' => 1200, 'size' => 8192], 'Two.', 'Three.', 'Four.', ['sessionUpdate' => 'usage_update', 'used' => 1500, 'size' => 8192]],
+            array_map(static fn (array $params): string|array => $params['update']['content']['text'] ?? $params['update'], $this->transport->sessionUpdates()),
+        );
+    }
+
+    public function testAContextWindowThatCannotBeReadCostsTheTurnNothingButTheUpdate(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $turn = async(fn (): StopReason => $this->prompt($session, 'Thank it'));
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Thank it']);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-1', 'text' => 'One.', 'usage' => ['input_tokens' => 1200]]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $database = self::getContainer()->get(Connection::class);
+        $database->executeStatement('ALTER TABLE hatfield_session RENAME TO hatfield_session_away');
+        try {
+            $this->assertSame(StopReason::EndTurn, await([$turn], new TimeoutCancellation(4))[0]);
+        } finally {
+            $database->executeStatement('ALTER TABLE hatfield_session_away RENAME TO hatfield_session');
+        }
+
+        $this->assertFalse($session->isFailed());
+        $this->assertSame(['agent_message_chunk'], array_map(static fn (array $params): string => $params['update']['sessionUpdate'], $this->transport->sessionUpdates()));
+        $this->assertContains('acp.session.context_window_unreadable', array_column(array_column($this->logger->records, 'context'), 'event_type'));
+    }
+
+    /** The numbers of the last answer end the replay, whether the session attaches or is open already. */
+    public function testALoadEndsWithTheContextUseOfTheLastModelAnswer(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $this->client->method('attach')->willReturn(new RunHandle($sessionId));
+        $this->recordExchanges($sessionId, [1 => ['input_tokens' => 1200], 2 => ['input_tokens' => 1500]]);
+        $usage = ['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'usage_update', 'used' => 1500, 'size' => 8192]];
+
+        $load = async(static fn () => $session->load(new NullCancellation()));
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 8, 'end_offset' => 340]);
+        await([$load], new TimeoutCancellation(4));
+        $updates = $this->transport->sessionUpdates();
+        $this->assertCount(5, $updates);
+        $this->assertSame($usage, $updates[4]);
+
+        $this->transport->sent = [];
+        $session->replay(new NullCancellation());
+        $this->assertSame($updates, $this->transport->sessionUpdates());
+    }
+
     public function testShutdownRemovesADraftAndStopsTheRuntimeOfASession(): void
     {
         $draftId = $this->store->createSession(draft: true);
@@ -3075,14 +3146,18 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         self::assertError($this->promptError($session, 'Start it'), 'Controller startup timed out.');
     }
 
-    /** Records two exchanges as the history of the session, so that the current history differs from the one at its first turn. */
-    private function recordExchanges(string $sessionId): void
+    /**
+     * Records two exchanges as the history of the session, so that the current history differs from the one at its first turn.
+     *
+     * @param array<int, array<string, int>> $usage What the provider reported for the answer of a turn, by its number
+     */
+    private function recordExchanges(string $sessionId, array $usage = []): void
     {
         $events = [];
         foreach ([1 => ['Read notes.txt', 'The note says hello.'], 2 => ['Thank it', 'Thanked.']] as $turn => [$prompt, $answer]) {
             $events[] = RunEvent::forAppend($sessionId, $turn, 'agent_command_applied', ['kind' => 'follow_up', 'text' => $prompt]);
             $events[] = RunEvent::forAppend($sessionId, $turn, 'turn_advanced', ['turn_no' => $turn]);
-            $events[] = RunEvent::forAppend($sessionId, $turn, 'llm_step_completed', ['step_id' => 'step-'.$turn, 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $answer]]]]);
+            $events[] = RunEvent::forAppend($sessionId, $turn, 'llm_step_completed', ['step_id' => 'step-'.$turn, 'assistant_message' => ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $answer]]]] + (isset($usage[$turn]) ? ['usage' => $usage[$turn]] : []));
             $events[] = RunEvent::forAppend($sessionId, $turn, 'agent_end', ['reason' => 'completed']);
         }
         PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), $events);
@@ -3104,6 +3179,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             transcripts: $this->transcripts,
             sessionStore: $this->store,
             logger: $this->logger,
+            modelResolver: self::getContainer()->get(ModelResolver::class),
             isolated: $isolated,
         );
     }

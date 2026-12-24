@@ -145,7 +145,7 @@ final class SessionTranscriptProviderTest extends IsolatedKernelTestCase
             'position_turn_no' => $turnNo,
             'previous_position_turn_no' => $previousTurnNo,
             'reason' => $reason,
-        ];
+        ] + ('history_select' === $reason ? ['selected_prompt_turn_no' => $turnNo + 1] : []);
 
         return new RunEvent(runId: $this->runId, seq: $seq, turnNo: $turnNo, type: RunEventTypeEnum::HistoryPositionSet->value, payload: $payload);
     }

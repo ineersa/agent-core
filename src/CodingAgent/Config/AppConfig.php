@@ -139,6 +139,12 @@ final class AppConfig
         );
     }
 
+    /** The context window of a model in tokens, or 0 when it is unknown. */
+    public function contextWindow(AiModelReference $model): int
+    {
+        return $this->catalog?->getModel($model)->contextWindow ?? 0;
+    }
+
     /**
      * @param array<string, mixed> $tools
      *

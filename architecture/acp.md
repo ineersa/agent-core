@@ -204,6 +204,7 @@ later sends nothing.
 | `assistant.text_started`, `assistant.text_delta` | `agent_message_chunk` |
 | `assistant.thinking_delta` | `agent_thought_chunk` |
 | `assistant.text_completed`, `assistant.thinking_completed`, `assistant.message_completed` | The part of the text or thinking that was not streamed, as the same chunks |
+| `assistant.message_completed` with a token count | Also `usage_update`, after the text: the `input_tokens` of the answer and the window of the session's current model, as the footer of the terminal has them. A history replay ends with the same update |
 | `assistant.message_failed` | `notice` (error) with the original text |
 | `tool_call.started` | `tool_call`, titled with the tool name or the command or path it acts on |
 | `tool_call.arguments_completed` | `tool_call_update`: the raw input and the final title |

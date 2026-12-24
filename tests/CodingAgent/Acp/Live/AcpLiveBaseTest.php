@@ -16,6 +16,7 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\AgentMessageChunk;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UsageUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpLiveTestCase;
@@ -200,7 +201,7 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $replayed = $client->updatesFor($sessionId);
 
             $this->assertSame(
-                [UserMessageChunk::class, AgentMessageChunk::class, UserMessageChunk::class, AgentMessageChunk::class],
+                [UserMessageChunk::class, AgentMessageChunk::class, UserMessageChunk::class, AgentMessageChunk::class, UsageUpdate::class],
                 array_map(get_class(...), $replayed),
             );
             $this->assertSame($prompts, self::userPrompts($replayed));

@@ -11,9 +11,11 @@ final readonly class SessionTranscriptSnapshotDTO
 {
     /**
      * @param list<TranscriptBlock> $transcriptBlocks
+     * @param int                   $latestInputTokens The tokens in context at the last model answer, as the footer shows them; 0 when unknown
      */
     public function __construct(
         public array $transcriptBlocks,
+        public int $latestInputTokens = 0,
     ) {
     }
 }

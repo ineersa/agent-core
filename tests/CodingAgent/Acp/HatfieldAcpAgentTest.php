@@ -1144,6 +1144,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             transcripts: self::getContainer()->get(SessionTranscriptProvider::class),
             sessionStore: $store,
             logger: new NullLogger(),
+            modelResolver: self::getContainer()->get(ModelResolver::class),
         );
         self::getContainer()->get(AcpSessionRegistry::class)->add($session);
         $agent = $this->agent();

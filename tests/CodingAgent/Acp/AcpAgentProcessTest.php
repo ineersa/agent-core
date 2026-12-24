@@ -16,6 +16,7 @@ use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\HatfieldAcpAgent;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
@@ -95,6 +96,7 @@ final class AcpAgentProcessTest extends IsolatedKernelTestCase
             transcripts: self::getContainer()->get(SessionTranscriptProvider::class),
             sessionStore: $store,
             logger: new NullLogger(),
+            modelResolver: self::getContainer()->get(ModelResolver::class),
         );
     }
 }

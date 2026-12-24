@@ -10,6 +10,7 @@ use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
@@ -95,23 +96,22 @@ final readonly class SessionReplayCoordinator
      *
      * @param int|null $positionTurnNo Turn to read the display at; null reads the current history
      * @param int|null $throughSeq     Last event to read, for a reader that gets the later ones live; null reads all
-     *
-     * @return list<TranscriptBlock>
      */
-    public function transcriptAtPosition(string $runId, ?int $positionTurnNo, ?int $throughSeq = null): array
+    public function transcriptAtPosition(string $runId, ?int $positionTurnNo, ?int $throughSeq = null): SessionTranscriptSnapshotDTO
     {
         $source = $this->eventStore->historySource($runId);
         $cut = $source->log->historyCut($source->path, $runId, $positionTurnNo);
         $sequence = min($cut['sequence'] ?? 0, $throughSeq ?? \PHP_INT_MAX);
         if (null === $cut || $sequence < 1) {
-            return [];
+            return new SessionTranscriptSnapshotDTO([]);
         }
         $projector = new TranscriptProjector($this->eventDispatcher);
-        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $runId, $sequence, $cut['anchor']), null, $sequence) as $event) {
+        $resume = new SessionResumeMetadataProjection();
+        foreach ($this->projectAlongside($projector, $source->log->selectedEvents($source->path, $runId, $sequence, $cut['anchor']), $resume, $sequence) as $event) {
             unset($event);
         }
 
-        return $projector->blocks();
+        return new SessionTranscriptSnapshotDTO($projector->blocks(), $resume->toArray()['usage']['latestInputTokens']);
     }
 
     /**

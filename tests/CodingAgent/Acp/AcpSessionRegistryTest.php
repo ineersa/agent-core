@@ -12,6 +12,7 @@ use Ineersa\CodingAgent\Acp\AcpQuestionMapper;
 use Ineersa\CodingAgent\Acp\AcpSession;
 use Ineersa\CodingAgent\Acp\AcpSessionRegistry;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionTranscriptProvider;
@@ -98,6 +99,7 @@ final class AcpSessionRegistryTest extends IsolatedKernelTestCase
             transcripts: self::getContainer()->get(SessionTranscriptProvider::class),
             sessionStore: self::getContainer()->get(HatfieldSessionStore::class),
             logger: new NullLogger(),
+            modelResolver: self::getContainer()->get(ModelResolver::class),
         );
     }
 }
