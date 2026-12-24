@@ -5,6 +5,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Added
+
+- **An ACP client can set how long the calls to its MCP servers may take.** A server in
+  `mcpServers` takes `"_meta": { "hatfield.timeoutMs": 600000 }`, the `timeoutMs` of
+  `mcp.json`; until now the limit was always 30 seconds. See
+  [ACP agent](docs/acp.md#mcp-servers).
+
 ### Changed
 
 - **A SafeGuard `allow_command_patterns` entry now matches only at the start of a
@@ -14,6 +21,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- A `timeoutMs` above 60 seconds now holds for an HTTP MCP server that sends nothing
+  while a tool runs. Such a call failed after 60 seconds.
 - MCP servers now receive the running Hatfield version instead of a fixed `0.1.0`.
 - `/om-view` now shows the reason when observational memory is unavailable, such as the HTTP status, connection error, or a child-run or worktree restriction.
 - Blank or non-string entries in `tui.theme_paths` now stop startup with an error naming the setting instead of being skipped silently.

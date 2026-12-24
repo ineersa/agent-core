@@ -521,7 +521,7 @@ replaced.
 `HatfieldAcpAgent::clientServersOf()` reads `mcpServers` at
 `session/new` and `session/load` and turns each `McpServer\Stdio` or `McpServer\Http`
 into an array in the shape of a configured server (`clientServerDefinition()`:
-`env` and `headers` as name to value), validated through
+`env` and `headers` as name to value, `_meta["hatfield.timeoutMs"]` as `timeoutMs`), validated through
 `McpConfigLoader::hydrateClientServer()` as a configured one is. That includes the
 refusal of a definition with neither `command` nor `url`, which the files get when
 they are validated. For a stdio server the loader sets the variables of the client
