@@ -75,7 +75,6 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             return $message;
         }
 
-        // Collect all text content and non-text parts.
         $textParts = [];
         $nonTextParts = [];
 
@@ -131,7 +130,6 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
             $message->isError,
         );
 
-        // Apply capping with a structured result.
         $capResult = $this->outputCap->capIfNeeded($combinedText, $runId, $path);
 
         if (null === $capResult) {
@@ -232,8 +230,6 @@ final readonly class OutputCapLlmTransformHook implements TransformContextHookIn
     }
 
     /**
-     * Check whether any notification in the list uses delivery=tool_result_replace.
-     *
      * @param list<mixed>|array<int|string, mixed>|null $notifications
      */
     private function hasDeliveryToolResultReplace(?array $notifications): bool

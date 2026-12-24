@@ -29,17 +29,12 @@ final readonly class ToolCallDecisionDTO
     ) {
     }
 
-    /**
-     * Allow the tool call to proceed.
-     */
     public static function allow(): self
     {
         return new self(kind: ToolCallDecisionKindEnum::Allow);
     }
 
     /**
-     * Block the tool call with a reason.
-     *
      * @param array<string, mixed> $details
      */
     public static function block(string $reason, array $details = []): self

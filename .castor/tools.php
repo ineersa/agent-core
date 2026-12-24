@@ -260,9 +260,6 @@ function cs_check(string $path = ''): void
     }
 }
 
-/**
- * Run static analysis (PHPStan + Deptrac).
- */
 #[AsTask(name: 'analyse', description: 'Run static analysis (PHPStan + Deptrac)')]
 function analyse(): void
 {

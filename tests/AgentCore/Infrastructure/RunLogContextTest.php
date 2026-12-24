@@ -64,7 +64,7 @@ final class RunLogContextTest extends TestCase
     {
         RunLogContext::enter(['run_id' => 'run-1']);
         RunLogContext::leave();
-        RunLogContext::leave(); // extra leave
+        RunLogContext::leave();
         $this->assertSame([], RunLogContext::current());
     }
 
@@ -123,10 +123,8 @@ final class RunLogContextTest extends TestCase
         // Main thread context should be untouched
         $this->assertSame('main-run', RunLogContext::current()['run_id']);
 
-        // Resume the fiber
         $fiber->resume();
 
-        // Main thread context still unchanged
         $this->assertSame('main-run', RunLogContext::current()['run_id']);
 
         RunLogContext::leave();
@@ -153,14 +151,12 @@ final class RunLogContextTest extends TestCase
             RunLogContext::leave();
         });
 
-        // Start both fibers
         $fiber1->start();
         $fiber2->start();
 
         // Main thread has no context
         $this->assertSame([], RunLogContext::current());
 
-        // Resume and finish both
         $fiber1->resume();
         $fiber2->resume();
 

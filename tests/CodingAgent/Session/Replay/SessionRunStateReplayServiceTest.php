@@ -204,7 +204,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'payload' => ['messages' => []],
         ]);
 
-        // Assistant message with tool call
         $this->appendEvent(RunEventTypeEnum::LlmStepCompleted->value, 2, [
             'step_id' => 's1',
             'assistant_message' => [
@@ -217,7 +216,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             ],
         ]);
 
-        // Tool execution start
         $this->appendEvent(RunEventTypeEnum::ToolExecutionStart->value, 3, [
             'tool_call_id' => 'tc-1',
             'tool_name' => 'read',
@@ -225,7 +223,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
 
         $this->appendEvent(RunEventTypeEnum::ToolExecutionEnd->value, 4, $this->toolEndPayload('tc-1', 'read', 'file content'));
 
-        // Batch committed
         $this->appendEvent(RunEventTypeEnum::ToolBatchCommitted->value, 5, [
             'count' => 1,
         ]);
@@ -235,7 +232,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $rebuiltState = $result->rebuiltState;
         $this->assertNotNull($rebuiltState);
         $messages = $rebuiltState->messages;
-        $this->assertCount(2, $messages); // assistant + tool
+        $this->assertCount(2, $messages);
         $this->assertSame('assistant', $messages[0]->role);
         $this->assertSame('tool', $messages[1]->role);
         $this->assertSame([], $rebuiltState->pendingToolCalls);
@@ -492,7 +489,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'payload' => ['messages' => []],
         ]);
 
-        // Waiting human
         $this->appendEvent(RunEventTypeEnum::WaitingHuman->value, 2, [
             'tool_call_id' => 'tc-h',
             'tool_name' => 'ask_user',
@@ -500,7 +496,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'prompt' => 'Proceed?',
         ]);
 
-        // Human response
         $this->appendEvent(RunEventTypeEnum::AgentCommandApplied->value, 3, [
             'kind' => 'human_response',
             'idempotency_key' => 'idem-hr',
@@ -689,7 +684,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
 
     public function testDuplicateSequenceThrowsException(): void
     {
-        // Two events with the same seq number.
         $this->appendEvent(RunEventTypeEnum::RunStarted->value, 1, [
             'step_id' => 's1',
             'payload' => ['messages' => []],
@@ -725,7 +719,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'payload' => ['messages' => []],
         ]);
 
-        // WaitingHuman event followed by continue command.
         $this->appendEvent(RunEventTypeEnum::WaitingHuman->value, 2, [
             'tool_call_id' => 'tc-h',
             'tool_name' => 'ask_user',
@@ -786,7 +779,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             ]],
         ]);
 
-        // Turn 1
         $this->appendEventWithTurn(RunEventTypeEnum::TurnAdvanced->value, 2, 1, [
             'turn_no' => 1,
             'step_id' => 'step-1',
@@ -913,7 +905,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $this->appendEventWithTurn(RunEventTypeEnum::HistoryPositionSet->value, 5, 2, [
             'position_turn_no' => 2, 'reason' => 'continue',
         ]);
-        // Select position turn 1 and create turn 3
         $this->appendEventWithTurn(RunEventTypeEnum::HistoryPositionSet->value, 6, 1, [
             'position_turn_no' => 1, 'reason' => 'history_select',
         ]);
@@ -1161,7 +1152,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'step_id' => 's0',
             'payload' => ['messages' => []],
         ]);
-        // history_position_set must not change RunState.
         $this->appendEventWithTurn(RunEventTypeEnum::HistoryPositionSet->value, 2, 1, [
             'position_turn_no' => 1,
             'reason' => 'continue',
@@ -1252,7 +1242,7 @@ final class SessionRunStateReplayServiceTest extends TestCase
             'reason' => 'stale_result',
             'message' => 'Compaction result arrived too late.',
             'messages_replaced' => false,
-            'step_id' => 'compaction-A', // different from active compaction-B
+            'step_id' => 'compaction-A',
             'trigger' => 'manual',
         ]);
 
@@ -1384,7 +1374,6 @@ final class SessionRunStateReplayServiceTest extends TestCase
         $state = RunState::queued($this->runId);
         $result = $this->service->rebuildIfStale($state, $this->runId);
 
-        // No assistant message must appear in state messages.
         $messages = $result->rebuiltState->messages;
         $this->assertCount(
             0,

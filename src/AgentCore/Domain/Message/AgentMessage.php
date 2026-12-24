@@ -11,8 +11,6 @@ use Symfony\Component\Serializer\Attribute\SerializedName;
 final readonly class AgentMessage
 {
     /**
-     * Initializes the message with role, content, and optional metadata fields.
-     *
      * @param array<int, array<string, mixed>> $content
      * @param array<string, mixed>             $metadata
      */
@@ -32,8 +30,6 @@ final readonly class AgentMessage
     }
 
     /**
-     * Builds a message instance from a serialized payload.
-     *
      * @param array<string, mixed> $payload
      */
     public static function fromPayload(array $payload): ?self
@@ -89,8 +85,6 @@ final readonly class AgentMessage
     }
 
     /**
-     * Converts the message instance into a plain array representation.
-     *
      * @return array<string, mixed>
      */
     public function toArray(): array

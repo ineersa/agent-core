@@ -195,7 +195,6 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $this->assertEquals(new ClaimParentCancellationDTO($parent), $actions[0]->message);
         $this->assertEquals(new DeliverDeferredSubagentBatchLifecycleMessage($lifecycle), $actions[1]);
 
-        // Non-cancelling status does not dispatch
         $hook2 = new DeferredSubagentBatchParentCancelHookSubscriber($repo);
         $actions2 = $hook2->prepareAfterTurnCommit(new AfterTurnCommitHookContext(
             runId: $parent,

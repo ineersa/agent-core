@@ -60,7 +60,6 @@ final class AgentsContextDiscoveryTest extends TestCase
 
     public function testFilenamePrecedenceAgentsMdOverAgentsMdUpper(): void
     {
-        // Create both files in .hatfield/ — AGENTS.md should win.
         file_put_contents($this->tmpDir.'/.hatfield/AGENTS.md', 'lowercase wins');
         file_put_contents($this->tmpDir.'/.hatfield/AGENTS.MD', 'uppercase loses');
 
@@ -103,9 +102,7 @@ final class AgentsContextDiscoveryTest extends TestCase
         $results = $discovery->discover();
 
         $this->assertCount(2, $results);
-        // Global first
         $this->assertStringContainsString('global context', $results[0]['content']);
-        // Project second
         $this->assertStringContainsString('project context', $results[1]['content']);
     }
 
@@ -113,7 +110,6 @@ final class AgentsContextDiscoveryTest extends TestCase
 
     public function testAncestorWalkingNearestFirst(): void
     {
-        // Create nested dirs: tmpDir/parent/child
         mkdir($this->tmpDir.'/parent', 0777, true);
         mkdir($this->tmpDir.'/parent/child', 0777, true);
         mkdir($this->tmpDir.'/parent/.hatfield', 0777, true);
@@ -126,7 +122,6 @@ final class AgentsContextDiscoveryTest extends TestCase
         $results = $discovery->discover();
 
         $this->assertCount(2, $results);
-        // Nearest ancestor first (parent)
         $this->assertStringContainsString('parent context', $results[0]['content']);
         // Farther ancestor second (grandparent/tmpDir root)
         $this->assertStringContainsString('grandparent context', $results[1]['content']);

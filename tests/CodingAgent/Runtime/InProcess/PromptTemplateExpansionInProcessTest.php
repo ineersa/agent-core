@@ -130,7 +130,6 @@ final class PromptTemplateExpansionInProcessTest extends PerMethodIsolatedKernel
 
     private function writeTemplate(string $name, string $content): void
     {
-        // Write to the isolated project dir's .hatfield/prompts/
         $dir = $this->isolatedCwd().'/.hatfield/prompts';
         if (!is_dir($dir)) {
             mkdir($dir, 0o755, true);

@@ -101,9 +101,6 @@ final readonly class HotkeysCommandHandler implements SlashCommandHandler
         return new TranscriptMessage(implode("\n\n", $sections), 'system', 'markdown');
     }
 
-    /**
-     * Format a key identifier for display, e.g. 'ctrl+c' → 'Ctrl+C', 'up' → '↑'.
-     */
     private static function formatKeyDisplay(string $keyId): string
     {
         $parts = explode('+', strtolower(trim($keyId)));

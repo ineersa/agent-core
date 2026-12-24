@@ -51,9 +51,6 @@ final readonly class HistoryReferenceDTO
         return [];
     }
 
-    /**
-     * Predecessor retained turn of $turnNo, or 0 when $turnNo is the first retained turn.
-     */
     public function predecessorTurnNo(int $turnNo): int
     {
         $prev = 0;

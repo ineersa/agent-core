@@ -541,7 +541,6 @@ final class LlmPlatformAdapterTest extends TestCase
         $this->assertInstanceOf(\RuntimeException::class, $originalError);
         $this->assertSame('original-stream-error', $originalError->getMessage());
 
-        // Empty run ids are suppressed: no callback, no log record.
         $reachedCount = \count($observer->reached);
         $recordCount = \count($logger->records);
         $invoke('notifyStreamStart', '', 'step-1', 'provider/model', 'high');
@@ -563,7 +562,6 @@ final class LlmPlatformAdapterTest extends TestCase
         $reflection->getProperty('logger')->setValue($adapter, $logger);
         $method = $reflection->getMethod('extractResponseDiagnostics');
 
-        // Scenario A: every diagnostic stage fails.
         $httpResponse = $this->createStub(ResponseInterface::class);
         $httpResponse->method('getStatusCode')->willThrowException(new \RuntimeException('Status failed: token='.$secret));
         $httpResponse->method('getHeaders')->willThrowException(new \RuntimeException('Headers failed: token='.$secret));

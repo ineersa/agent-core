@@ -241,7 +241,6 @@ final class DurableResultConverterTest extends TestCase
                     'function' => ['arguments' => '{"path":"/tmp"}'],
                 ]]],
             ]]]),
-            // Tool 0: args
             $this->chunk(['choices' => [[
                 'delta' => ['tool_calls' => [[
                     'index' => 0,
@@ -251,7 +250,6 @@ final class DurableResultConverterTest extends TestCase
             $this->chunk(['choices' => [['finish_reason' => 'tool_calls']]]),
         ]));
 
-        // Collect the ToolCallComplete
         $complete = null;
         foreach ($deltas as $delta) {
             if ($delta instanceof ToolCallComplete) {
@@ -264,7 +262,6 @@ final class DurableResultConverterTest extends TestCase
         $toolCalls = $complete->getToolCalls();
         $this->assertCount(2, $toolCalls);
 
-        // Find by ID
         $byId = [];
         foreach ($toolCalls as $tc) {
             $byId[$tc->getId()] = $tc;
@@ -294,7 +291,6 @@ final class DurableResultConverterTest extends TestCase
             $this->chunk(['choices' => [['finish_reason' => 'stop']]]),
         ]));
 
-        // No ToolCallStart or ToolCallComplete should appear for empty-ID starts
         $hasToolCallStart = false;
         $hasToolCallComplete = false;
         foreach ($deltas as $delta) {
@@ -356,7 +352,6 @@ final class DurableResultConverterTest extends TestCase
                     'function' => ['name' => 'bash'],
                 ]]],
             ]]]),
-            // Real tool args
             $this->chunk(['choices' => [[
                 'delta' => ['tool_calls' => [[
                     'index' => 1,
@@ -396,7 +391,6 @@ final class DurableResultConverterTest extends TestCase
                     'function' => ['arguments' => '{"comm'],
                 ]]],
             ]]]),
-            // More arguments
             $this->chunk(['choices' => [[
                 'delta' => ['tool_calls' => [[
                     'index' => 0,
@@ -673,7 +667,6 @@ final class DurableResultConverterTest extends TestCase
     public function toolCallCompleteExcludesEmptyIdAndNameBlocks(): void
     {
         $deltas = $this->collectStream($this->streamResult([
-            // Anonymous block (no ID)
             $this->chunk(['choices' => [[
                 'delta' => ['tool_calls' => [[
                     'index' => 0,
@@ -834,7 +827,6 @@ final class DurableResultConverterTest extends TestCase
             $this->chunk(['choices' => [['finish_reason' => 'tool_calls']]]),
         ]));
 
-        // Extract converted_delta events
         $convDeltas = array_values(array_filter(
             $events,
             static fn (array $e): bool => 'converted_delta' === $e['event'],
@@ -846,7 +838,6 @@ final class DurableResultConverterTest extends TestCase
         // Chunk 2: ToolCallComplete
         $this->assertGreaterThanOrEqual(2, \count($convDeltas), 'Should record converted deltas');
 
-        // Find the ToolCallStart
         $starts = array_values(array_filter(
             $convDeltas,
             static fn (array $e): bool => 'ToolCallStart' === ($e['type'] ?? ''),
@@ -891,7 +882,6 @@ final class DurableResultConverterTest extends TestCase
         $captureDeltas = $this->collectStreamWithConverter($captureConverter, $captureResult);
         $defaultDeltas = $this->collectStreamWithConverter($defaultConverter, $defaultResult);
 
-        // Same number of deltas
         $this->assertCount(\count($defaultDeltas), $captureDeltas);
 
         // Same types and key properties
@@ -900,7 +890,6 @@ final class DurableResultConverterTest extends TestCase
             $this->assertInstanceOf($expected::class, $actual);
         }
 
-        // Capture did fire events
         $this->assertGreaterThan(0, \count($events));
     }
 

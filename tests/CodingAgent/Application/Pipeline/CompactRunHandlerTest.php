@@ -244,7 +244,6 @@ final class CompactRunHandlerTest extends TestCase
         ];
         $state = $this->createRunState($messages);
 
-        // Simulate a ready preparation: summarize first 2 messages, retain last 2.
         $summarize = [$messages[0], $messages[1]];
         $retained = [$messages[2], $messages[3]];
 
@@ -274,7 +273,6 @@ final class CompactRunHandlerTest extends TestCase
             $state,
         );
 
-        // Emits context_compaction_started.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompactionStarted->value, $result->events[0]->type);
@@ -298,7 +296,6 @@ final class CompactRunHandlerTest extends TestCase
         // (not applied immediately) while the async compaction worker runs.
         $this->assertSame(RunStatus::Compacting, $result->nextState->status);
 
-        // Dispatches ExecuteCompactionStep effect.
         $this->assertCount(1, $result->effects);
         $this->assertInstanceOf(ExecuteCompactionStep::class, $result->effects[0]);
 
@@ -405,7 +402,6 @@ final class CompactRunHandlerTest extends TestCase
             $state,
         );
 
-        // Emits context_compaction_failed.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompactionFailed->value, $result->events[0]->type);
@@ -416,7 +412,6 @@ final class CompactRunHandlerTest extends TestCase
         $this->assertSame('key-1', $payload['operation_idempotency_key']);
         $this->assertSame('key-1', $result->nextState->lastAppliedCompactionKey);
 
-        // Messages preserved.
         $this->assertCount(\count($messages), $result->nextState->messages);
         $this->assertNotEmpty($result->nextState->messages);
         $this->assertSame('hi', $result->nextState->messages[0]->content[0]['text'] ?? null);
@@ -543,7 +538,6 @@ final class CompactRunHandlerTest extends TestCase
         // activeStepId NOT set (null means preserve, so unchanged from initial null).
         $this->assertNull($result->nextState->activeStepId);
 
-        // Messages preserved.
         $this->assertCount(\count($messages), $result->nextState->messages);
     }
 
@@ -609,7 +603,6 @@ final class CompactRunHandlerTest extends TestCase
             $state,
         );
 
-        // Two events: started + compacted.
         $this->assertNotNull($result->nextState);
         $this->assertCount(2, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompactionStarted->value, $result->events[0]->type);
@@ -627,13 +620,11 @@ final class CompactRunHandlerTest extends TestCase
         $this->assertSame($replacementText, $compactedPayload['summary_text']);
         $this->assertTrue($compactedPayload['replacement_summary'] ?? false);
 
-        // Messages replaced with compacted list.
         $this->assertSame($compactedMessages, $result->nextState->messages);
 
         // No worker dispatched.
         $this->assertEmpty($result->effects);
 
-        // activeStepId cleared on compacted state.
         $this->assertNull($result->nextState->activeStepId);
     }
 
@@ -943,7 +934,6 @@ final class CompactRunHandlerTest extends TestCase
             $state,
         );
 
-        // Emits context_compaction_failed.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompactionFailed->value, $result->events[0]->type);
@@ -952,7 +942,6 @@ final class CompactRunHandlerTest extends TestCase
         $this->assertSame('too_few_messages', $payload['reason']);
         $this->assertFalse($payload['messages_replaced']);
 
-        // Messages preserved.
         $this->assertCount(\count($messages), $result->nextState->messages);
 
         // Does NOT set activeStepId (no worker was dispatched).
@@ -1036,10 +1025,8 @@ final class CompactRunHandlerTest extends TestCase
                 'Hook cancel must not dispatch ExecuteCompactionStep worker.');
         }
 
-        // activeStepId NOT set.
         $this->assertNull($result->nextState->activeStepId);
 
-        // Messages preserved.
         $this->assertCount(\count($messages), $result->nextState->messages);
 
         // Status remains Running (pre-LLM guard hasn't advanced the turn yet).
@@ -1151,8 +1138,6 @@ final class CompactRunHandlerTest extends TestCase
     }
 
     /**
-     * Creates a fake CompactionServiceInterface that returns a ready preparation.
-     *
      * @param list<AgentMessage> $summarizeMessages Messages to summarize
      * @param list<AgentMessage> $retainedMessages  Messages in retained tail
      */

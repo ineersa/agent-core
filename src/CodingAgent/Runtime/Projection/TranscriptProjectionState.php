@@ -97,9 +97,6 @@ final class TranscriptProjectionState
         $this->markDirty($block->id);
     }
 
-    /**
-     * Look up an existing block by ID.
-     */
     public function getBlock(string $id): ?TranscriptBlock
     {
         return $this->blocks[$id] ?? null;
@@ -300,8 +297,6 @@ final class TranscriptProjectionState
     // ── Shared helpers (called from subscribers via the facade) ────────────
 
     /**
-     * Build the common assistant metadata map from event payload.
-     *
      * @param array<string, mixed> $p
      *
      * @return array<string, mixed>
@@ -330,9 +325,6 @@ final class TranscriptProjectionState
     }
 
     /**
-     * Choose an error block id: prefer the payload block_id, then message_id,
-     * then a generated fallback.
-     *
      * @param array<string, mixed> $p
      */
     public function pickErrorBlockId(array $p, string $messageId): string
@@ -535,9 +527,6 @@ final class TranscriptProjectionState
         return false;
     }
 
-    /**
-     * Finalize all streaming blocks belonging to a given message.
-     */
     public function finalizeMessageBlocks(string $messageId): void
     {
         foreach ($this->blocks as $id => $block) {
@@ -607,8 +596,6 @@ final class TranscriptProjectionState
     }
 
     /**
-     * Convert tool arguments to a compact text representation.
-     *
      * @param array<string, mixed>|list<mixed> $arguments
      */
     public function argumentsToText(array $arguments): string

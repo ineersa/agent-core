@@ -35,8 +35,6 @@ final class PromptTemplateFrontmatterParser
     }
 
     /**
-     * Parse frontmatter and body from raw file content.
-     *
      * @param string $raw      raw file bytes (may contain CRLF or CR)
      * @param string $filePath absolute file path for diagnostics context
      *

@@ -11,8 +11,6 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class ExecuteToolCall extends AbstractAgentBusMessage
 {
     /**
-     * Initializes the tool call execution event with run, turn, step, attempt, and idempotency context.
-     *
      * @param array<string, mixed>      $args
      * @param array<string, mixed>|null $argSchema
      */

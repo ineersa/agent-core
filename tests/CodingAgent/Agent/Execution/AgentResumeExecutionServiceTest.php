@@ -1056,7 +1056,6 @@ final class AgentResumeExecutionServiceTest extends IsolatedKernelTestCase
         $this->assertSame(['child-solo', 'child-mixed'], $followUps);
         $this->assertSame($launched->deferredId, self::getContainer()->get(DeferredSubagentChildRepository::class)->findLatestLifecycleId('child-mixed'));
 
-        // The duplicate stays refused after the winner launched, and redelivery never relaunches.
         $replayed = $this->invokeBatchCall($service, $context, $alias);
         $this->assertInstanceOf(ToolCallException::class, $replayed);
         $this->assertStringContainsString('Duplicate agent_resume', $replayed->getMessage());

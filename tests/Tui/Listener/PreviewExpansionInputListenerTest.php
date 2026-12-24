@@ -497,7 +497,6 @@ line9';
         $this->assertStringNotContainsString('child_line_0', $collapsedAgain);
         $this->assertStringNotContainsString('MAIN_TRANSCRIPT_SHOULD_NOT_RENDER', $collapsedAgain);
 
-        // Live-view ownership and its projected child transcript stay untouched by the toggle.
         $this->assertTrue($state->subagentLiveView->active);
         $this->assertSame($child, $state->subagentLiveView->selected);
         $this->assertSame($childTranscript, $state->subagentLiveView->childTranscript());

@@ -109,7 +109,6 @@ final class AcpLiveTestCaseTest extends TestCase
 
         $report = (new AcpLiveBaseWithoutScenario('helper'))->reportOf($client);
 
-        // 300 characters of it, on one line, then three dots.
         $said = 'I cannot remove the file. ';
         $this->assertStringContainsString("\n    the assistant said: \"".$said.str_repeat('x', 300 - \strlen($said))."...\"\n", $report);
     }
@@ -128,7 +127,6 @@ final class AcpLiveTestCaseTest extends TestCase
         $this->assertSame($failure, $reported->getPrevious());
     }
 
-    /** What an agent reported: a call that was refused, an approval asked for it, and what the assistant said. */
     private static function clientThatReportedACall(): AcpTestClient
     {
         $client = new AcpTestClient();

@@ -17,13 +17,11 @@ final class GrokOAuthConfig
     /** xAI OAuth client ID for the official grok CLI / cli-chat-proxy. */
     public const string CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
 
-    /** xAI OAuth authorization endpoint. */
     public const string AUTHORIZE_URL = 'https://auth.x.ai/oauth2/authorize';
 
     /** xAI OAuth token endpoint. */
     public const string TOKEN_URL = 'https://auth.x.ai/oauth2/token';
 
-    /** OAuth scopes requested for Grok CLI access. */
     public const string SCOPE = 'openid profile email offline_access grok-cli:access api:access';
 
     /** Relative path (under ~/.hatfield/) for the shared auth credentials file. */
@@ -49,9 +47,6 @@ final class GrokOAuthConfig
         return 'bin/console auth:grok';
     }
 
-    /**
-     * Redirect URI for the given port.
-     */
     public static function redirectUriForPort(int $port = self::DEFAULT_PORT): string
     {
         return \sprintf('http://127.0.0.1:%d%s', $port, self::CALLBACK_PATH);

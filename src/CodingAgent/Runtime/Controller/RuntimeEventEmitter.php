@@ -169,7 +169,6 @@ final class RuntimeEventEmitter
         return null !== $this->stdout;
     }
 
-    /** Whether the emitter has been asked to shut down. */
     public function isShuttingDown(): bool
     {
         return $this->shuttingDown;

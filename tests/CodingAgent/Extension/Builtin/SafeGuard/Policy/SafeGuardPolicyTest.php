@@ -8,9 +8,6 @@ use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\Policy\SafeGuardPolicy;
 use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardConfig;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Tests for SafeGuardPolicy DTO construction and defaults.
- */
 final class SafeGuardPolicyTest extends TestCase
 {
     public function testFromConfigCopiesAllFields(): void

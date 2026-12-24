@@ -132,7 +132,6 @@ final class AcpCommandOptionValidationTest extends IsolatedKernelTestCase
         $this->assertSame($arguments, $filter->controllerArgs(), 'The controller of a session would be started with other tool options.');
         $this->assertSame($env, $filter->processEnv(), 'The processes of a session would inherit other tool options.');
 
-        // The process of the agent itself: the tools stay direct.
         $this->assertSame(
             $edit,
             null !== $container->get(ToolRegistry::class)->toolDefinition(EditFileTool::NAME),

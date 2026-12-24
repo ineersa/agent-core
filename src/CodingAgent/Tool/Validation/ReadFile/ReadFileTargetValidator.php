@@ -156,14 +156,12 @@ final class ReadFileTargetValidator extends ConstraintValidator
             return;
         }
 
-        // Reject binary files (containing null bytes)
         if (str_contains($sampleBase, "\0")) {
             $this->violation(\sprintf('Cannot read "%s": file appears to be binary (contains null bytes). Use the view_image tool for image files. Binary code files (.so, .dll, etc.) are not supported by the read tool.', $resolvedPath));
 
             return;
         }
 
-        // Reject non-UTF-8 content
         if (!$this->isSampleValidUtf8($sample)) {
             $this->violation(\sprintf('Cannot read "%s": file contains non-UTF-8 encoded content. Convert the file to UTF-8 encoding first, or use a binary-safe tool.', $resolvedPath));
 

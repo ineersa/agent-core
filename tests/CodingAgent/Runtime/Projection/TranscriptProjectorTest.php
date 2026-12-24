@@ -579,7 +579,6 @@ final class TranscriptProjectorTest extends TestCase
         ]);
 
         $blocks = $this->projector->blocks();
-        // Expect: thinking block, then text block
         $this->assertCount(2, $blocks);
 
         $thinkBlock = $blocks[0];
@@ -843,8 +842,6 @@ final class TranscriptProjectorTest extends TestCase
 
     public function testToolCallArgumentsCompletedEmptyArgsWithoutStartedDoesNotCreateBlock(): void
     {
-        // Direct arguments_completed with empty args (no prior streaming)
-        // must not create a ToolCall block.
         $this->accept('tool_call.arguments_completed', [
             'tool_call_id' => 'tc_never_started', 'tool_name' => 'read',
             'arguments' => [],
@@ -1060,10 +1057,8 @@ final class TranscriptProjectorTest extends TestCase
         // Before TurnStarted, both ToolCall blocks still exist.
         $this->assertCount(3, $this->projector->blocks());
 
-        // TurnStarted triggers orphan cleanup.
         $this->accept('turn.started', ['turn_no' => 2]);
 
-        // Only the executed ToolCall and its ToolResult remain.
         $blocks = $this->projector->blocks();
         $this->assertCount(2, $blocks,
             'Orphaned ToolCall block without matching ToolResult must be removed');
@@ -1089,7 +1084,6 @@ final class TranscriptProjectorTest extends TestCase
             'arguments' => ['path' => '/tmp/x'],
         ]);
 
-        // Both executed.
         $this->accept('tool_execution.started', [
             'tool_call_id' => 'tc_1', 'tool_name' => 'bash',
         ]);
@@ -1180,13 +1174,11 @@ final class TranscriptProjectorTest extends TestCase
             'tool_call_id' => 'tc_bash', 'tool_name' => 'bash',
         ]);
 
-        // Only bash was completed by the LLM.
         $this->accept('tool_call.arguments_completed', [
             'tool_call_id' => 'tc_bash', 'tool_name' => 'bash',
             'arguments' => ['command' => 'ls -la'],
         ]);
 
-        // Before execution starts, both blocks exist (read is still streaming).
         $this->assertCount(2, $this->projector->blocks());
         $blocks = $this->projector->blocks();
         $this->assertSame('tool_call_tc_read', $blocks[0]->id);
@@ -1381,7 +1373,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(42, $block->meta['duration_ms']);
     }
 
-    /** The refusal of a hook is stored with the result it answers; the result of a call that ran stores no mark. */
     public function testTheRefusalOfAHookIsStoredWithTheResultItAnswers(): void
     {
         $this->accept('tool_execution.completed', [
@@ -1773,7 +1764,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertTrue($this->projector->blocks()[0]->streaming);
         $this->assertTrue($this->projector->blocks()[1]->streaming);
 
-        // Cancel turn on run_1 only
         $this->accept('turn.cancelled', ['reason' => 'user_cancelled'], self::RUN_ID);
 
         $blocks = $this->projector->blocks();
@@ -2003,7 +1993,6 @@ final class TranscriptProjectorTest extends TestCase
         }
         $first = $this->projector->blocks();
 
-        // Reset and replay
         $this->projector->reset();
         foreach ($types as $e) {
             $this->projector->accept($this->event($e['type'], $e['payload']));
@@ -2040,7 +2029,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertCount(2, $blocks);
 
         $cancelBlock = $blocks[1];
-        // ID should contain the seq number
         $this->assertStringContainsString((string) $cancelBlock->seq, $cancelBlock->id,
             'Cancelled block ID suffix must match its own seq number');
     }
@@ -2096,7 +2084,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->accept('run.completed', ['reason' => 'completed']);
 
         $blocks = $this->projector->blocks();
-        // Only the user message block; run.completed creates none.
         $this->assertCount(1, $blocks);
         $this->assertSame(TranscriptBlockKindEnum::UserMessage, $blocks[0]->kind);
     }
@@ -2164,7 +2151,6 @@ final class TranscriptProjectorTest extends TestCase
 
     public function testModelNotificationWithToolResultReplaceCompactsToolResult(): void
     {
-        // Set up a ToolResult block via tool_execution.completed.
         $this->accept('tool_execution.completed', [
             'tool_call_id' => 'call-compact',
             'tool_name' => 'read',
@@ -2178,8 +2164,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(TranscriptBlockKindEnum::ToolResult, $blocks[0]->kind);
         $this->assertSame('Full raw output that should be replaced by the notification', $blocks[0]->text);
 
-        // Now emit a model_notification with delivery=tool_result_replace
-        // targeting the same tool_call_id.
         $this->accept('model.notification', [
             'id' => 'notif-compact-1',
             'source' => 'output_cap',
@@ -2191,7 +2175,6 @@ final class TranscriptProjectorTest extends TestCase
             'tool_name' => 'read',
         ]);
 
-        // Two blocks: the System notification and the compacted ToolResult.
         $blocks = $this->projector->blocks();
         $this->assertCount(2, $blocks);
 
@@ -2219,7 +2202,6 @@ final class TranscriptProjectorTest extends TestCase
             'result' => 'Normal shell output that should remain visible',
         ]);
 
-        // Emit a model_notification WITHOUT delivery=tool_result_replace.
         $this->accept('model.notification', [
             'id' => 'notif-info',
             'source' => 'extension',
@@ -2230,7 +2212,6 @@ final class TranscriptProjectorTest extends TestCase
             'tool_call_id' => 'call-nocompact',
         ]);
 
-        // Two blocks: ToolResult unchanged + System notification.
         $blocks = $this->projector->blocks();
         $this->assertCount(2, $blocks);
 
@@ -2238,7 +2219,6 @@ final class TranscriptProjectorTest extends TestCase
         $this->assertSame(TranscriptBlockKindEnum::ToolResult, $blocks[0]->kind);
         $this->assertSame('Normal shell output that should remain visible', $blocks[0]->text);
 
-        // System notification must be present.
         $this->assertSame(TranscriptBlockKindEnum::System, $blocks[1]->kind);
         $this->assertSame('Free-standing informational nudge', $blocks[1]->text);
     }

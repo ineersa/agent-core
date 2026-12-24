@@ -46,7 +46,6 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testDiscoversSkillFromHatfieldDir(): void
     {
-        // Create skills/castor/SKILL.md under cwd's .hatfield/
         $skillDir = $this->tmpDir.'/.hatfield/skills/castor';
         mkdir($skillDir, 0777, true);
         file_put_contents($skillDir.'/SKILL.md', "---\nname: castor\ndescription: Runs Castor tasks\n---\n\n# Castor skill content");
@@ -77,7 +76,6 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testHatfieldTakesPrecedence(): void
     {
-        // Same skill name in both .hatfield and .agents
         mkdir($this->tmpDir.'/.hatfield/skills/myskill', 0777, true);
         file_put_contents($this->tmpDir.'/.hatfield/skills/myskill/SKILL.md', "---\nname: myskill\ndescription: From hatfield\n---\n\nHatfield body");
 
@@ -124,7 +122,6 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testAdditionalPathsOverrideAutoDiscovery(): void
     {
-        // Create same-named skill in auto-discovery path
         mkdir($this->tmpDir.'/.hatfield/skills/myskill', 0777, true);
         file_put_contents($this->tmpDir.'/.hatfield/skills/myskill/SKILL.md', "---\nname: myskill\ndescription: Auto-discovered\n---");
 
@@ -150,11 +147,9 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testNoSkillsDisablesAutoDiscovery(): void
     {
-        // Create skill in auto-discovery path
         mkdir($this->tmpDir.'/.hatfield/skills/myskill', 0777, true);
         file_put_contents($this->tmpDir.'/.hatfield/skills/myskill/SKILL.md', "---\nname: myskill\ndescription: Auto skill\n---");
 
-        // Create skill in additional path
         $additionalDir = $this->tmpDir.'/extra-skills';
         mkdir($additionalDir.'/myskill', 0777, true);
         file_put_contents($additionalDir.'/myskill/SKILL.md', "---\nname: myskill\ndescription: Additional skill\n---");
@@ -168,7 +163,6 @@ final class SkillDiscoveryTest extends TestCase
 
         $skills = $discovery->discover();
 
-        // With noSkills=true, only the additional path skill is found
         $this->assertCount(1, $skills);
         $this->assertSame('myskill', $skills[0]->name);
         $this->assertStringContainsString('extra-skills', $skills[0]->skillDirectory);
@@ -176,7 +170,6 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testRecursionStopsAtSkillRoot(): void
     {
-        // Create a nested structure where SKILL.md exists at one level
         mkdir($this->tmpDir.'/.hatfield/skills/myskill/deep', 0777, true);
         file_put_contents($this->tmpDir.'/.hatfield/skills/myskill/SKILL.md', "---\nname: myskill\ndescription: Root skill\n---\nBody");
         // This deeper SKILL.md should NOT be discovered (recursion stops at myskill/)
@@ -186,14 +179,12 @@ final class SkillDiscoveryTest extends TestCase
 
         $skills = $discovery->discover();
 
-        // Only the root-level skill should be found
         $this->assertCount(1, $skills);
         $this->assertSame('myskill', $skills[0]->name);
     }
 
     public function testDirectoryContainingSkillMd(): void
     {
-        // Additional path points directly to a skill root
         $skillDir = $this->tmpDir.'/direct-skill';
         mkdir($skillDir, 0777, true);
         file_put_contents($skillDir.'/SKILL.md', "---\nname: direct\ndescription: Direct skill\n---\nBody");
@@ -220,7 +211,6 @@ final class SkillDiscoveryTest extends TestCase
         $discovery = $this->createDiscovery(cwd: $this->tmpDir);
         $skills = $discovery->discover();
 
-        // Skill is still discovered (has a name), but description is empty
         $this->assertCount(1, $skills);
         $this->assertSame('nodesc', $skills[0]->name);
         $this->assertSame('', $skills[0]->description);
@@ -378,7 +368,6 @@ final class SkillDiscoveryTest extends TestCase
 
     public function testDiscoversFromHomeHatfieldSkills(): void
     {
-        // Create a skill in a dedicated home directory
         $homeDir = $this->tmpDir.'/home';
         mkdir($homeDir.'/.hatfield/skills/homeskill', 0777, true);
         file_put_contents($homeDir.'/.hatfield/skills/homeskill/SKILL.md', "---\nname: homeskill\ndescription: Home skill\n---\n\nHome body");

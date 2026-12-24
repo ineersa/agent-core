@@ -9,8 +9,6 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 final readonly class StartRunInput
 {
     /**
-     * Initializes the run input with messages, optional run ID, and metadata.
-     *
      * @param list<AgentMessage> $messages
      */
     public function __construct(

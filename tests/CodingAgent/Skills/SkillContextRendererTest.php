@@ -9,8 +9,6 @@ use Ineersa\CodingAgent\Skills\SkillDefinition;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Tests for SkillContextRenderer.
- *
  * @group skills
  */
 final class SkillContextRendererTest extends TestCase
@@ -75,7 +73,6 @@ final class SkillContextRendererTest extends TestCase
 
         $this->assertStringContainsString('<name>castor</name>', $output);
         $this->assertStringContainsString('<name>grill-me</name>', $output);
-        // Both skills should appear
         $this->assertSame(2, substr_count($output, '<skill>'));
     }
 

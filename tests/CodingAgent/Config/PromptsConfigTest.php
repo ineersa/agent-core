@@ -80,13 +80,11 @@ final class PromptsConfigTest extends TestCase
             $cwd = $tmpDir.'/project';
             mkdir($cwd, 0755, true);
 
-            // Create home dir with prompts path using tilde.
             $homeDir = $tmpDir.'/home';
             mkdir($homeDir, 0755, true);
             mkdir($homeDir.'/.hatfield', 0755, true);
             file_put_contents($homeDir.'/.hatfield/settings.yaml', "prompts:\n  - '~/my-prompts'\n");
 
-            // Defaults file with empty prompts.
             $defaultsDir = $tmpDir.'/defaults';
             mkdir($defaultsDir, 0755, true);
             file_put_contents($defaultsDir.'/hatfield.defaults.yaml', "prompts: []\n");
@@ -115,7 +113,6 @@ final class PromptsConfigTest extends TestCase
             $cwd = $tmpDir.'/project';
             mkdir($cwd, 0755, true);
 
-            // Home settings with one prompt path.
             $homeDir = $tmpDir.'/home';
             mkdir($homeDir, 0755, true);
             mkdir($homeDir.'/.hatfield', 0755, true);

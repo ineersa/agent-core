@@ -272,8 +272,6 @@ final class ExecutionWorkerTest extends TestCase
             {
                 unset($request);
 
-                // Empty response: no assistant message, no deltas,
-                // no stop reason, no error.
                 return new PlatformInvocationResult(
                     assistantMessage: null,
                     receivedStreamDeltas: false,
@@ -298,8 +296,6 @@ final class ExecutionWorkerTest extends TestCase
             toolsRef: 'toolset:run:run-empty-metrics-1:turn:3',
         ));
 
-        // Logger: should emit llm.request.failed with error_type=empty_response,
-        // NOT llm.request.completed.
         $failedLogs = array_values(array_filter(
             $testLogger->records,
             static fn (array $record): bool => 'llm.request.failed' === $record['message']
@@ -328,8 +324,6 @@ final class ExecutionWorkerTest extends TestCase
             {
                 unset($request);
 
-                // Empty response: no assistant message, no deltas,
-                // no stop reason, no error.
                 return new PlatformInvocationResult(
                     assistantMessage: null,
                     receivedStreamDeltas: false,

@@ -140,8 +140,6 @@ final class TuiSessionCompositionTest extends TestCase
         $this->assertNotSame($scope1->childPoller, $scope2->childPoller);
         $this->assertNotSame($scope1->parentEventApplier, $scope2->parentEventApplier);
 
-        // Handler maps are independent: a handler bound in scope 1 does not
-        // resolve in scope 2.
         $scope1->commandRegistry->bind('clear', new FixedMessageTestHandler('scope-one'));
         $this->assertSame(
             'scope-one',
@@ -152,7 +150,6 @@ final class TuiSessionCompositionTest extends TestCase
             $scope2->commandRegistry->execute(new SlashCommand('clear', '', '/clear'))
         );
 
-        // Question state is independent.
         $scope1->questionCoordinator->enqueue(new QuestionRequest(
             requestId: 'q1',
             kind: QuestionKind::Text,

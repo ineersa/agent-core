@@ -14,9 +14,6 @@ use Ineersa\CodingAgent\Repository\RunRelationshipReaderInterface;
  */
 final readonly class AgentDepthGuard
 {
-    /**
-     * Returns null when launch is allowed, or an error message when blocked.
-     */
     public function checkLaunchAllowed(): ?string
     {
         return $this->agentsGloballyDisabled()

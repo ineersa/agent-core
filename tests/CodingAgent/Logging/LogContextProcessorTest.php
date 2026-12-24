@@ -37,7 +37,6 @@ final class LogContextProcessorTest extends TestCase
 
         $result = ($this->processor)($record);
 
-        // Ambient context fields (run_id, component) should NOT appear.
         $this->assertArrayNotHasKey('run_id', $result->extra);
         $this->assertArrayNotHasKey('component', $result->extra);
 
@@ -186,7 +185,6 @@ final class LogContextProcessorTest extends TestCase
 
     public function testDoesNotInjectAmbientFieldWhenCallSiteContextHasSameKey(): void
     {
-        // Ambient context has event_type='started' and component='runtime'
         RunLogContext::enter(['event_type' => 'started', 'component' => 'runtime']);
 
         // But log call explicitly provides event_type='completed' in context
@@ -214,10 +212,8 @@ final class LogContextProcessorTest extends TestCase
 
     public function testComponentConflictBetweenAmbientAndCallSiteContext(): void
     {
-        // Ambient scope has component='llm'
         RunLogContext::enter(['component' => 'llm', 'event_type' => 'llm.request.started']);
 
-        // Log call provides component='storage' in context
         $record = new LogRecord(
             datetime: new \DateTimeImmutable(),
             channel: 'test',
@@ -256,7 +252,6 @@ final class LogContextProcessorTest extends TestCase
 
         // run_id is null so should not be injected
         $this->assertArrayNotHasKey('run_id', $result->extra);
-        // empty string key should be skipped
         $this->assertArrayNotHasKey('', $result->extra);
         // component is valid and should be injected
         $this->assertSame('runtime', $result->extra['component']);

@@ -12,9 +12,6 @@ use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionKindEnum;
 use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Tests for SafeGuardExtension — verifies registration and wiring.
- */
 final class SafeGuardExtensionTest extends TestCase
 {
     public function testRegisterCreatesHookAndCallsRegisterToolCallHook(): void

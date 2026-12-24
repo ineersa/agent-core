@@ -19,8 +19,6 @@ final class ProviderErrorFormatter
     private const int MAX_MESSAGE = 500;
 
     /**
-     * Decode a JSON body and return its structured "error" object.
-     *
      * @return array<string, mixed> empty when the body is not JSON or has no error object
      */
     public static function decodeError(string $body): array
@@ -40,10 +38,6 @@ final class ProviderErrorFormatter
     }
 
     /**
-     * Format only the structured code/type/param fields as "[code/type/param]".
-     *
-     * Returns an empty string when none of the fields are present.
-     *
      * @param array<string, mixed> $error
      */
     public static function formatFields(array $error): string

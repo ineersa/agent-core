@@ -75,7 +75,6 @@ final class ImageAttachmentProcessor
             return self::original($filePath, $mediaType, $width, $height, $fileSize);
         }
 
-        // Try processing with available library
         if (\extension_loaded('imagick')) {
             return $this->processWithImagick($filePath, $mediaType, $width, $height, $fileSize);
         }
@@ -265,7 +264,6 @@ final class ImageAttachmentProcessor
             return self::original($filePath, $mediaType, $width, $height, $fileSize);
         }
 
-        // Apply EXIF orientation for JPEG
         if ('image/jpeg' === $mediaType && \function_exists('exif_read_data')) {
             $gd = $this->applyExifOrientationWithGd($gd, $filePath);
             if (null === $gd) {
@@ -383,8 +381,6 @@ final class ImageAttachmentProcessor
     }
 
     /**
-     * Encode a GD image to a binary string.
-     *
      * @return non-empty-string|null Binary image data, or null on failure
      */
     private function gdEncode(\GdImage $gd, string $format, ?int $quality = null): ?string
@@ -438,9 +434,6 @@ final class ImageAttachmentProcessor
         return false !== $ok && \is_string($data) && '' !== $data ? $data : null;
     }
 
-    /**
-     * Load a GD image from file.
-     */
     private function loadGdImage(string $filePath, string $mediaType): ?\GdImage
     {
         return match ($mediaType) {
@@ -541,7 +534,6 @@ final class ImageAttachmentProcessor
         $startQuality = $this->config->jpegQuality;
         $minQuality = $this->config->jpegMinQuality;
 
-        // Build quality steps: start, start-10, start-25, start-40
         $qualitySteps = [];
         foreach ([0, -10, -25, -40] as $step) {
             $q = $startQuality + $step;
@@ -555,17 +547,14 @@ final class ImageAttachmentProcessor
             $qualitySteps[] = $minQuality;
         }
 
-        // Deduplicate and sort descending
         $qualitySteps = array_unique($qualitySteps);
         rsort($qualitySteps);
 
-        // Build JPEG candidates from quality steps
         $jpegCandidates = [];
         foreach ($qualitySteps as $q) {
             $jpegCandidates[] = ['format' => 'jpeg', 'quality' => $q];
         }
 
-        // Build WebP candidates from quality steps
         $webpCandidates = [];
         foreach ($qualitySteps as $q) {
             $webpCandidates[] = ['format' => 'webp', 'quality' => $q];
@@ -592,18 +581,12 @@ final class ImageAttachmentProcessor
 
     // ─── Helpers ───
 
-    /**
-     * Check if an Imagick image is animated (has > 1 frame).
-     */
     private function isAnimated(\Imagick $imagick): bool
     {
         return $imagick->getNumberImages() > 1;
     }
 
     /**
-     * Scale dimensions to fit within the configured maxDimension bounding box,
-     * preserving aspect ratio.
-     *
      * @return array{int, int} [newWidth, newHeight]
      */
     private function scaleToFit(int $width, int $height): array
@@ -697,8 +680,6 @@ final class ImageAttachmentProcessor
     }
 
     /**
-     * Build an "original" metadata response (no processing applied).
-     *
      * @return array{path: string, media_type: string, width: int, height: int, bytes: int, processed: bool, exceeds_encoded_limit?: bool, warning?: string}
      */
     private static function original(string $path, string $mediaType, int $width, int $height, int $bytes, bool $exceedsEncodedLimit = false, ?string $warning = null): array

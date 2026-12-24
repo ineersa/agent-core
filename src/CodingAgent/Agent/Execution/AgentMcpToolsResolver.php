@@ -86,7 +86,6 @@ final readonly class AgentMcpToolsResolver
         }
 
         $policyMode = $this->policyModeFromSelectors($selectors);
-        // An explicit list starts empty unless it opts into globals, even alongside specific selectors.
         $mcpTools = 'none' !== $policyMode && \in_array('mcp:*', $selectors, true) ? $globalExposed : [];
         if ('specific' === $policyMode) {
             $specificSelectors = array_values(array_diff($selectors, ['mcp:*']));
@@ -126,7 +125,6 @@ final readonly class AgentMcpToolsResolver
         foreach ($selectors as $selector) {
             $value = substr($selector, \strlen(self::MCP_SELECTOR_PREFIX));
 
-            // Prefix wildcard: exactly one star, and it must be terminal (`mcp:<prefix*>`).
             if (str_ends_with($value, '*') && 1 === substr_count($value, '*')) {
                 $prefix = substr($value, 0, -1);
                 foreach ($allExposed as $name) {

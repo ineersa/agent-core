@@ -390,9 +390,6 @@ final readonly class SafeGuardToolCallHook implements ToolCallHookInterface, App
         };
     }
 
-    /**
-     * Create a block DTO from a SafeGuard decision.
-     */
     private function block(Policy\SafeGuardDecision $decision): ToolCallDecisionDTO
     {
         return ToolCallDecisionDTO::block(

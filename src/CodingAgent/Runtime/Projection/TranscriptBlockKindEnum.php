@@ -19,7 +19,6 @@ enum TranscriptBlockKindEnum: string
     /** A completed assistant message (final text). */
     case AssistantMessage = 'assistant_message';
 
-    /** An assistant thinking/reasoning block. */
     case AssistantThinking = 'assistant_thinking';
 
     /** A tool call (arguments, in-progress or completed). */
@@ -28,16 +27,13 @@ enum TranscriptBlockKindEnum: string
     /** A tool execution result or error. */
     case ToolResult = 'tool_result';
 
-    /** A progress/status indicator. */
     case Progress = 'progress';
 
     /** A question or approval requiring human input (AgentCore HITL). */
     case Question = 'question';
 
-    /** A cancelled operation marker. */
     case Cancelled = 'cancelled';
 
-    /** An error block. */
     case Error = 'error';
 
     /** A system message or notification. */

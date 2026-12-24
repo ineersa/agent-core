@@ -39,13 +39,10 @@ namespace Ineersa\CodingAgent\PromptTemplate;
 final class PromptTemplateSubstitutor
 {
     /**
-     * Substitute placeholders in the template content with argument values.
-     *
      * @param list<string> $args
      */
     public function substitute(string $content, array $args): string
     {
-        // 1. Positional placeholders $1, $2, ...
         $content = preg_replace_callback('/\$(\d+)/', static function (array $m) use ($args): string {
             $idx = ((int) $m[1]) - 1;
             if ($idx < 0 || $idx >= \count($args)) {
@@ -55,7 +52,6 @@ final class PromptTemplateSubstitutor
             return $args[$idx];
         }, $content);
 
-        // 2. Slices ${@:N} and ${@:N:L}
         $content = preg_replace_callback(
             '/\$\{@:(\d+)(?::(\d+))?\}/',
             static function (array $m) use ($args): string {

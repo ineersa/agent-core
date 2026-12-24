@@ -20,11 +20,6 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 final class ModelNotificationCodec
 {
     /**
-     * Decode `model_notifications` from a details boundary array.
-     *
-     * Accepts any value; non-array details, missing keys, and empty lists
-     * yield no notifications.
-     *
      * @return list<ModelNotificationDTO>
      */
     public static function denormalizeFromDetails(DenormalizerInterface $denormalizer, mixed $details): array
@@ -41,8 +36,6 @@ final class ModelNotificationCodec
     }
 
     /**
-     * Collect model_notification RunEvent specs from typed notifications.
-     *
      * @param list<ModelNotificationDTO> $notifications
      *
      * @return list<array{type: string, payload: array<string, mixed>}>

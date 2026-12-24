@@ -147,7 +147,6 @@ final class FileMentionIndexReader
 
         $this->entries = $entries;
 
-        // Build lookup structures
         $this->pathsLower = [];
         $this->basenamesLower = [];
 

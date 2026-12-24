@@ -234,10 +234,6 @@ class ModelCommandHandlerTest extends TestCase
         $this->assertSame('muted', $result->style);
     }
 
-    // ──────────────────────────────────────────────
-    //  Aliases
-    // ──────────────────────────────────────────────
-
     #[Test]
     public function testModelAliasMWorks(): void
     {
@@ -258,16 +254,11 @@ class ModelCommandHandlerTest extends TestCase
         $this->assertInstanceOf(NoOp::class, $result);
     }
 
-    // ──────────────────────────────────────────────
-    //  Immediate favourite visibility after toggle
-    // ──────────────────────────────────────────────
-
     #[Test]
     public function testFavouritesListReflectsToggleImmediately(): void
     {
         $handler = $this->makeFavHandler();
 
-        // Toggle a favourite
         $handler->handle($this->slash('model-favourites', 'zai/glm-5.1'));
 
         // No-arg /model-favourites opens the picker whose items reflect the toggle.

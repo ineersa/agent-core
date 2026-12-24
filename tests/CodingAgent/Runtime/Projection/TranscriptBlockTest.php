@@ -160,11 +160,9 @@ final class TranscriptBlockTest extends TestCase
 
         $updated = $original->with(text: 'Hello');
 
-        // Original is unchanged
         $this->assertSame('', $original->text);
         $this->assertTrue($original->streaming);
 
-        // New block has updated text
         $this->assertSame('Hello', $updated->text);
         $this->assertSame('s2', $updated->id);
         $this->assertSame($original->kind, $updated->kind);

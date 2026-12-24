@@ -36,7 +36,7 @@ final class NoSilentCatchRuleTest extends RuleTestCase
     public function testReportsOnlyUnhandledCatches(): void
     {
         $this->analyse([__DIR__.'/../Fixtures/PHPStan/SilentCatch/SilentCatchFixture.php'], [
-            [self::MESSAGE, 138], // empty
+            [self::MESSAGE, 138],
             [self::MESSAGE, 146], // bare null
             [self::MESSAGE, 157], // bare false
             [self::MESSAGE, 169], // empty array

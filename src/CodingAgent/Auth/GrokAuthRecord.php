@@ -26,8 +26,6 @@ final readonly class GrokAuthRecord
     }
 
     /**
-     * Whether the access token is expired (or within 60s of expiry).
-     *
      * @param int $bufferSeconds Grace period before actual expiry
      */
     public function isExpired(int $bufferSeconds = 60): bool

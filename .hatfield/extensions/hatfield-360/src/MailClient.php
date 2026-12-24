@@ -100,8 +100,6 @@ final class MailClient
     }
 
     /**
-     * Sends one request on its own send-only connection and returns the reply.
-     *
      * @param array<string, mixed> $body
      */
     public function request(array $body, ?ToolCancellationTokenInterface $cancellation = null): MailFrameDTO

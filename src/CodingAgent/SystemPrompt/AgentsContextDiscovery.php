@@ -175,11 +175,6 @@ final readonly class AgentsContextDiscovery
         return false !== $real ? $real : $path;
     }
 
-    /**
-     * Read file contents, returning null on failure.
-     *
-     * Logs a warning via the injected PSR-3 logger when available.
-     */
     private function readFile(string $path): ?string
     {
         $content = file_get_contents($path);
@@ -195,9 +190,6 @@ final readonly class AgentsContextDiscovery
         return $content;
     }
 
-    /**
-     * Resolve CWD from AppConfig, throwing if not configured.
-     */
     private function resolveCwd(): string
     {
         if ('' === $this->appConfig->cwd) {

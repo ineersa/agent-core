@@ -869,9 +869,6 @@ final class HatfieldSessionStore
         return $path;
     }
 
-    /**
-     * Get the full path to a session directory.
-     */
     private function getSessionDir(string $sessionId): string
     {
         return $this->getSessionsDir().'/'.$sessionId;

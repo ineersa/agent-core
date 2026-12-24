@@ -21,8 +21,6 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 final class ActivityStateMachine
 {
     /**
-     * Compute the next activity state based on the runtime event type.
-     *
      * @param RunActivityStateEnum $current Current activity state
      * @param RuntimeEvent         $event   Incoming runtime event
      *
@@ -73,7 +71,6 @@ final class ActivityStateMachine
                 RuntimeEventTypeEnum::ToolExecutionCancelled->value,
                 RuntimeEventTypeEnum::ToolExecutionFailed->value,
                 RuntimeEventTypeEnum::ToolExecutionCompleted->value => RunActivityStateEnum::Cancelled,
-                // Terminal events: cancel completes or run fails
                 RuntimeEventTypeEnum::RunCancelled->value,
                 RuntimeEventTypeEnum::TurnCancelled->value => RunActivityStateEnum::Cancelled,
                 RuntimeEventTypeEnum::RunCompleted->value => RunActivityStateEnum::Completed,

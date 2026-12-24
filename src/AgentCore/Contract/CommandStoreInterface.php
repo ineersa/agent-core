@@ -18,8 +18,6 @@ interface CommandStoreInterface
     public function has(string $runId, string $idempotencyKey): bool;
 
     /**
-     * Retrieves all pending commands for a specific run ID.
-     *
      * @return list<PendingCommand>
      */
     public function pending(string $runId): array;

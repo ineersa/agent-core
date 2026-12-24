@@ -36,7 +36,6 @@ final class PathResolver
      */
     public static function resolve(string $path, ?string $cwd = null): string
     {
-        // Reject null bytes in both inputs
         if (str_contains($path, "\0")) {
             throw new \InvalidArgumentException('Path must not contain null bytes.');
         }
@@ -56,7 +55,6 @@ final class PathResolver
             throw new \InvalidArgumentException('Working directory must not contain null bytes.');
         }
 
-        // cwd must be absolute when provided
         if ('/' !== $cwd[0]) {
             throw new \InvalidArgumentException(\sprintf('Working directory must be absolute, got "%s".', $cwd));
         }
@@ -65,16 +63,13 @@ final class PathResolver
             return self::normalize($cwd);
         }
 
-        // Expand leading ~ to the home directory.
         if ('~' === $path[0]) {
             $home = self::getHomeDirectory();
 
-            // Bare ~ → home, normalized
             if ('~' === $path) {
                 return self::normalize($home);
             }
 
-            // ~/... → home + rest
             if ('/' === $path[1]) {
                 return self::normalize($home.'/'.substr($path, 2));
             }
@@ -82,7 +77,6 @@ final class PathResolver
             // Reject ~user syntax (letter/digit after ~), but allow
             // tilde-starting filenames like ~~ or ~.foo as relative paths.
             if ('/' !== $path[1]) {
-                // Check only the first path segment after ~ (up to / or EOS)
                 $segment = str_contains($path, '/')
                     ? substr($path, 1, strpos($path, '/') - 1)
                     : substr($path, 1);
@@ -97,7 +91,6 @@ final class PathResolver
             // relative-path name, not tilde expansion — fall through.
         }
 
-        // Prepend cwd for relative paths.
         if (!self::isAbsolute($path)) {
             $path = $cwd.'/'.$path;
         }
@@ -139,7 +132,6 @@ final class PathResolver
 
         $result = $prefix.implode('/', $resolved);
 
-        // Empty result after normalization → root for absolute, "." for relative.
         if ('' === $result) {
             return '' !== $prefix ? '/' : '.';
         }
@@ -158,12 +150,10 @@ final class PathResolver
      */
     private static function isAbsolute(string $path): bool
     {
-        // Unix absolute: starts with /
         if ('/' === $path[0]) {
             return true;
         }
 
-        // Windows absolute: drive letter followed by :/ or :\
         if (isset($path[1]) && ':' === $path[1]) {
             // Must have a separator after the colon: C:/ or C:\
             return isset($path[2]) && ('/' === $path[2] || '\\' === $path[2]);

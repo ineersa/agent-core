@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\InProcess;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
@@ -73,8 +74,11 @@ final class StartRunPersistsSessionModelTest extends IsolatedKernelTestCase
         // Verify the runner was called (proves start() executed).
         $this->assertNotNull($this->spyRunner->lastStartInput,
             'Runner must have been called with a StartRunInput');
+        $this->assertEquals(
+            new RunMetadata(model: 'llama_cpp/flash', reasoning: 'high'),
+            $this->spyRunner->lastStartInput->metadata,
+        );
 
-        // Assert session metadata was persisted.
         $session = $this->sessionMetaStore()->findSession($sessionId);
         $this->assertNotNull($session);
         $this->assertSame('llama_cpp/flash', $session->model ?? null,
@@ -191,12 +195,10 @@ final class StartRunPersistsSessionModelTest extends IsolatedKernelTestCase
         $this->assertSame('llama_cpp/flash', $resolved->toString(),
             'Resolved model must come from session metadata, not global default');
 
-        // Reasoning must also come from session metadata.
         $resolvedReasoning = $resolver->resolveInitialReasoning(null, $sessionId);
         $this->assertSame('high', $resolvedReasoning,
             'Resolved reasoning must come from session metadata, not global default');
 
-        // Explicit model override still wins (Tier 1).
         $explicitResolved = $resolver->resolveInitialModel('deepseek/deepseek-v4-pro', $sessionId);
         $this->assertNotNull($explicitResolved);
         $this->assertSame('deepseek/deepseek-v4-pro', $explicitResolved->toString(),

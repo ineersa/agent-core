@@ -1007,7 +1007,6 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
 
         $text = $harness->plainScreenText();
 
-        // The placeholder glyph and text must appear
         $this->assertStringContainsString('⋯', $text, 'Thinking glyph missing for hidden block');
         $this->assertStringContainsString('Thinking', $text, 'Thinking placeholder text missing');
 
@@ -1145,7 +1144,6 @@ final class TuiTranscriptBlocksVirtualRenderTest extends TestCase
 
         $text = $harness->plainScreenText();
 
-        // Markdown rendered, raw delimiters consumed
         $this->assertStringContainsString('reasoning with', $text);
         $this->assertStringContainsString('italic', $text);
         $this->assertStringContainsString('code', $text);

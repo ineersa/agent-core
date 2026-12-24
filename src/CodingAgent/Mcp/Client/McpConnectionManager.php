@@ -304,9 +304,6 @@ final class McpConnectionManager implements McpConnectionManagerInterface
         }
     }
 
-    /**
-     * Build an internal client-lookup key.
-     */
     private function clientKey(string $runId, string $serverName): string
     {
         return $runId.':'.$serverName;

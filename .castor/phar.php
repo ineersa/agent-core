@@ -17,9 +17,6 @@ use Castor\Attribute\AsTask;
 require_once __DIR__.'/../vendor/autoload.php';
 require_once __DIR__.'/helpers.php';
 
-/**
- * Build hatfield.phar via the CastorTasks PHAR build pipeline.
- */
 #[AsTask(name: 'phar:build', description: 'Build hatfield.phar')]
 function phar_build(): void
 {
@@ -38,9 +35,6 @@ function phar_ensure(): void
     \CastorTasks\phar_ensure();
 }
 
-/**
- * Remove the worktree-local hatfield.phar and lock files.
- */
 #[AsTask(name: 'phar:clean', description: 'Remove worktree-local hatfield.phar and locks')]
 function phar_clean(): void
 {
@@ -59,9 +53,6 @@ function phar_clean(): void
     }
 }
 
-/**
- * Display PHAR path and build timestamp.
- */
 #[AsTask(name: 'phar:info', description: 'Display PHAR path and build timestamp')]
 function phar_info(): void
 {

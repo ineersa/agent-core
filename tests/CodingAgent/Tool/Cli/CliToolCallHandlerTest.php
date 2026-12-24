@@ -169,7 +169,6 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 {
                     $context = $this->accessor->requireCurrent();
                     if (\in_array($arguments['mode'] ?? null, ['structured', 'failed'], true)) {
-                        // A typed result with data; a failed one carries its data too.
                         $failed = 'failed' === $arguments['mode'];
 
                         return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => $failed ? 'probe failed' : 'probe data']], isError: $failed, structuredContent: ['items' => [['id' => 1, 'title' => 'first']], 'exit' => $failed ? 1 : 0]);
@@ -598,7 +597,6 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('Flag --tags is given more than once.', $sections[3]['text']);
     }
 
-    /** The usage line shows a list or object flag's JSON shape, cut short when deep or long. */
     public function testUsageShowsTheShapeOfListAndObjectFlags(): void
     {
         $schema = json_decode('{"type": "object", "required": ["labels"], "properties": {

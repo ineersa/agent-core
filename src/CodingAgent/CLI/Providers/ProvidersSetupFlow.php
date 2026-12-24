@@ -294,7 +294,6 @@ final class ProvidersSetupFlow
         ));
     }
 
-    /** Delete ai.providers.<id> from the active settings layer. */
     public function removeCustom(string $id): void
     {
         if (isset($this->catalog[$id])) {
@@ -377,7 +376,6 @@ final class ProvidersSetupFlow
         $this->wroteSomething = true;
     }
 
-    /** Current ai.default_model, including any value set earlier this run. */
     public function currentDefaultModel(): ?string
     {
         if (null !== $this->defaultModelThisRun && '' !== $this->defaultModelThisRun) {
@@ -449,8 +447,6 @@ final class ProvidersSetupFlow
     }
 
     /**
-     * Format an env-var API key as env:NAME.
-     *
      * @throws \InvalidArgumentException when name does not match ^[A-Z][A-Z0-9_]*$
      */
     public function formatEnvApiKey(string $envName): string

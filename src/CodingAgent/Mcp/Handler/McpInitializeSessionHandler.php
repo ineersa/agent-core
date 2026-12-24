@@ -347,9 +347,6 @@ final class McpInitializeSessionHandler
         }
     }
 
-    /**
-     * Count total tools across all server entries in a catalog.
-     */
     private function countTools(McpToolCatalogDTO $catalog): int
     {
         $count = 0;

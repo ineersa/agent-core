@@ -592,9 +592,6 @@ PHP;
         return $dir;
     }
 
-    /**
-     * Run a shell command with an isolated HOME.
-     */
     private function shellExecIsolated(string $command): string
     {
         $home = $this->createIsolatedHome();

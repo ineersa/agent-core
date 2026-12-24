@@ -139,7 +139,6 @@ final class ViewImageToolTest extends IsolatedKernelTestCase
         $this->assertSame(1, $result['width']);
         $this->assertSame(1, $result['height']);
 
-        // Verify NO base64 or data_url in the result
         $this->assertArrayNotHasKey('base64', $result, 'Tool must not return base64');
         $this->assertArrayNotHasKey('data_url', $result, 'Tool must not return data_url');
         $this->assertArrayNotHasKey('output_cap_path', $result, 'Tool must not use OutputCap for images');
@@ -496,7 +495,6 @@ final class ViewImageToolTest extends IsolatedKernelTestCase
         $this->assertFalse($toolResult->isError, 'Tool result should not be an error: '.($toolResult->content[0]['text'] ?? 'no content'));
         $contentText = \sprintf('Image attached: %s (image/png, 1x1, %d bytes).', $imagePath, filesize($imagePath));
         $this->assertSame([['type' => 'text', 'text' => $contentText]], $toolResult->content);
-        // A nested (CLI) call's result carries the raw metadata as its structured content.
         $nested = new NestedToolExecutor($contextAccessor, new ServiceLocator([
             'toolbox' => static fn () => $toolbox,
             'registry' => static fn () => $registry,
@@ -526,18 +524,15 @@ final class ViewImageToolTest extends IsolatedKernelTestCase
             error: null,
         );
 
-        // 3. Run through AgentMessageNormalizer::toolMessage()
         $normalizer = new AgentMessageNormalizer();
         $agentMessage = $normalizer->toolMessage($domainResult);
 
-        // The AgentMessage content should have two parts: text + image_ref
         $this->assertCount(2, $agentMessage->content, 'AgentMessage should have text + image_ref content parts');
         $this->assertSame('text', $agentMessage->content[0]['type']);
         $this->assertSame('image_ref', $agentMessage->content[1]['type'], 'Second content part must be image_ref');
         $this->assertSame($imagePath, $agentMessage->content[1]['path']);
         $this->assertSame('image/png', $agentMessage->content[1]['media_type']);
 
-        // 4. Run through AgentMessageConverter::toMessageBag()
         $converter = new AgentMessageConverter(historyConversion: new ConversationHistoryConversion(), clock: new NativeClock());
         $messageBag = $converter->toMessageBag([$agentMessage]);
 
@@ -552,15 +547,12 @@ final class ViewImageToolTest extends IsolatedKernelTestCase
         $this->assertNotNull($toolContent);
         $this->assertSame($contentText, $toolContent);
 
-        // Second message: UserMessage with real Image content
         $imageMsg = $messages[1];
         $this->assertSame('user', $imageMsg->getRole()->value);
         $this->assertInstanceOf(UserMessage::class, $imageMsg);
 
-        // Verify the UserMessage contains an Image content object
         $this->assertTrue($imageMsg->hasImageContent(), 'UserMessage must have image content after conversion');
 
-        // Find the Image content object in the message content parts
         $foundImage = null;
         foreach ($imageMsg->getContent() as $contentPart) {
             if ($contentPart instanceof Image) {
@@ -617,11 +609,9 @@ final class ViewImageToolTest extends IsolatedKernelTestCase
         $serializedJson = json_encode($serialized);
         $this->assertIsString($serializedJson);
 
-        // The serialized JSON must NOT contain base64 image data or data URLs
         $this->assertStringNotContainsString('base64,', $serializedJson, 'Serialized state must not contain base64 image data');
         $this->assertStringNotContainsString('data:image/', $serializedJson, 'Serialized state must not contain data URLs');
 
-        // The serialized JSON SHOULD contain image_ref metadata
         $this->assertStringContainsString('image_ref', $serializedJson, 'Serialized state should contain image_ref type');
         // Use non-slash substrings to avoid JSON encoding escaping issues
         $this->assertStringContainsString('image_ref', $serializedJson, 'Serialized state should contain image_ref');

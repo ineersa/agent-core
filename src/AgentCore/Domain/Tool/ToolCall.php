@@ -7,8 +7,6 @@ namespace Ineersa\AgentCore\Domain\Tool;
 final readonly class ToolCall
 {
     /**
-     * Initializes a tool call instance with its unique ID, name, arguments, and execution order.
-     *
      * @param array<string, mixed> $arguments
      * @param array<string, mixed> $context
      */

@@ -66,14 +66,9 @@ final class InProcessAgentSessionClient
 
     public function start(StartRunRequest $request): RunHandle
     {
-        // Placeholder only; effective model is resolved once below and replaces this.
-        $metadata = null !== $request->reasoning
-            ? new RunMetadata(reasoning: $request->reasoning)
-            : null;
-
         $messages = $this->buildContextMessages(trim($request->runId));
 
-        return $this->startWithContext($request, $metadata, $messages);
+        return $this->startWithContext($request, $messages);
     }
 
     /**
@@ -250,7 +245,7 @@ final class InProcessAgentSessionClient
     }
 
     /** @param list<AgentMessage> $messages */
-    private function startWithContext(StartRunRequest $request, ?RunMetadata $metadata, array $messages): RunHandle
+    private function startWithContext(StartRunRequest $request, array $messages): RunHandle
     {
         // The prompt of an isolated session is sent as written: a template would add Hatfield's text to it.
         $isolated = $this->sessionMetaStore->isIsolated(trim($request->runId));
@@ -301,11 +296,8 @@ final class InProcessAgentSessionClient
         $this->sessionMetaStore->updateMetadata($sessionId, $metaFields);
 
         $metadata = new RunMetadata(
-            session: null !== $metadata ? $metadata->session : [],
             model: $effectiveModel,
             reasoning: $reasoning,
-            toolsScope: null !== $metadata ? $metadata->toolsScope : null,
-            contextWindow: null !== $metadata ? $metadata->contextWindow : null,
         );
 
         $input = new StartRunInput(

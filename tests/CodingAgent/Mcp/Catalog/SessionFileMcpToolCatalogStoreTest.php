@@ -126,7 +126,6 @@ class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
             servers: $servers,
         );
 
-        // Write and read back
         $this->store->write($runId, $catalog);
         $read = $this->store->read($runId);
 
@@ -134,7 +133,6 @@ class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
         $this->assertSame($runId, $read->runId);
         $this->assertSame(1, $read->generation);
 
-        // Verify connected server
         $this->assertArrayHasKey('filesystem', $read->servers);
         $this->assertSame(McpServerCatalogStatusEnum::CONNECTED, $read->servers['filesystem']->status);
         $this->assertSame('stdio', $read->servers['filesystem']->transport);
@@ -150,7 +148,6 @@ class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
         $this->assertNull($read->servers['filesystem']->tools[1]->outputSchema);
         $this->assertArrayNotHasKey('outputSchema', $read->servers['filesystem']->tools[1]->toArray());
 
-        // Verify failed server
         $this->assertArrayHasKey('github', $read->servers);
         $this->assertSame(McpServerCatalogStatusEnum::FAILED, $read->servers['github']->status);
         $this->assertSame('Connection refused', $read->servers['github']->errorMessage);
@@ -240,7 +237,6 @@ class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
         );
         $this->store->write($runId, $catalog2);
 
-        // Read back — should be the new catalog, not the old one
         $read2 = $this->store->read($runId);
         $this->assertSame(2, $read2->generation);
         $this->assertCount(1, $read2->servers);
@@ -364,12 +360,10 @@ class SessionFileMcpToolCatalogStoreTest extends IsolatedKernelTestCase
         $catalog2 = McpToolCatalogDTO::empty($run2, 1);
         $this->store->write($run2, $catalog2);
 
-        // Run1 should still have its tools
         $read1 = $this->store->read($run1);
         $this->assertCount(1, $read1->servers);
         $this->assertArrayHasKey('aaa', $read1->servers);
 
-        // Run2 should be empty
         $read2 = $this->store->read($run2);
         $this->assertCount(0, $read2->servers);
     }

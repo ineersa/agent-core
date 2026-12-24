@@ -102,17 +102,12 @@ final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterfa
         return McpToolCatalogDTO::fromArray((array) $data);
     }
 
-    /**
-     * Build the session directory path for a run.
-     */
     private function sessionDir(string $runId): string
     {
         return $this->sessionsBasePath.'/'.$runId;
     }
 
     /**
-     * Reject run IDs containing path traversal sequences, NUL bytes, or slashes.
-     *
      * @throws \RuntimeException
      */
     private function sanitizeRunId(string $runId): void
@@ -132,8 +127,6 @@ final class SessionFileMcpToolCatalogStore implements McpToolCatalogStoreInterfa
     }
 
     /**
-     * Create a directory if it does not exist.
-     *
      * @throws \RuntimeException if a non-directory entry exists at the path
      */
     private function ensureDirectory(string $dir): void

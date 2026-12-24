@@ -144,14 +144,12 @@ class McpInitializeSessionHandlerTest extends TestCase
 
         ($this->handler)($command);
 
-        // Verify info log
         $infoRecords = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'info' === $r['level'],
         ));
         $this->assertGreaterThanOrEqual(1, $infoRecords, 'Expected at least one info log');
 
-        // Find the session.initialize log
         $initLogs = array_values(array_filter(
             $infoRecords,
             static fn (array $r): bool => ($r['context']['mcp_event'] ?? '') === 'session.initialize',
@@ -160,7 +158,6 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertSame(0, $initLogs[0]['context']['enabled_server_count']);
         $this->assertSame('start_run', $initLogs[0]['context']['reason']);
 
-        // Verify catalog was written (empty)
         $this->assertTrue($this->catalogStore->wasWritten, 'Catalog should be written even for empty config');
         $this->assertSame('test-run-abc', $this->catalogStore->lastRunId);
         $this->assertNotNull($this->catalogStore->lastCatalog);
@@ -345,7 +342,6 @@ class McpInitializeSessionHandlerTest extends TestCase
             static fn (array $r): bool => 'warning' === $r['level'],
         ));
 
-        // Find the initialize-failed warning
         $initWarnings = array_values(array_filter(
             $warnings,
             static fn (array $r): bool => str_contains($r['message'], 'MCP initialize failed'),
@@ -467,7 +463,6 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertArrayNotHasKey('slow-stdio', $firstServers,
             'Slow server must NOT appear in first partial catalog');
 
-        // Second write: both servers present (second server failed)
         $secondWrite = $this->catalogStore->writeLog[1];
         $secondServers = $secondWrite['catalog']->servers;
         $this->assertCount(2, $secondServers, 'Second write: both servers present');
@@ -481,7 +476,6 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->assertCount(2, $finalWrite['catalog']->servers);
         $this->assertNull($finalWrite['catalog']->startupDeadline);
 
-        // Partial-write debug logs should be present
         $partialLogs = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'debug' === $r['level']
@@ -550,7 +544,6 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->handler = $handler;
         $handler->onRefreshCatalog($message);
 
-        // Partial write + final write = 2 writes
         $this->assertCount(2, $this->catalogStore->writeLog, 'Expected 2 writes: 1 partial + 1 final');
 
         $partialLogs = array_values(array_filter(

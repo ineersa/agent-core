@@ -328,7 +328,6 @@ PHP;
                 $this->assertDirectoryDoesNotExist($row['CWD']);
             }
 
-            // Caller project .hatfield and persistent XDG cache must be untouched.
             $this->assertSame($callerCacheBefore, $this->listRelativeFiles($callerProject.'/.hatfield'));
             $this->assertSame($persistentBefore, $this->listRelativeFiles($persistentCache));
             $this->assertDirectoryDoesNotExist($callerProject.'/.hatfield/cache');

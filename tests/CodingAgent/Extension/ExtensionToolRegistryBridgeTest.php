@@ -282,7 +282,7 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         );
 
         $bridge->registerTool($dto);
-        $bridge->registerTool($dto); // identical re-registration
+        $bridge->registerTool($dto);
 
         $this->assertCount(1, $registry->activeToolNames());
         $this->assertCount(1, $registry->permanentToolLinesForNames($registry->activeToolNames()));
@@ -448,7 +448,6 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
         $hookRegistry = new ExtensionHookRegistry();
         $bridge = $this->bridgeFor($registry, $hookRegistry);
 
-        // Register a tool
         $bridge->registerTool(new ToolRegistrationDTO(
             name: 'coexist_tool',
             description: 'Tool that coexists with hooks',
@@ -456,14 +455,12 @@ final class ExtensionToolRegistryBridgeTest extends IsolatedKernelTestCase
             handler: new NoOpExtensionToolHandler(),
         ));
 
-        // Register hooks
         $callHook = $this->dummyToolCallHook('coexist_call');
         $bridge->registerToolCallHook($callHook);
 
         // Verify tools work
         $this->assertContains('coexist_tool', $registry->activeToolNames());
 
-        // Verify hooks are stored
         $this->assertSame([$callHook], $hookRegistry->toolCallHooks());
     }
 

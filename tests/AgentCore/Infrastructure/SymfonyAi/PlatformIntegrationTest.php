@@ -359,7 +359,7 @@ final class PlatformIntegrationTest extends TestCase
         );
 
         $response = $adapter->invoke(new ModelInvocationRequest(
-            model: '', // empty model string
+            model: '',
             input: new ModelInvocationInput(
                 runId: 'run-cost-01',
                 turnNo: 1,
@@ -375,7 +375,6 @@ final class PlatformIntegrationTest extends TestCase
         $this->assertSame(1000, $costCalculator->capturedUsage['input_tokens'] ?? null);
         $this->assertSame(500, $costCalculator->capturedUsage['output_tokens'] ?? null);
 
-        // The usage array must contain the computed cost.
         $this->assertArrayHasKey('cost', $response->usage, 'Usage should contain a cost key.');
         $this->assertSame(42.0, $response->usage['cost']);
 
@@ -902,7 +901,6 @@ final class PlatformIntegrationTest extends TestCase
         $this->assertSame('tool_result_replace', $response->modelNotifications[0]->delivery);
         $this->assertSame('call-def-1', $response->modelNotifications[0]->toolCallId);
 
-        // Normal (success) response.
         $this->assertNull($response->error);
         $this->assertNotNull($response->assistantMessage);
     }
@@ -1114,7 +1112,6 @@ final class PlatformIntegrationTest extends TestCase
             ),
         ));
 
-        // The usage payload must contain the cache fields.
         $this->assertArrayHasKey('cached_tokens', $response->usage, 'Usage must contain cached_tokens');
         $this->assertSame(78, $response->usage['cached_tokens']);
 
@@ -1123,7 +1120,6 @@ final class PlatformIntegrationTest extends TestCase
 
         $this->assertArrayNotHasKey('cache_creation_tokens', $response->usage, 'cache_creation_tokens must be absent when not reported');
 
-        // Standard fields still present.
         $this->assertSame(100, $response->usage['input_tokens']);
         $this->assertSame(50, $response->usage['output_tokens']);
         $this->assertSame(150, $response->usage['total_tokens']);
@@ -1616,9 +1612,6 @@ final class PlatformIntegrationTest extends TestCase
     }
 
     /**
-     * Create an LlmPlatformAdapter with a fake Symfony AI backend,
-     * a simple text-delta stream, and the given transform hooks.
-     *
      * @param \Closure(): iterable<mixed> $streamFactory
      */
     private function createAdapterWithRetryPolicy(int $maxRetries, ?\Closure $streamFactory = null): LlmPlatformAdapter

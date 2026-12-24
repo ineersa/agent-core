@@ -143,10 +143,6 @@ class AppConfigTest extends TestCase
         $this->assertNotNull($config->catalog);
     }
 
-    // ──────────────────────────────────────────────
-    //  Malformed default_model — throws
-    // ──────────────────────────────────────────────
-
     public function testMalformedDefaultModelThrows(): void
     {
         $this->writeDefaults([
@@ -222,10 +218,6 @@ class AppConfigTest extends TestCase
         $this->assertTrue($config->catalog->isAvailable('deepseek/deepseek-v4-pro'));
     }
 
-    // ──────────────────────────────────────────────
-    //  Dangling default_model with no providers at all
-    // ──────────────────────────────────────────────
-
     public function testDanglingDefaultModelWhenNoProvidersConfiguredBoots(): void
     {
         $this->writeDefaults([
@@ -251,10 +243,6 @@ class AppConfigTest extends TestCase
         $this->assertNull($config->staleDefaultModel);
         $this->assertSame('deepseek/deepseek-v4-pro', $config->ai?->defaultModel);
     }
-
-    // ──────────────────────────────────────────────
-    //  tui.transcript config hydration
-    // ──────────────────────────────────────────────
 
     public function testTranscriptConfigHydratesFromYaml(): void
     {

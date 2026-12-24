@@ -199,7 +199,6 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
             $this->assertSame(300000 + $index, $row['pgid']);
             $this->assertSame($this->tmpDir.'/'.$index.'.log', $row['log_path']);
         }
-        // Compare the same seven retained jobs after every command becomes a long script.
         foreach ($ids as $index => $id) {
             $connection->update('background_process', ['command' => $commands[$index]."\n".str_repeat('long script body ', 1000)], ['id' => $id]);
         }

@@ -147,7 +147,6 @@ final class TranscriptActivityGroupWidgetTest extends TestCase
             // A single call is its own header; it has no start time yet, so no timer.
             $this->assertSame(['  ◐ write (preparing…)'], $this->lines($this->widget([$preparing])));
 
-            // Arguments complete and execution starts: the plain compact line returns, with its timer.
             $started = $preparing->with(streaming: false, meta: [...$preparing->meta, 'arguments' => ['path' => 'out.txt', 'content' => 'x']]);
             [, $writeResult] = self::exchange('write', 33, null, 'write');
             $single = $this->render($this->widget([$started, $writeResult]));

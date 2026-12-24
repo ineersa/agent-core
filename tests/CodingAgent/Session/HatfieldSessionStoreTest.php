@@ -407,7 +407,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
         $this->assertNotEmpty($sessionId);
         $this->assertMatchesRegularExpression('/^\d+$/', $sessionId);
 
-        // Directory exists
         $sessionPath = $this->store->resolveSessionsBasePath().'/'.$sessionId;
         $this->assertDirectoryExists($sessionPath);
 
@@ -843,7 +842,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
 
     public function testCreateSessionGeneratesNameFromLongMultilinePrompt(): void
     {
-        // Prompt with newlines, tabs, and excessive internal whitespace
         $prompt = "Write\ta comprehensive\n\nREADME   for the   project";
         $sessionId = $this->store->createSession($prompt);
 
@@ -1025,7 +1023,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
 
         $list = $this->store->listSessions();
         $this->assertCount(3, $list);
-        // Verify IDs match — all sessions returned.
         $returnedIds = array_column($list, 'sessionId');
         sort($ids);
         sort($returnedIds);
@@ -1117,7 +1114,6 @@ final class HatfieldSessionStoreTest extends IsolatedKernelTestCase
 
     public function testDisplayTitleForFallbackName(): void
     {
-        // Empty prompt → name = 'Session', displayTitle = 'Session'.
         $sessionId = $this->store->createSession('');
 
         $list = $this->store->listSessions();

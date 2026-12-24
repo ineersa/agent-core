@@ -240,10 +240,8 @@ final class ExecuteLlmStepWorkerTest extends TestCase
         $this->assertSame('Direct response', $result->assistantMessage->asText());
         $this->assertNull($result->error);
 
-        // Normal path: exactly one platform invocation.
         $this->assertSame(1, $platform->invocationCount);
 
-        // No retry warning logged.
         $retryLogs = $this->filterLogsByEventType($testLogger, 'llm.request.retrying_thinking_only');
         $this->assertCount(0, $retryLogs, 'No retry warning when first attempt succeeds.');
     }
@@ -521,7 +519,6 @@ final class ExecuteLlmStepWorkerTest extends TestCase
                     return $item;
                 }
 
-                // Wrap an AssistantMessage in a successful PlatformInvocationResult.
                 return new PlatformInvocationResult(
                     assistantMessage: $item,
                     receivedStreamDeltas: false,

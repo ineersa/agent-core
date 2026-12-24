@@ -167,7 +167,6 @@ final class PathResolverTest extends TestCase
 
     public function testEmptyCwdDefaultsToGetcwd(): void
     {
-        // Empty string cwd should default to getcwd()
         $cwd = getcwd();
         \assert(\is_string($cwd));
 
@@ -251,7 +250,6 @@ final class PathResolverTest extends TestCase
 
     public function testDotDotFromRootClamped(): void
     {
-        // resolve('..', '/') → '/'
         $this->assertSame('/', PathResolver::resolve('..', '/'));
     }
 

@@ -11,8 +11,6 @@ use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 final readonly class ToolBatchCollectOutcome
 {
     /**
-     * Initializes the outcome with acceptance, duplicate, and completion flags along with results and effects.
-     *
      * @param list<ToolCallResult>  $orderedResults
      * @param list<ExecuteToolCall> $effectsToDispatch
      */
@@ -37,8 +35,6 @@ final readonly class ToolBatchCollectOutcome
     }
 
     /**
-     * Creates a static instance for a fully completed batch with results and effects to dispatch.
-     *
      * @param list<ToolCallResult>  $orderedResults
      * @param list<ExecuteToolCall> $effectsToDispatch
      */

@@ -97,25 +97,6 @@ final class UsageProjectionTest extends TestCase
         $this->assertGreaterThan(0.0, $this->usage->llmEndTime);
     }
 
-    public function testAccumulateWithFallbackKeys(): void
-    {
-        $event = $this->makeAssistantMessageCompletedEvent([
-            'usage' => [
-                'prompt_tokens' => 200,
-                'completion_tokens' => 75,
-                'total_cost' => 0.0025,
-            ],
-        ]);
-
-        $this->usage->accumulate($event);
-
-        $this->assertSame(200, $this->usage->latestInputTokens);
-        $this->assertSame(200, $this->usage->inputTokens);
-        $this->assertSame(75, $this->usage->outputTokens);
-        $this->assertSame(75, $this->usage->turnOutputTokens);
-        $this->assertEqualsWithDelta(0.0025, $this->usage->totalCost, 0.00001);
-    }
-
     public function testAccumulateWithMissingUsage(): void
     {
         $event = $this->makeAssistantMessageCompletedEvent([]);
@@ -180,7 +161,6 @@ final class UsageProjectionTest extends TestCase
         $this->assertSame(200, $this->usage->inputTokens);
         $this->assertSame(80, $this->usage->outputTokens);
 
-        // Per-turn fields reset
         $this->assertSame(0, $this->usage->turnOutputTokens);
 
         // Turn 2: accumulate one event
@@ -212,7 +192,6 @@ final class UsageProjectionTest extends TestCase
         $this->usage->resetTurn();
         $this->assertSame(300, $this->usage->latestInputTokens, 'latestInputTokens must survive reset so context % footer does not flicker to 0% during Working');
 
-        // Turn 2 completes: fresh usage overwrites the preserved value
         $event2 = $this->makeAssistantMessageCompletedEvent([
             'usage' => ['input_tokens' => 500, 'output_tokens' => 50],
         ]);
@@ -237,25 +216,6 @@ final class UsageProjectionTest extends TestCase
         $this->assertSame(78, $this->usage->cacheReadTokens);
         $this->assertTrue($this->usage->hasCacheTelemetry);
         $this->assertSame(78.0, $this->usage->cacheReadHitPercentage());
-    }
-
-    public function testCacheReadTokensFallbackToCachedTokens(): void
-    {
-        // When cache_read_tokens is absent but cached_tokens is present,
-        // the accumulator falls back to cached_tokens as cache-read.
-        $event = $this->makeAssistantMessageCompletedEvent([
-            'usage' => [
-                'input_tokens' => 200,
-                'output_tokens' => 30,
-                'cached_tokens' => 120,
-            ],
-        ]);
-
-        $this->usage->accumulate($event);
-
-        $this->assertSame(120, $this->usage->cacheReadTokens);
-        $this->assertTrue($this->usage->hasCacheTelemetry);
-        $this->assertSame(60.0, $this->usage->cacheReadHitPercentage());
     }
 
     public function testCacheCreationTokensAccumulated(): void

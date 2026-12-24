@@ -53,8 +53,6 @@ final class AgentToolPolicyResolverTest extends TestCase
 
     public function testStructuralRecursionToolsAlwaysRemovedEvenWhenConfiguredExclusionsEmpty(): void
     {
-        // Thesis A: child policy always removes subagent even when
-        // agents.subagent_excluded_tools is [] and the definition names it.
         $resolver = new AgentToolPolicyResolver(
             $this->registry(['read', 'subagent']),
             $this->mcpResolver([]),
@@ -68,7 +66,6 @@ final class AgentToolPolicyResolverTest extends TestCase
 
     public function testExplicitToolsGrantOnlySelectedMcpTools(): void
     {
-        // The active registry already lists both MCP names, but only one is selected.
         $resolver = new AgentToolPolicyResolver(
             $this->registry(['read', 'context7_resolve', 'websearch_search']),
             $this->mcpResolver(['context7_resolve', 'websearch_search']),

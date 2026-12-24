@@ -227,9 +227,6 @@ final class AgentMessageConverterTest extends IsolatedKernelTestCase
         $this->assertSame('Legacy reasoning without a final response', $message->details['thinking']);
     }
 
-    /**
-     * Subject: text-bearing assistant messages must still be converted.
-     */
     public function testTextAssistantMessageStillConverted(): void
     {
         $textMessage = new AgentMessage(

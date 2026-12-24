@@ -932,7 +932,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertStringStartsWith('line-001: payload-001---', $headDisplay);
         $this->assertStringEndsWith(\sprintf("line-%03d: payload-%03d---\n", $lineCount, $lineCount), $tailDisplay);
 
-        // Execute the exact printed retrieval command and verify it returns the exact omitted bytes.
         $retrieved = Process::fromShellCommandline($cmdMatch[1])->mustRun()->getOutput();
         $this->assertSame(substr($expectedFull, $omittedStart - 1, $omittedCount), $retrieved);
         $this->assertSame($expectedFull, ($headDisplay."\n").$retrieved.$tailDisplay);
@@ -1148,12 +1147,9 @@ final class BashToolTest extends IsolatedKernelTestCase
         $schema = NativeToolSchemaProbe::for($tool);
         $args = $schema;
 
-        // Schema must have 'command' required
         $this->assertContains('command', $args['required']);
-        // Schema must NOT have 'run_in_background'
         $this->assertArrayNotHasKey('run_in_background', $args['properties']);
 
-        // Prompt line must NOT advertise a run_in_background parameter
         $this->assertStringNotContainsStringIgnoringCase('run_in_background', $def->promptLine);
 
         $this->assertStringContainsString('[backgrounded=true|false]', $def->promptLine);
@@ -1549,9 +1545,6 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->managerCreated = true;
     }
 
-    /**
-     * Create a BashTool with the configured dependencies.
-     */
     private function makeBashTool(?OutputCap $cap = null, ?ToolPayloadStoreInterface $payloads = null): BashTool
     {
         return new BashTool(

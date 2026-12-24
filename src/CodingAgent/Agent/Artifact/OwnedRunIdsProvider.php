@@ -6,7 +6,6 @@ namespace Ineersa\CodingAgent\Agent\Artifact;
 
 use Ineersa\CodingAgent\Entity\DeferredSubagentChildRepository;
 
-/** A run and every child run below it. */
 final readonly class OwnedRunIdsProvider
 {
     public function __construct(private DeferredSubagentChildRepository $children)

@@ -63,7 +63,6 @@ final class TranscriptBlockRendererTest extends TestCase
 
         $frame = $harness->plainScreenText();
         $glyph = trim(self::glyphFor($kind));
-        // Two columns of padding, the two-column gutter, then text on every following row.
         $expected = ['  '.$glyph.' '.$rows[0]];
         foreach (\array_slice($rows, 1) as $row) {
             $expected[] = rtrim('    '.$row);

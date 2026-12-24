@@ -121,7 +121,6 @@ abstract class ControllerReplayE2eTestCase extends ControllerE2eTestCase
 
         $env = array_merge($env, $this->controllerSubprocessEnv());
 
-        // Merge subclass extras.
         foreach ($this->replayExtraEnv() as $k => $v) {
             $env[$k] = $v;
         }

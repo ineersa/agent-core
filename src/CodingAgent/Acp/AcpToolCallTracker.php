@@ -90,7 +90,6 @@ final class AcpToolCallTracker
         return [] === $arguments ? new \stdClass() : $arguments;
     }
 
-    /** Records streamed output and returns everything streamed for the tool call so far. */
     public function appendOutput(string $toolCallId, string $delta): string
     {
         return $this->output[$toolCallId] = ($this->output[$toolCallId] ?? '').$delta;
@@ -148,8 +147,6 @@ final class AcpToolCallTracker
     }
 
     /**
-     * The tool name, followed by the command or path it acts on when the arguments carry one.
-     *
      * @param array<string, mixed> $arguments
      */
     public static function title(string $toolName, array $arguments): string

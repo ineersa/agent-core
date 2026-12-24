@@ -131,8 +131,6 @@ final class ThemeRegistry
     }
 
     /**
-     * Return all registered theme names.
-     *
      * @return list<string>
      */
     public function getNames(): array
@@ -215,8 +213,6 @@ final class ThemeRegistry
     }
 
     /**
-     * Load a palette from a YAML file path.
-     *
      * @throws \RuntimeException if the file is not readable or parseable
      */
     private function loadFile(string $path): ThemePalette

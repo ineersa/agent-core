@@ -176,7 +176,6 @@ final class SubmissionRouterTest extends TestCase
     #[Test]
     public function slashCommandWithArgsIsRouted(): void
     {
-        // /exit --force → still routes to exit handler
         $result = $this->router->route('/exit --force');
 
         $this->assertInstanceOf(ExitApplication::class, $result);

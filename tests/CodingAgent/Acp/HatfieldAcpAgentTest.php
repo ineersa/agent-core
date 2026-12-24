@@ -382,7 +382,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $loaded = await([async(static fn () => $agent->loadSession($request, new NullCancellation()))], new TimeoutCancellation(5))[0];
 
         $this->assertInstanceOf(LoadSessionResponse::class, $loaded);
-        // The options of the session as it is loaded.
         $this->assertSame(
             [
                 AcpConfigOptionMapper::MODEL => ['category' => SessionConfigOptionCategory::Model, 'current' => 'llama_cpp_test/test', 'values' => ['llama_cpp_test/test']],
@@ -985,7 +984,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $switched[AcpConfigOptionMapper::MODEL],
         );
         $this->assertSame($effort[AcpConfigOptionMapper::EFFORT], $switched[AcpConfigOptionMapper::EFFORT]);
-        // An effort of that model.
         $effort[AcpConfigOptionMapper::EFFORT]['current'] = 'high';
         $this->assertSame($effort, self::effortOf($this->set($agent, $changed, AcpConfigOptionMapper::EFFORT, 'high')));
         // The other session of the same agent still runs on what it started with.
@@ -1095,15 +1093,12 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $agent->bind($this->connection(), '9.9.9');
         $sessionId = $this->newSession($agent);
 
-        // An option this agent does not have.
         $unknown = $this->refused(static fn () => self::set($agent, $sessionId, 'temperature', '1'));
         $this->assertSame(ErrorCode::InvalidParams, $unknown->error->code);
         $this->assertSame('Unknown session config option "temperature": this agent has "model" and "effort".', $unknown->error->message);
-        // An option that takes a value, given true or false.
         $boolean = $this->refused(static fn () => $agent->setSessionConfigOption(new BooleanOption(sessionId: $sessionId, configId: AcpConfigOptionMapper::MODEL, value: true)));
         $this->assertSame(ErrorCode::InvalidParams, $boolean->error->code);
         $this->assertSame(\sprintf('The option "model" of session "%s" takes a value, not true or false.', $sessionId), $boolean->error->message);
-        // A request that names no value, as the reader hands it over.
         $shapeless = $this->refused(static fn () => $agent->setSessionConfigOption(SetSessionConfigOptionRequest::fromArray(['sessionId' => $sessionId, 'configId' => AcpConfigOptionMapper::MODEL])));
         $this->assertSame(ErrorCode::InvalidParams, $shapeless->error->code);
         // With the reader's reason beside the shape the method takes.
@@ -1253,7 +1248,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $reads = [[]];
             $logger = new TestLogger();
             $transport = new RecordingAcpTransport();
-            // The runtime of the load: it notes the servers it is given as it attaches.
             $loadedSessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('First');
             $handed = null;
             $runtimeOfTheLoad = $this->createMock(AgentSessionClient::class);
@@ -1301,7 +1295,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 self::refusedServer('123', 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.'),
             ];
             $this->assertSame($notices, array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
-            // Each refusal is logged with its server, and no value the client sent is in the log.
             $this->assertSame(['stream', 'bridge', 'broken', '123'], self::refusedServerNamesIn($logger));
             $this->assertStringNotContainsString('the-clients-secret', json_encode($logger->records, \JSON_THROW_ON_ERROR));
 
@@ -1406,9 +1399,6 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
     }
 
     /**
-     * A runtime that starts every run it is given, telling $started the servers each start was given, and reports
-     * what $reads holds.
-     *
      * @param list<array<string, mixed>> $started
      * @param list<list<RuntimeEvent>>   $reads
      */

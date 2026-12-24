@@ -40,8 +40,6 @@ final class AgentDefinitionParser
     }
 
     /**
-     * Parse a single agent definition file.
-     *
      * @param string $filePath Absolute path to the definition file
      *
      * @throws AgentDefinitionValidationException for any validation failure
@@ -70,7 +68,6 @@ final class AgentDefinitionParser
      */
     public function parseContent(string $raw, string $filePath): AgentDefinitionDTO
     {
-        // 1. Extract frontmatter array from Markdown
         $parsed = $this->frontmatterParser->parse($raw, $filePath);
         $frontmatter = $parsed['frontmatter'];
         $body = $parsed['body'];

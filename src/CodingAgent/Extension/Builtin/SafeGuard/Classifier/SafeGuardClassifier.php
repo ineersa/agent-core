@@ -39,9 +39,6 @@ final class SafeGuardClassifier
     ) {
     }
 
-    /**
-     * Build a classifier from SafeGuardConfig.
-     */
     public static function fromConfig(SafeGuardConfig $config): self
     {
         return new self(
@@ -159,12 +156,10 @@ final class SafeGuardClassifier
             return SafeGuardDecision::allow($this->writeToolName);
         }
 
-        // Inside CWD → always allowed
         if ($this->pathMatcher->isInsideCwd($cwd, $rawPath)) {
             return SafeGuardDecision::allow($this->writeToolName);
         }
 
-        // Check path allowlist
         if ($this->pathMatcher->isPathInList($policy->allowWriteOutsideCwd, $rawPath)) {
             return SafeGuardDecision::allow($this->writeToolName);
         }
@@ -194,7 +189,6 @@ final class SafeGuardClassifier
     ): SafeGuardDecision {
         $rawPath = (string) ($arguments['path'] ?? '');
 
-        // Strip leading @
         if (str_starts_with($rawPath, '@')) {
             $rawPath = substr($rawPath, 1);
         }

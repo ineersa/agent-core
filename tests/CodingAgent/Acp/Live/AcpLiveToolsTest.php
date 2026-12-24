@@ -171,7 +171,6 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
         $this->startAgent(function (ClientConnection $connection, AcpTestClient $client) use ($sessionId, $capped): void {
             $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
 
-            // The same capped text, not the whole output.
             $this->assertSame($capped, self::toolContent(self::lastToolUpdate($client->updatesFor($sessionId))));
         });
     }

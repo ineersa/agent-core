@@ -628,7 +628,7 @@ final class SubagentLivePickerControllerTest extends TestCase
             $this->assertFalse($initial['charlie-0003']['accent']);
             $this->assertSame(1, $this->countNativeRows($initial));
 
-            $harness->sendInput("\x1b[B"); // Down
+            $harness->sendInput("\x1b[B");
             $this->assertSame(1, $this->selectedIndex($list));
 
             $afterDown = $this->pickerRowStyles($harness, ['alpha-0001', 'bravo-0002', 'charlie-0003']);

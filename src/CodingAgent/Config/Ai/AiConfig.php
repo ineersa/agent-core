@@ -26,8 +26,6 @@ final readonly class AiConfig
     }
 
     /**
-     * Returns null when the ai section is absent entirely.
-     *
      * @param array<string, mixed> $data Full merged config array
      */
     public static function optionalFromArray(array $data): ?self

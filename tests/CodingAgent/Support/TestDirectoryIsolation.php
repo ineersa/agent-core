@@ -51,8 +51,6 @@ final class TestDirectoryIsolation
     }
 
     /**
-     * Ensure a directory exists, creating it recursively if needed.
-     *
      * @throws \RuntimeException if a non-directory filesystem entry exists at the path
      */
     public static function ensureDirectory(string $dir, int $permissions = 0o755): void
@@ -69,14 +67,6 @@ final class TestDirectoryIsolation
     }
 
     /**
-     * Scaffold a .hatfield project tree at the given root.
-     *
-     * Creates:
-     *   <root>/.hatfield/
-     *   <root>/.hatfield/.gitignore
-     *   <root>/.hatfield/settings.yaml (minimal)
-     *   <root>/.hatfield/sessions/   (optional, when $withSessions=true)
-     *
      * @param string $root         Root directory under which .hatfield/ is created.
      * @param bool   $withSessions whether to create the sessions subdirectory
      * @param int    $permissions  permissions for directories

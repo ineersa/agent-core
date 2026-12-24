@@ -69,9 +69,6 @@ enum RunActivityStateEnum: string
         };
     }
 
-    /**
-     * Whether the activity state represents a terminal/completed run.
-     */
     public function isTerminal(): bool
     {
         return match ($this) {

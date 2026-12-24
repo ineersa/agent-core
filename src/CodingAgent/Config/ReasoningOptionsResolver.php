@@ -85,7 +85,6 @@ final readonly class ReasoningOptionsResolver
 
         $thinkingFormat = $this->thinkingFormat($ref, $model);
 
-        // z.ai: thinking.type + clear_thinking; optional reasoning_effort when supported
         if ('zai' === $thinkingFormat) {
             $result = [
                 'thinking' => [
@@ -105,7 +104,6 @@ final readonly class ReasoningOptionsResolver
             return ['reasoning' => ['effort' => $mappedValue, 'summary' => 'auto']];
         }
 
-        // DeepSeek: thinking.type + optional reasoning_effort
         if ('deepseek' === $thinkingFormat) {
             $result = ['thinking' => ['type' => 'enabled']];
             if ($this->supportsReasoningEffort($ref, $model)) {

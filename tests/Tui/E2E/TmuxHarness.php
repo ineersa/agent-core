@@ -250,9 +250,6 @@ final class TmuxHarness
         @mkdir($this->snapshotDir, 0o777, true);
     }
 
-    /**
-     * Capture ANSI pane content into `<snapshotDir>/<tag>-<Ymd-His>.ansi`.
-     */
     public function saveAnsiSnapshot(TmuxPane $pane, string $tag): void
     {
         if (null === $this->snapshotDir) {
@@ -355,7 +352,7 @@ final class TmuxHarness
                 return;
             }
 
-            usleep(100_000); // 100ms
+            usleep(100_000);
         }
 
         $panePid = 'unknown';
@@ -420,7 +417,7 @@ final class TmuxHarness
                 return $lastCapture;
             }
 
-            usleep(100_000); // 100ms
+            usleep(100_000);
         }
 
         $diagnostics = $this->formatCaptureTimeoutDiagnostics($pane, $needle, $timeout, $lastCapture);
@@ -486,7 +483,7 @@ final class TmuxHarness
                 return $lastCapture;
             }
 
-            usleep(100_000); // 100ms
+            usleep(100_000);
         }
 
         throw new \RuntimeException(\sprintf('%s Timed out after %.1fs. Last capture (%d lines):'.'

@@ -232,7 +232,7 @@ class QuestionControllerTest extends TestCase
 
         $items = $this->invokeBuildItems($request);
 
-        $this->assertCount(2, $items); // Yes, No only
+        $this->assertCount(2, $items);
         $this->assertSame('yes', $items[0]['value']);
         $this->assertSame('no', $items[1]['value']);
     }
@@ -419,7 +419,6 @@ class QuestionControllerTest extends TestCase
     #[Test]
     public function testConfirmItemsIconsAndThemeColoring(): void
     {
-        // Verify buildItems includes icon markers for confirm labels.
         $request = new QuestionRequest(
             requestId: 'confirm-icons',
             kind: QuestionKind::Confirm,
@@ -442,7 +441,6 @@ class QuestionControllerTest extends TestCase
         );
         $theme = new TuiTheme($palette);
 
-        // Verify success wraps Yes with the marker and color
         $styledYes = $theme->color(ThemeColorEnum::Success, "\u{2713} Yes");
         $this->assertStringContainsString("\u{2713}", $styledYes, 'Styled Yes must retain checkmark icon');
         $this->assertStringContainsString('Yes', $styledYes);
@@ -616,7 +614,6 @@ class QuestionControllerTest extends TestCase
 
         $ctrlRef = new \ReflectionClass($this->controller);
 
-        // Set awaitingFreeForm=true via reflection
         $awaitProp = $ctrlRef->getProperty('awaitingFreeForm');
         $awaitProp->setValue($this->controller, true);
         $this->assertTrue($this->controller->isAwaitingFreeForm());
@@ -631,7 +628,6 @@ class QuestionControllerTest extends TestCase
         $awaitProp->setValue($this->controller, true);
         $this->assertTrue($this->controller->isAwaitingFreeForm());
 
-        // Verify close() resets it again
         $this->controller->close();
         $this->assertFalse($this->controller->isAwaitingFreeForm(), 'close() resets awaitingFreeForm on second call');
     }

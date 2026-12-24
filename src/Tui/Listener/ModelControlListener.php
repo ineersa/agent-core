@@ -82,7 +82,6 @@ final class ModelControlListener implements TuiListenerRegistrar
             // the diamond/model colour resets correctly.
             FooterStateInitializer::applyModelSelection($state, $nextRef, $modelResolver, $appConfig);
 
-            // Apply editor border colour matching the new reasoning level.
             $screen->applyEditorBorderColor($state->footerReasoning);
         }, priority: InputPriority::MODEL_CONTROL);
 
@@ -116,7 +115,6 @@ final class ModelControlListener implements TuiListenerRegistrar
             // Footer segments read footerReasoning; invalidate so colour updates this frame.
             $screen->refreshFooter();
 
-            // Apply editor border colour matching the new reasoning level.
             $screen->applyEditorBorderColor($nextLevel);
         }, priority: InputPriority::MODEL_CONTROL);
     }

@@ -40,44 +40,37 @@ class FooterStateSegmentProviderTest extends TestCase
 
         $provider = new FooterStateSegmentProvider($state);
 
-        // off → ThinkingOff
         $state->footerReasoning = 'off';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingOff, $segments[0]->color);
         $this->assertSame('◆', $segments[0]->text);
         $this->assertSame(ThemeColorEnum::ThinkingOff, $segments[1]->color);
 
-        // minimal → ThinkingMinimal
         $state->footerReasoning = 'minimal';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingMinimal, $segments[0]->color);
         $this->assertSame(ThemeColorEnum::ThinkingMinimal, $segments[1]->color);
 
-        // low → ThinkingLow
         $state->footerReasoning = 'low';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingLow, $segments[0]->color);
         $this->assertSame(ThemeColorEnum::ThinkingLow, $segments[1]->color);
 
-        // medium → ThinkingMedium
         $state->footerReasoning = 'medium';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingMedium, $segments[0]->color);
         $this->assertSame(ThemeColorEnum::ThinkingMedium, $segments[1]->color);
 
-        // high → ThinkingHigh
         $state->footerReasoning = 'high';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingHigh, $segments[0]->color);
         $this->assertSame(ThemeColorEnum::ThinkingHigh, $segments[1]->color);
 
-        // xhigh → ThinkingXhigh
         $state->footerReasoning = 'xhigh';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingXhigh, $segments[0]->color);
         $this->assertSame(ThemeColorEnum::ThinkingXhigh, $segments[1]->color, 'Model name should use same thinking colour as diamond');
 
-        // max → ThinkingMax
         $state->footerReasoning = 'max';
         $segments = $provider->getSegments();
         $this->assertSame(ThemeColorEnum::ThinkingMax, $segments[0]->color);
@@ -141,7 +134,6 @@ class FooterStateSegmentProviderTest extends TestCase
         $provider = new FooterStateSegmentProvider($state);
         $segments = $provider->getSegments();
 
-        // Find the cache segment (priority 12).
         $cacheSegments = array_filter(
             $segments,
             static fn (FooterSegment $s): bool => 12 === $s->priority,
@@ -161,7 +153,6 @@ class FooterStateSegmentProviderTest extends TestCase
         $state->footerModel = 'test-model';
         $state->contextWindow = 32768;
 
-        // No cache telemetry set.
         $this->assertFalse($state->usage->hasCacheTelemetry);
         $this->assertSame(0, $state->usage->cacheReadTokens);
 
@@ -192,7 +183,6 @@ class FooterStateSegmentProviderTest extends TestCase
         $provider = new FooterStateSegmentProvider($state);
         $segments = $provider->getSegments();
 
-        // Find cache and context segments by their distinctive text.
         $cacheSegments = array_filter(
             $segments,
             static fn (FooterSegment $s): bool => str_starts_with($s->text, '↻'),
@@ -208,7 +198,6 @@ class FooterStateSegmentProviderTest extends TestCase
         $cacheSegment = array_values($cacheSegments)[0];
         $ctxSegment = array_values($ctxSegments)[0];
 
-        // Cache segment must render before the context window segment.
         $this->assertLessThan(
             $ctxSegment->priority,
             $cacheSegment->priority,

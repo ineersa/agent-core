@@ -424,15 +424,9 @@ final class SessionPromptCacheInspectionService
         $output = max(0, (int) ($usage['output_tokens'] ?? 0));
         $thinking = max(0, (int) ($usage['thinking_tokens'] ?? 0));
         $hasCacheTelemetry = \array_key_exists('cache_read_tokens', $usage)
-            || \array_key_exists('cached_tokens', $usage)
             || \array_key_exists('cache_creation_tokens', $usage);
 
-        $cacheRead = 0;
-        if (\array_key_exists('cache_read_tokens', $usage)) {
-            $cacheRead = max(0, (int) $usage['cache_read_tokens']);
-        } elseif (\array_key_exists('cached_tokens', $usage)) {
-            $cacheRead = max(0, (int) $usage['cached_tokens']);
-        }
+        $cacheRead = max(0, (int) ($usage['cache_read_tokens'] ?? 0));
         $cacheWrite = max(0, (int) ($usage['cache_creation_tokens'] ?? 0));
         if ($cacheRead > $input) {
             $cacheRead = $input;

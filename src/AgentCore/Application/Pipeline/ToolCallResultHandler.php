@@ -270,8 +270,6 @@ final readonly class ToolCallResultHandler implements RunMessageHandler, RunMess
                 $notifications = ModelNotificationCodec::denormalizeFromDetails($this->serializer, $orderedResult->result['details'] ?? null);
                 $toolMsg = $this->messageNormalizer->toolMessage($orderedResult, $notifications);
                 $messages[] = $toolMsg;
-                // Emit model_notification events for any notifications
-                // attached to this tool result.
                 foreach (ModelNotificationCodec::toEventSpecs($this->serializer, $notifications) as $notifSpec) {
                     $eventSpecs[] = $notifSpec;
                 }

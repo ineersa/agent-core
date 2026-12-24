@@ -187,7 +187,6 @@ final class BuiltinDocsCatalog
             return null;
         }
 
-        // Strict selection requires YAML boolean true only.
         if (true !== $parsed['builtin']) {
             if ($intendsBuiltin) {
                 throw new BuiltinDocsCatalogException(\sprintf('Document "%s" (%s) frontmatter sets builtin but not as YAML boolean true.', $id, $pathForErrors));
@@ -226,9 +225,6 @@ final class BuiltinDocsCatalog
         return $slug;
     }
 
-    /**
-     * Separator-boundary containment: root match or root + '/' prefix only.
-     */
     public static function pathIsUnderRoot(string $path, string $root): bool
     {
         $root = rtrim(str_replace('\\', '/', $root), '/');
@@ -250,9 +246,6 @@ final class BuiltinDocsCatalog
         return $result['title'];
     }
 
-    /**
-     * Reject symlink candidates and path escapes outside the approved root.
-     */
     private function assertCandidateContainedInRoot(string $absolutePath, string $rootResolved, string $id): void
     {
         if (is_link($absolutePath)) {
@@ -307,9 +300,6 @@ final class BuiltinDocsCatalog
         throw new BuiltinDocsCatalogException(\sprintf('%s "%s" could not be resolved as a directory.', $label, $path));
     }
 
-    /**
-     * Resolve a regular file path, preferring realpath when available.
-     */
     private function resolveFilePath(string $path, string $label): string
     {
         $resolved = realpath($path);

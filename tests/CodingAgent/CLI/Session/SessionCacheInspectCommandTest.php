@@ -148,7 +148,7 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
                 'input_tokens' => 200,
                 'output_tokens' => 20,
                 'thinking_tokens' => 0,
-                'cached_tokens' => 80,
+                'cache_read_tokens' => 80,
                 'cost' => 0.34,
             ],
         ]));

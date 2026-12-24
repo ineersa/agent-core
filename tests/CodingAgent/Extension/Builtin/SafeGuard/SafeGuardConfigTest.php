@@ -105,7 +105,6 @@ final class SafeGuardConfigTest extends TestCase
             'allow_command_patterns' => ['valid', '', '  '],
         ]);
 
-        // Empty string '' is filtered, whitespace-only '  ' passes through
         $this->assertSame(['valid', '  '], $config->allowCommandPatterns);
     }
 }

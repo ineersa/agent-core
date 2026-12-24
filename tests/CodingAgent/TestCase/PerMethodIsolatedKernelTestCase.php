@@ -120,7 +120,6 @@ abstract class PerMethodIsolatedKernelTestCase extends KernelTestCase
             }
         }
 
-        // Clean up the isolated directory tree.
         if (isset($this->isolatedCwd) && is_dir($this->isolatedCwd)) {
             TestDirectoryIsolation::removeDirectory($this->isolatedCwd);
         }

@@ -69,27 +69,22 @@ final readonly class FileMentionCompletionProvider implements CompletionProvider
             $basenameLower = $basenamesLower[$i];
             $score = 0;
 
-            // Path prefix match
             if ('' === $queryLower || str_starts_with($pathLower, $queryLower)) {
                 $score += 100;
             }
 
-            // Basename prefix match
             if ('' !== $queryLower && str_starts_with($basenameLower, $queryLower)) {
                 $score += 80;
             }
 
-            // Basename contains
             if ('' !== $queryLower && str_contains($basenameLower, $queryLower)) {
                 $score += 40;
             }
 
-            // Path contains
             if ('' !== $queryLower && $pathLower !== $basenameLower && str_contains($pathLower, $queryLower)) {
                 $score += 20;
             }
 
-            // Directory bonus
             if ($entry->isDirectory) {
                 $score += 10;
             }

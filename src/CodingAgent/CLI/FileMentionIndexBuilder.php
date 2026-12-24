@@ -149,8 +149,6 @@ final class FileMentionIndexBuilder
     }
 
     /**
-     * Build the index and log the outcome.
-     *
      * @param bool $scheduled reuse a publication from the coalescing window
      *                        and rethrow build failures after logging them
      *
@@ -677,7 +675,6 @@ final class FileMentionIndexBuilder
 
         $relative = substr($absolutePath, \strlen($cwd));
 
-        // Normalise directory separators to forward slashes.
         return str_replace('\\', '/', $relative);
     }
 

@@ -39,8 +39,6 @@ final readonly class TranscriptBlock
     }
 
     /**
-     * Return a copy with the given properties changed.
-     *
      * @param array<string, mixed>|null $meta
      *
      * This is the primary mutation API for the projector: it creates a new
@@ -79,9 +77,6 @@ final readonly class TranscriptBlock
         return $this->with(text: $this->text.$delta);
     }
 
-    /**
-     * Finalize this block (mark as no longer streaming).
-     */
     public function finalize(): self
     {
         return $this->with(streaming: false);

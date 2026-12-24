@@ -25,7 +25,6 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
  */
 final readonly class SessionIdCompletionProvider implements CompletionProvider
 {
-    /** Max suggestions to return. */
     private const int MAX_SUGGESTIONS = 30;
 
     public function __construct(
@@ -35,7 +34,6 @@ final readonly class SessionIdCompletionProvider implements CompletionProvider
 
     public function getSuggestions(CompletionContext $context): array
     {
-        // Parse session-id argument context from supported commands.
         $parsed = $this->extractSessionIdContext($context->text);
 
         if (null === $parsed) {
@@ -91,7 +89,6 @@ final readonly class SessionIdCompletionProvider implements CompletionProvider
             return null;
         }
 
-        // Match /resume, /r, or /rename followed by optional digits
         if (!preg_match('#^/(resume|r|rename)\s+(\d*)$#', $text, $matches)) {
             return null;
         }

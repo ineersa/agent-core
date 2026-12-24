@@ -9,7 +9,6 @@ use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Screen\ChatScreen;
 
-/** Leaves child live view and restores the main session. */
 final class SubagentLiveMainReturn
 {
     public static function returnToMain(

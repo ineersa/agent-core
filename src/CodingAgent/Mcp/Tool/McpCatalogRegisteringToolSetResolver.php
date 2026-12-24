@@ -103,9 +103,6 @@ final readonly class McpCatalogRegisteringToolSetResolver implements ToolSetReso
         return null === $parentRunId ? $this->withoutParentHiddenTools($toolSet, $runId) : $toolSet;
     }
 
-    /**
-     * Drop the tools hidden from parent runs from all four tool lists.
-     */
     private function withoutParentHiddenTools(ActiveToolSet $toolSet, string $runId): ActiveToolSet
     {
         [$catalog] = $this->mcpToolRegistrar->registeredCatalog($runId);

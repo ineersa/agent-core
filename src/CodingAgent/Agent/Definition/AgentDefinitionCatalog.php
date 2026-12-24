@@ -36,17 +36,12 @@ final readonly class AgentDefinitionCatalog
         $this->diagnostics = $diagnostics;
     }
 
-    /**
-     * Look up a definition by name. Returns null when not found.
-     */
     public function get(string $name): ?AgentDefinitionDTO
     {
         return $this->byName[$name] ?? null;
     }
 
     /**
-     * Look up a definition by name. Throws when the agent is not found.
-     *
      * @throws \RuntimeException when the agent is not registered
      */
     public function require(string $name): AgentDefinitionDTO
@@ -61,8 +56,6 @@ final readonly class AgentDefinitionCatalog
     }
 
     /**
-     * All registered definitions.
-     *
      * @return list<AgentDefinitionDTO>
      */
     public function all(): array

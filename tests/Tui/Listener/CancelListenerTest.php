@@ -578,7 +578,6 @@ class CancelListenerTest extends TestCase
         $this->client->expects($this->never())
             ->method('cancel');
 
-        // Create a QuestionController with awaitingFreeForm=true
         $tui = new Tui();
         $theme = new TuiTheme(new ThemePalette('test'));
         $promptEditor = new PromptEditor();
@@ -666,7 +665,6 @@ class CancelListenerTest extends TestCase
         $listener = new CancelListener($this->logger, $boundary);
         $listener->register($context);
 
-        // Extract and invoke the CancelEvent handler
         $dispatcher = $tui->getEventDispatcher();
         $listeners = $dispatcher->getListeners(CancelEvent::class);
         $this->assertNotEmpty($listeners, 'CancelEvent listener was not registered');

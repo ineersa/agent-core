@@ -74,7 +74,6 @@ final class AgentTestExecutable
         $binaryPath = getenv('HATFIELD_BINARY_PATH');
 
         if (false !== $binaryPath && '' !== $binaryPath) {
-            // Resolve relative paths against the runtime cwd.
             if (!str_starts_with($binaryPath, '/')) {
                 $cwd = getcwd();
                 if (false !== $cwd) {
