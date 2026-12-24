@@ -151,8 +151,15 @@ How the model reaches a server's tools depends on the [tool surface](tools.md#to
 
 Servers a client gives through ACP are reached the same way. None of this grants or
 revokes tool permissions; server availability and child grants decide which tools a
-run has. Declared tools follow the catalog: a new session's first request may lack
-them until discovery has written it.
+run has.
+
+On both surfaces, the first model request after starting or loading a session waits
+for discovery. The whole wait is bounded by the largest `startupTimeoutMs` among
+enabled servers (30 seconds by default and for servers supplied by ACP), measured
+from when the session queues discovery. If that limit expires, Hatfield logs a warning and
+continues with the tools already discovered. Later requests can use tools that
+finish loading afterwards. Cancelling the turn ends the wait. Sessions without
+servers, isolated sessions and `--tools=none` do not wait.
 
 The `<mcp_servers>` section of the system prompt comes from `mcp.json` alone, without
 waiting for servers to connect. Each permitted server appears as its alias and

@@ -39,6 +39,8 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -109,6 +111,26 @@ class McpInitializeSessionHandlerTest extends TestCase
     protected function tearDown(): void
     {
         TestDirectoryIsolation::removeDirectory($this->projectDir);
+    }
+
+    public function testQueuedInitializeFromAPreviousControllerCannotReleaseStartup(): void
+    {
+        $pending = new McpToolCatalogDTO('1', 2, startupDeadline: 123.0);
+        $this->catalogStore->reads['1'] = $pending;
+        ($this->handler)(new McpInitializeSessionCommand('1', brokerEndpoint: '/previous-launch/q.sock'));
+        $this->assertSame($pending, $this->catalogStore->read('1'));
+    }
+
+    public function testQueuedInitializeWithoutBrokerEndpointIsDiscarded(): void
+    {
+        $class = McpInitializeSessionCommand::class;
+        $fields = (array) new McpInitializeSessionCommand('1');
+        unset($fields['brokerEndpoint']);
+        $serializer = new PhpSerializer();
+        $body = $serializer->encode(new Envelope((object) $fields))['body'];
+        $legacy = str_replace('O:8:\"stdClass\"', \sprintf('O:%d:\"%s\"', \strlen($class), addslashes($class)), $body);
+        ($this->handler)($serializer->decode(['body' => $legacy])->getMessage());
+        $this->assertFalse($this->catalogStore->wasWritten);
     }
 
     public function testInitializeEmptyConfigLogsStructuredInfoAndWritesEmptyCatalog(): void
@@ -424,6 +446,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             reason: 'start_run',
             correlationId: 'corr-partial',
         );
+        $this->catalogStore->reads[$command->runId] = new McpToolCatalogDTO($command->runId, 1, startupDeadline: 123.0);
         ($handler)($command);
 
         // The catalog was written in order: partial(1 server) → partial(2 servers) → final(2 servers).
@@ -434,6 +457,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         // HTTP tools visible before STDIO discovery completes.
         $firstWrite = $this->catalogStore->writeLog[0];
         $this->assertSame('test-run-partial', $firstWrite['runId']);
+        $this->assertSame(123.0, $firstWrite['catalog']->startupDeadline);
         $firstServers = $firstWrite['catalog']->servers;
         $this->assertCount(1, $firstServers, 'First partial write: only fast-http before slow-stdio result');
         $this->assertArrayHasKey('fast-http', $firstServers);
@@ -454,6 +478,7 @@ class McpInitializeSessionHandlerTest extends TestCase
         $finalWrite = $this->catalogStore->writeLog[2];
         $this->assertSame('test-run-partial', $finalWrite['runId']);
         $this->assertCount(2, $finalWrite['catalog']->servers);
+        $this->assertNull($finalWrite['catalog']->startupDeadline);
 
         // Partial-write debug logs should be present
         $partialLogs = array_values(array_filter(

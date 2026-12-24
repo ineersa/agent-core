@@ -25,8 +25,8 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\McpSessionStartup;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\InProcess\InProcessAgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Messenger\OwnerRunInitializationMiddleware;
@@ -151,7 +151,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
-            mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
+            mcpStartup: self::getContainer()->get(McpSessionStartup::class),
         );
 
         $this->assertSame($runId, $client->attach($runId)->runId);
@@ -265,7 +265,7 @@ final class InProcessAttachCancelsPendingHumanTest extends IsolatedKernelTestCas
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
-            mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
+            mcpStartup: self::getContainer()->get(McpSessionStartup::class),
         );
 
         $client->attach($runId);

@@ -18,6 +18,8 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
  */
 final readonly class McpServerDefinitionDTO
 {
+    public const int DEFAULT_STARTUP_TIMEOUT_MS = 30000;
+
     public ?McpTransportTypeEnum $transportType;
 
     /**
@@ -79,7 +81,7 @@ final readonly class McpServerDefinitionDTO
 
         #[SerializedName('startupTimeoutMs')]
         #[Assert\Positive(message: '"startupTimeoutMs" must be a positive integer.')]
-        public int $startupTimeoutMs = 30000,
+        public int $startupTimeoutMs = self::DEFAULT_STARTUP_TIMEOUT_MS,
 
         public McpServerAvailabilityEnum $availability = McpServerAvailabilityEnum::All,
 

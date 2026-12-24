@@ -128,10 +128,6 @@ final class AcpCommandTest extends AcpProcessTestCase
                 // The first prompt turned the draft into a stored session.
                 self::assertFileExists($this->tempDir.'/.hatfield/sessions/'.$sessionId.'/events.jsonl');
 
-                // The tool of the server the client gave is the session's: the model calls it, and what the server
-                // answered comes back. The first request of a session is not ordered after its MCP discovery, so
-                // this turn follows the one that gave the server time to be connected.
-                $this->awaitServerInTheCatalogOf($sessionId);
                 $client->forgetUpdates();
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::ECHO_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
@@ -241,6 +237,8 @@ final class AcpCommandTest extends AcpProcessTestCase
             ['user', 'tool', 'user', 'tool', 'user', 'tool', 'user', 'user', 'tool'],
             array_column($requests, 'role'),
         );
+        $this->assertContains('client-echo_echo', $requests[0]['tools'], 'Discovery must finish before the first provider request');
+        $this->assertNotContains('client-echo_echo', $requests[7]['tools'], 'The next client did not supply this server');
         $this->assertContains('client-echo_echo', $requests[2]['tools'], 'The session was offered the tool of its server');
         $this->assertStringContainsString('echo: from the client', $requests[3]['content'], 'The tool was called on the server the client gave');
 
@@ -380,25 +378,6 @@ final class AcpCommandTest extends AcpProcessTestCase
         );
 
         return [$input[0], $states[1]];
-    }
-
-    /**
-     * Waits for what the MCP of the session reports: the state itself, read from the catalog the tools of the run
-     * come from. The deadline only bounds a hang.
-     */
-    private function awaitServerInTheCatalogOf(string $sessionId): void
-    {
-        $path = $this->tempDir.'/.hatfield/sessions/'.$sessionId.'/mcp-tools.json';
-        $deadline = hrtime(true) + 20_000_000_000;
-        do {
-            $catalog = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
-            if ('connected' === ($catalog['servers'][self::CLIENT_SERVER]['status'] ?? null)) {
-                return;
-            }
-            delay(0.02);
-        } while (hrtime(true) < $deadline);
-
-        $this->fail('The server the client gave was not connected for its session. Catalog: '.(is_file($path) ? (string) file_get_contents($path) : 'none'));
     }
 
     /**

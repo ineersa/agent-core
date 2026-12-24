@@ -284,10 +284,10 @@ environment and win by name.
   session does, on the session's own command queue. Their definitions, `env` and
   headers included, pass through that queue's file: a local file private to the
   user, which may keep deleted bytes until SQLite reuses the space.
-- They are connected as configured servers are. Their tools are offered to the
-  model once they are discovered, to the session's subagents too, so, like
-  Hatfield's own MCP tools, they may be missing from the first request of a new
-  session. A server that fails to start is logged with its error and the session
+- Discovery starts on the first prompt of a new session or when a session is
+  loaded. The first model request waits for configured and client servers together,
+  up to the [MCP startup limit](mcp.md#find-mcp-tools). Cancelling the prompt ends
+  the wait. A server that fails to start is logged with its error and the session
   runs without it. They are connected again when the process that holds them is
   replaced after it ended, so the session keeps their tools without a restart.
 - Their tools are declared directly, with their schemas, like every MCP tool in an
@@ -346,9 +346,6 @@ response says so as well: its `agentCapabilities.loadSession` is `false`.
 
 - MCP over ACP is not supported: an `acp` server, which names no command and no URL,
   is refused, as is an `sse` server. See [MCP servers](#mcp-servers).
-- Hatfield's own MCP tools and those of servers the client gave may be missing from
-  the model's first request of a new session: their discovery starts with the first
-  prompt and is not ordered before it.
 - Prompt templates are advertised and expand as `/<template> args`. Skills are not advertised:
   `/skill:<name>` is not expanded over ACP; only the terminal builds the skill context.
   Terminal-only commands such as `/model`, `/usage`, and extension slash commands have no effect

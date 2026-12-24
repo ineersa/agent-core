@@ -6,13 +6,15 @@ namespace Ineersa\CodingAgent\Mcp;
 
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueEnv;
+use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * Dispatches MCP lifecycle commands from the session client layer.
  *
- * Called after start_run and attach so the MCP consumer receives
+ * Called on start_run and attach so the MCP consumer receives
  * an initialize command.  Failure to dispatch is logged but never
  * propagated — MCP is optional infrastructure and must not block
  * normal session flow.
@@ -49,7 +51,7 @@ final class McpSessionLifecycleDispatcher
      * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach' | 'worker_replaced'
      * @param list<array<string, mixed>> $clientServers MCP servers the client of the session gave, each in the shape of a configured one
      */
-    public function dispatchInitialize(string $runId, string $reason, array $clientServers = []): void
+    public function dispatchInitialize(string $runId, string $reason, array $clientServers = []): bool
     {
         // Kept as last dispatched: an initialize that gives a run no server replaces what an earlier one gave, as
         // it does for the consumer.
@@ -63,7 +65,10 @@ final class McpSessionLifecycleDispatcher
                 reason: $reason,
                 correlationId: $correlationId,
                 clientServers: $clientServers,
+                brokerEndpoint: (string) EnvironmentVariableReader::read(SessionSqliteQueueEnv::ENDPOINT_PATH),
             ));
+
+            return true;
         } catch (\Throwable $e) {
             // Dispatch failure is non-fatal — MCP is optional infrastructure.
             // The session continues without MCP tools. error_class in context
@@ -79,6 +84,8 @@ final class McpSessionLifecycleDispatcher
                 'error_class' => $e::class,
                 'error_message' => $e->getMessage(),
             ]);
+
+            return false;
         }
     }
 

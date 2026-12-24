@@ -14,9 +14,8 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Message\AttachRun;
 use Ineersa\CodingAgent\Config\Ai\AiModelReference;
 use Ineersa\CodingAgent\Config\ModelResolver;
-use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
-use Ineersa\CodingAgent\Mcp\McpSessionLifecycleDispatcher;
+use Ineersa\CodingAgent\Mcp\McpSessionStartup;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
@@ -60,8 +59,7 @@ final class InProcessAgentSessionClient
         private readonly SubagentToolSetResolver $toolSets,
         private readonly ToolSurfaceToolSetResolver $toolSurface,
         private readonly SessionScratchDirectory $scratch,
-        private readonly McpClientServerCatalogPruner $mcpClientServers,
-        private readonly ?McpSessionLifecycleDispatcher $mcpDispatcher = null,
+        private readonly McpSessionStartup $mcpStartup,
         private readonly ?AgentArtifactRegistry $artifactRegistry = null,
     ) {
     }
@@ -92,9 +90,9 @@ final class InProcessAgentSessionClient
             $this->sessionMetaStore->updateMetadata($runId, ['client_system_prompt' => $clientSystemPrompt]);
         }
 
-        // Before the attach can make the session run a turn: the catalog must not offer the tools of a server an
-        // earlier client gave until MCP discovery, on its own queue, writes the catalog again.
-        $this->mcpClientServers->keepOnlyClientServers($runId, $clientMcpServers);
+        if (!$this->sessionMetaStore->isIsolated($runId)) {
+            $this->mcpStartup->initialize($runId, 'attach', $clientMcpServers);
+        }
 
         $bootstrapRequestId = Uuid::v4()->toRfc4122();
         $this->commandBus->dispatch(new AttachRun($runId, $this->buildContextMessages($runId), $bootstrapRequestId));
@@ -104,13 +102,6 @@ final class InProcessAgentSessionClient
         // bound to this lifetime again when their continuation starts; cancellation
         // and steering keep the current-lifetime guard for everything else.
         $this->artifactRegistry?->beginParentLifetime($runId);
-
-        // Dispatch MCP session initialize on attach so reopened sessions
-        // also benefit from MCP tools (Phase 3+). An isolated session, attached again by a controller that
-        // replaced its own, connects no server, as at its start.
-        if (!$this->sessionMetaStore->isIsolated($runId)) {
-            $this->mcpDispatcher?->dispatchInitialize($runId, 'attach', $clientMcpServers);
-        }
 
         return new RunHandle(runId: $runId, status: 'bootstrapping', bootstrapRequestId: $bootstrapRequestId);
     }
@@ -323,15 +314,12 @@ final class InProcessAgentSessionClient
             metadata: $metadata,
         );
 
+        // The run can reach the LLM worker as soon as start dispatches it.
+        if (!$isolated) {
+            $this->mcpStartup->initialize($sessionId, 'start_run', $request->mcpServers);
+        }
         $runId = $this->runner->start($input);
         $this->artifactRegistry?->beginParentLifetime($runId);
-
-        // Dispatch MCP session initialize after the run has started.
-        // Failure is non-fatal — MCP is optional infrastructure.
-        // An isolated session connects no server: it has none of its client's, and its model sees no tool.
-        if (!$isolated) {
-            $this->mcpDispatcher?->dispatchInitialize($runId, 'start_run', $request->mcpServers);
-        }
 
         return new RunHandle(runId: $runId, status: 'running');
     }

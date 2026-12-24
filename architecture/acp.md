@@ -569,11 +569,10 @@ catalogs included). That mark, not the absence from the files, is what makes a s
 the client's: `AgentMcpToolsResolver` gives children such a server as an `all` one, and
 `McpServerToolAvailability` hides from the parent the tools of an unmarked server no
 file configures any more, as it hides a `specific` one, until the catalog is written
-again. The catalog outlives the client's servers, and the initialize of an attach
-rewrites it only once its first server is discovered on the `mcp` queue, so
-`InProcessAgentSessionClient::attach()` first has `McpClientServerCatalogPruner` drop,
-synchronously and with a new generation, the marked entries the attaching client does
-not give again. Client servers appear in no `<mcp_servers>` section, which is built
+again. Before starting or attaching a run, `McpSessionStartup` replaces the old
+catalog with an empty snapshot: even a client server given again under the same
+name may have different tools. The [startup deadline](tools-and-mcp.md#mcp-lifecycle)
+keeps the first request from racing the new discovery. Client servers appear in no `<mcp_servers>` section, which is built
 from the configuration: they are `direct`, and their tools are declared directly, with
 their schemas.
 

@@ -25,8 +25,8 @@ use Ineersa\CodingAgent\Agent\Execution\SubagentToolSetResolver;
 use Ineersa\CodingAgent\Application\Pipeline\SessionMaintenanceHandler;
 use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Entity\DeferredSubagentBatchRepository;
-use Ineersa\CodingAgent\Mcp\Catalog\McpClientServerCatalogPruner;
 use Ineersa\CodingAgent\Mcp\Context\McpContextBuilder;
+use Ineersa\CodingAgent\Mcp\McpSessionStartup;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\Controller\CommandHandler\ResumeHandler;
 use Ineersa\CodingAgent\Runtime\Controller\Event\ControllerCommandEvent;
@@ -173,7 +173,7 @@ final class ResumeHandlerCancelsPendingHumanTest extends IsolatedKernelTestCase
             toolSets: self::getContainer()->get(SubagentToolSetResolver::class),
             toolSurface: self::getContainer()->get(ToolSurfaceToolSetResolver::class),
             scratch: self::getContainer()->get(SessionScratchDirectory::class),
-            mcpClientServers: self::getContainer()->get(McpClientServerCatalogPruner::class),
+            mcpStartup: self::getContainer()->get(McpSessionStartup::class),
         );
 
         $emitted = [];
