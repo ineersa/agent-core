@@ -89,17 +89,17 @@ final class SessionResumeMetadataProjection
         }
         if (RuntimeEventTypeEnum::AssistantMessageCompleted->value === $runtime->type && \is_array($runtime->payload['usage'] ?? null)) {
             $usage = $runtime->payload['usage'];
-            $input = (int) ($usage['input_tokens'] ?? $usage['prompt_tokens'] ?? 0);
-            $output = (int) ($usage['output_tokens'] ?? $usage['completion_tokens'] ?? 0);
+            $input = (int) ($usage['input_tokens'] ?? 0);
+            $output = (int) ($usage['output_tokens'] ?? 0);
             $this->data['usage']['latestInputTokens'] = $input;
             $this->data['usage']['inputTokens'] += $input;
             $this->data['usage']['outputTokens'] += $output;
             $this->data['usage']['turnOutputTokens'] += $output;
-            $cost = $usage['cost'] ?? $usage['total_cost'] ?? null;
+            $cost = $usage['cost'] ?? null;
             if (\is_int($cost) || \is_float($cost)) {
                 $this->data['usage']['totalCost'] += (float) $cost;
             }
-            $cached = $usage['cache_read_tokens'] ?? $usage['cached_tokens'] ?? null;
+            $cached = $usage['cache_read_tokens'] ?? null;
             if (null !== $cached) {
                 $this->data['usage']['hasCacheTelemetry'] = true;
                 $this->data['usage']['cacheReadTokens'] += (int) $cached;

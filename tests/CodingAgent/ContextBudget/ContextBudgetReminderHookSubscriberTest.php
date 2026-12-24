@@ -170,7 +170,7 @@ final class ContextBudgetReminderHookSubscriberTest extends TestCase
         // remaining = 272000 - 250000 = 22000 < 25000 and input >= 200000
         $this->dispatchPrepared($this->subscriber, $this->hookContext([
             $this->summary(2, RunEventTypeEnum::LlmStepCompleted->value, [
-                'usage' => ['prompt_tokens' => 250000],
+                'usage' => ['input_tokens' => 250000],
             ]),
         ]));
     }

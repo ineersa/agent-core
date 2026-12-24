@@ -93,8 +93,6 @@ final class AiCostCalculatorTest extends TestCase
             'output_tokens' => 500_000,
             'cache_read_tokens' => 200_000,
             'cache_creation_tokens' => 100_000,
-            // Legacy alias must not double-count when cache_read_tokens is present.
-            'cached_tokens' => 200_000,
         ]);
 
         // Partition: total input includes read+write classes, each billed once.
@@ -105,22 +103,6 @@ final class AiCostCalculatorTest extends TestCase
         // total: $10.95
         // Old double-billing charged full input ($3.00) + read again ($0.75) = $11.25+
         $this->assertEqualsWithDelta(10.95, $cost, 0.01);
-    }
-
-    public function testCalculateCostFallsBackToCachedTokensAlias(): void
-    {
-        // When only the legacy/provider-normalized cached_tokens alias is present,
-        // it is partitioned out of total input and billed once at cache_read price.
-        $cost = $this->calculator->calculateCost('anthropic/claude-sonnet-4', [
-            'input_tokens' => 1_000_000,
-            'output_tokens' => 0,
-            'cached_tokens' => 200_000,
-        ]);
-
-        // uncached: 800_000 × $3/M = $2.40
-        // cache read (from cached_tokens): 200_000 × $3.75/M = $0.75
-        // total: $3.15 (not $3.00 + $0.75 double-billing)
-        $this->assertEqualsWithDelta(3.15, $cost, 0.01);
     }
 
     public function testCalculateCostTreatsAbsentAndZeroCacheWritesAsOrdinaryInput(): void
@@ -137,22 +119,6 @@ final class AiCostCalculatorTest extends TestCase
 
         $this->assertEqualsWithDelta(3.0, $absent, 0.01);
         $this->assertEqualsWithDelta(3.0, $zero, 0.01);
-    }
-
-    public function testCalculateCostPrefersCacheReadTokensOverCachedAlias(): void
-    {
-        $cost = $this->calculator->calculateCost('anthropic/claude-sonnet-4', [
-            'input_tokens' => 1_000_000,
-            'output_tokens' => 0,
-            'cache_read_tokens' => 100_000,
-            'cached_tokens' => 900_000,
-            'cache_creation_tokens' => 50_000,
-        ]);
-
-        // uncached: 850_000 × $3/M = $2.55
-        // cache read: 100_000 × $3.75/M = $0.375
-        // cache write: 50_000 × $6/M = $0.30
-        $this->assertEqualsWithDelta(3.225, $cost, 0.001);
     }
 
     public function testCalculateCostClampsMalformedCacheCountersToInput(): void

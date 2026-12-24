@@ -17,7 +17,7 @@ use Ineersa\AgentCore\Domain\Model\CostCalculatorInterface;
  * Under the current OpenAI-compatible token convention, total
  * input_tokens already includes cache-read and cache-write classes,
  * so each class is partitioned and billed exactly once:
- *   cache_read  = max(0, cache_read_tokens ?? cached_tokens), clamped to input
+ *   cache_read  = max(0, cache_read_tokens), clamped to input
  *   cache_write = max(0, cache_creation_tokens), clamped to remaining input
  *   uncached    = input - cache_read - cache_write
  *   cost = uncached / 1_000_000 * input_price
@@ -57,9 +57,7 @@ final readonly class AiCostCalculator implements CostCalculatorInterface
         $inputTokens = max(0, (int) ($usage['input_tokens'] ?? 0));
         $outputTokens = max(0, (int) ($usage['output_tokens'] ?? 0));
 
-        $cacheReadTokens = \array_key_exists('cache_read_tokens', $usage)
-            ? max(0, (int) $usage['cache_read_tokens'])
-            : max(0, (int) ($usage['cached_tokens'] ?? 0));
+        $cacheReadTokens = max(0, (int) ($usage['cache_read_tokens'] ?? 0));
         if ($cacheReadTokens > $inputTokens) {
             $cacheReadTokens = $inputTokens;
         }

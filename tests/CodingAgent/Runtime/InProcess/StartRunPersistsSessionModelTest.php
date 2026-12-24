@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\InProcess;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Contract\AgentRunnerInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
+use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\StartRunInput;
 use Ineersa\CodingAgent\Config\Ai\AiConfig;
 use Ineersa\CodingAgent\Config\Ai\HatfieldModelCatalog;
@@ -73,6 +74,10 @@ final class StartRunPersistsSessionModelTest extends IsolatedKernelTestCase
         // Verify the runner was called (proves start() executed).
         $this->assertNotNull($this->spyRunner->lastStartInput,
             'Runner must have been called with a StartRunInput');
+        $this->assertEquals(
+            new RunMetadata(model: 'llama_cpp/flash', reasoning: 'high'),
+            $this->spyRunner->lastStartInput->metadata,
+        );
 
         // Assert session metadata was persisted.
         $session = $this->sessionMetaStore()->findSession($sessionId);

@@ -389,7 +389,7 @@ final class DeferredChildRunEventProjectorTest extends TestCase
                     'error' => ['message' => 'provider overloaded'],
                 ]),
                 self::event(3, RunEventTypeEnum::LlmStepCompleted->value, [
-                    'usage' => ['input_tokens' => 20, 'output_tokens' => 3, 'total_tokens' => 23, 'cached_tokens' => 18],
+                    'usage' => ['input_tokens' => 20, 'output_tokens' => 3, 'total_tokens' => 23, 'cache_read_tokens' => 18],
                 ], 7),
             ],
         );

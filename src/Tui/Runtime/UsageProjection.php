@@ -48,8 +48,7 @@ final class UsageProjection
     /**
      * Accumulated cache-read tokens across the session (not reset per-turn).
      *
-     * When a provider reports cache-read telemetry (either explicitly via
-     * cache_read_tokens or via the aggregate cached_tokens field), these
+     * When a provider reports cache-read telemetry via cache_read_tokens, these
      * tokens are accumulated here to compute the session-level cache-hit %.
      */
     public int $cacheReadTokens = 0;
@@ -66,8 +65,8 @@ final class UsageProjection
      * Whether any cache-read telemetry has been seen this session.
      *
      * Set to true on the first {@see AssistantMessageCompleted} event
-     * whose usage payload contains a cache_read_tokens (or cached_tokens
-     * fallback) key with a non-null value.  Used by the footer to decide
+     * whose usage payload contains a cache_read_tokens key with a non-null
+     * value.  Used by the footer to decide
      * whether to show the cache-hit segment: absent telemetry shows
      * nothing; reported zero cache-read tokens shows 0%.
      */
@@ -127,23 +126,19 @@ final class UsageProjection
         }
 
         // Latest input_tokens (not accumulated) for context window display
-        $this->latestInputTokens = (int) ($usage['input_tokens'] ?? $usage['prompt_tokens'] ?? 0);
+        $this->latestInputTokens = (int) ($usage['input_tokens'] ?? 0);
 
         // Accumulated totals for the billing display (running sum across the session)
         $this->inputTokens += $this->latestInputTokens;
 
-        $outputTokens = (int) ($usage['output_tokens'] ?? $usage['completion_tokens'] ?? 0);
+        $outputTokens = (int) ($usage['output_tokens'] ?? 0);
         $this->outputTokens += $outputTokens;
 
         // Per-turn output tokens for t/s calculation
         $this->turnOutputTokens += $outputTokens;
 
         // ── Cache-read tokens (session-level accumulation) ──
-        // Cache-read telemetry takes priority; fall back to the aggregate
-        // cached_tokens field for runtime events produced by alternate or
-        // older event producers that only have aggregate cached-token
-        // telemetry and do not split cache-read vs cache-creation.
-        $turnCacheRead = $usage['cache_read_tokens'] ?? $usage['cached_tokens'] ?? null;
+        $turnCacheRead = $usage['cache_read_tokens'] ?? null;
         if (null !== $turnCacheRead) {
             $this->cacheReadTokens += (int) $turnCacheRead;
             $this->hasCacheTelemetry = true;
@@ -155,7 +150,7 @@ final class UsageProjection
             $this->cacheCreationTokens += (int) $turnCacheCreation;
         }
 
-        $cost = $usage['cost'] ?? $usage['total_cost'] ?? null;
+        $cost = $usage['cost'] ?? null;
         if (\is_float($cost) || \is_int($cost)) {
             $this->totalCost += (float) $cost;
         }

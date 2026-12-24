@@ -14,7 +14,7 @@ use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitEventSummary;
  * committed run events.
  *
  * Walks backward through llm_step_completed (and llm_step_aborted)
- * events to find the most recent input_tokens/prompt_tokens measurement.
+ * events to find the most recent input_tokens measurement.
  *
  * Used by auto-compaction trigger policy: auto-compaction fires only
  * when a provider measurement exists and reaches compact_after_tokens.
@@ -97,7 +97,7 @@ final class ProviderContextUsageResolver
             }
 
             $usage = $event->payload['usage'] ?? [];
-            $tokens = $usage['input_tokens'] ?? $usage['prompt_tokens'] ?? null;
+            $tokens = $usage['input_tokens'] ?? null;
             if (!\is_int($tokens) || $tokens <= 0) {
                 continue;
             }
