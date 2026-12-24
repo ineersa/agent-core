@@ -175,7 +175,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
             public function resolveApprovalAnswer(ApprovalAnswerContextDTO $context): ToolCallDecisionDTO
             {
                 return ToolCallDecisionDTO::block(
-                    reason: 'safeguard_cancelled',
+                    reason: 'approval_cancelled',
                     details: [
                         'message' => 'Tool "write" was cancelled by the user.',
                     ],
@@ -225,7 +225,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $refusal = $this->refusalOf($event);
 
         // As it was written before it was marked, to the byte: TOON, which the transcript reads well.
-        $this->assertSame("denied: true\nreason: safeguard_cancelled\nmessage: \"Tool \\\"write\\\" was cancelled by the user.\"", $refusal->result);
+        $this->assertSame("denied: true\nreason: approval_cancelled\nmessage: \"Tool \\\"write\\\" was cancelled by the user.\"", $refusal->result);
     }
 
     public function testUnconsumedResumedAnswerFailsClosedWhenOriginHookUnavailable(): void
@@ -251,7 +251,7 @@ final class ExtensionToolHookEventSubscriberTest extends TestCase
         $logger = new TestLogger();
         $subscriber = new ExtensionToolHookEventSubscriber($registry, '/tmp', $accessor, logger: $logger);
 
-        $missingHookClass = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardToolCallHook';
+        $missingHookClass = 'Acme\\MissingExtension\\MissingApprovalHook';
         $answer = new ToolCallHumanInputAnswerDTO(
             questionId: 'q-missing',
             answer: '✅ Allow',

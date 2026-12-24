@@ -34,7 +34,7 @@ final class ModelNotificationCodecTest extends TestCase
                 ],
                 [
                     'id' => 'n-2',
-                    'source' => 'safe_guard',
+                    'source' => 'extension_hook',
                     'kind' => 'info',
                     'severity' => 'low',
                     'delivery' => 'tool_result_replace',
@@ -79,7 +79,7 @@ final class ModelNotificationCodecTest extends TestCase
             ),
             new ModelNotificationDTO(
                 id: 'n-2',
-                source: 'safe_guard',
+                source: 'extension_hook',
                 kind: 'info',
                 severity: 'low',
                 delivery: 'tool_result_replace',

@@ -448,7 +448,7 @@ YAML
         file_put_contents($cwd.'/.hatfield/settings.yaml', <<<'YAML'
 extensions:
     enabled:
-        - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
+        - Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension
         - Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension
 YAML
         );
@@ -458,7 +458,7 @@ YAML
 
         $this->assertSame(
             [
-                'Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension',
+                'Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension',
                 'Ineersa\HatfieldExt\TaskWorkflow\TaskWorkflowExtension',
             ],
             $config['extensions']['enabled'],

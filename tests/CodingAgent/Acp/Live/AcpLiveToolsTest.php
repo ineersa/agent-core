@@ -20,6 +20,7 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AcpSdk\Schema\ToolKind;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpLiveTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpTestClient;
+use Ineersa\CodingAgent\Tests\Support\CommandApprovalTestExtension;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
@@ -40,6 +41,13 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
 
     /** The first command is backgrounded and ends while the second, which the turn waits for, still runs. */
     private const string BACKGROUND_PROMPT = 'Call the bash tool with the command `sleep 8` and backgrounded set to true. Then call the bash tool with the command `sleep 20` and wait for it to finish. Do not run any other command. When it has finished, reply with the single word: done.';
+
+    protected function setUp(): void
+    {
+        $this->extraSettings['extensions']['enabled'] = [CommandApprovalTestExtension::class];
+
+        parent::setUp();
+    }
 
     /** Scenario 9. */
     public function testADestructiveCommandIsAskedAsAPermissionRequestAndRunsOnceAllowed(): void
@@ -86,14 +94,14 @@ final class AcpLiveToolsTest extends AcpLiveTestCase
     /** Scenario 10. */
     public function testADestructiveCommandDoesNotRunOnceDeniedAndTheTurnEnds(): void
     {
-        $this->assertTheCommandIsRefused('❌ Deny', 'safeguard_denied', 'was denied by SafeGuard: the human denied the operation.');
+        $this->assertTheCommandIsRefused(CommandApprovalTestExtension::DENY, CommandApprovalTestExtension::REASON_DENIED, 'was denied by the user.');
     }
 
     /** Scenario 11. */
     public function testADestructiveCommandIsRefusedWhenTheClientCancelsThePermissionRequestAndTheTurnEnds(): void
     {
         // No answer is scripted: the client cancels the request.
-        $this->assertTheCommandIsRefused(null, 'safeguard_cancelled', 'was cancelled by the user.');
+        $this->assertTheCommandIsRefused(null, CommandApprovalTestExtension::REASON_CANCELLED, 'was cancelled by the user.');
     }
 
     /** Scenario 12. */

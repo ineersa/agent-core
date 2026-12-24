@@ -41,8 +41,6 @@ extensions:
                 cleanup:
                     script: .hatfield/task-hooks/cleanup.sh
                     timeout_seconds: 300
-        safe_guard:
-            allow_write_outside_cwd: [/home/ineersa/projects/agent-core-worktrees, /tmp, /home/ineersa/projects/symfony, /home/ineersa/projects/ai]
 context_budget_reminders:
     early_input_tokens: 200000
     urgent_remaining_tokens: 20000

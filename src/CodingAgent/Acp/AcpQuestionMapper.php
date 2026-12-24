@@ -22,7 +22,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 /**
  * Builds the client request for a human input a session waits for, and the answer for the client's response.
  *
- * Tool approvals (SafeGuard and the other tool hooks) ask for one of the option strings of their
+ * Tool approvals (tool-call hooks that require approval) ask for one of the option strings of their
  * question and reverse-map the answer by that exact string, so a permission option id is the option
  * string itself. ask_human questions are asked as a form whose single "answer" property carries the
  * boolean, enum or free-text answer. Declined, cancelled and malformed responses answer the literal

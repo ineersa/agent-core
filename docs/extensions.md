@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Read when installing, enabling, configuring, auto-updating, verifying or troubleshooting a Hatfield extension, or when asked what the bundled SafeGuard, Scheduling, Hatfield 360, task workflow or observational memory extensions add and which settings they read.
+description: Read when installing, enabling, configuring, auto-updating, verifying or troubleshooting a Hatfield extension, or when asked what the bundled Scheduling, Hatfield 360, task workflow or observational memory extensions add and which settings they read.
 ---
 
 # Extensions
@@ -52,13 +52,11 @@ List the extension class in `extensions.enabled`:
 ```yaml
 extensions:
   enabled:
-    - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
     - Acme\HelloExtension\HelloExtension
 ```
 
 - A value in `extensions.enabled` **replaces** the inherited list. The default list
-  contains only SafeGuard, so a list without SafeGuard turns SafeGuard off. Keep it in
-  the list unless you intend to disable its checks.
+  is empty (`[]`).
 - In project `.hatfield/settings.yaml`, `extensions.project_extensions` appends classes
   to the resolved list without copying it. This also works when the project replaces
   `extensions.enabled`. User settings reject this key.
@@ -67,7 +65,7 @@ extensions:
   scope with **F2**.
 
 Child agents use a separate list. Their extensions are `agents.extensions.always_on`
-(SafeGuard by default) plus each agent's frontmatter `extensions:` list. Children never
+(empty by default) plus each agent's frontmatter `extensions:` list. Children never
 inherit `extensions.enabled`. Setup's **Enabled for agents** toggle edits `always_on`.
 See [agents](agents.md) and [agent settings](settings-agents.md).
 
@@ -90,7 +88,6 @@ extensions:
 
 | Extension | Settings key | Settings |
 |---|---|---|
-| SafeGuard | `safe_guard` | [Tool approvals](approvals.md) |
 | Scheduling | none | none |
 | Hatfield 360 | `hatfield_360` | none |
 | Task workflow | `task_workflow` | [below](#task-workflow-catalog-not-enabled-by-default) |
@@ -150,17 +147,18 @@ Built-in extensions cannot be uninstalled. Turn them off in **Configure** instea
 | `Extension "<class>" failed to load: <message>` | The constructor, logger setup, `register()` or event subscriber attachment threw. Other extensions still load, but registrations made before the error stay active. Fix the cause and restart. |
 | `Composer executable was not found on PATH.` | Install Composer, make it available on `PATH`, then retry the install or update. |
 
+When an extension has been removed, drop its class name from `extensions.enabled`,
+`agents.extensions.always_on` and the `extensions:` list of any agent files, and
+remove its `extensions.settings.<key>` section. A leftover settings section is
+ignored and a missing class in `extensions.enabled` only logs a warning at startup;
+only keeping a missing class in `agents.extensions.always_on` or an agent file's
+`extensions:` list stops those subagents from starting until the entry is removed.
+
 ## Bundled extensions
 
-SafeGuard, Scheduling and Hatfield 360 ship with Hatfield and need no Composer install.
+Scheduling and Hatfield 360 ship with Hatfield and need no Composer install.
 Task workflow and observational memory are catalog packages: install them through setup,
 and they are not enabled by default.
-
-### SafeGuard
-
-Built in and enabled by default (`Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension`).
-It checks `bash`, `write`, `edit` and `read` calls. Each call is allowed, blocked or sent for approval. It adds no tools or
-commands. The default `cli` tool surface offers no `write`, `edit` or `read`, so there only its bash rules apply. Settings, categories and approval answers are in [Tool approvals](approvals.md).
 
 ### Scheduling
 

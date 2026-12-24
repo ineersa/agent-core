@@ -82,7 +82,7 @@ Related focused references:
 - Skills behavior (`/skill:`, on-demand-only) → [skills.md](skills.md)
 - Sessions → [session-storage.md](session-storage.md)
 - Compaction → [compaction.md](compaction.md)
-- Approvals / SafeGuard → [approvals.md](approvals.md)
+- Approvals → [approvals.md](approvals.md)
 - Background processes → [background-processes.md](background-processes.md)
 
 ## Directory layout
@@ -223,7 +223,7 @@ Model `max_tokens` is descriptive catalog metadata, not an enforced output limit
 
 ### Extensions
 
-Extension settings are under `extensions.settings.<key>`, and enabled classes are listed in `extensions.enabled`. Installing, enabling, configuring and auto-updating extensions, and the bundled SafeGuard, Scheduling, Hatfield 360, task workflow and observational memory extensions, are described in [extensions](extensions.md).
+Extension settings are under `extensions.settings.<key>`, and enabled classes are listed in `extensions.enabled`. Installing, enabling, configuring and auto-updating extensions, and the bundled Scheduling, Hatfield 360, task workflow and observational memory extensions, are described in [extensions](extensions.md).
 
 ## When a setting seems ignored
 

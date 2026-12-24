@@ -3,6 +3,20 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Removed
+
+- **The built-in SafeGuard extension is gone.** `rm`, `sudo`, forced pushes, reading
+  secret files and writing outside the project are no longer stopped or asked about.
+  Extensions can still block a tool call or ask for approval; see
+  [tool approvals](docs/approvals.md).
+  - Remove `Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension` from
+    `extensions.enabled`, `agents.extensions.always_on` and the `extensions:` list of
+    agent files, and remove the `extensions.settings.safe_guard` section.
+  - Subagents for which `agents.extensions.always_on` or their agent file still names
+    the class do not start.
+
 ## 0.5.5 (2026-12-23)
 
 ### Added

@@ -72,9 +72,9 @@ final class ChildExtensionOmIsolationTest extends TestCase
                         'model' => 'deepseek/deepseek-v4-flash',
                         'reasoning' => 'medium',
                         'tools_scope' => ['allowed_tools' => []],
-                        // SafeGuard only — OM absent.
+                        // Scheduling only — OM absent.
                         'extensions' => [
-                            'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension',
+                            'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension',
                         ],
                     ],
                 ],
@@ -138,7 +138,7 @@ final class ChildExtensionOmIsolationTest extends TestCase
                         'reasoning' => 'medium',
                         'tools_scope' => ['allowed_tools' => []],
                         'extensions' => [
-                            'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension',
+                            'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension',
                         ],
                     ],
                 ],

@@ -13,7 +13,6 @@ use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
 use Ineersa\CodingAgent\Config\SetupSettingsService;
-use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Extension\ExtensionPackageInstaller;
@@ -58,7 +57,7 @@ final class ExtensionsSetupFlowTest extends PerMethodIsolatedKernelTestCase
                         return new class implements ConfigurationInterface {
                             public function getConfigTreeBuilder(): \Symfony\Component\Config\Definition\Builder\TreeBuilder
                             {
-                                return new \Symfony\Component\Config\Definition\Builder\TreeBuilder('safe_guard');
+                                return new \Symfony\Component\Config\Definition\Builder\TreeBuilder('scheduling');
                             }
                         };
                         PHP, file_get_contents($entry)));
@@ -78,7 +77,7 @@ final class ExtensionsSetupFlowTest extends PerMethodIsolatedKernelTestCase
                 ], \JSON_THROW_ON_ERROR));
                 (new Process([$fixture->composer, 'install', '--no-interaction', '--no-scripts', '--no-plugins'], $root, ExtensionUpdateService::environment($root), timeout: 10))->mustRun();
                 $fixture->filesystem->dumpFile($scope.'/settings.yaml', Yaml::dump([
-                    'extensions' => ['enabled' => [$class, SafeGuardExtension::class], 'settings' => ['observational_memory' => ['librarian' => ['url' => 'https://fixture.invalid']], 'safe_guard' => ['auto_deny_in_noninteractive' => true]]],
+                    'extensions' => ['enabled' => [$class, SchedulingExtension::class], 'settings' => ['observational_memory' => ['librarian' => ['url' => 'https://fixture.invalid']], 'other_extension' => ['flag' => true]]],
                     'agents' => ['extensions' => ['always_on' => [$class]]],
                 ], 8));
             }
@@ -124,8 +123,8 @@ final class ExtensionsSetupFlowTest extends PerMethodIsolatedKernelTestCase
             $flow->uninstall($package);
             $this->assertSame('fixture data', file_get_contents($storedData));
             $settings = Yaml::parseFile($projectSettings);
-            $this->assertSame([SafeGuardExtension::class], $settings['extensions']['enabled']);
-            $this->assertSame(['safe_guard' => ['auto_deny_in_noninteractive' => true]], $settings['extensions']['settings']);
+            $this->assertSame([SchedulingExtension::class], $settings['extensions']['enabled']);
+            $this->assertSame(['other_extension' => ['flag' => true]], $settings['extensions']['settings']);
             $this->assertSame([], $settings['agents']['extensions']['always_on']);
             $this->assertSame($before, file_get_contents($homeSettings));
             $this->assertDirectoryExists($roots[1].'/vendor/'.$package);
@@ -167,7 +166,6 @@ final class ExtensionsSetupFlowTest extends PerMethodIsolatedKernelTestCase
         $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
 
         $this->assertSame([
-            'safe_guard' => ['label' => 'SafeGuard (built in)', 'installed' => true, 'class' => SafeGuardExtension::class],
             'scheduling' => ['label' => 'Scheduling (built in)', 'installed' => true, 'class' => SchedulingExtension::class],
             'hatfield_360' => ['label' => 'Hatfield 360 (built in)', 'installed' => true, 'class' => Hatfield360Extension::class],
             'ineersa/hatfield-ext-task-workflow' => ['label' => 'Task Workflow', 'installed' => false, 'class' => null],
@@ -233,22 +231,51 @@ final class ExtensionsSetupFlowTest extends PerMethodIsolatedKernelTestCase
             $this->assertSame($base.'/.hatfield', realpath($base.'/.hatfield'));
             $this->assertFalse(is_link($base.'/.hatfield/settings.yaml'));
         }
-        $writer->setMany(SettingsLayerEnum::User, $cwd, ['extensions.enabled' => [SafeGuardExtension::class]]);
+        $writer->setMany(SettingsLayerEnum::User, $cwd, ['extensions.enabled' => [Hatfield360Extension::class]]);
         $flow->select('scheduling');
         $flow->members['addition'] = 'true';
         $this->assertTrue($flow->save([]));
         $loader = self::getContainer()->get(AppConfigLoader::class);
         $resources = self::getContainer()->get(AppResourceLocator::class);
         $layers = $loader->load($resources->getDefaultsPath(), $cwd);
-        $this->assertSame(['enabled' => [SafeGuardExtension::class]], $layers->userRaw['extensions']);
+        $this->assertSame(['enabled' => [Hatfield360Extension::class]], $layers->userRaw['extensions']);
         $this->assertSame(['project_extensions' => [SchedulingExtension::class]], $layers->projectRaw['extensions']);
-        $this->assertSame([SafeGuardExtension::class, SchedulingExtension::class], self::getContainer()->get(SetupSettingsService::class)->loadConfig()->extensions->enabledClasses());
+        $this->assertSame([Hatfield360Extension::class, SchedulingExtension::class], self::getContainer()->get(SetupSettingsService::class)->loadConfig()->extensions->enabledClasses());
     }
 
-    public function testDisablingParentWithDefaultChildSelectionsIsRefused(): void
+    public function testSettingsNamingARemovedExtensionCanBeConfiguredAndKeepItsEntries(): void
+    {
+        $removed = 'Acme\\Removed\\RemovedExtension';
+        $cwd = $this->isolatedCwd();
+        self::getContainer()->get(SettingsOverrideWriter::class)->setMany(SettingsLayerEnum::Project, $cwd, [
+            'extensions.enabled' => [$removed],
+            'extensions.settings.removed' => ['flag' => true],
+            'agents.extensions.always_on' => [$removed],
+        ]);
+        $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
+
+        $this->assertNotContains($removed, array_column($flow->packages(), 'class'));
+        $flow->select('scheduling');
+        $flow->members['parent'] = 'true';
+        $flow->members['agents'] = 'true';
+        $this->assertTrue($flow->save([]));
+
+        $saved = Yaml::parseFile($cwd.'/.hatfield/settings.yaml');
+        $this->assertSame([$removed, SchedulingExtension::class], $saved['extensions']['enabled']);
+        $this->assertSame([$removed, SchedulingExtension::class], $saved['agents']['extensions']['always_on']);
+        $this->assertSame(['removed' => ['flag' => true]], $saved['extensions']['settings']);
+    }
+
+    public function testDisablingParentWithChildSelectionsIsRefused(): void
     {
         $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
-        $flow->select('safe_guard');
+        $writer = self::getContainer()->get(SettingsOverrideWriter::class);
+        $cwd = $this->isolatedCwd();
+        $writer->setMany(SettingsLayerEnum::User, $cwd, [
+            'extensions.enabled' => [SchedulingExtension::class],
+            'agents.extensions.always_on' => [SchedulingExtension::class],
+        ]);
+        $flow->select('scheduling');
         $this->assertSame(['parent' => 'true', 'agents' => 'true', 'addition' => 'false'], $flow->members);
         $flow->members['parent'] = 'false';
 

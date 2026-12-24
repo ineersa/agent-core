@@ -133,8 +133,8 @@ Add [MCP servers](docs/mcp.md) for external tools, [skills](docs/skills.md) for 
 instructions, and [prompt templates](docs/prompt-templates.md) for repeated tasks.
 [Named agents](docs/agents.md) let you give a child a specific role and tool policy.
 
-Built-in [SafeGuard](docs/approvals.md) checks tool calls and can allow, block, or
-request approval before execution. It is separate from optional extension packages.
+Hatfield runs tool calls without asking unless an extension blocks a call or asks
+for approval; it is not a sandbox. See [tool approvals](docs/approvals.md).
 
 
 Optional extension packages provide task workflow and observational

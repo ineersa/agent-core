@@ -47,7 +47,7 @@ final class ChildExtensionSelectionServiceTest extends TestCase
 {
     public function testSubagentUnionOrderDedupAndNoGlobalLeak(): void
     {
-        $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension';
+        $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension';
         $optional = 'Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension';
         $globalOnly = 'Ineersa\\HatfieldExt\\ObservationalMemory\\ObservationalMemoryExtension';
 
@@ -68,7 +68,7 @@ final class ChildExtensionSelectionServiceTest extends TestCase
 
     public function testAssertSelectedAvailableFailsWhenNotGloballyEnabled(): void
     {
-        $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension';
+        $always = 'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension';
         $service = $this->service(
             agentsAlwaysOn: [$always],
             globallyEnabled: [],
@@ -77,6 +77,16 @@ final class ChildExtensionSelectionServiceTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('not enabled in the parent');
         $service->assertSelectedAvailable([$always], 'test');
+    }
+
+    public function testAssertSelectedAvailableNamesAClassThatNoLongerExists(): void
+    {
+        $missing = 'Acme\\Removed\\RemovedExtension';
+        $service = $this->service(agentsAlwaysOn: [$missing], globallyEnabled: [$missing]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('test: selected extension class "'.$missing.'" does not exist.');
+        $service->assertSelectedAvailable([$missing], 'test');
     }
 
     public function testAssertSelectedAvailableFailsWhenRegistrationFailed(): void

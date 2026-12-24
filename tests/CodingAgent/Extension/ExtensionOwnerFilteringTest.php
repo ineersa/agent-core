@@ -141,7 +141,7 @@ final class ExtensionOwnerFilteringTest extends TestCase
             });
         });
 
-        ExtensionRegistrationContext::withOwner('SafeGuard', static function () use ($hooks): void {
+        ExtensionRegistrationContext::withOwner('PolicyExt', static function () use ($hooks): void {
             $hooks->addToolCallHook(new class implements ToolCallHookInterface {
                 public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
                 {
@@ -150,7 +150,7 @@ final class ExtensionOwnerFilteringTest extends TestCase
             });
         });
 
-        $allowed = ['Castor', 'SafeGuard'];
+        $allowed = ['Castor', 'PolicyExt'];
         $rewrites = $hooks->rewriteHooksForTool('bash', $allowed);
         $this->assertCount(1, $rewrites);
         $rewrites[0]->rewriteArguments(new ToolCallContextDTO(

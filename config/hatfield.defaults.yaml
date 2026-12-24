@@ -215,63 +215,12 @@ extensions:
     # Automatically check and install extension updates before interactive session startup.
     auto_update: true
     # Extension classes enabled for the parent session.
-    enabled:
-        - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
+    enabled: []
 
     # Generic extension settings exposed via the Extension API.
     # Each extension reads its own section by key.
-    #
-    # SafeGuard settings (key: 'safe_guard'):
-    #
-    # Hard-blocked operations (never negotiable):
-    #   - sudo / privilege escalation
-    #
-    # Dangerous commands (can be allowlisted via allow_command_patterns):
-    #   rm, rmdir, git clean, git reset --hard, git checkout -- .,
-    #   mkfs, dd if=, chmod 777, chown -R, mv ... /dev/null
-    #
-    # Dangerous git (can be allowlisted):
-    #   git push --force/-f, git branch -d/-D, git tag -d,
-    #   git rebase, git reflog expire
-    #
-    # Sensitive info exposure (can be allowlisted):
-    #   env, printenv (and piped variants)
-    #
-    # Protected read patterns are additive on top of built-in defaults:
-    #   .env.local, auth.json, .ssh/id_*, .aws/credentials,
-    #   .kube/config, *.pem, *.key, service-account files
-    #
-    # Writes/edits outside the current working directory (can be allowlisted).
-    #
     # Extension-owned options keyed by extension name. May include credentials.
-    settings:
-        safe_guard:
-            # Tool names used for matching (configurable to support custom tool aliases).
-            tool_names:
-                bash: bash
-                write: write
-                edit: edit
-                read: read
-
-            # Command substrings exempted from the destructive/dangerous checks. An entry
-            # covers only the command it matches, not others chained to it; sudo is
-            # refused even when it matches.
-            allow_command_patterns: []
-
-            # Absolute paths where writes outside CWD are always allowed.
-            allow_write_outside_cwd: []
-
-            # Additional filename/path patterns that require confirmation to read.
-            # These are added on top of the built-in defaults (which cannot be removed).
-            protected_read_patterns: []
-
-            # Extra command substrings to treat as dangerous (added to built-in regexes).
-            dangerous_command_patterns: []
-
-            # When true and running without a TUI/controller (e.g., headless or
-            # messenger worker), return Block instead of RequireApproval for
-            # policy-relaxable categories. Set to false for controller-mode testing.
-            auto_deny_in_noninteractive: true
+    settings: {}
 
 # ---------------------------------------------------------------------------
 # Logging configuration
@@ -355,8 +304,7 @@ agents:
     # optional entries from global extensions.enabled.
     extensions:
         # Extensions always available in this kind of child session.
-        always_on:
-            - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
+        always_on: []
 
     # Additional explicit agent definition file or directory paths.
     # These have the highest precedence (override all auto-discovery).

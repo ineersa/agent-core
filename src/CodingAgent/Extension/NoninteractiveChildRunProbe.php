@@ -13,7 +13,7 @@ use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
  * Detects foreground non-interactive child subagent runs for extension hooks.
  *
  * Child workers inherit HATFIELD_APPROVAL_CHANNEL from the parent controller;
- * SafeGuard must not enter RequireApproval for those runs.
+ * tool-call hooks must not enter RequireApproval for those runs.
  */
 final readonly class NoninteractiveChildRunProbe
 {

@@ -76,7 +76,7 @@ final class RuntimeQuestionEventHandler
         $kind = $this->resolveQuestionKind($p);
         $choices = $this->buildChoices($p, $schema);
         $header = $this->resolveQuestionHeader($sessionState, $runId, $p, 'asks');
-        // Exhaustive tool-call approval enums (SafeGuard, etc.) must not expose
+        // Exhaustive tool-call approval enums must not expose
         // free-form "Type your answer". Model-turn ask_human keeps free-form.
         $allowOther = ($p['continuation_kind'] ?? null) !== 'tool_call';
 

@@ -247,10 +247,10 @@ final class UnifiedSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 $before = file_get_contents($path);
                 $terminal->simulateInput("\x1b");
                 $terminal->simulateInput("\x1b[Z\x1b[Z\x1b[Z"); // Agents → Skills → Extensions.
-                $this->select($tui, 'safe_guard');
+                $this->select($tui, 'scheduling');
                 $terminal->simulateInput("\x1b"); // Browsing and cancelling do not write.
                 $this->assertSame($before, file_get_contents($path));
-                $this->select($tui, 'safe_guard');
+                $this->select($tui, 'scheduling');
                 $terminal->simulateInput("\r"); // Confirm parent enablement without a Save row.
                 $after = file_get_contents($path);
                 $this->assertNotSame($before, $after);

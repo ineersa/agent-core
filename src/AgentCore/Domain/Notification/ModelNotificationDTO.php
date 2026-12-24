@@ -8,7 +8,7 @@ namespace Ineersa\AgentCore\Domain\Notification;
  * Generic model-facing notification carrying exact provider-bound text
  * and structured source/kind/severity/delivery metadata.
  *
- * Producers (OutputCap, SafeGuard, extensions, internal guidance) create
+ * Producers (OutputCap, extensions, internal guidance) create
  * instances that flow through tool-result envelopes, canonical agent-message
  * history, and model_notification events. Consumers (TUI projection, audit
  * log, model history) render the exact text without text parsing or

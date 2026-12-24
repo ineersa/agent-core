@@ -19,7 +19,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * command — because Messenger worker processes (messenger:consume) handle
  * tool execution in separate PHP processes with their own container.
  * Without loading here, the tool worker's ExtensionHookRegistry would be
- * empty and extension hooks (e.g. SafeGuard) would never fire.
+ * empty and extension hooks would never fire.
  *
  * session:list only reads the session catalog and integrations call it in the
  * background, so a slow or broken extension must not affect it.

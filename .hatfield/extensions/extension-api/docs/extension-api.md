@@ -115,12 +115,11 @@ Enable the class in settings, then run `/reload` or restart Hatfield:
 ```yaml
 extensions:
   enabled:
-    - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
     - Acme\HelloExtension\HelloExtension
 ```
 
 Verify the load in the **Extensions** section of the startup summary. The `hello_greet`
-tool then appears in the tool catalog. Keep SafeGuard in the list. Installation,
+tool then appears in the tool catalog. Installation,
 enablement and troubleshooting for users are in [extensions](https://github.com/ineersa/agent-core/blob/main/docs/extensions.md).
 
 ## Lifecycle

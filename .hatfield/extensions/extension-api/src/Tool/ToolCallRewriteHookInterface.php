@@ -8,7 +8,7 @@ namespace Ineersa\Hatfield\ExtensionApi\Tool;
  * Hook that rewrites tool-call arguments before the policy hook chain runs.
  *
  * Rewrite hooks run BEFORE ToolCallRequested is dispatched (and therefore
- * BEFORE SafeGuard and other policy hooks see the arguments). The tool
+ * BEFORE tool-call policy hooks see the arguments). The tool
  * handler receives the rewritten arguments.
  *
  * Rewrite is a separate concern from policy decisions (Allow/Block/

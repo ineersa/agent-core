@@ -40,7 +40,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * ApprovalAnswerHookInterface for ONLY the originating hook, then continues remaining
  * hooks. Allow means the real handler runs for the original call — no extra LLM turn.
  *
- * This subscriber contains ZERO SafeGuard-specific knowledge. Any extension implementing
+ * This subscriber is extension-agnostic. Any extension implementing
  * ApprovalAnswerHookInterface can drive its own vocabulary/outcome mapping.
  */
 final readonly class ExtensionToolHookEventSubscriber implements EventSubscriberInterface

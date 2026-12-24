@@ -497,7 +497,7 @@ final class CompactRunHandlerTest extends TestCase
         $cancelHook = new class implements BeforeCompactionHookInterface {
             public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new BeforeCompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
+                return new BeforeCompactionHookResultDTO(cancelReason: 'PolicyExtension: session blocked.');
             }
         };
 
@@ -528,7 +528,7 @@ final class CompactRunHandlerTest extends TestCase
 
         $payload = $result->events[0]->payload;
         $this->assertStringContainsString('hook_cancelled:', $payload['reason']);
-        $this->assertStringContainsString('SafeGuard: session blocked.', $payload['message']);
+        $this->assertStringContainsString('PolicyExtension: session blocked.', $payload['message']);
         $this->assertFalse($payload['messages_replaced']);
         $this->assertTrue($payload['cancelled'] ?? false, 'Hook-cancelled payload must carry cancelled=true.');
 
@@ -983,7 +983,7 @@ final class CompactRunHandlerTest extends TestCase
         $cancelHook = new class implements BeforeCompactionHookInterface {
             public function beforeCompaction(BeforeCompactionHookContextDTO $context): BeforeCompactionHookResultDTO
             {
-                return new BeforeCompactionHookResultDTO(cancelReason: 'SafeGuard: session blocked.');
+                return new BeforeCompactionHookResultDTO(cancelReason: 'PolicyExtension: session blocked.');
             }
         };
 
@@ -1015,7 +1015,7 @@ final class CompactRunHandlerTest extends TestCase
 
         $payload = $result->events[0]->payload;
         $this->assertStringContainsString('hook_cancelled:', $payload['reason']);
-        $this->assertStringContainsString('SafeGuard: session blocked.', $payload['message']);
+        $this->assertStringContainsString('PolicyExtension: session blocked.', $payload['message']);
         $this->assertFalse($payload['messages_replaced']);
         $this->assertTrue($payload['cancelled'] ?? false);
 
