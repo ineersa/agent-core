@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.6.1 (2026-12-24)
 
 ### Added
 
