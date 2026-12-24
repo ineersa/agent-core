@@ -206,7 +206,7 @@ final class HatfieldAcpAgent extends Agent
 
         $failed = $this->sessions->find($request->sessionId);
         if (null !== $failed && !$failed->isFailed()) {
-            return $this->replayOpenSession($failed, $request, $clientMcpServers, $clientSystemPrompt, $cancellation);
+            return $this->replayOpenSession($failed, $request, $clientMcpServers, $refusals, $clientSystemPrompt, $cancellation);
         }
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
@@ -321,8 +321,9 @@ final class HatfieldAcpAgent extends Agent
      * is, with the MCP servers and the system prompt it has: a load that brings others is refused.
      *
      * @param list<array<string, mixed>> $clientMcpServers The MCP servers of the request, in the shape of configured ones
+     * @param list<Notice>               $refusals         Those of its servers this agent cannot take
      */
-    private function replayOpenSession(AcpSession $session, LoadSessionRequest $request, array $clientMcpServers, ?string $clientSystemPrompt, Cancellation $cancellation): LoadSessionResponse
+    private function replayOpenSession(AcpSession $session, LoadSessionRequest $request, array $clientMcpServers, array $refusals, ?string $clientSystemPrompt, Cancellation $cancellation): LoadSessionResponse
     {
         if ($session->isLoading()) {
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is already loading.', $request->sessionId)));
@@ -335,6 +336,7 @@ final class HatfieldAcpAgent extends Agent
             throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is open with another systemPrompt than this load gives. Close it with session/close first to load it with this one.', $request->sessionId)));
         }
 
+        $session->tell($refusals);
         $session->replay($cancellation);
 
         $response = new LoadSessionResponse(configOptions: $this->configOptions->for($request->sessionId));

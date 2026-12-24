@@ -28,12 +28,13 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 final class AcpHistoryReplayer
 {
     /**
-     * @param bool $turnRuns A turn of the session runs: a call without a result is still in progress, and the
-     *                       updates of the turn complete it. Otherwise nothing follows, and the call is shown as over.
+     * @param bool         $turnRuns A turn of the session runs: a call without a result is still in progress, and the
+     *                               updates of the turn complete it. Otherwise nothing follows, and the call is shown as over.
+     * @param list<string> $asking   The calls whose stored result is the question they wait with: in progress too
      *
      * @return list<SessionUpdate>
      */
-    public function replay(SessionTranscriptSnapshotDTO $snapshot, bool $turnRuns = false): array
+    public function replay(SessionTranscriptSnapshotDTO $snapshot, bool $turnRuns = false, array $asking = []): array
     {
         // Where the last result of each call is: a provider may use the id of a call again in a later turn.
         $results = [];
@@ -41,6 +42,9 @@ final class AcpHistoryReplayer
             if (TranscriptBlockKindEnum::ToolResult === $block->kind && !$block->streaming) {
                 $results[self::toolCallId($block->id, $block->meta)] = $index;
             }
+        }
+        foreach ($asking as $toolCallId) {
+            unset($results[$toolCallId]);
         }
 
         $updates = [];

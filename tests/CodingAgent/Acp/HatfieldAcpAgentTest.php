@@ -445,6 +445,25 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame('Answer in French.', $store->findClientSystemPrompt($sessionId));
     }
 
+    public function testAServerThatCannotBeTakenIsToldOnceWhenAnOpenSessionIsLoadedWithIt(): void
+    {
+        $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('Read notes.txt');
+        $transport = new RecordingAcpTransport();
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$this->attachingClient($sessionId)], registry: $registry, transport: $transport);
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId));
+        $withRefused = new LoadSessionRequest(mcpServers: [new StdioServer(name: '', command: 'php', args: [], env: [])], cwd: (string) getcwd(), sessionId: $sessionId);
+
+        self::load($agent, $withRefused);
+        self::load($agent, $withRefused);
+        // Told with the next prompt, as after any load; the prompt itself is ended by the close.
+        $turn = async(static fn () => $agent->prompt(new PromptRequest($sessionId, [new Text('Read notes.txt')]), new NullCancellation()));
+        $close = async(static fn () => $agent->closeSession(new CloseSessionRequest($sessionId)));
+        await([$turn, $close], new TimeoutCancellation(4));
+
+        $this->assertCount(1, array_filter($transport->sessionUpdates(), static fn (array $params): bool => str_contains((string) json_encode($params), 'without a name was not taken')));
+    }
+
     public function testAClosedSessionIsLoadedAgainOnAnotherRuntimeAndClosingItTwiceOrAnUnknownOneAnswersTheSame(): void
     {
         $store = self::getContainer()->get(HatfieldSessionStore::class);

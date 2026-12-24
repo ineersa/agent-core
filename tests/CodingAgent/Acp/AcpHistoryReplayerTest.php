@@ -64,6 +64,18 @@ final class AcpHistoryReplayerTest extends TestCase
         $this->assertNotContains(ToolCallStatus::InProgress, $statuses(false));
     }
 
+    public function testACallThatWaitsForAnAnswerWhileTheHistoryIsReplayedIsInProgress(): void
+    {
+        $snapshot = new SessionTranscriptSnapshotDTO([
+            new TranscriptBlock('b1', TranscriptBlockKindEnum::ToolCall, 'run-1', 1, '', ['tool_name' => 'ask_human', 'tool_call_id' => 'call-ask']),
+            new TranscriptBlock('b2', TranscriptBlockKindEnum::ToolResult, 'run-1', 2, '', ['tool_call_id' => 'call-ask', 'result' => '{"kind":"interrupt","question_id":"ah-1"}']),
+        ]);
+
+        $this->assertEquals([new ToolCall('call-ask', 'ask_human', kind: ToolKind::Other, status: ToolCallStatus::InProgress)], (new AcpHistoryReplayer())->replay($snapshot, true, ['call-ask']));
+        // Answered while the turn goes on: the call is over.
+        $this->assertEquals([new ToolCall('call-ask', 'ask_human', kind: ToolKind::Other, status: ToolCallStatus::Completed)], (new AcpHistoryReplayer())->replay($snapshot, true));
+    }
+
     public function testAFailedToolResultEndsItsToolCallAsFailed(): void
     {
         $updates = (new AcpHistoryReplayer())->replay(new SessionTranscriptSnapshotDTO([

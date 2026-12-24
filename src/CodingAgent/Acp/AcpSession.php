@@ -13,6 +13,7 @@ use Amp\TimeoutCancellation;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\ConnectionClosedException;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
+use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\CreateElicitationRequest\Form;
 use Ineersa\AcpSdk\Schema\Error;
 use Ineersa\AcpSdk\Schema\ErrorCode;
@@ -22,6 +23,7 @@ use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
@@ -106,6 +108,10 @@ final class AcpSession
 
     /** @var DeferredFuture<null>|null Completed once the turn a close cancelled ended, or nothing can report its end */
     private ?DeferredFuture $turnOver = null;
+
+    /** Whether a replay left out the message of the prompt because the runtime had not taken it: it is told once it has. */
+    private bool $promptLeftOut = false;
+
     private ?string $pollWatcher = null;
 
     /**
@@ -155,7 +161,7 @@ final class AcpSession
     private readonly AcpStreamTracker $stream;
     /** @var list<array<string, mixed>> The MCP servers the client gave, in the shape of configured ones: sent as the run starts or the session attaches */
     private array $clientMcpServers = [];
-    /** @var list<Notice> What the client is to be told once it is first prompted */
+    /** @var array<string, Notice> What the client is to be told once it is next prompted, by its serialized form */
     private array $untold = [];
 
     /**
@@ -274,7 +280,10 @@ final class AcpSession
      */
     public function tell(array $notices): void
     {
-        $this->untold = [...$this->untold, ...$notices];
+        foreach ($notices as $notice) {
+            // A client that loads the open session again and again is told once.
+            $this->untold[serialize($notice)] = $notice;
+        }
     }
 
     /**
@@ -291,6 +300,7 @@ final class AcpSession
     {
         $this->assertCanPrompt();
         $this->prompted = true;
+        $this->promptLeftOut = false;
         // Taken from here on: the start reports what the runtime still holds, which waits for the client to take
         // it, and another prompt or a cancel that comes meanwhile finds the session taken.
         $this->starting = true;
@@ -439,8 +449,10 @@ final class AcpSession
 
         $reading = $this->reading = new DeferredFuture();
         try {
-            $snapshot = $this->transcripts->transcriptAtPosition($this->sessionId, null, $this->reportedSeq);
-            foreach ($this->replayer->replay($snapshot, $this->promptPending() || $this->continuing) as $update) {
+            $this->promptLeftOut = $this->starting || ($this->promptPending() && !$this->promptSubmitted);
+            // The first event is the start of the run with the first prompt, which the start keeps to itself.
+            $snapshot = $this->transcripts->transcriptAtPosition($this->sessionId, null, max(1, $this->reportedSeq));
+            foreach ($this->replayer->replay($snapshot, $this->turnRuns(), $this->toolCalls->waitingForAnswer()) as $update) {
                 if ($update instanceof ToolCall && ToolCallStatus::InProgress === $update->status) {
                     // The stream of the model may still announce the call or its arguments: the client has both.
                     $this->toolCalls->announce($update->toolCallId, $update->title);
@@ -568,7 +580,7 @@ final class AcpSession
 
     private function stopWorkAndRuntime(): void
     {
-        if ($this->promptPending() || $this->continuing) {
+        if ($this->turnRuns()) {
             // The run records its cancellation before its processes stop, so a later load finds no turn to go on with.
             $this->turnOver = new DeferredFuture();
             $this->cancelTurn();
@@ -588,12 +600,18 @@ final class AcpSession
 
         try {
             $this->shutdown('The session was closed.');
-        } catch (\RuntimeException $e) {
+        } catch (\Throwable $e) {
+            // The next close tries again.
+            $this->closing = null;
+
             throw new JsonRpcException($this->internalError($e->getMessage()));
         } finally {
-            // Whatever still holds the session finds it over, and a load may take its place even when this failed.
-            $this->failure = $this->closingError();
-            $this->state = AcpSessionStateEnum::Failed;
+            // Whatever still holds the session finds it over, and a load may take its place even when this failed. A
+            // draft that could not be deleted stays one: the next close, or the disconnect, deletes it.
+            if (null !== $this->closing || AcpSessionStateEnum::Draft !== $this->state) {
+                $this->failure = $this->closingError();
+                $this->state = AcpSessionStateEnum::Failed;
+            }
         }
     }
 
@@ -676,6 +694,10 @@ final class AcpSession
             // read otherwise, as the runtime expands a prompt template. What the runtime appends by itself is
             // reported as a notification.
             $this->promptSubmitted = true;
+            if ($this->promptLeftOut && null !== $text) {
+                $this->promptLeftOut = false;
+                $this->push(new UserMessageChunk(new Text($text)));
+            }
         }
 
         // The subagent behind a call of the session may wait for a human: its run is read from here on. The result
@@ -1281,6 +1303,12 @@ final class AcpSession
     private function promptPending(): bool
     {
         return null !== $this->turn;
+    }
+
+    /** Whether a turn runs, also one whose prompt request was cancelled and which the runtime did not end yet. */
+    private function turnRuns(): bool
+    {
+        return AcpSessionStateEnum::Running === $this->state || $this->continuing;
     }
 
     private function closingError(): Error

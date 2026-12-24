@@ -128,7 +128,8 @@ is not disturbed. A chat page that reloads can show its chat again this way.
   status `in_progress`. Then the load is answered and the updates of the turn go on; its
   `session/prompt` is answered as usual. No update comes twice or in the middle of the replay.
   The message that is streaming at that moment is not stored yet: the replay leaves it out, and what
-  follows is only the rest of it. An update may name a tool call the replay did not hold for the same
+  follows is only the rest of it. A prompt the agent has not taken yet is sent as a
+  `user_message_chunk` when it takes it. An update may name a tool call the replay did not hold for the same
   reason. A client that shows the replay as the conversation loads the session again when the turn
   ends, and has all of it.
 - A question the client was already asked stays open and is not asked again.
