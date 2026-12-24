@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Mcp\Client;
 
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
@@ -20,9 +21,28 @@ use Symfony\Component\Filesystem\Filesystem;
 
 final class McpSdkClientFactoryTest extends TestCase
 {
+    public function testClientInfoReportsBuildIdentityVersionWithoutCommit(): void
+    {
+        $factory = new McpSdkClientFactory(
+            new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())),
+            new ApplicationBuildIdentity('0.5.3', 'abc123def456'),
+        );
+        $server = new McpServerDefinitionDTO('remote', url: 'https://example.test');
+        $clientProperty = new \ReflectionProperty(McpSdkClientAdapter::class, 'client');
+        $configProperty = new \ReflectionProperty(Client::class, 'config');
+        $config = $configProperty->getValue($clientProperty->getValue($factory->create($server)));
+
+        $this->assertInstanceOf(Configuration::class, $config);
+        $this->assertSame('hatfield', $config->clientInfo->name);
+        $this->assertSame('0.5.3', $config->clientInfo->version);
+    }
+
     public function testOnlyInteractiveClientsGetExtraCallbackTime(): void
     {
-        $factory = new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())));
+        $factory = new McpSdkClientFactory(
+            new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())),
+            new ApplicationBuildIdentity('dev', 'unknown'),
+        );
         $server = new McpServerDefinitionDTO('remote', url: 'https://example.test', timeoutMs: 7000, startupTimeoutMs: 3000);
         $clientProperty = new \ReflectionProperty(McpSdkClientAdapter::class, 'client');
         $configProperty = new \ReflectionProperty(Client::class, 'config');
@@ -41,7 +61,10 @@ final class McpSdkClientFactoryTest extends TestCase
      */
     public function testStdioServersDoNotInheritSessionInternalVariables(): void
     {
-        $factory = new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())));
+        $factory = new McpSdkClientFactory(
+            new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())),
+            new ApplicationBuildIdentity('dev', 'unknown'),
+        );
         $transportProperty = new \ReflectionProperty(McpSdkClientAdapter::class, 'transport');
         $envProperty = new \ReflectionProperty(StdioTransport::class, 'env');
         $saved = [];

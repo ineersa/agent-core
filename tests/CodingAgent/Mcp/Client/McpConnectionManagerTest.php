@@ -11,6 +11,7 @@ use Ineersa\AgentCore\Contract\Hook\NullCancellationToken;
 use Ineersa\AgentCore\Contract\Tool\ToolCallException;
 use Ineersa\AgentCore\Contract\Tool\ToolPayloadStoreInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
+use Ineersa\CodingAgent\Build\ApplicationBuildIdentity;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Mcp\Auth\McpAuthenticatorFactory;
 use Ineersa\CodingAgent\Mcp\Auth\McpCredentialStorage;
@@ -89,7 +90,7 @@ class McpConnectionManagerTest extends TestCase
         $this->logger = new TestLogger();
         $this->manager = new McpConnectionManager(
             $configLoader,
-            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem()))),
+            new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage($pathResolver, new Filesystem())), new ApplicationBuildIdentity('dev', 'unknown')),
             $this->logger,
         );
     }

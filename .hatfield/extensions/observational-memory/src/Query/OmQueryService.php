@@ -58,10 +58,14 @@ final class OmQueryService
 
     public function formatView(string $runId): string
     {
-        $text = $this->projection($runId);
-        if (null === $text) {
-            return 'OM view unavailable.';
+        if (($this->isChildRun)($runId)) {
+            return 'Observational memory is available only in main runs.';
         }
+        if (!$this->usesLibrarian()) {
+            return 'Observational memory is unavailable in linked worktrees or when Git identity cannot be inspected.';
+        }
+
+        $text = (new LibrarianOmClient($this->settings->librarian, $this->projectRoot(), $this->logger, $this->librarianHttpClient))->projectionOrFail($runId);
 
         return '' === trim($text) ? 'No observational memory for this session.' : $text;
     }

@@ -78,6 +78,11 @@ final readonly class LibrarianOmClient
         return $this->request('GET', '/sessions/hatfield/'.rawurlencode($runId).'/projection', 200, 'projection', $runId)?->text;
     }
 
+    public function projectionOrFail(string $runId): string
+    {
+        return $this->sendRequest('GET', '/sessions/hatfield/'.rawurlencode($runId).'/projection', 200, 'projection')->text ?? '';
+    }
+
     /**
      * @param string                    $operation Validation group and log event name
      * @param array<string, mixed>|null $body
@@ -85,6 +90,30 @@ final readonly class LibrarianOmClient
     private function request(string $method, string $path, int $expectedStatus, string $operation, string $sessionId, ?int $endSeq = null, ?array $body = null): ?LibrarianResponseDTO
     {
         $status = null;
+        try {
+            return $this->sendRequest($method, $path, $expectedStatus, $operation, $body, $status);
+        } catch (\Throwable $error) {
+            // Intentional local degradation: ordinary compaction / a later boundary can proceed.
+            $this->logger->warning('om.librarian.'.$operation.'_failed', [
+                'component' => 'observational_memory',
+                'event_type' => 'om.librarian.'.$operation.'_failed',
+                'run_id' => $sessionId,
+                'session_id' => $sessionId,
+                'end_seq' => $endSeq,
+                'http_status' => $status,
+                'exception_class' => $error::class,
+                'error' => $error->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * @param array<string, mixed>|null $body
+     */
+    private function sendRequest(string $method, string $path, int $expectedStatus, string $operation, ?array $body = null, ?int &$status = null): LibrarianResponseDTO
+    {
         $response = null;
         try {
             $parts = parse_url($this->settings->url);
@@ -111,7 +140,7 @@ final readonly class LibrarianOmClient
             $response = $http->request($method, $origin.'/api/om/v1'.$path, $options);
             $status = $response->getStatusCode();
             if ($expectedStatus !== $status) {
-                throw new \UnexpectedValueException('Unexpected Librarian response status.');
+                throw new \UnexpectedValueException(\sprintf('Unexpected Librarian response status %d.', $status));
             }
             // Stream with a second cap: never buffer an unbounded chunked response before validation.
             $json = '';
@@ -129,20 +158,6 @@ final readonly class LibrarianOmClient
             }
 
             return $result;
-        } catch (\Throwable $error) {
-            // Intentional local degradation: ordinary compaction / a later boundary can proceed.
-            $this->logger->warning('om.librarian.'.$operation.'_failed', [
-                'component' => 'observational_memory',
-                'event_type' => 'om.librarian.'.$operation.'_failed',
-                'run_id' => $sessionId,
-                'session_id' => $sessionId,
-                'end_seq' => $endSeq,
-                'http_status' => $status,
-                'exception_class' => $error::class,
-                'error' => $error->getMessage(),
-            ]);
-
-            return null;
         } finally {
             $response?->cancel();
         }
