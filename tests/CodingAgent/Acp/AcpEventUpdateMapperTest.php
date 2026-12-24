@@ -431,6 +431,7 @@ final class AcpEventUpdateMapperTest extends TestCase
         $this->map(RuntimeEventTypeEnum::ToolCallStarted, ['tool_call_id' => 'call-ask', 'tool_name' => 'ask_human']);
         $ended = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, [
             'tool_call_id' => 'call-ask',
+            'tool_name' => 'ask_human',
             'result' => '{"kind":"interrupt","question_id":"ah-1","prompt":"Continue?","schema":{"type":"boolean"},"ui_kind":"confirm"}',
         ]);
         $answered = $this->map(RuntimeEventTypeEnum::HumanInputAnswered, ['question_id' => 'ah-1', 'answer' => true]);
@@ -443,6 +444,18 @@ final class AcpEventUpdateMapperTest extends TestCase
             $answered->updates,
         );
         $this->assertSame([], $approval->updates);
+    }
+
+    public function testTheDataOfAnotherToolThatLooksLikeAQuestionIsItsResult(): void
+    {
+        $data = '{"kind":"interrupt","question_id":"ah-1","prompt":"Continue?"}';
+        $this->map(RuntimeEventTypeEnum::ToolCallStarted, ['tool_call_id' => 'call-1', 'tool_name' => 'lookup']);
+        $ended = $this->map(RuntimeEventTypeEnum::ToolExecutionCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'lookup', 'result' => $data]);
+
+        $this->assertEquals(
+            [new ToolCallUpdate('call-1', status: ToolCallStatus::Completed, content: [new Content(new Text($data))], rawOutput: $data)],
+            $ended->updates,
+        );
     }
 
     public function testAFatalProtocolErrorFailsTheTurnWithItsOriginalText(): void

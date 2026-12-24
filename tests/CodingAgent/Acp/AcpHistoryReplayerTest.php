@@ -68,7 +68,7 @@ final class AcpHistoryReplayerTest extends TestCase
     {
         $snapshot = new SessionTranscriptSnapshotDTO([
             new TranscriptBlock('b1', TranscriptBlockKindEnum::ToolCall, 'run-1', 1, '', ['tool_name' => 'ask_human', 'tool_call_id' => 'call-ask']),
-            new TranscriptBlock('b2', TranscriptBlockKindEnum::ToolResult, 'run-1', 2, '', ['tool_call_id' => 'call-ask', 'result' => '{"kind":"interrupt","question_id":"ah-1"}']),
+            new TranscriptBlock('b2', TranscriptBlockKindEnum::ToolResult, 'run-1', 2, '', ['tool_call_id' => 'call-ask', 'tool_name' => 'ask_human', 'result' => '{"kind":"interrupt","question_id":"ah-1"}']),
         ]);
 
         $this->assertEquals([new ToolCall('call-ask', 'ask_human', kind: ToolKind::Other, status: ToolCallStatus::InProgress)], (new AcpHistoryReplayer())->replay($snapshot, true, ['call-ask']));
@@ -158,15 +158,18 @@ final class AcpHistoryReplayerTest extends TestCase
             new TranscriptBlock('b9', TranscriptBlockKindEnum::ToolCall, 'run-1', 8, '', ['tool_name' => 'ask_human', 'tool_call_id' => 'call-ask']),
             new TranscriptBlock('b10', TranscriptBlockKindEnum::ToolResult, 'run-1', 9, '', [
                 'tool_call_id' => 'call-ask',
+                'tool_name' => 'ask_human',
                 'result' => '{"kind":"interrupt","question_id":"ah-1","prompt":"Continue?","schema":{"type":"boolean"},"ui_kind":"confirm"}',
             ]),
-            // A result that merely looks like JSON is a result.
-            new TranscriptBlock('b11', TranscriptBlockKindEnum::ToolResult, 'run-1', 10, '', ['tool_call_id' => 'call-2', 'result' => '{"kind":"answer"}']),
+            // A result that merely looks like JSON is a result, and so is a question's array from another tool.
+            new TranscriptBlock('b11', TranscriptBlockKindEnum::ToolResult, 'run-1', 10, '', ['tool_call_id' => 'call-2', 'tool_name' => 'ask_human', 'result' => '{"kind":"answer"}']),
+            new TranscriptBlock('b12', TranscriptBlockKindEnum::ToolResult, 'run-1', 11, '', ['tool_call_id' => 'call-3', 'tool_name' => 'lookup', 'result' => '{"kind":"interrupt","question_id":"ah-1"}']),
         ]));
 
         $this->assertEquals([
             new ToolCall('call-ask', 'ask_human', kind: ToolKind::Other, status: ToolCallStatus::Completed),
             new ToolCallUpdate('call-2', status: ToolCallStatus::Completed, content: [new Content(new Text('{"kind":"answer"}'))], rawOutput: '{"kind":"answer"}'),
+            new ToolCallUpdate('call-3', status: ToolCallStatus::Completed, content: [new Content(new Text('{"kind":"interrupt","question_id":"ah-1"}'))], rawOutput: '{"kind":"interrupt","question_id":"ah-1"}'),
         ], $updates);
     }
 

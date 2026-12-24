@@ -326,6 +326,6 @@ final class AskHumanToolTest extends IsolatedKernelTestCase
             throw new ToolCallException(implode('; ', $messages), retryable: false);
         }
 
-        return ($this->tool)($dto);
+        return ($this->tool)($dto)->payload;
     }
 }

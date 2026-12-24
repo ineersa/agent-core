@@ -11,16 +11,12 @@ namespace Ineersa\Tui\Question;
  * confirmation, and structured choice. The kind determines which
  * TUI widget and input mode are used for rendering.
  *
- * Schema-driven: the extension's schema (supplied via
- * ToolCallDecisionDTO::requireApproval()) determines the kind:
- * - boolean schema (type=boolean) -> Confirm
- * - enum schema (type=string, enum=[...]) -> Choice
- * - else -> Text
+ * Taken from the ui_kind of the question; a missing or unknown one is Text.
  *
  * The TUI contains ZERO extension-specific knowledge. Adding a new
  * approval-granting extension requires only implementing the
- * ExtensionApi contracts — TUI rendering is determined generically
- * from the schema.
+ * ExtensionApi contracts — an approval is a Choice whose options come
+ * from the schema's enum.
  */
 enum QuestionKind: string
 {

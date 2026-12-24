@@ -87,26 +87,13 @@ final class ToolCallExtractorTest extends TestCase
         $this->assertNull($payload['default']);
     }
 
-    public function testInterruptInResultKind(): void
+    public function testOnlyTheDetailsOfAResultMakeItAQuestion(): void
     {
-        $result = ToolCallResultBuilder::create('run-qh-05')
-            ->withToolCallId('tc-kind')
-            ->withResult([
-                'kind' => 'interrupt',
-                'question_id' => 'q-old-path',
-                'prompt' => 'Go?',
-                'schema' => ['type' => 'boolean'],
-            ])
-            ->build();
+        $data = ['kind' => 'interrupt', 'question_id' => 'q-data', 'prompt' => 'Go?', 'schema' => ['type' => 'boolean']];
 
-        $payload = $this->extractor->interruptPayloadFromToolResult($result);
-
-        $this->assertNotNull($payload);
-        $this->assertSame('tc-kind', $payload['tool_call_id']);
-        $this->assertSame('q-old-path', $payload['question_id']);
-        $this->assertSame('Go?', $payload['prompt']);
-        $this->assertSame(['type' => 'boolean'], $payload['schema']);
-        $this->assertArrayNotHasKey('tool_name', $payload, 'tool_name must not be synthesized when absent from both paths');
+        foreach ([$data, ['details' => ['raw_result' => $data]]] as $stored) {
+            $this->assertNull($this->extractor->interruptPayloadFromToolResult(ToolCallResultBuilder::create('run-qh-05')->withToolCallId('tc-kind')->withResult($stored)->build()));
+        }
     }
 
     public function testMissingQuestionIdFallsBackToToolCallId(): void

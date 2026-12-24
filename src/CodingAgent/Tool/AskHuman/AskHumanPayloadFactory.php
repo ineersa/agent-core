@@ -17,7 +17,7 @@ namespace Ineersa\CodingAgent\Tool\AskHuman;
  * alongside the core interrupt fields.
  *
  * AgentCore's ToolExecutor does not fabricate ask_human payloads — it only
- * generically preserves interrupt results returned through the toolbox.
+ * preserves the payload AskHumanTool returns wrapped in a ToolExecutionInterrupt.
  */
 final class AskHumanPayloadFactory
 {
