@@ -27,8 +27,13 @@ use Ineersa\AgentCore\Contract\Compaction\PreLlmCompactionGuardInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
 use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Command\PendingCommand;
+use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
+use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
+use Ineersa\AgentCore\Domain\Coordination\RejectCommandDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
@@ -39,10 +44,12 @@ use Ineersa\AgentCore\Domain\Message\LlmStepResult;
 use Ineersa\AgentCore\Domain\Run\RunMetadata;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
+use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\AdvanceRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\StartRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallResultBuilder;
+use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\LiveReplayRun;
 use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
@@ -234,6 +241,137 @@ final class LiveReplayStateTest extends TestCase
     {
         yield 'model request' => [static function (): void {}];
         yield 'open question' => [static fn (self $test) => $test->askHuman()];
+    }
+
+    /** @param \Closure(self): void $work */
+    #[DataProvider('interruptedWork')]
+    public function testFailedRunWithoutUnfinishedToolCallAcceptsMessageViaCommandHandler(\Closure $work): void
+    {
+        $this->start(child: false);
+        $work($this);
+        $this->failWorker();
+        $failedTurn = $this->run->live->turnNo;
+
+        $command = $this->command(CoreCommandKind::FollowUp, ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Again.']]]]);
+        $result = $this->run->handle($this->commandHandler(), $command);
+
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $result->events[0]->type);
+        $bus = new TestMessageBus();
+        foreach ($result->postCommitActions as $action) {
+            CoordinationActionTestRunner::run($action, bus: $bus, store: $this->run->commands);
+        }
+        $this->assertCount(1, $bus->messages);
+        $this->assertInstanceOf(AdvanceRun::class, $bus->messages[0]);
+
+        $this->advance();
+        $this->assertGreaterThan($failedTurn, $this->run->live->turnNo);
+        $this->assertSame(RunStatus::Running, $this->run->live->status);
+    }
+
+    #[DataProvider('unfinishedToolCallUserMessages')]
+    public function testMessageRefusedAfterWorkerFailureDuringToolCall(string $kind, bool $restart): void
+    {
+        [$live, $replayed, $events] = $this->failWorkerDuringToolCall();
+        $state = $restart ? $replayed : $live;
+        $command = new ApplyCommand($this->run->runId, $state->turnNo, 'command', 1, $kind.'-key', $kind, [
+            'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Again.']]],
+        ]);
+
+        $result = $this->commandHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Failed, $result->nextState->status);
+        $this->assertEquals($state->messages, $result->nextState->messages);
+        $this->assertCount(1, $result->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $result->events[0]->type);
+        $this->assertSame($kind, $result->events[0]->payload['kind']);
+        $this->assertSame(
+            'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+            $result->events[0]->payload['reason'],
+        );
+        $this->assertSame($command->payload['message'], $result->events[0]->payload['message']);
+        $this->assertCount(1, $result->postCommitActions);
+        $this->assertInstanceOf(RejectCommandDTO::class, $result->postCommitActions[0]);
+
+        $replayedAfter = LiveReplayRun::reducer()->replay(
+            RunState::queued($this->run->runId),
+            [...$events, ...$this->roundTripEvents($result->events)],
+        );
+        $this->assertSame(RunStatus::Failed, $replayedAfter->status);
+        $this->assertEquals($state->messages, $replayedAfter->messages);
+        if ($restart) {
+            $this->assertEquals($result->nextState, $replayedAfter);
+        }
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function unfinishedToolCallUserMessages(): iterable
+    {
+        yield 'follow_up, live' => [CoreCommandKind::FollowUp, false];
+        yield 'follow_up, after restart' => [CoreCommandKind::FollowUp, true];
+        yield 'steer, live' => [CoreCommandKind::Steer, false];
+        yield 'steer, after restart' => [CoreCommandKind::Steer, true];
+    }
+
+    #[DataProvider('restartModes')]
+    public function testAppendMessageQueuedWithoutTurnAfterWorkerFailureDuringToolCall(bool $restart): void
+    {
+        [$live, $replayed, $events] = $this->failWorkerDuringToolCall();
+        $state = $restart ? $replayed : $live;
+        $command = new ApplyCommand($this->run->runId, $state->turnNo, 'command', 1, 'append-key', CoreCommandKind::AppendMessage, [
+            'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Background job finished.']]],
+        ]);
+
+        $result = $this->commandHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertSame(RunStatus::Failed, $result->nextState->status);
+        $this->assertEquals($state->messages, $result->nextState->messages);
+        $this->assertCount(1, $result->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $result->events[0]->type);
+        $this->assertCount(1, $result->postCommitActions);
+        $this->assertInstanceOf(EnqueueCommandDTO::class, $result->postCommitActions[0]);
+        $this->assertFalse(array_any($result->postCommitActions, static fn (object $action): bool => $action instanceof DispatchCoordinationMessageDTO));
+
+        $replayedAfter = LiveReplayRun::reducer()->replay(
+            RunState::queued($this->run->runId),
+            [...$events, ...$this->roundTripEvents($result->events)],
+        );
+        $this->assertSame(RunStatus::Failed, $replayedAfter->status);
+        $this->assertEquals($state->messages, $replayedAfter->messages);
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function restartModes(): iterable
+    {
+        yield 'live' => [false];
+        yield 'after restart' => [true];
+    }
+
+    public function testUnclosedBatchOnFailedRunIsAcceptedAsBefore(): void
+    {
+        $state = new RunState(
+            runId: $this->run->runId,
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 5,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'a', 'name' => 'read', 'arguments' => ['path' => 'a']]]]),
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Already behind the open call.']]),
+            ],
+            model: 'test/model',
+        );
+        $command = new ApplyCommand($this->run->runId, $state->turnNo, 'command', 1, 'follow-up-unclosed', CoreCommandKind::FollowUp, [
+            'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Again.']]],
+        ]);
+
+        $result = $this->commandHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertCount(1, $result->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $result->events[0]->type);
+        $this->assertTrue(array_any($result->postCommitActions, static fn (object $action): bool => $action instanceof DispatchCoordinationMessageDTO));
     }
 
     public function testRejectedMessage(): void
@@ -490,6 +628,39 @@ final class LiveReplayStateTest extends TestCase
     /** Fails a run_control message permanently, as Messenger reports it. */
     private function failWorker(): void
     {
+        [$live, $newEvents] = $this->runWorkerFailure();
+        $this->run->committed($live, $newEvents, WorkerFailedEventSubscriber::class);
+    }
+
+    /**
+     * Fails a run_control message while a tool call has no result yet.
+     *
+     * Live state clears pendingToolCalls while replayed state keeps {id: false};
+     * return both states separately rather than weakening LiveReplayRun.
+     *
+     * @return array{0: RunState, 1: RunState, 2: list<RunEvent>}
+     */
+    private function failWorkerDuringToolCall(): array
+    {
+        $this->start(child: false);
+        $this->answer(new ToolCall('a', 'read', ['path' => 'a']));
+
+        [$live, $newEvents] = $this->runWorkerFailure();
+        $events = [...$this->run->events, ...$this->roundTripEvents($newEvents)];
+        $replayed = LiveReplayRun::reducer()->replay(RunState::queued($this->run->runId), $events);
+
+        $this->assertSame(RunStatus::Failed, $live->status);
+        $this->assertSame([], $live->pendingToolCalls);
+        $this->assertSame(RunStatus::Failed, $replayed->status);
+        $this->assertSame(['a' => false], $replayed->pendingToolCalls);
+        $this->assertEquals($live, $replayed->with(['pendingToolCalls' => []]));
+
+        return [$live, $replayed, $events];
+    }
+
+    /** @return array{0: RunState, 1: list<RunEvent>} */
+    private function runWorkerFailure(): array
+    {
         $store = new InMemoryEventStore();
         foreach ($this->run->events as $event) {
             $store->seed($event);
@@ -510,11 +681,28 @@ final class LiveReplayStateTest extends TestCase
         $message = AdvanceRunMessageBuilder::create($this->run->runId)->withTurnNo($this->run->live->turnNo)->build();
         $subscriber->onWorkerMessageFailed(new WorkerMessageFailedEvent(new Envelope($message), 'run_control', new \RuntimeException('Database is locked.')));
 
-        $this->run->committed(
+        return [
             $context->requireLoaded($this->run->runId),
             \array_slice($store->allFor($this->run->runId), \count($this->run->events)),
-            WorkerFailedEventSubscriber::class,
-        );
+        ];
+    }
+
+    /**
+     * @param list<RunEvent> $events
+     *
+     * @return list<RunEvent>
+     */
+    private function roundTripEvents(array $events): array
+    {
+        $normalizer = new EventPayloadNormalizer();
+        $stored = [];
+        foreach ($events as $event) {
+            $decoded = $normalizer->denormalizeRunEvent(json_decode(json_encode($normalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR));
+            $this->assertNotNull($decoded);
+            $stored[] = $decoded;
+        }
+
+        return $stored;
     }
 
     private function cancel(string $reason = 'Stop.'): void
