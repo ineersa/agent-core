@@ -360,7 +360,6 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
 
         $this->assertEmpty($this->sentCommands);
 
-        // Verify NOT marked notified
         $entity = $this->findProcess(20001);
         $this->assertNotNull($entity);
         $this->assertNull($entity->completionNotifiedAt);
@@ -926,9 +925,6 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         return new SqlLoggingKernel('test', false);
     }
 
-    /**
-     * Persist a BackgroundProcess entity via EntityManager.
-     */
     private function persistProcess(
         int $pid,
         string $logPath,

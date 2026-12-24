@@ -133,10 +133,8 @@ final class FileMentionIndexBuilderTest extends TestCase
 
         $paths = array_map(static fn (string $l): string => json_decode($l, true)['path'], $lines);
 
-        // Included paths should appear.
         $this->assertContains('included.php', $paths);
 
-        // Excluded directories should NOT appear.
         foreach ($paths as $path) {
             $this->assertStringNotContainsString('vendor/', $path);
             $this->assertStringNotContainsString('node_modules/', $path);
@@ -228,7 +226,6 @@ final class FileMentionIndexBuilderTest extends TestCase
         mkdir($repo.'/build', 0755, true);
         file_put_contents($repo.'/build/artifact.bin', 'x');
 
-        // Path with spaces (and a newline-named file via direct write).
         mkdir($repo.'/dir with spaces', 0755, true);
         file_put_contents($repo.'/dir with spaces/file.php', "<?php\n");
         $newlineName = "weird\nname.php";
@@ -290,7 +287,6 @@ final class FileMentionIndexBuilderTest extends TestCase
 
         $this->assertFileExists($indexPath);
 
-        // No leftover tmp files after build.
         $tmpFiles = glob($this->tmpDir.'/*.tmp.*');
         $this->assertEmpty($tmpFiles, 'No temp files should remain after atomic rename.');
     }
@@ -298,7 +294,6 @@ final class FileMentionIndexBuilderTest extends TestCase
     #[Test]
     public function capsEntriesAtMaxLimit(): void
     {
-        // Create many files.
         for ($i = 0; $i < 100; ++$i) {
             touch($this->tmpDir.'/file_'.str_pad((string) $i, 3, '0', \STR_PAD_LEFT).'.txt');
         }
@@ -413,7 +408,6 @@ final class FileMentionIndexBuilderTest extends TestCase
         );
         $this->assertGreaterThan(0, \count($suggestions));
 
-        // Find the src/foo.php suggestion
         $foo = null;
         foreach ($suggestions as $s) {
             if (str_ends_with($s->display, 'src/foo.php')) {
@@ -668,7 +662,6 @@ final class FileMentionIndexBuilderTest extends TestCase
         $indexPath = $this->tmpDir.'/index.jsonl';
         $lockFactory = $this->createLockFactory();
 
-        // Scheduler A publishes first.
         $loggerA = new TestLogger();
         $this->createScheduledBuilder($this->tmpDir, $indexPath, $lockFactory, new MockClock(), $loggerA)->refreshScheduled();
         $this->assertSame(['file_mention_index.refresh_completed'], $this->eventTypes($loggerA));

@@ -37,9 +37,6 @@ class McpWorkerShutdownSubscriberTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * Worker with mcp transport → disconnectAll called with session ID.
-     */
     public function testDisconnectAllCalledForMcpTransport(): void
     {
         $receiver = $this->createStub(ReceiverInterface::class);
@@ -60,9 +57,6 @@ class McpWorkerShutdownSubscriberTest extends TestCase
         $subscriber($event);
     }
 
-    /**
-     * Worker without mcp transport → no-op.
-     */
     public function testNoOpForNonMcpTransport(): void
     {
         $receiver = $this->createStub(ReceiverInterface::class);

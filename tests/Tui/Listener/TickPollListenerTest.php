@@ -318,16 +318,12 @@ final class TickPollListenerTest extends TestCase
     {
         $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
 
-        // text
         $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'text']));
 
-        // confirm
         $this->assertSame(QuestionKind::Confirm, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'confirm']));
 
-        // approval maps to Confirm
         $this->assertSame(QuestionKind::Confirm, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'approval']));
 
-        // choice
         $this->assertSame(QuestionKind::Choice, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'choice']));
 
         // legacy kind fallback (no ui_kind)
@@ -551,7 +547,6 @@ final class TickPollListenerTest extends TestCase
 
         $ref->invoke($this->runtimeQuestionHandler(), $event, $client, $coordinator);
 
-        // Simulate user selecting 'Beta'
         $coordinator->answer('Beta');
 
         $this->assertSame('Beta', $capturedAnswer, 'Choice answer must pass through as-is (string)');
@@ -793,16 +788,12 @@ final class TickPollListenerTest extends TestCase
         $listener = new TickPollListener(new RuntimeQuestionEventHandler());
         $listener->register($context);
 
-        // Retrieve the tick handler from TuiTickDispatcher
         $handlerRef = new \ReflectionProperty(TuiTickDispatcher::class, 'handlers');
         $handlers = $handlerRef->getValue($context->ticks);
         $this->assertCount(1, $handlers);
 
-        // Drive one tick
         ($handlers[0])();
 
-        // Assertions: guard blocked open() — overlay is still closed,
-        // awaitingFreeForm is still true, and coordinator still has the request.
         $this->assertFalse($controller->isOpen(), 'Guard must prevent open() when awaitingFreeForm=true');
         $this->assertTrue($controller->isAwaitingFreeForm(), 'awaitingFreeForm must remain true after guard block');
         $this->assertTrue($coordinator->actionRequired(), 'Coordinator must still have the active request');
@@ -869,7 +860,6 @@ final class TickPollListenerTest extends TestCase
         $listener = new TickPollListener(new RuntimeQuestionEventHandler());
         $listener->register($context);
 
-        // Retrieve the tick handler from TuiTickDispatcher
         $handlerRef = new \ReflectionProperty(TuiTickDispatcher::class, 'handlers');
         $handlers = $handlerRef->getValue($context->ticks);
         $this->assertCount(1, $handlers);

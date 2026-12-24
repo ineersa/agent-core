@@ -774,10 +774,6 @@ PATCH;
         $this->assertSame("keep\nMIDDLE\ntail\n", file_get_contents($targetPath));
     }
 
-    /**
-     * *** End of File prefers the physical EOF occurrence even when the same old block
-     * also appears earlier in the file.
-     */
     public function testEndOfFileMarkerPrefersPhysicalEofOverEarlierDuplicate(): void
     {
         $targetPath = $this->tmpDir.'/eof_prefers_end.txt';

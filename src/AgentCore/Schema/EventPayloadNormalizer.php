@@ -32,8 +32,6 @@ final readonly class EventPayloadNormalizer
     }
 
     /**
-     * Builds a serialized event envelope from primitive event fields.
-     *
      * @param array<string, mixed> $payload
      *
      * @return array<string, mixed>

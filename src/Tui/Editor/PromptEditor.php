@@ -108,8 +108,6 @@ final class PromptEditor
             $this->widget->handleInput("\x7f");
         }
 
-        // Build the text to insert: the suggestion plus any trailing
-        // content that was not part of the replaced range.
         $replacementEnd = $replacementStart + $replacementLength;
         $finalInsertText = $insertText;
 
@@ -128,11 +126,6 @@ final class PromptEditor
 
     // ─── Lifecycle ───────────────────────────────────────────────
 
-    /**
-     * Extract the current text and clear the editor.
-     *
-     * Returns the text that was in the editor before clearing.
-     */
     public function extract(): string
     {
         $text = $this->widget->getText();

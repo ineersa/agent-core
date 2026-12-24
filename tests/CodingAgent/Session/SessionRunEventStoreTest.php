@@ -76,7 +76,6 @@ final class SessionRunEventStoreTest extends TestCase
         $this->assertSame('run_started', $events[0]->type);
         $this->assertSame('hello', $events[0]->payload['prompt']);
 
-        // Verify events.jsonl exists on disk
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
         $this->assertFileExists($eventsPath);
     }
@@ -327,7 +326,6 @@ final class SessionRunEventStoreTest extends TestCase
         $runId = 'run-'.bin2hex(random_bytes(4));
         PreparedEventStoreSeeder::append($this->store, RunEvent::forAppend(runId: $runId, turnNo: 0, type: 'run_started'));
 
-        // Tamper with the JSONL to have wrong runId
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
         $tampered = '{"schema_version":"1.0","run_id":"wrong-id","seq":1,"turn_no":0,"type":"run_started","payload":[]}'."\n";
         file_put_contents($eventsPath, $tampered);
@@ -366,7 +364,6 @@ final class SessionRunEventStoreTest extends TestCase
         PreparedEventStoreSeeder::append($this->store, RunEvent::forAppend(runId: $runId, turnNo: 0, type: 'run_started', payload: []));
 
         $eventsPath = $this->projectDir.'/.hatfield/sessions/'.$runId.'/events.jsonl';
-        // Append a corrupt line (missing required fields, no schema_version)
         file_put_contents($eventsPath, '{"run_id":"'.$runId.'","seq":null}'."\n", \FILE_APPEND);
 
         $this->expectException(\RuntimeException::class);

@@ -132,16 +132,13 @@ final class TuiStartupVirtualRenderTest extends TestCase
 
         $plain = $harness->plainScreenText();
 
-        // Header logo at the top…
         $logoPos = strpos($plain, '█');
         $this->assertNotFalse($logoPos, 'Header logo missing');
         // …status panel after the transcript…
         $statusPos = strpos($plain, 'agents-live');
         $this->assertNotFalse($statusPos, 'Status panel entry missing');
-        // …compact header after the status panel…
         $skillPos = strpos($plain, 'pinned-skill');
         $this->assertNotFalse($skillPos, 'Compact header snapshot missing');
-        // …footer last.
         $footerPos = strpos($plain, 'session '.self::SESSION_ID);
         $this->assertNotFalse($footerPos, 'Footer session label missing');
 
@@ -172,7 +169,6 @@ final class TuiStartupVirtualRenderTest extends TestCase
         $this->assertNotFalse($workingPos, 'Working row missing');
         $this->assertLessThan($workingPos, $pendingPos, 'Pending messages must render above the working status');
 
-        // Clearing the queue removes the pending row.
         $screen->syncQueuedUserMessages([]);
         $plain = $harness->plainScreenText();
         $this->assertStringNotContainsString('⏳ Message queued', $plain);

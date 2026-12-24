@@ -111,7 +111,7 @@ final class PromptHistoryTest extends TestCase
 
         $this->history->seedFrom($blocks);
         $this->history->previous(); // first — returns text
-        $result = $this->history->previous(); // second — no earlier message
+        $result = $this->history->previous();
 
         $this->assertNull($result);
         $this->assertTrue($this->history->isNavigating()); // still at the first one
@@ -135,7 +135,6 @@ final class PromptHistoryTest extends TestCase
         $text = $this->history->previous();
         $this->assertSame('third prompt', $text);
 
-        // Second Up — next older
         $text = $this->history->previous();
         $this->assertSame('second prompt', $text);
 
@@ -162,10 +161,9 @@ final class PromptHistoryTest extends TestCase
 
         // Navigate back to the oldest first
         $this->history->previous(); // third (newest)
-        $this->history->previous(); // second
+        $this->history->previous();
         $this->history->previous(); // first (oldest)
 
-        // Now walk forward
         $text = $this->history->next();
         $this->assertSame('second prompt', $text);
 
@@ -252,7 +250,7 @@ final class PromptHistoryTest extends TestCase
         $this->history->previous(); // shows prompt 1
         $this->assertTrue($this->history->isNavigating());
 
-        $result = $this->history->next(); // past newest
+        $result = $this->history->next();
 
         $this->assertNull($result);
         $this->assertFalse($this->history->isNavigating());
@@ -291,14 +289,12 @@ final class PromptHistoryTest extends TestCase
             self::userBlock('newer', 'user-2', 'run-1', 3),
         ];
 
-        // Navigate back to oldest
         $this->history->seedFrom($blocks);
         $this->history->previous(); // index 2 (newer)
         $this->history->previous(); // index 0 (oldest)
 
         $this->assertSame(0, self::historyCursor($this->history));
 
-        // Up again — no older message, cursor stays at 0
         $result = $this->history->previous();
         $this->assertNull($result);
         $this->assertSame(0, self::historyCursor($this->history));

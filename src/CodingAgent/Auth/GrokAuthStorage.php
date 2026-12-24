@@ -30,8 +30,6 @@ final class GrokAuthStorage
     }
 
     /**
-     * Load Grok credentials.
-     *
      * @return GrokAuthRecord|null Null when no credentials exist
      *
      * @throws \RuntimeException when refresh is needed but fails

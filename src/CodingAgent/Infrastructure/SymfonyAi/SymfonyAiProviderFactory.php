@@ -192,7 +192,6 @@ class SymfonyAiProviderFactory
             return null;
         }
 
-        // Resolve path
         $path = $_ENV['HATFIELD_LLM_RAW_STREAM_CAPTURE_PATH'] ?? getenv('HATFIELD_LLM_RAW_STREAM_CAPTURE_PATH');
         if (false === $path || '' === $path) {
             $cwd = $_ENV['HATFIELD_CWD'] ?? getcwd();

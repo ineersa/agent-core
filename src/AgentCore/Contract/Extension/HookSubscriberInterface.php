@@ -8,8 +8,5 @@ use Ineersa\AgentCore\Domain\Extension\AfterTurnCommitHookContext;
 
 interface HookSubscriberInterface
 {
-    /**
-     * Processes AFTER_TURN_COMMIT hook context.
-     */
     public function handleAfterTurnCommit(AfterTurnCommitHookContext $context): AfterTurnCommitHookContext;
 }

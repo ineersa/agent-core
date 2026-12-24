@@ -186,9 +186,6 @@ function distribution_assert_host_can_build(string $target): void
     }
 }
 
-/**
- * Ensure a git checkout at an exact commit under the worktree cache.
- */
 function distribution_ensure_git_checkout(string $cacheRoot, string $repository, string $commit, string $label): string
 {
     if (!is_dir($cacheRoot) && !mkdir($cacheRoot, 0755, true) && !is_dir($cacheRoot)) {
@@ -223,9 +220,6 @@ function distribution_ensure_git_checkout(string $cacheRoot, string $repository,
     return $checkout;
 }
 
-/**
- * Ensure pinned static-php-cli checkout exists and return its root path.
- */
 function distribution_ensure_spc_checkout(): string
 {
     $pin = distribution_static_pin();
@@ -1513,7 +1507,6 @@ function distribution_build(
     #[AsOption(description: 'Verify the dist directory afterwards: fully with --static, otherwise PHAR-only without native topology')]
     bool $verify = false,
 ): void {
-    // One lock spans the PHAR, the optional static binary and verification.
     $lock = distribution_build_lock(distribution_root().'/var/tmp');
     try {
         distribution_build_phar($output, $releaseVersion, $commit);

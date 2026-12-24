@@ -168,14 +168,12 @@ Body
 
     public function testConfiguredPathsHaveHighestPrecedence(): void
     {
-        // Create in project .agents
         $this->createValidDefinition(
             $this->cwd.'/.agents/vip.md',
             'vip',
             ['description' => 'Project-agents version'],
         );
 
-        // Create in configured path
         $configuredDir = $this->tempDir.'/configured-agents';
         $this->createValidDefinition(
             $configuredDir.'/vip.md',
@@ -206,7 +204,6 @@ Body
 
     public function testConfiguredNonMdFileProducesInvalidPathDiagnostic(): void
     {
-        // Create a non-.md file and point agents.paths at it.
         $configuredFile = $this->tempDir.'/not-a-def.txt';
         file_put_contents($configuredFile, 'plain text, not markdown');
 
@@ -433,8 +430,6 @@ Body
     }
 
     /**
-     * Create a definition file with valid frontmatter at the given path.
-     *
      * @param array<string, mixed> $overrides
      */
     private function createValidDefinition(string $path, string $name, array $overrides = []): void

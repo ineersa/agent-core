@@ -27,8 +27,6 @@ final readonly class SubmissionRouter
     }
 
     /**
-     * Parse and route submitted editor text.
-     *
      * @param (callable(string): void)|null $onExtensionStart
      *
      * @return CommandResult|null a command result, or null for a normal prompt
@@ -37,14 +35,12 @@ final readonly class SubmissionRouter
     {
         $parseResult = $this->parser->parse($submittedText);
 
-        // Slash command → execute via registry
         if ($parseResult instanceof SlashCommand) {
             return $this->registry->execute($parseResult, $onExtensionStart);
         }
 
         // Shell command → dispatch to runtime (EDITOR-11)
         if ($parseResult instanceof ShellCommand) {
-            // Reject empty commands
             if ('' === $parseResult->command) {
                 return new TranscriptMessage(
                     'Shell command is empty. Usage: !<command>',
@@ -53,7 +49,6 @@ final readonly class SubmissionRouter
                 );
             }
 
-            // Detect and reject unsupported !! prefix
             if (str_starts_with($parseResult->originalText, '!!')) {
                 return new TranscriptMessage(
                     '!! is not supported. Use ! to execute shell commands.',
@@ -70,8 +65,6 @@ final readonly class SubmissionRouter
     }
 
     /**
-     * Canonical name of the registered slash command in submitted text.
-     *
      * @return string|null the canonical name, or null when the text is not a
      *                     slash command or names no registered command or alias
      */

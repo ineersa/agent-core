@@ -104,7 +104,6 @@ final class SubagentLiveHitlScenarioTest extends TestCase
         $this->assertCount(1, $cancelOps);
         $this->assertSame(self::CHILD_RUN, array_values($cancelOps)[0]['runId']);
 
-        // Request only: activity Cancelling, catalog not optimistically Cancelled.
         $this->assertSame(RunActivityStateEnum::Cancelling, $h->state->subagentLiveView->childActivity);
         $child = $h->state->subagentLiveCatalog->findByArtifactId(self::ARTIFACT);
         $this->assertNotNull($child);

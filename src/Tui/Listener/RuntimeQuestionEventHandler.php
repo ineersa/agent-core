@@ -194,7 +194,6 @@ final class RuntimeQuestionEventHandler
             };
         }
 
-        // Fallback: derive from schema
         $schema = \is_array($p['schema'] ?? null) ? $p['schema'] : ['type' => 'string'];
 
         if (($schema['type'] ?? '') === 'boolean') {
@@ -209,11 +208,6 @@ final class RuntimeQuestionEventHandler
     }
 
     /**
-     * Build QuestionOption list from the payload choices field or schema enum.
-     *
-     * Payload choices (structured [{label, description?}]) take priority.
-     * Falls back to schema.enum bare string labels.
-     *
      * @param array<string, mixed> $p
      * @param array<string, mixed> $schema
      *

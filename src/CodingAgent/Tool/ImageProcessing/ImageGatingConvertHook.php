@@ -47,9 +47,6 @@ final readonly class ImageGatingConvertHook implements ConvertToLlmHookInterface
         return $this->messageConverter->toMessageBagForTarget($messages, $modelName);
     }
 
-    /**
-     * Determine whether the resolved model supports image inputs.
-     */
     private function isImagesSupported(string $modelName): bool
     {
         if ('' === $modelName) {

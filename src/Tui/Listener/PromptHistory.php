@@ -32,8 +32,6 @@ final class PromptHistory
     private ?int $cursor = null;
 
     /**
-     * Reset and rebuild from transcript UserMessage blocks (order preserved).
-     *
      * @param list<TranscriptBlock> $transcript
      */
     public function seedFrom(array $transcript): void

@@ -350,11 +350,6 @@ final class TaskWorkflowMcpLauncherTest extends TestCase
         return $projectAutoload;
     }
 
-    /**
-     * Writes an executable stand-in for Composer: it records each run in
-     * $dataDir/composer-runs and writes $autoload as the installation's
-     * vendor/autoload.php.
-     */
     private function fakeComposer(string $dataDir, string $autoload): string
     {
         $path = $dataDir.'/fake-composer';

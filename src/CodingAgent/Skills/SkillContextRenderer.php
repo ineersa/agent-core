@@ -14,8 +14,6 @@ namespace Ineersa\CodingAgent\Skills;
 final readonly class SkillContextRenderer
 {
     /**
-     * Render the <skills_instructions> + <available_skills> block.
-     *
      * @param list<SkillDefinition> $modelInvocableSkills
      */
     public function renderAvailableSkills(array $modelInvocableSkills): string
@@ -46,9 +44,6 @@ final readonly class SkillContextRenderer
         return implode("\n", $parts);
     }
 
-    /**
-     * Render a preloaded skill body as a <skill> block.
-     */
     public function renderPreloadedSkill(SkillDefinition $skill, string $body): string
     {
         $escapedName = $this->escapeXml($skill->name);

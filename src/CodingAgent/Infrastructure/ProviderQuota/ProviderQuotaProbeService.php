@@ -192,7 +192,6 @@ final class ProviderQuotaProbeService
             return $hours.'h'.($remM > 0 ? $remM.'m' : '');
         }
 
-        // Multi-day resets: compact d/h/m, omit zero components (24h→1d, 25h→1d1h).
         $days = intdiv($hours, 24);
         $remH = $hours % 24;
 

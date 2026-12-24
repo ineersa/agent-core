@@ -294,7 +294,6 @@ final class StreamDeltaSubscriberTest extends TestCase
     #[Test]
     public function stateResetsBetweenStreams(): void
     {
-        // First stream
         $this->observer->onStreamStart('run-1', 'step-1', 'provider/model', 'high');
         $this->observer->onDelta('run-1', 'step-1', new TextDelta('First'));
         $this->observer->onDelta('run-1', 'step-1', new TextDelta(' stream'));

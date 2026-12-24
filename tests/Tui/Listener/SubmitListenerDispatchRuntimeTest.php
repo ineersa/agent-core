@@ -99,7 +99,6 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
         $this->logger = new TestLogger();
         $this->questionCoordinator = new QuestionCoordinator();
 
-        // Build a catalog with a template command returning DispatchRuntime
         $this->catalog = new SlashCommandCatalog();
         $this->catalog->register(
             new CommandMetadata(
@@ -453,7 +452,6 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
 
         $this->dispatchSubmit('/review follow');
 
-        // Activity transitions to Starting after follow_up
         $this->assertSame(RunActivityStateEnum::Starting, $this->state->activity);
     }
 

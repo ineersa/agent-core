@@ -313,8 +313,6 @@ final class SessionIdCompletionProviderTest extends IsolatedKernelTestCase
         $this->assertCount(1, $suggestions);
         $suggestion = $suggestions[0];
 
-        // replacementStart = strlen('/resume ') = 8
-        // replacementLength = strlen($id)
         $this->assertSame(8, $suggestion->replacementStart);
         $this->assertSame(\strlen($id), $suggestion->replacementLength);
         $this->assertSame($id.' ', $suggestion->insertText);

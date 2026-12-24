@@ -77,9 +77,6 @@ final class BackgroundProcessCompletionPoller
             : null;
     }
 
-    /**
-     * Register the background process completion poll loop.
-     */
     public function startPollLoop(float $interval = self::POLL_INTERVAL): void
     {
         EventLoop::repeat($interval, function (): void {

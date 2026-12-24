@@ -85,17 +85,14 @@ final readonly class ToolCallExtractor
             $payload['tool_name'] = $result->result['tool_name'];
         }
 
-        // question_id: prefer interrupt value, fall back to toolCallId
         $payload['question_id'] = \is_string($payload['question_id'] ?? null)
             ? $payload['question_id']
             : $result->toolCallId;
 
-        // prompt: prefer interrupt value, fall back to generic default
         $payload['prompt'] = \is_string($payload['prompt'] ?? null)
             ? $payload['prompt']
             : 'Human input required.';
 
-        // schema: prefer interrupt value, fall back to string type
         $payload['schema'] = \is_array($payload['schema'] ?? null)
             ? $payload['schema']
             : ['type' => 'string'];

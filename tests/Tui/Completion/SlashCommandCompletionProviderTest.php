@@ -136,7 +136,6 @@ final class SlashCommandCompletionProviderTest extends TestCase
         $this->assertContains('/exit', $displays);
         $this->assertNotContains('/q', $displays); // Display uses canonical name
 
-        // insertText must be canonical: "/exit "
         $exitSuggestion = $this->findByDisplay($suggestions, '/exit');
         $this->assertNotNull($exitSuggestion);
         $this->assertSame('/exit ', $exitSuggestion->insertText);
@@ -160,7 +159,6 @@ final class SlashCommandCompletionProviderTest extends TestCase
         // Both "q" and "quit" match "/q" prefix
         $suggestions = $this->provider->getSuggestions(CompletionContext::forCursorAtEnd('/q'));
 
-        // /exit should appear exactly once
         $exitSuggestions = array_filter(
             $suggestions,
             static fn (CompletionSuggestion $s) => '/exit' === $s->display,
@@ -258,7 +256,6 @@ final class SlashCommandCompletionProviderTest extends TestCase
 
         $help = $this->findByDisplay($suggestions, '/help');
         $this->assertNotNull($help);
-        // /he at pos 0, replacement of "/he" (3 bytes)
         $this->assertSame(0, $help->replacementStart);
         $this->assertSame(3, $help->replacementLength);
     }

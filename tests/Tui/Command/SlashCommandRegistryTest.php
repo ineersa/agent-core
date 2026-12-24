@@ -65,7 +65,6 @@ final class SlashCommandRegistryTest extends TestCase
 
         $this->assertSame('default', $this->registry->execute(new SlashCommand('hybrid', '', '/hybrid'))->text);
 
-        // …and the session binds its own handler for this iteration.
         $this->registry->bind('hybrid', new FixedMessageTestHandler('session'));
 
         $this->assertSame('session', $this->registry->execute(new SlashCommand('hybrid', '', '/hybrid'))->text);
@@ -167,7 +166,6 @@ final class SlashCommandRegistryTest extends TestCase
     #[Test]
     public function executeHelpWithRandomArgFallsBackToGeneralHelp(): void
     {
-        // `/help 123` should NOT report "Unknown command: /123".
         $result = $this->registry->execute(new SlashCommand('help', '123', '/help 123'));
 
         $this->assertInstanceOf(TranscriptMessage::class, $result);

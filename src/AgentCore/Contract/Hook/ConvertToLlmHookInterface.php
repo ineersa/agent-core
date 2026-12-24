@@ -10,8 +10,6 @@ use Symfony\AI\Platform\Message\MessageBag;
 interface ConvertToLlmHookInterface
 {
     /**
-     * Transforms an array of messages into a Symfony AI MessageBag with optional cancellation support.
-     *
      * @param list<AgentMessage> $messages
      * @param string             $modelName Resolved target model identifier for
      *                                      capability-aware hooks (e.g. image gating).

@@ -20,7 +20,6 @@ final class McpHttpFixture
         $port = self::availablePort();
         Assert::assertNotNull($port, 'No available port found for HTTP fixture');
 
-        // Start PHP built-in server with the HTTP fixture script
         $fixtureScript = $script ?? __DIR__.'/../../Mcp/Fixtures/http-echo-server.php';
         $host = '127.0.0.1';
         if (0 === posix_geteuid()) {

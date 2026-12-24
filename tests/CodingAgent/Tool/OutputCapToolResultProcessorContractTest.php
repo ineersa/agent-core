@@ -154,11 +154,9 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
 
         $processed = $processor->process($result, $toolCall);
 
-        // Compact content: not the raw text.
         $this->assertNotSame($largeText, $processed->content[0]['text']);
         $this->assertStringContainsString('read completed', $processed->content[0]['text']);
 
-        // Raw output must NOT be in details.
         $details = \is_array($processed->details) ? $processed->details : [];
         $this->assertArrayNotHasKey('raw_result', $details,
             'Raw full output must not leak into capped ToolResult details');
@@ -168,7 +166,6 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertSame('parallel', $details['mode']);
         $this->assertArrayHasKey('sources', $details);
 
-        // model_notifications must be present with exactly one notification.
         $this->assertArrayHasKey('model_notifications', $details);
         $notifications = $details['model_notifications'];
         $this->assertIsArray($notifications);
@@ -192,7 +189,6 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $this->assertSame('call-1', $notif['tool_call_id'] ?? null);
         $this->assertSame('read', $notif['tool_name'] ?? null);
 
-        // Notification metadata has cap metrics.
         $this->assertArrayHasKey('cap', $notif['metadata']);
         $this->assertArrayHasKey('saved_path', $notif['metadata']);
 
@@ -299,15 +295,12 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
 
         $processed = $processor->process($result, $toolCall);
 
-        // Content unchanged.
         $this->assertSame($smallText, $processed->content[0]['text']);
 
-        // Details: raw_result preserved (no cap applied).
         $details = \is_array($processed->details) ? $processed->details : [];
         $this->assertArrayHasKey('raw_result', $details);
         $this->assertSame($smallText, $details['raw_result']);
 
-        // No model_notifications added for non-capped results.
         $this->assertArrayNotHasKey('model_notifications', $details);
         $this->assertArrayNotHasKey('output_cap', $details);
     }

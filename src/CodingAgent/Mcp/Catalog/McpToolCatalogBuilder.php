@@ -114,7 +114,6 @@ final class McpToolCatalogBuilder
                 continue;
             }
 
-            // Exclude filter
             if (\in_array($mcpName, $excludeTools, true)) {
                 $this->logger->debug('MCP tool excluded by filter', [
                     'component' => 'mcp',

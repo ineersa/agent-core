@@ -34,8 +34,6 @@ interface EventStoreInterface
     public function reverseFor(string $runId): iterable;
 
     /**
-     * Retrieves all events associated with a specific run ID.
-     *
      * @return list<RunEvent>
      */
     public function allFor(string $runId): array;

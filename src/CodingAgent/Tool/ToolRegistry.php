@@ -198,7 +198,6 @@ final class ToolRegistry
             return;
         }
 
-        // Replace if already a dynamic tool (update in place)
         if (null === $existing) {
             $this->dynamicOrder[] = $name;
         }
@@ -215,9 +214,6 @@ final class ToolRegistry
         );
     }
 
-    /**
-     * Remove a dynamic tool by name. No-op if not found.
-     */
     public function removeDynamicTool(string $name): void
     {
         if (!isset($this->dynamicTools[$name])) {
@@ -517,9 +513,6 @@ final class ToolRegistry
         return $requested;
     }
 
-    /**
-     * Returns true if the given name is a known permanent or dynamic tool.
-     */
     private function isKnownToolName(string $name): bool
     {
         return isset($this->permanentTools[$name]) || isset($this->dynamicTools[$name]);
@@ -545,10 +538,6 @@ final class ToolRegistry
         return $aKeys === $bKeys;
     }
 
-    /**
-     * Returns true if the tool with the given name passes the active
-     * allowlist/denylist filters.
-     */
     private function isToolVisible(string $name): bool
     {
         if (isset($this->excludedNames[$name])) {

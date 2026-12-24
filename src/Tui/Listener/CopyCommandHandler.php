@@ -30,7 +30,6 @@ final class CopyCommandHandler implements SlashCommandHandler
 
     public function handle(SlashCommand $command): CommandResult
     {
-        // Find the last assistant message block (scan from end using index)
         $blocks = $this->state->transcript;
         $lastAssistant = null;
         for ($i = \count($blocks) - 1; $i >= 0; --$i) {

@@ -207,7 +207,6 @@ final class DynamicToolDescriptionProcessorTest extends TestCase
         $processor->processInput($input, new ModelInvocationInput(toolsRef: 'ref'));
 
         $options = $input->getOptions();
-        // An empty toolbox does not discard the resolver's flat names.
         $this->assertArrayHasKey('tools', $options);
         $this->assertSame(['read'], $options['tools']);
     }

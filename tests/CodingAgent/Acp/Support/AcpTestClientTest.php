@@ -22,7 +22,6 @@ use function Amp\async;
 /** How the client of the process tests answers a permission request, which a scenario relies on. */
 final class AcpTestClientTest extends TestCase
 {
-    /** The script gives one answer per request; a request that finds the script used up is cancelled. */
     public function testAPermissionRequestTakesTheNextOptionOfTheScriptAndIsCancelledOnceTheScriptIsEmpty(): void
     {
         $client = new AcpTestClient();

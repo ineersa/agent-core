@@ -236,9 +236,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         }
     }
 
-    /**
-     * Check consumer child process health.
-     */
     public function supervise(): void
     {
         foreach ($this->consumers as $key => $process) {
@@ -498,7 +495,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
 
         $now = hrtime(true) / 1_000_000_000;
 
-        // Check if restart window has expired — reset counter.
         if (isset($this->restartWindows[$key])) {
             $elapsed = $now - $this->restartWindows[$key];
             if ($elapsed > self::RESTART_WINDOW_SECONDS) {
@@ -526,7 +522,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             return;
         }
 
-        // Start restart window on first restart.
         if (!isset($this->restartWindows[$key])) {
             $this->restartWindows[$key] = $now;
         }
@@ -559,9 +554,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         });
     }
 
-    /**
-     * Build a composite key for a consumer instance.
-     */
     private function consumerKey(string $transportName, int $instanceId): string
     {
         if (str_contains($transportName, '#')) {
@@ -571,9 +563,6 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
         return \sprintf('%s#%d', $transportName, $instanceId);
     }
 
-    /**
-     * Extract the transport name from a composite key.
-     */
     private function extractTransportName(string $key): string
     {
         $separatorPos = strrpos($key, '#');

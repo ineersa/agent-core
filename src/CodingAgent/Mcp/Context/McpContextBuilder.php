@@ -42,7 +42,6 @@ final readonly class McpContextBuilder
             $lines[] = '' !== $description ? $alias.': '.$description : $alias;
         }
 
-        // The line explaining the listing appears only with servers to list.
         return [] === $lines ? '' : "<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\n".implode("\n", $lines)."\n</mcp_servers>";
     }
 

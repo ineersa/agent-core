@@ -110,10 +110,6 @@ final class ModelSelectionService
         $this->syncAppConfigAi(defaultModel: $model->toString());
     }
 
-    // ──────────────────────────────────────────────
-    //  Persistence (reasoning)
-    // ──────────────────────────────────────────────
-
     /**
      * Change the reasoning level for the current session.
      *
@@ -135,10 +131,6 @@ final class ModelSelectionService
         // consumers see the updated reasoning default immediately.
         $this->syncAppConfigAi(defaultReasoning: $level);
     }
-
-    // ──────────────────────────────────────────────
-    //  Favorites
-    // ──────────────────────────────────────────────
 
     /**
      * Get the persisted favorite model refs (provider/modelname strings).
@@ -207,9 +199,6 @@ final class ModelSelectionService
         return array_merge($favModels, $rest);
     }
 
-    /**
-     * Is the given model ref a favorite?
-     */
     public function isFavorite(AiModelReference|string $model): bool
     {
         $modelStr = \is_string($model) ? $model : $model->toString();
@@ -218,8 +207,6 @@ final class ModelSelectionService
     }
 
     /**
-     * Toggle a model as favorite (add if absent, remove if present).
-     *
      * @throws \RuntimeException If the model is not available
      */
     public function toggleFavorite(AiModelReference $model): void
@@ -403,10 +390,6 @@ final class ModelSelectionService
         );
         $this->appConfig->catalog = new HatfieldModelCatalog($this->appConfig->ai);
     }
-
-    // ──────────────────────────────────────────────
-    //  Favorites helpers
-    // ──────────────────────────────────────────────
 
     /**
      * Get the raw favorite model refs (provider/modelname strings).

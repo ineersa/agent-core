@@ -369,7 +369,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         await([async($this->connection->run(...))]);
 
         $this->assertSame('elicitation/create', $this->transport->sent[0]['method']);
-        // The form is the params of the request, told by its mode.
         $form = $this->transport->sent[0]['params'];
         $this->assertSame('form', $form['mode']);
         $this->assertSame('Continue?', $form['message']);
@@ -658,7 +657,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             static fn (array $request): string => $request['params']['message'],
             $this->requests(),
         ));
-        // Each answer goes to the run of the subagent, not to the session.
         $this->assertEquals([
             [$sessionId, new UserCommand(UserCommandTypeEnum::FollowUp, text: 'Look around')],
             ['124', new UserCommand(UserCommandTypeEnum::AnswerHuman, payload: ['question_id' => 'q-3', 'answer' => true])],
@@ -1107,7 +1105,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
         $this->assertSame("Subagent scout asks\n\nContinue?", $this->requests()[0]['params']['message']);
 
-        // The first subagent ends: its question is taken back, and the second subagent's goes to the client.
         $this->endRead();
         $this->subagentProgress($sessionId, 'completed', '124', 'scout');
         $this->observed->awaitState(
@@ -1121,7 +1118,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             'The request of the first subagent was not given up.',
         );
 
-        // The second subagent ends too: its question is taken back, and its request is given up as well.
         $this->endRead();
         $this->subagentProgress($sessionId, 'completed', '125', 'scribe');
         $this->observed->awaitState(
@@ -1375,7 +1371,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
         $this->assertSame(['q-4'], array_column($this->reasonsOf('acp.session.question_withdrawn'), 'question_id'));
 
-        // The turn ends: the two others are left alone with it, and nothing of what their runs reported was the client's.
         $this->endRead();
         $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
         $this->assertSame(StopReason::EndTurn, $turn->await());
@@ -1810,7 +1805,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             static fn (): bool => $session->isFailed(),
             'The turn the agent started by itself was not ended by what the controller reported.',
         );
-        // What the client was told, in order, and nothing said twice.
         $notices = function (): array {
             return array_map(
                 static fn (array $sent): array => $sent['update'],
@@ -2758,7 +2752,6 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             );
         }
 
-        // The turn of the prompt ends, and the prompt is answered by it.
         $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
         $this->assertSame(StopReason::EndTurn, $held->await());
         $this->assertFalse($session->isFailed());

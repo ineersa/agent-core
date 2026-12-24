@@ -17,11 +17,8 @@ namespace Ineersa\Tui\Transcript;
  */
 final class TranscriptGlyphs
 {
-    /** User message prefix glyph */
     public const string GLYPH_USER_MESSAGE = '  ❯';
-    /** Assistant message prefix glyph */
     public const string GLYPH_ASSISTANT_MESSAGE = '  ◇';
-    /** Assistant thinking prefix glyph */
     public const string GLYPH_ASSISTANT_THINKING = '  ⋯';
     /** Tool call/result prefix glyph */
     public const string GLYPH_TOOL = '  ●';
@@ -33,11 +30,8 @@ final class TranscriptGlyphs
     public const string GLYPH_CANCELLED = '  ✕';
     /** Error block prefix glyph */
     public const string GLYPH_ERROR = '  ✕';
-    /** System info severity prefix glyph */
     public const string GLYPH_SYSTEM_INFO = '  ℹ';
-    /** System warning severity prefix glyph */
     public const string GLYPH_SYSTEM_WARNING = '  ⚠';
-    /** System error severity prefix glyph */
     public const string GLYPH_SYSTEM_ERROR = '  ✘';
     /** System default severity prefix glyph */
     public const string GLYPH_SYSTEM_DEFAULT = '  ·';

@@ -7,9 +7,6 @@ namespace Ineersa\CodingAgent\Tool\Arguments;
 use Symfony\AI\Platform\Contract\JsonSchema\Attribute\Schema;
 use Symfony\Component\Validator\Constraints as Assert;
 
-/**
- * Validated arguments for the hatfield_docs tool.
- */
 final class HatfieldDocsArgumentsDTO
 {
     public function __construct(

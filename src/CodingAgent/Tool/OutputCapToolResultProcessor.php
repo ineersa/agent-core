@@ -136,7 +136,6 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
         $originalDetails = \is_array($result->details) ? $result->details : [];
         $safeDetails = $this->safeDetailsFromOriginal($originalDetails);
 
-        // Collect existing notifications and append the new one.
         $existingNotifications = \is_array($originalDetails['model_notifications'] ?? null)
             ? $originalDetails['model_notifications']
             : [];

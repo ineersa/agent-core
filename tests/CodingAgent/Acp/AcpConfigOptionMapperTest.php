@@ -142,7 +142,6 @@ final class AcpConfigOptionMapperTest extends PerMethodIsolatedKernelTestCase
                 'thinking_level_map' => ['minimal' => null, 'low' => 'low', 'high' => 'high'],
             ]],
         ];
-        // The session runs at "minimal", a level of the map that sends no option.
         $sessionId = $this->store()->createSession(draft: true, model: new AiModelReference('thinker', 'bounded'), reasoning: 'minimal');
 
         [, $effort] = $this->mapper($aiData)->for($sessionId);
@@ -241,7 +240,6 @@ final class AcpConfigOptionMapperTest extends PerMethodIsolatedKernelTestCase
         return (new ReasoningOptionsResolver(new HatfieldModelCatalog($ai)))->resolve($model, $level);
     }
 
-    /** Two models of one provider: one with thinking levels, the default, and one without, the favorite. */
     private function aiData(): array
     {
         return [

@@ -25,9 +25,6 @@ use Symfony\Component\Yaml\Yaml;
 #[CoversClass(CompactionConfig::class)]
 final class CompactionConfigTest extends TestCase
 {
-    /**
-     * resolveRuntimeSettings returns global values when no overrides apply.
-     */
     public function testResolveRuntimeSettingsNoOverrides(): void
     {
         $config = new CompactionConfig(
@@ -72,9 +69,6 @@ final class CompactionConfigTest extends TestCase
         $this->assertSame('low', $runtime->thinkingLevel);
     }
 
-    /**
-     * Model overrides win over provider overrides.
-     */
     public function testResolveRuntimeSettingsModelOverrideWins(): void
     {
         $config = new CompactionConfig(
@@ -124,7 +118,6 @@ final class CompactionConfigTest extends TestCase
             // Minimal home settings (no compaction section — defaults drive).
             file_put_contents($homeDir.'/.hatfield/settings.yaml', "tui:\n    theme: cyberpunk\n");
 
-            // Defaults with compaction provider/model overrides.
             $defaults = [
                 'tui' => ['theme' => 'cyberpunk', 'theme_paths' => ['/app/config/themes']],
                 'sessions' => ['path' => '.hatfield/sessions'],
@@ -177,18 +170,15 @@ final class CompactionConfigTest extends TestCase
             $appConfig = AppConfig::fromContainer($resolver, $resources, $serializer, $projectDir);
             $compaction = $appConfig->compaction;
 
-            // Global settings survived denormalization.
             $this->assertTrue($compaction->autoEnabled);
             $this->assertSame(120000, $compaction->compactAfterTokens);
             $this->assertSame('llama_cpp/flash', $compaction->model);
             $this->assertSame('low', $compaction->thinkingLevel);
 
-            // Provider overrides survived denormalization.
             $this->assertArrayHasKey('openai', $compaction->providerOverrides);
             $this->assertSame(80000, $compaction->providerOverrides['openai']['compact_after_tokens']);
             $this->assertSame('off', $compaction->providerOverrides['openai']['thinking_level']);
 
-            // Model overrides survived denormalization.
             $this->assertArrayHasKey('openai/gpt-4.1', $compaction->modelOverrides);
             $this->assertSame(140000, $compaction->modelOverrides['openai/gpt-4.1']['compact_after_tokens']);
             $this->assertSame('high', $compaction->modelOverrides['openai/gpt-4.1']['thinking_level']);

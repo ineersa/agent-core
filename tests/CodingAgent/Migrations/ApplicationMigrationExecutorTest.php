@@ -241,7 +241,6 @@ final class ApplicationMigrationExecutorTest extends IsolatedKernelTestCase
             'messenger_messages must not be created on the default app connection (queues use sqlite-queue)',
         );
 
-        // Verify the background_process index migration was applied.
         $recordedNew = $connection->fetchOne(
             'SELECT 1 FROM doctrine_migration_versions WHERE version = ?',
             ['Version20260628140000'],

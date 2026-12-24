@@ -476,9 +476,6 @@ final class ActivityStateMachineTest extends TestCase
         $this->assertSame(RunActivityStateEnum::Completed, $result);
     }
 
-    /**
-     * CompactionFailed from Compacting returns to Completed.
-     */
     public function testCompactionFailedFromCompactingGoesToCompleted(): void
     {
         $event = new RuntimeEvent(

@@ -70,7 +70,6 @@ final readonly class ProviderRequestPreparer
         ];
     }
 
-    /** Adds an empty thinking block to every assistant message that has none. */
     private function withReasoningContent(MessageBag $bag): MessageBag
     {
         $modified = false;

@@ -8,9 +8,6 @@ use Ineersa\Tui\Theme\TuiTheme;
 use Symfony\Component\Tui\Render\RenderContext;
 use Symfony\Component\Tui\Widget\AbstractWidget;
 
-/**
- * Full-width muted turn separator that tracks live terminal columns.
- */
 final class TurnSeparatorWidget extends AbstractWidget
 {
     public function __construct(

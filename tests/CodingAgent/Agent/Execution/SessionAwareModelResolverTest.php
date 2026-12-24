@@ -328,7 +328,6 @@ final class SessionAwareModelResolverTest extends IsolatedKernelTestCase
         $resolver = $this->createResolver($this->standardAiData());
         $sessionId = $this->writeSessionMetadata('sess-3', ['model' => 'deepseek/deepseek-v4-pro', 'reasoning' => 'high']);
 
-        // thinking_level in ModelResolutionOptions overrides session reasoning.
         $result = $resolver->resolve(
             '',
             false,

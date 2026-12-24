@@ -12,8 +12,6 @@ use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 final readonly class AgentContextRenderer
 {
     /**
-     * Render the <agents_instructions> + <available_agents> block.
-     *
      * @param list<AgentDefinitionDTO> $agents enabled definitions (caller filters)
      */
     public function renderAvailableAgents(array $agents): string

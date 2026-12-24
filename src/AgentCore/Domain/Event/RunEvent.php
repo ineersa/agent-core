@@ -10,8 +10,6 @@ readonly class RunEvent
     public const APPEND_DRAFT_SEQ = 0;
 
     /**
-     * Initializes the run event with run ID, sequence, turn number, type, and optional payload.
-     *
      * @param array<string, mixed> $payload
      */
     public function __construct(

@@ -91,8 +91,6 @@ final class ToolFilterRuntimeConfig
     }
 
     /**
-     * Dedicated controller argv fragments. Empty filters omit their options.
-     *
      * @return list<string>
      */
     public function controllerArgs(): array

@@ -130,7 +130,7 @@ final class CompletionListenerTest extends TestCase
         // Navigate down twice, then accept
         $this->tui->handleInput($sequence); // Down
         $this->tui->handleInput($sequence); // Down again
-        $this->tui->handleInput("\t");     // Accept
+        $this->tui->handleInput("\t");
 
         // Built-in /h commands sorted alphabetically: /help, /history, /hotkeys
         // Down twice = index 2 = /hotkeys
@@ -198,7 +198,6 @@ final class CompletionListenerTest extends TestCase
         // Open menu
         $this->tui->handleInput("\t");
 
-        // Close with Escape
         $this->tui->handleInput($sequence);
 
         // Editor text unchanged — menu was closed without clearing
@@ -227,7 +226,6 @@ final class CompletionListenerTest extends TestCase
         // Open menu
         $this->tui->handleInput("\t");
 
-        // Down
         $this->tui->handleInput("\x1b[B");
 
         // Accept
@@ -245,7 +243,6 @@ final class CompletionListenerTest extends TestCase
         // Open menu
         $this->tui->handleInput("\t");
 
-        // Up with alternate sequence \x1bOA
         $this->tui->handleInput("\x1bOA");
 
         // Accept — wraps to last (/hotkeys)
@@ -262,7 +259,6 @@ final class CompletionListenerTest extends TestCase
         // Open menu
         $this->tui->handleInput("\t");
 
-        // Down with alternate sequence \x1bOB
         $this->tui->handleInput("\x1bOB");
 
         // Accept — index 1 = /history
@@ -335,7 +331,6 @@ final class CompletionListenerTest extends TestCase
 
         $this->tui->handleInput("\x1b[B");
 
-        // Editor text unchanged
         $this->assertSame('/he', $this->editor->getWidget()->getText());
     }
 
@@ -357,7 +352,6 @@ final class CompletionListenerTest extends TestCase
         // Shift+Tab without menu
         $this->tui->handleInput("\x1b[Z");
 
-        // Editor text unchanged
         $this->assertSame('/', $this->editor->getWidget()->getText());
     }
 
@@ -385,7 +379,6 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('/');
         $this->tui->handleInput('h');
 
-        // Editor has '/h' inserted naturally.
         $this->assertSame('/h', $this->editor->getWidget()->getText());
 
         // Tab should accept the first suggestion /help.
@@ -566,7 +559,6 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput('l');
         $this->tui->handleInput('p');
 
-        // Editor has '/help' exactly as typed — not '/help '.
         $this->assertSame('/help', $this->editor->getWidget()->getText());
 
         // Tab still accepts and inserts trailing space.
@@ -649,7 +641,6 @@ final class CompletionListenerTest extends TestCase
     {
         $this->tui->setFocus($this->screen->editorWidget());
 
-        // Wire onSubmit to capture the submitted text from EditorWidget.
         $submittedText = null;
         $this->screen->editorWidget()->onSubmit(
             static function (SubmitEvent $event) use (&$submittedText): void {
@@ -672,7 +663,6 @@ final class CompletionListenerTest extends TestCase
         // fixture only EditorWidget's raw SubmitEvent fires.
         $this->assertSame('/help ', $this->editor->getWidget()->getText());
 
-        // onSubmit callback received the completed command text.
         $this->assertSame('/help ', $submittedText);
     }
 
@@ -697,7 +687,6 @@ final class CompletionListenerTest extends TestCase
         $this->tui->handleInput("\x1b[B");
         $this->tui->handleInput("\x1b[B");
 
-        // Enter: accept /hotkeys + submit
         $this->tui->handleInput("\r");
 
         $this->assertSame('/hotkeys ', $this->editor->getWidget()->getText());
@@ -766,7 +755,6 @@ final class CompletionListenerTest extends TestCase
 
         $this->assertSame('/exit ', $this->editor->getWidget()->getText());
 
-        // Type args after Enter-submit acceptance
         $this->tui->handleInput('a');
         $this->tui->handleInput('r');
         $this->tui->handleInput('g');
@@ -1021,7 +1009,6 @@ final class CompletionListenerTest extends TestCase
             );
             $listener->register($context);
 
-            // Tab on @ should open completion.
             $isolatedEditor->typeText('@');
             $isolatedTui->handleInput("\t");
 
@@ -1142,10 +1129,8 @@ final class CompletionListenerTest extends TestCase
             $listener->register($context);
 
             $isolatedEditor->typeText('@');
-            // Open via Tab.
             $isolatedTui->handleInput("\t");
 
-            // Escape closes without clearing.
             $isolatedTui->handleInput("\x1b");
             $this->assertSame('@', $isolatedEditor->getWidget()->getText());
         } finally {
@@ -1204,7 +1189,6 @@ final class CompletionListenerTest extends TestCase
             );
             $listener->register($context);
 
-            // Set multiline editor text: "Hello", blank line, "@"
             $isolatedEditor->typeText("Hello\n\n@");
 
             // First Tab: open completion menu

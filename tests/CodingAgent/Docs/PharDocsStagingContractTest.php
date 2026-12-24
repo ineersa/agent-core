@@ -97,7 +97,6 @@ final class PharDocsStagingContractTest extends TestCase
             $this->assertContains($selected, $files, 'selected API doc must be an explicit packaged input');
             $this->assertNotContains($unmarked, $files, 'unmarked API doc must not be a packaged input');
 
-            // Recursive directory list must not include the package docs/ tree as a whole directory.
             foreach ($inputs['directories'] as $dir) {
                 $this->assertStringNotContainsString('/extension-api/docs', $dir);
             }
@@ -120,7 +119,6 @@ final class PharDocsStagingContractTest extends TestCase
         $staging = TestDirectoryIsolation::createProjectTempDir('phar-materialize-staging');
         $packageSrc = TestDirectoryIsolation::createProjectTempDir('phar-extension-api-src');
         try {
-            // Path-package source (outside staging) with docs + a non-doc file.
             TestDirectoryIsolation::ensureDirectory($packageSrc.'/docs');
             file_put_contents(
                 $packageSrc.'/docs/extension-api.md',

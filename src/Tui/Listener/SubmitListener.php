@@ -260,9 +260,6 @@ final class SubmitListener implements TuiListenerRegistrar
         }
     }
 
-    /**
-     * Apply a command result's side effects to the TUI state/screen.
-     */
     private static function applyCommandResult(
         CommandResult $result,
         TuiSessionState $state,

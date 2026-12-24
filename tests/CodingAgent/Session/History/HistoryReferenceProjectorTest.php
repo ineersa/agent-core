@@ -76,7 +76,6 @@ final class HistoryReferenceProjectorTest extends TestCase
         $this->assertSame([1, 2, 3], $history->retainedTurnNos);
         $this->assertSame([1 => 'Do tools', 3 => 'Next human'], $history->promptsByTurnNo);
         $this->assertArrayNotHasKey(2, $history->promptsByTurnNo);
-        // Predecessor of human prompt 3 is hidden internal turn 2.
         $this->assertSame(2, $history->predecessorTurnNo(3));
     }
 

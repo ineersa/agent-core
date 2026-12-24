@@ -35,10 +35,6 @@ final class McpSdkClientFactoryTest extends TestCase
         }
     }
 
-    /**
-     * Thesis: a stdio server without its own env inherits ours without the
-     * session's internal variables; a configured env still replaces it whole.
-     */
     public function testStdioServersDoNotInheritSessionInternalVariables(): void
     {
         $factory = new McpSdkClientFactory(new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())));

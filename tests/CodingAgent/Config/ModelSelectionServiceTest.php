@@ -175,10 +175,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertSame('llama_cpp/flash', $session->model);
     }
 
-    // ──────────────────────────────────────────────
-    //  Favorites
-    // ──────────────────────────────────────────────
-
     public function testGetFavoriteModelsFiltersUnavailable(): void
     {
         $aiData = $this->standardAiData();
@@ -190,10 +186,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertCount(1, $favs);
         $this->assertSame('deepseek/deepseek-v4-pro', $favs[0]);
     }
-
-    // ──────────────────────────────────────────────
-    //  Model persistence
-    // ──────────────────────────────────────────────
 
     public function testChangeModelPersistsToHomeAndSession(): void
     {
@@ -223,10 +215,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
 
         $service->changeModel($ref, $this->sessionId);
     }
-
-    // ──────────────────────────────────────────────
-    //  Reasoning persistence
-    // ──────────────────────────────────────────────
 
     public function testChangeReasoningPersistsToHomeAndSession(): void
     {
@@ -297,10 +285,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertSame($aiBefore, $appConfig->ai);
     }
 
-    // ──────────────────────────────────────────────
-    //  Favorites
-    // ──────────────────────────────────────────────
-
     public function testGetFavoriteModelsReturnsConfiguredFavorites(): void
     {
         $aiData = $this->standardAiData();
@@ -318,21 +302,16 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $aiData['favorite_models'] = ['deepseek/deepseek-v4-pro'];
         $service = $this->buildService($aiData);
 
-        // Before: one favorite
         $this->assertCount(1, $service->getFavoriteModels());
         $this->assertTrue($service->isFavorite('deepseek/deepseek-v4-pro'));
 
-        // Toggle add
         $service->toggleFavorite(new AiModelReference('llama_cpp', 'flash'));
 
-        // After: two favorites visible immediately
         $this->assertCount(2, $service->getFavoriteModels());
         $this->assertTrue($service->isFavorite('llama_cpp/flash'));
 
-        // Toggle remove
         $service->toggleFavorite(new AiModelReference('deepseek', 'deepseek-v4-pro'));
 
-        // After: one favorite, gone immediately
         $favs = $service->getFavoriteModels();
         $this->assertCount(1, $favs);
         $this->assertFalse($service->isFavorite('deepseek/deepseek-v4-pro'));
@@ -365,10 +344,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
 
         $service->toggleFavorite(new AiModelReference('mystery', 'ghost'));
     }
-
-    // ──────────────────────────────────────────────
-    //  Ordered models
-    // ──────────────────────────────────────────────
 
     public function testGetOrderedModelsPutsFavoritesFirst(): void
     {
@@ -415,10 +390,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
 
         $this->assertNull($service->nextFavoriteModel($this->sessionId));
     }
-
-    // ──────────────────────────────────────────────
-    //  Reasoning-for-model cycling
-    // ──────────────────────────────────────────────
 
     public function testNextReasoningLevelReturnsNextWithoutPersisting(): void
     {
@@ -552,7 +523,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $aiData['favorite_models'] = ['deepseek/deepseek-v4-pro', 'llama_cpp/flash'];
         $service = $this->buildService($aiData);
 
-        // Before: default model resolves to 'deepseek/deepseek-v4-pro'
         $before = $this->resolver->resolveInitialModel(null, '');
         $this->assertNotNull($before);
         $this->assertSame('deepseek/deepseek-v4-pro', $before->toString());
@@ -562,7 +532,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertNotNull($next);
         $service->changeModel($next, $this->sessionId);
 
-        // After: default model resolves to the cycled-to model
         $after = $this->resolver->resolveInitialModel(null, '');
         $this->assertNotNull($after);
         $this->assertSame('llama_cpp/flash', $after->toString());
@@ -574,10 +543,8 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $aiData['favorite_models'] = ['deepseek/deepseek-v4-pro'];
         [$service, $appConfig] = $this->buildServiceWithConfig($aiData);
 
-        // Initially: 1 favorite
         $this->assertCount(1, $service->getFavoriteModels());
 
-        // Toggle add
         $service->toggleFavorite(new AiModelReference('llama_cpp', 'flash'));
 
         // getFavoriteModels() reads from AppConfig via getFavoriteRawList()
@@ -586,10 +553,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         $this->assertNotNull($appConfig->ai);
         $this->assertContains('llama_cpp/flash', $appConfig->ai->favoriteModels);
     }
-
-    // ──────────────────────────────────────────────
-    //  Reasoning clamping on model switch
-    // ──────────────────────────────────────────────
 
     /**
      * When switching from a model with xhigh to one with only high,
@@ -655,7 +618,6 @@ class ModelSelectionServiceTest extends IsolatedKernelTestCase
         // Switch to z.ai (only supports up to high)
         $service->changeModel(new AiModelReference('zai', 'glm-5.1'), $this->sessionId);
 
-        // After switch: display must clamp to high
         $this->assertSame('high', $this->resolver->getDisplayReasoning($this->sessionId));
 
         // Persisted reasoning must also be clamped

@@ -141,8 +141,6 @@ final class TuiE2eDatabaseEnv
     }
 
     /**
-     * Dump replay settings and write both project + HOME copies.
-     *
      * @param array<string, mixed> $settings
      */
     public static function writeReplaySettings(string $testProjectDir, array $settings): void

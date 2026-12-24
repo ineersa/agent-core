@@ -105,7 +105,6 @@ final class FooterBarWidget extends AbstractWidget
                 $currentLine[] = $struct;
                 $currentWidth += $addedWidth;
             } else {
-                // Finish current line and start a new one with this segment
                 if ([] !== $currentLine) {
                     $lines[] = $currentLine;
                 }

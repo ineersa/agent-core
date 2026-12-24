@@ -97,7 +97,6 @@ final readonly class ObserveBoundaryTerminalHook implements AfterTurnCommitHookI
             }
         }
 
-        // Final non-retryable / exhausted failure: batch status failed and no retry path.
         if ('failed' === $context->status) {
             foreach ($events as $event) {
                 if ('llm_step_failed' !== $event->type) {

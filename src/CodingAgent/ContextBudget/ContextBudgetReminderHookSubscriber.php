@@ -92,7 +92,6 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
             return [];
         }
 
-        // Both eligible on one response: send only urgent prose.
         $text = $urgentEligible ? self::URGENT_TEXT : self::EARLY_TEXT;
         $wrapped = self::wrapSystemReminder($text);
 

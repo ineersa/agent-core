@@ -31,25 +31,16 @@ final class CompactionHookResultDTO
     ) {
     }
 
-    /**
-     * Does this result cancel compaction?
-     */
     public function cancels(): bool
     {
         return null !== $this->cancelReason;
     }
 
-    /**
-     * Does this result provide a non-empty replacement summary?
-     */
     public function hasReplacementSummary(): bool
     {
         return null !== $this->replacementSummary && '' !== trim($this->replacementSummary);
     }
 
-    /**
-     * Are there any additional instructions to append?
-     */
     public function hasAdditionalInstructions(): bool
     {
         return null !== $this->additionalInstructions && '' !== trim($this->additionalInstructions);

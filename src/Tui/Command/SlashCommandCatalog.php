@@ -59,7 +59,6 @@ final class SlashCommandCatalog
             ),
         );
 
-        // Built-in /clear
         $this->register(
             new CommandMetadata(
                 name: 'clear',
@@ -70,7 +69,6 @@ final class SlashCommandCatalog
             new ClearScreenCommand(),
         );
 
-        // Built-in /exit
         $this->register(
             new CommandMetadata(
                 name: 'exit',
@@ -121,8 +119,6 @@ final class SlashCommandCatalog
     }
 
     /**
-     * Get all registered command metadata, sorted by command name.
-     *
      * @return list<CommandMetadata>
      */
     public function allMetadata(): array
@@ -135,18 +131,14 @@ final class SlashCommandCatalog
     }
 
     /**
-     * Resolve a name or alias to its canonical command name.
-     *
      * @return string|null the canonical name, or null if not found
      */
     public function resolveName(string $name): ?string
     {
-        // Direct canonical name match
         if (isset($this->metadata[$name])) {
             return $name;
         }
 
-        // Alias resolution
         if (isset($this->aliasMap[$name])) {
             return $this->aliasMap[$name];
         }

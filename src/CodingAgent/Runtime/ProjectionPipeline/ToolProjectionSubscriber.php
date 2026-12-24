@@ -27,11 +27,9 @@ final readonly class ToolProjectionSubscriber implements EventSubscriberInterfac
     public static function getSubscribedEvents(): array
     {
         return [
-            // Tool call streaming
             RuntimeEventTypeEnum::ToolCallStarted->value => 'onToolCallStarted',
             RuntimeEventTypeEnum::ToolCallArgumentsDelta->value => 'onToolCallArgumentsDelta',
             RuntimeEventTypeEnum::ToolCallArgumentsCompleted->value => 'onToolCallArgumentsCompleted',
-            // Tool execution
             RuntimeEventTypeEnum::ToolExecutionStarted->value => 'onToolExecutionStarted',
             RuntimeEventTypeEnum::ToolExecutionOutputDelta->value => 'onToolExecutionOutputDelta',
             RuntimeEventTypeEnum::ToolCallAcknowledged->value => 'onToolExecutionCompleted',

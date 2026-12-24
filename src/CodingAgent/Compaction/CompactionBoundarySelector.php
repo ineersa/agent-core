@@ -123,7 +123,6 @@ final class CompactionBoundarySelector
                 $fallback = $candidate;
             }
 
-            // Prefer user boundaries only within the preference window.
             if ('user' === $messages[$candidate]->role && $distanceFromTarget <= $userPreferenceWindow) {
                 return $candidate;
             }

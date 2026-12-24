@@ -89,7 +89,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         // activeStepId cleared on terminal outcome.
         $this->assertNull($result->nextState->activeStepId);
 
-        // Messages replaced with compacted list.
         $this->assertCount(\count($compactedMessages), $result->nextState->messages);
         $this->assertSame('This is a summary of prior context.', $result->nextState->messages[0]->content[0]['text'] ?? null);
 
@@ -114,7 +113,7 @@ final class CompactionStepResultHandlerTest extends TestCase
                 stepId: 'step-1',
                 attempt: 1,
                 idempotencyKey: 'key-1',
-                summaryText: '   ',  // whitespace-only
+                summaryText: '   ',
                 error: null,
                 retainedTailMessages: [],
                 messagesCompacted: 0,
@@ -138,7 +137,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         // activeStepId cleared on terminal outcome.
         $this->assertNull($result->nextState->activeStepId);
 
-        // Messages preserved (not replaced).
         $this->assertCount(\count($originalMessages), $result->nextState->messages);
         $this->assertSame('hi', $result->nextState->messages[0]->content[0]['text'] ?? null);
     }
@@ -185,7 +183,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         // activeStepId cleared on terminal outcome.
         $this->assertNull($result->nextState->activeStepId);
 
-        // Messages preserved.
         $this->assertCount(\count($originalMessages), $result->nextState->messages);
         $this->assertSame('hi', $result->nextState->messages[0]->content[0]['text'] ?? null);
     }
@@ -313,7 +310,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $this->assertSame(RunEventTypeEnum::ContextCompacted->value, $result->events[0]->type);
         $this->assertNotEquals('stale_result', $result->events[0]->payload['reason'] ?? null);
 
-        // Messages replaced with compacted list.
         $this->assertCount(\count($compactedMessages), $result->nextState->messages);
         $this->assertSame('Summary of prior context.', $result->nextState->messages[0]->content[0]['text'] ?? null);
 
@@ -371,12 +367,10 @@ final class CompactionStepResultHandlerTest extends TestCase
             $state,
         );
 
-        // ContextCompacted event emitted.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompacted->value, $result->events[0]->type);
 
-        // Effects must include exactly one AdvanceRun.
         $this->assertCount(1, $result->effects);
         $this->assertInstanceOf(AdvanceRun::class, $result->effects[0]);
 
@@ -431,7 +425,6 @@ final class CompactionStepResultHandlerTest extends TestCase
             $state,
         );
 
-        // ContextCompacted event emitted.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompacted->value, $result->events[0]->type);
@@ -476,14 +469,13 @@ final class CompactionStepResultHandlerTest extends TestCase
                 messagesRetained: 2,
                 firstRetainedIndex: 0,
                 tokenEstimateBefore: 50000,
-                trigger: 'manual',  // <— manual trigger
+                trigger: 'manual',
                 model: 'openai/gpt-4.1-mini',
                 modelOptions: ['thinking_level' => 'low'],
             ),
             $state,
         );
 
-        // ContextCompacted event emitted.
         $this->assertNotNull($result->nextState);
         $this->assertCount(1, $result->events);
         $this->assertSame(RunEventTypeEnum::ContextCompacted->value, $result->events[0]->type);
@@ -878,7 +870,7 @@ final class CompactionStepResultHandlerTest extends TestCase
                 stepId: 'step-1',
                 attempt: 1,
                 idempotencyKey: 'key-1',
-                summaryText: '',  // empty summary
+                summaryText: '',
                 error: null,
                 retainedTailMessages: [],
                 messagesCompacted: 0,
@@ -929,7 +921,7 @@ final class CompactionStepResultHandlerTest extends TestCase
                 stepId: 'step-1',
                 attempt: 1,
                 idempotencyKey: 'key-1',
-                summaryText: '',  // empty summary
+                summaryText: '',
                 error: null,
                 retainedTailMessages: [],
                 messagesCompacted: 0,
@@ -1053,7 +1045,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $this->assertSame(22, $result->nextState->lastSeq,
             'nextState.lastSeq must reflect both events');
 
-        // Verify compacted messages were applied.
         $this->assertSame(
             $compactedMessages,
             $result->nextState->messages,
@@ -1119,7 +1110,6 @@ final class CompactionStepResultHandlerTest extends TestCase
             $state,
         );
 
-        // Assert: emits context_compaction_failed, NOT context_compacted.
         $this->assertNotNull($result->nextState);
         $this->assertGreaterThanOrEqual(1, \count($result->events));
         $this->assertSame(
@@ -1215,7 +1205,6 @@ final class CompactionStepResultHandlerTest extends TestCase
         $this->assertFalse(
             $result->events[0]->payload['messages_replaced'] ?? true,
         );
-        // Messages preserved.
         $this->assertCount(\count($originalMessages), $result->nextState->messages);
     }
 

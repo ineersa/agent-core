@@ -112,7 +112,6 @@ class McpConnectionManagerTest extends TestCase
 
     public function testDiscoverStdioServerReturnsConnectedWithTools(): void
     {
-        // Write an mcp.json with the fixture STDIO server
         $mcpConfig = [
             'mcpServers' => [
                 'fixture' => [
@@ -137,7 +136,6 @@ class McpConnectionManagerTest extends TestCase
         $tools = $results['fixture']['tools'];
         $this->assertGreaterThanOrEqual(2, \count($tools), 'Should discover at least 2 tools (echo, reverse)');
 
-        // Find the echo tool
         $echoTool = $this->findTool($tools, 'echo');
         $this->assertNotNull($echoTool, 'Should discover echo tool');
         $this->assertArrayHasKey('description', $echoTool);
@@ -145,11 +143,9 @@ class McpConnectionManagerTest extends TestCase
         $this->assertIsArray($echoTool['inputSchema']);
         $this->assertSame('object', $echoTool['inputSchema']['type'] ?? '');
 
-        // Find the reverse tool
         $reverseTool = $this->findTool($tools, 'reverse');
         $this->assertNotNull($reverseTool, 'Should discover reverse tool');
 
-        // Verify structured logs
         $infoLogs = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'info' === $r['level']
@@ -322,7 +318,6 @@ class McpConnectionManagerTest extends TestCase
         $port = $this->findAvailablePort();
         $this->assertNotNull($port, 'No available port found for failed-HTTP test');
 
-        // Write an mcp.json with an HTTP server pointing at an unused port
         $mcpConfig = [
             'mcpServers' => [
                 'broken' => [
@@ -345,7 +340,6 @@ class McpConnectionManagerTest extends TestCase
         $this->assertArrayHasKey('errorMessage', $results['broken']);
         $this->assertCount(0, $results['broken']['tools'], 'Failed server should have no tools');
 
-        // Verify warning log exists for the failed server
         $warnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']
@@ -407,7 +401,6 @@ class McpConnectionManagerTest extends TestCase
     public function testDiscoverHttpServerReturnsConnectedWithTools(): void
     {
         McpHttpFixture::run(function (string $host, int $port, $stderr): void {
-            // Write an mcp.json with the HTTP server
             $mcpConfig = [
                 'mcpServers' => [
                     'http-fixture' => [
@@ -430,13 +423,11 @@ class McpConnectionManagerTest extends TestCase
             $tools = $results['http-fixture']['tools'];
             $this->assertGreaterThanOrEqual(2, \count($tools), 'Should discover at least 2 tools (hello, add)');
 
-            // Find the hello tool
             $helloTool = $this->findTool($tools, 'hello');
             $this->assertNotNull($helloTool, 'Should discover hello tool');
             $this->assertArrayHasKey('description', $helloTool);
             $this->assertArrayHasKey('inputSchema', $helloTool);
 
-            // Find the add tool
             $addTool = $this->findTool($tools, 'add');
             $this->assertNotNull($addTool, 'Should discover add tool');
 
@@ -454,7 +445,6 @@ class McpConnectionManagerTest extends TestCase
                 $this->assertSame(-32602, $e->getPrevious()?->getCode());
             }
 
-            // Verify structured logs — transport should be http
             $infoLogs = array_values(array_filter(
                 $this->logger->records,
                 static fn (array $r): bool => 'info' === $r['level']
@@ -944,7 +934,6 @@ class McpConnectionManagerTest extends TestCase
         $this->assertSame('connected', $results['fixture']['status'], 'Connected status must survive callback failure');
         $this->assertTrue($callbackCalled, 'Callback should have been invoked');
 
-        // Verify callback_failed warning was logged with correct attribution
         $cbWarnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']
@@ -999,7 +988,6 @@ class McpConnectionManagerTest extends TestCase
         $this->assertSame('failed', $results['broken']['status']);
         $this->assertTrue($callbackCalled, 'Callback should have been invoked');
 
-        // Verify callback_failed warning exists
         $cbWarnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']
@@ -1066,9 +1054,6 @@ class McpConnectionManagerTest extends TestCase
         return null;
     }
 
-    /**
-     * Find an available TCP port on localhost.
-     */
     private function findAvailablePort(): ?int
     {
         $socket = @stream_socket_server('tcp://127.0.0.1:0');

@@ -90,7 +90,6 @@ final class ApplyCommandHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // FollowUp should be accepted (queued, not rejected)
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status, 'RunState stays Cancelled until AdvanceRun transitions it');
         $this->assertCount(1, $result->events);
@@ -186,7 +185,6 @@ final class ApplyCommandHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // Steer should still be rejected when run is Cancelled
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
         $this->assertSame('Run is already cancelled.', $result->events[0]->payload['reason'] ?? null);
@@ -419,7 +417,6 @@ final class ApplyCommandHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // Steer should be queued (not rejected)
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Running, $result->nextState->status);
         $this->assertCount(1, $result->events);
@@ -478,7 +475,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertCount(1, $result->events);
         $this->assertSame('agent_command_queued', $result->events[0]->type);
 
-        // NO postCommit AdvanceRun — active run
         $this->assertCount(1, $result->postCommitActions,
             'FollowUp while Running must not dispatch AdvanceRun.',
         );
@@ -552,7 +548,6 @@ final class ApplyCommandHandlerTest extends TestCase
             maxPendingCommands: 10,
         );
 
-        // Pre-queue a steer and a follow_up command
         $commandStore->enqueue(new PendingCommand(
             runId: 'run-cancel-stale',
             kind: CoreCommandKind::Steer,
@@ -602,7 +597,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertSame('user', $result->nextState->messages[0]->role);
         $this->assertSame('assistant', $result->nextState->messages[1]->role);
 
-        // Must include agent_command_applied + agent_end (cancelled) + rejections
         $eventTypes = array_map(static fn ($e) => $e->type, $result->events);
         $this->assertContains('agent_command_applied', $eventTypes);
         $this->assertContains('agent_end', $eventTypes);
@@ -616,7 +610,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertNotNull($agentEndEvent, 'Must emit agent_end.');
         $this->assertSame('cancelled', $agentEndEvent->payload['reason']);
 
-        // Count rejection events: steer + follow_up
         $rejectedEvents = array_filter($result->events, static fn ($e) => 'agent_command_rejected' === $e->type);
         $this->assertCount(2, $rejectedEvents, 'Expected 2 rejection events (steer, follow_up).');
 
@@ -624,7 +617,6 @@ final class ApplyCommandHandlerTest extends TestCase
         $this->assertContains('steer', $rejectedKinds);
         $this->assertContains('follow_up', $rejectedKinds);
 
-        // Verify the queued commands are no longer pending
         $this->finalizeMailbox($result, $commandStore);
         $this->assertCount(0, $commandStore->pending('run-cancel-stale'),
             'All stale queued commands should be rejected after cancel.',
@@ -893,13 +885,11 @@ final class ApplyCommandHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // Terminal path: mark applied immediately, not queued
         $this->assertNotNull($result->nextState);
         $this->assertSame($status, $result->nextState->status,
             'Terminal compact must not change run status.',
         );
 
-        // Event must be agent_command_applied (not agent_command_queued)
         $this->assertCount(1, $result->events);
         $this->assertSame('agent_command_applied', $result->events[0]->type,
             'Terminal compact must emit agent_command_applied, not agent_command_queued.',
@@ -994,7 +984,6 @@ final class ApplyCommandHandlerTest extends TestCase
             'Rejection must mention terminal state.',
         );
 
-        // No pending command left in store.
         $this->assertCount(0, $commandStore->pending('run-cancel-completed'));
     }
 

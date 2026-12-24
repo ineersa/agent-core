@@ -233,8 +233,6 @@ abstract class ControllerE2eTestCase extends TestCase
     // ── Event helpers ──
 
     /**
-     * Index events by type, returning `[type => [event, ...]]`.
-     *
      * @param list<array<string, mixed>> $events
      *
      * @return array<string, list<array<string, mixed>>>

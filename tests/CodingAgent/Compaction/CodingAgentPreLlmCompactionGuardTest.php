@@ -206,7 +206,6 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
             'First call should trigger compaction',
         );
 
-        // Second call with same run+turnNo → false (dedup hit).
         $this->assertFalse(
             $this->guard->shouldCompactBeforeLlmStep('run-1', 1, $messages, null),
             'Second call with same run+turnNo should be blocked by dedup',
@@ -225,7 +224,6 @@ final class CodingAgentPreLlmCompactionGuardTest extends TestCase
 
         $this->stubChronologicalEvents([$this->makeLlmStepCompletedEvent(12000)]); // 12000 > 11000
 
-        // Turn 1 → true.
         $this->assertTrue(
             $this->guard->shouldCompactBeforeLlmStep('run-1', 1, $messages, null),
         );

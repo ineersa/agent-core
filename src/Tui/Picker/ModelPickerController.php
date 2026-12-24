@@ -50,9 +50,6 @@ final class ModelPickerController
     ) {
     }
 
-    /**
-     * Open the interactive model picker on the TUI.
-     */
     public function open(): void
     {
         $text = 'Select a model — arrows move, Enter selects, Esc cancels';
@@ -89,9 +86,6 @@ final class ModelPickerController
         );
     }
 
-    /**
-     * Whether the picker is currently visible.
-     */
     public function isOpen(): bool
     {
         return $this->overlay?->isOpen() ?? false;
@@ -150,8 +144,6 @@ final class ModelPickerController
     }
 
     /**
-     * Find the index of a value in the items array.
-     *
      * @param list<array{value: string, label?: string}> $items
      */
     public static function findItemIndex(array $items, string $value): ?int
@@ -191,7 +183,6 @@ final class ModelPickerController
         // Update footer state — reset reasoning to off when model doesn't support thinking
         FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelResolver, $this->appConfig);
 
-        // Apply editor border colour matching the new reasoning level.
         $this->screen->applyEditorBorderColor($this->state->footerReasoning);
 
         $this->screen->refresh();

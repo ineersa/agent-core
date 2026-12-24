@@ -19,9 +19,6 @@ final class CompactionTokenEstimatorTest extends TestCase
         $this->estimator = new CompactionTokenEstimator();
     }
 
-    /**
-     * Thesis: estimateTokens counts only model-facing text, not JSON/metadata.
-     */
     public function testEstimateTokensIsTextOnly(): void
     {
         $msg = new AgentMessage(
@@ -90,9 +87,6 @@ final class CompactionTokenEstimatorTest extends TestCase
         $this->assertSame(100, $this->estimator->estimateMessageTokens($message));
     }
 
-    /**
-     * Thesis: A message with no text content estimates to 0 tokens.
-     */
     public function testEstimateTokensEmptyContent(): void
     {
         $msg = new AgentMessage(

@@ -186,10 +186,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
         $this->assertCount(0, $this->commandBus->messages);
     }
 
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: auto disabled
-    // ─────────────────────────────────────────────────────────────────
-
     public function testSkipsWhenAutoDisabled(): void
     {
         $disabledConfig = new CompactionConfig(
@@ -239,10 +235,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
         $this->assertCount(0, $this->commandBus->messages);
     }
 
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: in-flight compaction guard
-    // ─────────────────────────────────────────────────────────────────
-
     public function testSkipsWhenCompactionAlreadyInFlight(): void
     {
         $this->modelResolver->expects($this->once())
@@ -278,7 +270,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
 
         $this->stubChronologicalEvents([$this->makeLlmStepCompletedEvent(12000)]); // exceeds 11000
 
-        // First call → dispatches.
         $this->dispatchPrepared($this->subscriber, $this->createHookContext());
         $this->assertCount(1, $this->commandBus->messages);
 
@@ -330,10 +321,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
         $this->assertCount(0, $this->commandBus->messages,
             'Stale measurement (seq=1, attempt seq=5) must NOT trigger dispatch');
     }
-
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: per-model override
-    // ─────────────────────────────────────────────────────────────────
 
     public function testRespectsModelOverridesForThreshold(): void
     {
@@ -393,10 +380,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
 
         $this->assertCount(0, $this->commandBus->messages);
     }
-
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: effectsCount > 0 → skip
-    // ─────────────────────────────────────────────────────────────────
 
     public function testSkipsWhenEffectsCountGreaterThanZero(): void
     {
@@ -458,10 +441,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
             .'Event-log eligibility (seq 1 <= attempt seq 5) replaces compactionResolved.');
     }
 
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: compactionResolved cleared on new user turn
-    // ─────────────────────────────────────────────────────────────────
-
     public function testCompactionResolvedClearedOnNewUserTurn(): void
     {
         $this->modelResolver->method('resolveActiveModel')->willReturn(null);
@@ -489,10 +468,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
         $this->assertCount(2, $this->commandBus->messages);
         $this->assertSame('auto', $this->commandBus->messages[1]->trigger);
     }
-
-    // ─────────────────────────────────────────────────────────────────
-    //  Test: dispatched CompactRun has auto trigger
-    // ─────────────────────────────────────────────────────────────────
 
     public function testDispatchedCompactRunHasAutoTrigger(): void
     {
@@ -1174,9 +1149,6 @@ final class AutoCompactionHookSubscriberTest extends TestCase
         );
     }
 
-    /**
-     * Create a RunEvent stub for llm_step_completed with given input_tokens.
-     */
     private function makeLlmStepCompletedEvent(int $inputTokens): RunEvent
     {
         return new RunEvent(

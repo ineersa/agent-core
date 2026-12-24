@@ -642,7 +642,6 @@ final class ExportCommandHandlerTest extends TestCase
         // The raw script tag must NOT appear; it should be escaped.
         $this->assertStringNotContainsString('<script>', $html);
         $this->assertStringNotContainsString('alert("xss")', $html);
-        // The escaped version should appear.
         $this->assertStringContainsString('&lt;script&gt;', $html);
         // The img tag angle brackets must be escaped; onerror=alert inside
         // &lt;...&gt; is harmless and may still appear as plain text.
@@ -1086,10 +1085,8 @@ You are a helpful assistant.
         $this->assertStringContainsString('System instructions', $html);
         $this->assertStringContainsString($instructionText, $html);
 
-        // User-context role.
         $this->assertStringContainsString('Context info', $html);
 
-        // User message.
         $this->assertStringContainsString($userText, $html);
         $this->assertStringContainsString('<div class="message-role">user</div>', $html);
     }
@@ -1392,16 +1389,12 @@ You are a helpful assistant.
 
         // No raw script tags anywhere in the output.
         $this->assertStringNotContainsString('<script>', $html);
-        // No raw iframe.
         $this->assertStringNotContainsString('<iframe', $html);
-        // No raw svg onload.
         $this->assertStringNotContainsString('<svg onload', $html);
-        // No raw marquee.
         $this->assertStringNotContainsString('<marquee>', $html);
         // No unescaped angle brackets.
         $this->assertStringNotContainsString('<b>bold attempt</b>', $html);
 
-        // Escaped versions should appear.
         $this->assertStringContainsString('&lt;script&gt;', $html);
         $this->assertStringContainsString('&lt;iframe', $html);
         $this->assertStringContainsString('&lt;b&gt;', $html);

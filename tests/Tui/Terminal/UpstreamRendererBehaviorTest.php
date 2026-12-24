@@ -32,7 +32,7 @@ final class UpstreamRendererBehaviorTest extends TestCase
     public function itAcceptsFittingOutputAndRevalidatesAfterWidthShrink(): void
     {
         $root = new ContainerWidget();
-        $root->add(new FixedLineWidget('exactly-ten')); // 11 chars
+        $root->add(new FixedLineWidget('exactly-ten'));
         $renderer = new Renderer();
 
         $lines = $renderer->renderFrame($root, columns: 20, rows: 5);

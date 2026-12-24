@@ -99,7 +99,6 @@ final class TranscriptToolPresentationPolicyTest extends TestCase
     #[Test]
     public function missingOrEmptyToolNamesFallThroughAsCompatible(): void
     {
-        // Call has no tool_name; result has one → compatible.
         $call = $this->callBlock('c1', null, seq: 1);
         $result = $this->resultBlock('r-named', 'c1', seq: 2, meta: ['tool_name' => 'read', 'result' => 'file content']);
 

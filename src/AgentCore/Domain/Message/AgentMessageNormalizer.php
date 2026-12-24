@@ -130,7 +130,6 @@ final readonly class AgentMessageNormalizer
                 textPartsOnly: true,
             );
 
-            // When content is empty but an error is present, use the error message.
             if ('' === $text && $result->isError && null !== $result->error) {
                 $errorMessage = $result->error['message'] ?? $result->error['type'] ?? 'Tool error';
                 $text = \is_string($errorMessage) ? $errorMessage : 'Tool error';
@@ -230,7 +229,6 @@ final readonly class AgentMessageNormalizer
 
         $thinkingParts = $assistantMessage->getThinking();
 
-        // Concatenate all thinking content blocks.
         $thinkingContent = implode('', array_map(
             static fn (Thinking $t): string => $t->getContent(),
             $thinkingParts,

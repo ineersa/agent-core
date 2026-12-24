@@ -15,9 +15,6 @@ use Symfony\Component\Tui\Style\Style;
  */
 final class TranscriptPreviewEllipsis
 {
-    /**
-     * Private constructor — this class is not instantiable.
-     */
     private function __construct()
     {
     }

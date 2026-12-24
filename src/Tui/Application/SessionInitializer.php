@@ -97,7 +97,6 @@ final readonly class SessionInitializer
             }
         }
 
-        // Inject session ID as the run ID when starting with an initial prompt
         if (null !== $request && '' !== $request->prompt && '' === $request->runId) {
             $state->request = new StartRunRequest(
                 prompt: $request->prompt,

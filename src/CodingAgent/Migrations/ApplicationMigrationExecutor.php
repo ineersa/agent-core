@@ -255,10 +255,6 @@ final class ApplicationMigrationExecutor
 
     // ─── Version tracking ─────────────────────────────────────────────────
 
-    /**
-     * Check whether a migration version has already been applied, by
-     * querying the doctrine_migration_versions metadata table.
-     */
     private function isApplied(string $class, string $versionId): bool
     {
         $row = $this->connection->fetchOne(
@@ -278,7 +274,6 @@ final class ApplicationMigrationExecutor
      */
     private function resolveVersionId(string $class): string
     {
-        // Extract the class basename (e.g. "Version20260601152619").
         $parts = explode('\\', $class);
 
         return end($parts);

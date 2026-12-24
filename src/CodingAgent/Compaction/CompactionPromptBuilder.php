@@ -88,7 +88,6 @@ final readonly class CompactionPromptBuilder
             return $content;
         }
 
-        // Home override: ~/.hatfield/COMPACTION.md
         $homeDir = $this->pathResolver->getHomeDir();
         $homePath = $homeDir.'/.hatfield/COMPACTION.md';
         if (is_file($homePath)) {
@@ -100,7 +99,6 @@ final readonly class CompactionPromptBuilder
             return $content;
         }
 
-        // Built-in default: {projectDir}/config/COMPACTION.md
         $defaultPath = $this->projectDir.'/config/COMPACTION.md';
         if (!is_file($defaultPath)) {
             throw new \RuntimeException(\sprintf('Built-in COMPACTION.md not found at "%s". Reinstall the application or check your config/ directory.', $defaultPath));
@@ -115,8 +113,6 @@ final readonly class CompactionPromptBuilder
     }
 
     /**
-     * Build the template variable map.
-     *
      * @param string      $cwd                Current working directory
      * @param string|null $customInstructions Optional user instructions
      *

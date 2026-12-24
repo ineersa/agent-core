@@ -26,8 +26,6 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
 /**
- * Tests for SkillsContextBuilder.
- *
  * @group skills
  */
 final class SkillsContextBuilderTest extends TestCase
@@ -46,7 +44,6 @@ final class SkillsContextBuilderTest extends TestCase
 
     public function testBuildReturnsSkillsInstructionsWhenSkillsFound(): void
     {
-        // Create a skill
         $skillDir = $this->tmpDir.'/.hatfield/skills/castor';
         mkdir($skillDir, 0777, true);
         file_put_contents($skillDir.'/SKILL.md', "---\nname: castor\ndescription: Runs Castor tasks\n---\n\n# Castor skill");
@@ -70,7 +67,6 @@ final class SkillsContextBuilderTest extends TestCase
 
     public function testBuildIncludesPreloadedSkills(): void
     {
-        // Create a skill
         $skillDir = $this->tmpDir.'/.hatfield/skills/castor';
         mkdir($skillDir, 0777, true);
         file_put_contents($skillDir.'/SKILL.md', "---\nname: castor\ndescription: Runs Castor tasks\n---\n\n# Castor body\n\nActual content");
@@ -107,10 +103,8 @@ final class SkillsContextBuilderTest extends TestCase
         $builder = $this->createBuilder(cwd: $this->tmpDir, config: $config);
         $output = $builder->build();
 
-        // Both skill blocks should appear
         $this->assertSame(2, substr_count($output, '<skill name='));
 
-        // Verify ordering: first preload appears before second preload
         $posFirst = strpos($output, 'First body');
         $posSecond = strpos($output, 'Second body');
         $this->assertNotFalse($posFirst);

@@ -38,7 +38,6 @@ final readonly class SkillsContextBuilder
 
         $parts = [];
 
-        // Render available skills instructions
         $available = $this->renderer->renderAvailableSkills($modelInvocable);
         if ('' !== $available) {
             $parts[] = $available;

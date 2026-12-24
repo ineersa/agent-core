@@ -129,7 +129,6 @@ final class McpDiscoveryServiceTest extends IsolatedKernelTestCase
         $this->assertStringNotContainsString('secret', json_encode($description, \JSON_THROW_ON_ERROR));
     }
 
-    /** Every server in scope has a state, a failed one with its own error, and one without a catalog entry is still connecting. */
     public function testServerStatesListEveryServerInScopeWithItsState(): void
     {
         $container = self::getContainer();

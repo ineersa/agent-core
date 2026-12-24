@@ -43,7 +43,6 @@ class AppConfigLoaderTest extends TestCase
                 ->getPropertyAccessor(),
         );
 
-        // Create a defaults file
         $this->defaultsPath = $this->tmpDir.'/defaults.yaml';
         file_put_contents($this->defaultsPath, <<<'YAML'
 tui:
@@ -97,7 +96,6 @@ YAML
         $cwd = $this->tmpDir.'/project';
         TestDirectoryIsolation::ensureDirectory($cwd);
 
-        // Create home settings that changes the theme
         file_put_contents($this->homeDir.'/.hatfield/settings.yaml', <<<'YAML'
 tui:
     theme: tokyo-night
@@ -118,14 +116,12 @@ YAML
         $cwd = $this->tmpDir.'/project';
         TestDirectoryIsolation::ensureDirectory($cwd.'/.hatfield');
 
-        // Home says tokyo-night
         file_put_contents($this->homeDir.'/.hatfield/settings.yaml', <<<'YAML'
 tui:
     theme: tokyo-night
 YAML
         );
 
-        // Project says nord
         file_put_contents($cwd.'/.hatfield/settings.yaml', <<<'YAML'
 tui:
     theme: nord
@@ -253,7 +249,6 @@ YAML
         $logPath = (string) $config['logging']['path'];
         // Must NOT contain the app install dir — logs are project-local
         $this->assertStringNotContainsString('/app', $logPath);
-        // Must contain the actual project CWD
         $this->assertStringContainsString($cwd, $logPath);
     }
 
@@ -512,7 +507,6 @@ YAML
             $this->assertStringNotContainsString('~', $path);
         }
 
-        // sessions.path should be an absolute path
         $this->assertStringStartsWith('/', $config['sessions']['path']);
 
         // logging.path should be resolved
@@ -521,7 +515,6 @@ YAML
 
     public function testPathMapHandlesMissingKeysGracefully(): void
     {
-        // Given a minimal config without any path keys
         $cwd = $this->tmpDir.'/project';
         TestDirectoryIsolation::ensureDirectory($cwd);
 

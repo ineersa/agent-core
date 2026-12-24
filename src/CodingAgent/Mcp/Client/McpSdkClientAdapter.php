@@ -45,8 +45,6 @@ final class McpSdkClientAdapter
     }
 
     /**
-     * Connect to the configured MCP server transport.
-     *
      * @throws McpClientConnectionException if connection or initialization fails
      */
     public function connect(): void
@@ -82,8 +80,6 @@ final class McpSdkClientAdapter
     }
 
     /**
-     * List the tools of the connected server.
-     *
      * @return list<array{name: string, description?: string|null, inputSchema: array<string, mixed>, outputSchema?: array<string, mixed>}>
      */
     public function listTools(): array
@@ -129,8 +125,6 @@ final class McpSdkClientAdapter
     }
 
     /**
-     * Call a tool on the connected MCP server.
-     *
      * @param array<string, mixed> $arguments Tool arguments
      *
      * @return array{content: list<array<string, mixed>>, isError: bool, structuredContent?: mixed}

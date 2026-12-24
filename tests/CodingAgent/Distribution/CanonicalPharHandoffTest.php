@@ -129,7 +129,6 @@ PHP;
         $this->assertStringContainsString('realpath("/proc/self/exe"', $patchBody);
         $this->assertStringContainsString('getauxval(AT_EXECFN)', $patchBody);
 
-        // Invariant/format checks beyond exact literals.
         $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', (string) $pin['php_version']);
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', (string) $pin['php_source_sha256']);
         $this->assertMatchesRegularExpression('/^[a-f0-9]{40}$/', (string) $pin['phpmicro_commit']);

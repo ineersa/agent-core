@@ -24,7 +24,6 @@ final class AiCostCalculatorTest extends TestCase
     {
         parent::setUp();
 
-        // Build a minimal catalog with a single priced model.
         $modelDef = new AiModelDefinition(
             id: 'anthropic/claude-sonnet-4',
             cost: new AiCost(input: 3.0, output: 15.0, cacheRead: 3.75, cacheWrite: 6.0),

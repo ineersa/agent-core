@@ -163,7 +163,6 @@ final class SkillDiscovery
             }
         }
 
-        // Scan all search paths
         $this->sources = [];
         $skills = [];
         $this->collisions = [];
@@ -532,7 +531,6 @@ final class SkillDiscovery
 
         $linked = $linked || $realDir !== rtrim($dir, '/');
 
-        // Check if this directory itself is a skill root
         $skillMdPath = $realDir.'/SKILL.md';
         if (is_file($skillMdPath)) {
             return [[$realDir, $linked]];
@@ -647,9 +645,6 @@ final class SkillDiscovery
         }
     }
 
-    /**
-     * Resolve CWD from AppConfig, throwing if not configured.
-     */
     private function resolveCwd(): string
     {
         if ('' === $this->appConfig->cwd) {

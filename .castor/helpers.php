@@ -53,9 +53,6 @@ function default_pi_bwrap_script_path(): string
     return rtrim($home, '/').'/bin/pi-bwrap';
 }
 
-/**
- * Resolved pi-bwrap executable path (override with HATFIELD_PI_BWRAP).
- */
 function pi_bwrap_script_path(): string
 {
     $override = getenv('HATFIELD_PI_BWRAP');
@@ -680,7 +677,6 @@ function allocate_phar_staging(?string $override): OwnedTemporaryDirectory
  */
 function hatfield_phar_box_bin(): string
 {
-    // 1. Explicit env override.
     $override = getenv('HATFIELD_PHAR_BOX_BIN');
     if (false !== $override && '' !== $override && is_executable($override)) {
         return $override;
@@ -1218,9 +1214,6 @@ function remove_path_checked(string $path): void
     (new Filesystem())->remove($path);
 }
 
-/**
- * Copy a file, failing if the copy does not succeed.
- */
 function copy_file_checked(string $from, string $to): void
 {
     $parent = \dirname($to);
@@ -1232,9 +1225,6 @@ function copy_file_checked(string $from, string $to): void
     }
 }
 
-/**
- * Write file contents, fail-fast.
- */
 function write_file_checked(string $path, string $contents): void
 {
     $parent = \dirname($path);
@@ -1280,7 +1270,6 @@ function phar_packaged_inputs(string $root): array
                     if (!$current->isDir()) {
                         return true;
                     }
-                    // Skip only the package-level docs/ directory.
                     if ('docs' !== $current->getFilename()) {
                         return true;
                     }
@@ -1449,8 +1438,6 @@ function phar_remove_artifact_and_marker(string $pharPath): void
 }
 
 /**
- * Resolve build version/commit for packaging (env overrides + git).
- *
  * @return array{version: string, commit: string}
  */
 function resolve_build_identity_for_packaging(string $root): array
@@ -1546,7 +1533,7 @@ function phar_build_with_lock(string $root, bool $force): string
             $locked = true;
             break;
         }
-        usleep(100000); // 100 ms
+        usleep(100000);
     } while (microtime(true) < $deadline);
 
     if (!$locked) {
@@ -1669,9 +1656,6 @@ function castor_check_lock_acquire_timeout_seconds(?float $checkWallDeadline = n
     return $seconds;
 }
 
-/**
- * Build a failure message when the castor check lock cannot be acquired in time.
- */
 function format_castor_check_lock_acquire_timeout_message(
     string $projectRoot,
     string $resource,
@@ -2194,7 +2178,6 @@ function phar_compile_staged(string $root, string $pharPath, string $stagingDir,
         throw $e;
     }
 
-    // Only successful smokes write the freshness marker.
     phar_write_freshness_marker($pharPath, $fingerprint);
 
     return $pharPath;
@@ -2319,9 +2302,6 @@ function phar_smoke(string $pharPath): void
     }
 }
 
-/**
- * Quick estimate of directory size in MB.
- */
 function dirsize_estimate(string $path): string
 {
     $bytes = (int) trim(shell_exec(
@@ -2356,9 +2336,6 @@ function qa_check_run_protected_pids(): array
     return $protected;
 }
 
-/**
- * Whether /proc/<pid>/environ contains HATFIELD_QA_RUN_ID for the given run id.
- */
 function process_environ_has_qa_run_id(int $pid, string $runId): bool
 {
     $environ = @file_get_contents('/proc/'.$pid.'/environ');
@@ -2677,9 +2654,6 @@ function dead_code_baseline_path(): string
     return project_root_dir().'/phpstan.dead-code-baseline.neon';
 }
 
-/**
- * Absolute path of the dedicated dead-code PHPStan config.
- */
 function dead_code_phpstan_config_path(): string
 {
     return project_root_dir().'/phpstan.dead-code.neon';

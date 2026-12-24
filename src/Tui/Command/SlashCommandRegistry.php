@@ -105,7 +105,6 @@ final class SlashCommandRegistry
             return $this->buildHelpMessage($command->args);
         }
 
-        // Unknown command → friendly typed result
         return new TranscriptMessage(
             \sprintf(
                 'Unknown command: /%s. Type /help for available commands.',
@@ -155,9 +154,6 @@ final class SlashCommandRegistry
         );
     }
 
-    /**
-     * Build help for a single command name.
-     */
     private function buildSingleCommandHelp(string $name): TranscriptMessage
     {
         $normalized = trim($name);

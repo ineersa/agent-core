@@ -180,7 +180,6 @@ final class UsageProjectionTest extends TestCase
         $this->assertSame(200, $this->usage->inputTokens);
         $this->assertSame(80, $this->usage->outputTokens);
 
-        // Per-turn fields reset
         $this->assertSame(0, $this->usage->turnOutputTokens);
 
         // Turn 2: accumulate one event
@@ -212,7 +211,6 @@ final class UsageProjectionTest extends TestCase
         $this->usage->resetTurn();
         $this->assertSame(300, $this->usage->latestInputTokens, 'latestInputTokens must survive reset so context % footer does not flicker to 0% during Working');
 
-        // Turn 2 completes: fresh usage overwrites the preserved value
         $event2 = $this->makeAssistantMessageCompletedEvent([
             'usage' => ['input_tokens' => 500, 'output_tokens' => 50],
         ]);

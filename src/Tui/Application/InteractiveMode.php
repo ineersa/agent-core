@@ -86,8 +86,6 @@ final readonly class InteractiveMode
     }
 
     /**
-     * Run the interactive TUI for a given session client.
-     *
      * @param AgentSessionClient   $client    The runtime session client
      * @param StartRunRequest|null $request   Optional pre-configured start request (from AgentCommand)
      * @param string               $sessionId Existing session ID to resume; empty = new session
@@ -223,7 +221,6 @@ final readonly class InteractiveMode
                 // (UserMessage blocks); grown by SubmitListener on each submit.
                 $services->promptHistory->seedFrom($state->transcript);
 
-                // Set initial transcript
                 $screen->setTranscriptBlocks($state->transcript);
                 $this->memorySnapshotLogger->checkpoint(
                     eventType: 'tui.resume.mounted',

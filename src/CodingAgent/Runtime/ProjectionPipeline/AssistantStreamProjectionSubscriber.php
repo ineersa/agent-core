@@ -9,10 +9,6 @@ use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
-/**
- * Projects assistant streaming events (text and thinking blocks)
- * and message-completion/failure events.
- */
 final readonly class AssistantStreamProjectionSubscriber implements EventSubscriberInterface
 {
     public static function getSubscribedEvents(): array

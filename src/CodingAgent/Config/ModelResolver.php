@@ -36,13 +36,7 @@ final class ModelResolver
     ) {
     }
 
-    // ──────────────────────────────────────────────
-    //  Model resolution
-    // ──────────────────────────────────────────────
-
     /**
-     * Resolve the initial model for a session.
-     *
      * @param string|null $explicitModel Explicit request (e.g. "deepseek/deepseek-v4-pro")
      * @param string      $sessionId     Session ID for metadata lookup (empty for new sessions)
      *
@@ -105,13 +99,7 @@ final class ModelResolver
         return $fallback;
     }
 
-    // ──────────────────────────────────────────────
-    //  Reasoning resolution
-    // ──────────────────────────────────────────────
-
     /**
-     * Resolve the initial reasoning level for a session.
-     *
      * @param string|null $explicitReasoning Explicit request (e.g. "high")
      * @param string      $sessionId         Session ID for metadata lookup
      *
@@ -145,13 +133,7 @@ final class ModelResolver
         return 'medium';
     }
 
-    // ──────────────────────────────────────────────
-    //  Catalog
-    // ──────────────────────────────────────────────
-
     /**
-     * Get all available model references.
-     *
      * @return list<AiModelReference>
      */
     public function getAvailableModels(): array
@@ -161,17 +143,11 @@ final class ModelResolver
         return null !== $catalog ? $catalog->allModels() : [];
     }
 
-    /**
-     * Get the currently active model for the session.
-     */
     public function getCurrentModel(string $sessionId): ?AiModelReference
     {
         return $this->resolveInitialModel(null, $sessionId);
     }
 
-    /**
-     * Get the currently active reasoning level for the session.
-     */
     public function getCurrentReasoning(string $sessionId): string
     {
         return $this->resolveInitialReasoning(null, $sessionId);
@@ -196,9 +172,6 @@ final class ModelResolver
             : 'off';
     }
 
-    /**
-     * Does the current session's model support reasoning-level cycling?
-     */
     public function supportsThinkingLevelsForSession(string $sessionId): bool
     {
         $catalog = $this->appConfig->catalog;

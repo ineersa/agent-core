@@ -15,13 +15,10 @@ namespace Ineersa\CodingAgent\Session;
  */
 final class SessionAgentArtifactPathResolver
 {
-    /** Directory permission for artifact storage directories. */
     public const int DIR_PERMISSIONS = 0755;
 
-    /** File permission for artifact storage files. */
     public const int FILE_PERMISSIONS = 0644;
 
-    /** Relative to parent session directory. */
     private const string AGENTS_SUBDIR = 'artifacts/agents';
 
     private readonly string $sessionsBasePath;

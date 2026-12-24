@@ -62,18 +62,15 @@ XML;
 
         $result = $this->renderer->render($discovered);
 
-        // Both blocks present
         $this->assertStringContainsString('Global context', $result);
         $this->assertStringContainsString('Project context', $result);
 
-        // First file's block appears before second file's block
         $globalPos = strpos($result, 'Global context');
         $projectPos = strpos($result, 'Project context');
         $this->assertNotFalse($globalPos);
         $this->assertNotFalse($projectPos);
         $this->assertLessThan($projectPos, $globalPos);
 
-        // Both path attributes present
         $this->assertStringContainsString('/home/user/.hatfield/AGENTS.md', $result);
         $this->assertStringContainsString('/home/user/project/AGENTS.md', $result);
     }
@@ -93,16 +90,12 @@ XML;
 
         $result = $this->renderer->render($discovered);
 
-        // Starts with project_context opening tag
         $this->assertStringStartsWith('<project_context>', $result);
 
-        // Ends with project_context closing tag
         $this->assertStringEndsWith('</project_context>', $result);
 
-        // Contains the description line
         $this->assertStringContainsString('Project-specific instructions and guidelines:', $result);
 
-        // Contains the project_instructions block with path attribute
         $this->assertStringContainsString('<project_instructions path="/path/to/AGENTS.md">', $result);
         $this->assertStringContainsString('</project_instructions>', $result);
 

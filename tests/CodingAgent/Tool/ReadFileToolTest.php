@@ -98,8 +98,6 @@ final class ReadFileToolTest extends TestCase
 
         $this->assertStringContainsString("line one\n", $result);
         $this->assertStringContainsString("line five\n", $result);
-
-        // plain content
     }
 
     public function testReadWithOffsetPreservesOriginalLineNumbers(): void
@@ -111,7 +109,6 @@ final class ReadFileToolTest extends TestCase
         }
         file_put_contents($targetPath, implode("\n", $lines)."\n");
 
-        // Read from line 10, get lines 10-14
         $result = ($this->readFileTool)(new ReadFileArgumentsDTO(path: $targetPath, offset: 10, limit: 5));
 
         $this->assertStringContainsString("line 10\n", $result);
@@ -278,7 +275,6 @@ final class ReadFileToolTest extends TestCase
     public function testReadLargeFileRespectsDefaultLimit(): void
     {
         $targetPath = $this->tmpDir.'/large.txt';
-        // Create a file with 2500 lines
         $lines = [];
         for ($i = 1; $i <= 2500; ++$i) {
             $lines[] = "line {$i}";
@@ -546,7 +542,6 @@ final class ReadFileToolTest extends TestCase
         // byte.  This must be rejected — the sample is the entire file, so
         // no "lookahead" is available and trimming at EOF is not allowed.
         $targetPath = $this->tmpDir.'/invalid_stray_continuation.txt';
-        // 8191 ASCII bytes + a stray continuation byte (0x80)
         $prefix = str_repeat('a', 8191);
         $strayContinuation = "\x80";
         file_put_contents($targetPath, $prefix.$strayContinuation);
@@ -562,14 +557,13 @@ final class ReadFileToolTest extends TestCase
         $targetPath = $this->tmpDir.'/fake.png';
         // Create a minimal but structurally valid PNG (signature + IHDR chunk)
         // so finfo identifies it as image/png
-        $png = "\x89PNG\r\n\x1a\n"; // 8-byte PNG signature
-        // IHDR chunk: 1x1 pixel, 8-bit RGB
+        $png = "\x89PNG\r\n\x1a\n";
         $ihdrData = pack('NNCCCCC', 1, 1, 8, 2, 0, 0, 0);
         $ihdrCrcData = 'IHDR'.$ihdrData;
-        $png .= pack('N', 13); // chunk length
-        $png .= 'IHDR';        // chunk type
-        $png .= $ihdrData;     // chunk data (13 bytes)
-        $png .= pack('N', crc32($ihdrCrcData)); // CRC32
+        $png .= pack('N', 13);
+        $png .= 'IHDR';
+        $png .= $ihdrData;
+        $png .= pack('N', crc32($ihdrCrcData));
 
         file_put_contents($targetPath, $png);
 

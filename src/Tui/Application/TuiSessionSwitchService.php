@@ -172,7 +172,6 @@ final class TuiSessionSwitchService
         // Cancel the current run, if active.
         $this->cancelCurrentRun();
 
-        // Dispatch the history-select command.
         $this->client->send($runId, new UserCommand(
             type: UserCommandTypeEnum::SelectHistoryTurn,
             payload: ['turn_no' => $targetTurnNo, 'role' => $role],

@@ -79,17 +79,14 @@ final class SafeGuardPathMatcher
         foreach ($policy->protectedReadPatterns as $pattern) {
             $p = mb_strtolower($pattern);
 
-            // 1. Exact basename match
             if ($basename === $p) {
                 return true;
             }
 
-            // 2. Path ends with pattern
             if (str_ends_with($resolved, $p)) {
                 return true;
             }
 
-            // 3. Path contains pattern as a segment
             if (str_contains($resolved, '/'.$p)
                 || str_contains($resolved, $p.'/')
             ) {

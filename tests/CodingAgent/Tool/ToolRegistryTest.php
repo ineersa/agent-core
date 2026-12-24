@@ -348,15 +348,12 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read', promptGuidelines: ['G1']);
         $this->registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'bash: Bash', promptGuidelines: ['G3']);
 
-        // Before exclusion, toolDefinition works
         $this->assertNotNull($this->registry->toolDefinition('bash'));
 
         $this->registry->setExcludedToolNames(['bash']);
 
-        // After exclusion, toolDefinition returns null for the excluded tool
         $this->assertNull($this->registry->toolDefinition('bash'));
 
-        // Non-excluded tools still work
         $this->assertNotNull($this->registry->toolDefinition('read'));
     }
 
@@ -365,7 +362,6 @@ final class ToolRegistryTest extends TestCase
         $this->registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'read: Read', promptGuidelines: ['G1']);
         $this->registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $this->dummyHandler(), promptLine: 'bash: Bash', promptGuidelines: ['G3']);
 
-        // Before allowlist, both are visible
         $this->assertNotNull($this->registry->toolDefinition('bash'));
         $this->assertNotNull($this->registry->toolDefinition('read'));
 
@@ -681,7 +677,6 @@ final class ToolRegistryTest extends TestCase
         $this->registry->addDynamicTool(name: 'mcp_x', description: 'X', parametersJsonSchema: $schema, handler: $handler);
         $first = $this->registry->toolDefinition('mcp_x');
 
-        // Identical re-add: same handler object, description, and schema.
         $this->registry->addDynamicTool(name: 'mcp_x', description: 'X', parametersJsonSchema: $schema, handler: $handler);
 
         $this->assertSame($first, $this->registry->toolDefinition('mcp_x'));

@@ -199,7 +199,6 @@ ASCII;
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createSubagentProgressCard($this->theme->getPalette()));
         $tui->addStyleSheet((new ThemeStyleSheetFactory())->createQuestionChoiceList($this->theme->getPalette()));
 
-        // Theme the native working loader with the existing Working palette token.
         $workingColor = $this->theme->getPalette()->get(ThemeColorEnum::Working);
         if (null !== $workingColor) {
             $workingStyle = new Style(color: $workingColor);
@@ -638,9 +637,6 @@ ASCII;
         return [] !== $this->inputOverlays;
     }
 
-    /**
-     * Set keyboard focus on a TUI widget.
-     */
     public function setFocus(AbstractWidget $widget): void
     {
         $this->tui?->setFocus($widget);

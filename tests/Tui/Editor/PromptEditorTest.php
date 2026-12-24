@@ -104,7 +104,6 @@ final class PromptEditorTest extends TestCase
             insertText: '/help ',
         );
 
-        // Simulate the user typing more text after acceptance.
         $this->editor->getWidget()->handleInput('f');
         $this->editor->getWidget()->handleInput('o');
         $this->editor->getWidget()->handleInput('o');
@@ -172,7 +171,6 @@ final class PromptEditorTest extends TestCase
             insertText: 'X',
         );
 
-        // "abc" + "X" + "def"
         $this->assertSame('abcXdef', $this->editor->getWidget()->getText());
     }
 

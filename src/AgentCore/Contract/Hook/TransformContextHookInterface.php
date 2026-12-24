@@ -9,8 +9,6 @@ use Ineersa\AgentCore\Domain\Message\AgentMessage;
 interface TransformContextHookInterface
 {
     /**
-     * Transforms an array of messages with optional cancellation support.
-     *
      * @param list<AgentMessage> $messages
      *
      * @return list<AgentMessage>

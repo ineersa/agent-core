@@ -220,7 +220,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
             ]);
         }
 
-        // Effective custom instructions: original + hook additional.
         $effectiveInstructions = $message->customInstructions;
         if ($hookResult->hasAdditionalInstructions()) {
             $effectiveInstructions = null !== $effectiveInstructions
@@ -372,7 +371,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
 
         $afterStartState = $this->incrementState($state, $startedEvents, activeStepId: $message->stepId(), status: RunStatus::Compacting);
 
-        // Build compacted messages from the replacement summary.
         $compactResult = $this->compactionService->buildCompactedMessages(
             $replacementSummary,
             $preparation,
@@ -416,7 +414,6 @@ final readonly class CompactRunHandler implements RunMessageHandler, RunMessageH
         //   Completed (the run was already terminal before compaction).
         $finalStatus = $message->continueAfterCompaction ? RunStatus::Running : RunStatus::Completed;
 
-        // Replace RunState.messages with compacted messages.
         $nextState = $afterStartState->with([
             'status' => $finalStatus,
             'lastSeq' => $afterStartState->lastSeq + \count($compactedEvents),

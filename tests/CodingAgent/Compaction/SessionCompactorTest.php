@@ -101,9 +101,6 @@ final class SessionCompactorTest extends TestCase
 
     // ── prepare(): skip reasons ──────────────────────────────────────
 
-    /**
-     * Thesis: prepare() returns TooFewMessages skip reason for 0 or 1 message.
-     */
     public function testPrepareReturnsTooFewMessages(): void
     {
         $result0 = $this->compactor->prepare([], $this->settings);
@@ -136,10 +133,6 @@ final class SessionCompactorTest extends TestCase
 
     // ── prepare(): long session partitions ───────────────────────────
 
-    /**
-     * Thesis: For a long conversation, prepare() returns a ready result
-     * with correct counts, indexes, and token estimate.
-     */
     public function testPrepareProducesPartitionsForLongSession(): void
     {
         $messages = $this->makeLongConversation(30);
@@ -174,7 +167,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertTrue($result->isReady());
         $this->assertNotNull($result->retainedTailMessages);
 
-        // Count leading prologue messages in retained tail.
         $prologueInRetained = 0;
         foreach ($result->retainedTailMessages as $msg) {
             if ('system' === $msg->role || 'user-context' === $msg->role) {
@@ -184,8 +176,6 @@ final class SessionCompactorTest extends TestCase
             }
         }
 
-        // The first body message in retainedTailMessages (after prologue)
-        // should match the original at firstRetainedIndex.
         $this->assertSame(
             $messages[$result->firstRetainedIndex],
             $result->retainedTailMessages[$prologueInRetained],
@@ -202,9 +192,6 @@ final class SessionCompactorTest extends TestCase
 
     // ── Prior compact summary detection ──────────────────────────────
 
-    /**
-     * Thesis: prepare() detects a prior compact summary among messagesToSummarize.
-     */
     public function testPriorCompactSummaryDetected(): void
     {
         $summaryMsg = new AgentMessage(
@@ -228,9 +215,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertTrue($result->priorSummaryPresent, 'Should detect prior compact summary');
     }
 
-    /**
-     * Thesis: prepare() reports priorSummaryPresent=false for clean conversation.
-     */
     public function testPriorCompactSummaryNotDetected(): void
     {
         $messages = $this->makeLongConversation(30);
@@ -310,9 +294,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertContains('call_2', $retainedCallIds, 'call_2 must be in retained tail');
     }
 
-    /**
-     * Thesis: No orphan tool result is retained.
-     */
     public function testNoOrphanToolResult(): void
     {
         $messages = [];
@@ -464,9 +445,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertCount($result->messagesCompacted, \array_slice($summarizationMessages, 0, $digestedCount));
     }
 
-    /**
-     * Thesis: Custom instructions are injected into the rendered prompt.
-     */
     public function testBuildSummarizationMessagesWithCustomInstructions(): void
     {
         $messages = $this->makeLongConversation(20);
@@ -486,9 +464,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertStringContainsString('Additional user instructions for this compaction:', $promptText);
     }
 
-    /**
-     * Thesis: Empty/whitespace custom instructions don't append instructions block.
-     */
     public function testBuildSummarizationMessagesEmptyCustomInstructions(): void
     {
         $messages = $this->makeLongConversation(20);
@@ -815,7 +790,6 @@ final class SessionCompactorTest extends TestCase
         $this->assertNotNull($result->messagesToSummarize);
         $this->assertNotNull($result->retainedTailMessages);
 
-        // Prologue must NOT be in the summarization partition.
         foreach ($result->messagesToSummarize as $msg) {
             $this->assertNotSame(
                 'system',
@@ -853,7 +827,6 @@ final class SessionCompactorTest extends TestCase
             'messagesCompacted must be less than firstRetainedIndex when prologue exists',
         );
 
-        // All messages accounted for.
         $totalMessages = \count($messages);
         $this->assertSame(
             $totalMessages,
@@ -928,14 +901,12 @@ final class SessionCompactorTest extends TestCase
         $this->assertSame('system', $compacted->compactedMessages[0]->role);
         $this->assertSame('user-context', $compacted->compactedMessages[1]->role);
 
-        // Summary message must come after prologue.
         $this->assertSame('user', $compacted->compactedMessages[2]->role);
         $this->assertTrue(
             (bool) ($compacted->compactedMessages[2]->metadata['compact_summary'] ?? false),
             'Third message should be the compact summary',
         );
 
-        // Body tail starts after summary.
         $this->assertSame(
             \count($result->retainedTailMessages) + 1,
             \count($compacted->compactedMessages),
@@ -995,7 +966,6 @@ final class SessionCompactorTest extends TestCase
         $prologueCount = 25;
         $messages = [];
 
-        // Build 25 consecutive leading prologue messages.
         for ($i = 0; $i < 12; ++$i) {
             $messages[] = $this->makeMessage('system', "System instruction line {$i}. ".str_repeat('pad ', 10));
         }
@@ -1044,7 +1014,6 @@ final class SessionCompactorTest extends TestCase
             'firstRetainedIndex must be >= prologue count',
         );
 
-        // All messages accounted for.
         $this->assertSame(
             \count($messages),
             $result->messagesCompacted + $result->messagesRetained,
@@ -1082,10 +1051,8 @@ final class SessionCompactorTest extends TestCase
         // Long initial conversation (padding to push tentative boundary inward).
         $messages = array_merge($messages, $this->makeLongConversation(8));
 
-        // User's investigative request.
         $messages[] = $this->makeMessage('user', 'Investigate this issue: '.str_repeat('x', 100));
 
-        // Many completed assistant/tool-call groups.
         $toolCallCount = 15;
         for ($i = 0; $i < $toolCallCount; ++$i) {
             $tcId = "call_{$i}";
@@ -1093,7 +1060,6 @@ final class SessionCompactorTest extends TestCase
             $messages[] = $this->makeToolResult($tcId);
         }
 
-        // Final assistant answer.
         $messages[] = $this->makeMessage('assistant', 'Final conclusion after investigation.');
 
         $result = $this->compactor->prepare($messages, $tightSettings);

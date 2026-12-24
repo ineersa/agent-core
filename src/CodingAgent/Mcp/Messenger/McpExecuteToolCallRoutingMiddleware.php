@@ -110,10 +110,6 @@ final readonly class McpExecuteToolCallRoutingMiddleware implements MiddlewareIn
         return $stack->next()->handle($envelope, $stack);
     }
 
-    /**
-     * Check whether a tool name matches an MCP tool from a connected server
-     * in the session catalog.
-     */
     private function isMcpTool(string $toolName, McpToolCatalogDTO $catalog): bool
     {
         foreach ($catalog->servers as $serverEntry) {

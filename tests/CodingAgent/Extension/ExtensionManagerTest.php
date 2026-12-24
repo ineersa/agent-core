@@ -347,7 +347,6 @@ spl_autoload_register(function (string $class): void {
 PHP;
         file_put_contents($this->autoloadPath, $autoloadCode);
 
-        // Good extension
         file_put_contents(
             \dirname($this->autoloadPath).'/GoodExtension.php',
             <<<'PHP'
@@ -369,7 +368,6 @@ class GoodExtension implements HatfieldExtensionInterface
 PHP
         );
 
-        // Failing extension (throws on register)
         file_put_contents(
             \dirname($this->autoloadPath).'/FailingExtension.php',
             <<<'PHP'
@@ -509,11 +507,9 @@ PHP
         $manager = new ExtensionManager($config, $bridge, $logger, new EventDispatcher(), new SettingsPathResolver($this->extensionsDir, $this->extensionsDir.'/home'), ExtensionUpdateFixture::locks());
         $manager->loadExtensions();
 
-        // Verify tool registration
         $this->assertCount(1, $bridge->getRegistrations());
         $this->assertSame('hook_ext_tool', $bridge->getRegistrations()[0]->name);
 
-        // Verify hook registrations
         $this->assertCount(1, $bridge->getToolCallHooks());
     }
 

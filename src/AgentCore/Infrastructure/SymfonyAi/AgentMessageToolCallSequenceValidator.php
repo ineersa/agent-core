@@ -132,8 +132,6 @@ final class AgentMessageToolCallSequenceValidator
     }
 
     /**
-     * Validate a tool message against the current open batch.
-     *
      * @param int          $index   Message index in the sequence
      * @param AgentMessage $message The tool result message
      *
@@ -166,7 +164,6 @@ final class AgentMessageToolCallSequenceValidator
         }
 
         if ([] === $this->openToolCallIds) {
-            // Tool message with a call ID, but no open batch expects it.
             throw MalformedToolCallSequenceException::orphanToolMessage($index, $toolCallId, $this->openToolCallIds);
         }
 
@@ -178,7 +175,6 @@ final class AgentMessageToolCallSequenceValidator
             throw MalformedToolCallSequenceException::unknownToolCallId($index, $toolCallId, $this->openToolCallIds);
         }
 
-        // Remove the expected ID from the open batch and mark as satisfied.
         unset($this->openToolCallIds[$foundIndex]);
         $this->openToolCallIds = array_values($this->openToolCallIds);
         $this->satisfiedToolCallIds[$toolCallId] = true;

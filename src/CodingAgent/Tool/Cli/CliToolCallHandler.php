@@ -134,10 +134,6 @@ final readonly class CliToolCallHandler
     }
 
     /**
-     * The call line of a tool: each top-level property a flag, optional ones in
-     * brackets, enums inline, a list or object's JSON shape from its schema, and an
-     * integer or number's inclusive bounds where its schema declares them.
-     *
      * @param array<string, mixed>|null $parameters
      */
     public static function usage(string $group, string $name, ?array $parameters): string
@@ -321,7 +317,6 @@ final readonly class CliToolCallHandler
         }
         $name = $target;
         if ('mcp' === $request->group && str_contains($target, '/')) {
-            // server/tool names the tool as its server does, or by its Hatfield name.
             [$server, $tool] = explode('/', $target, 2);
             $name = null;
             foreach ($this->discovery->availableServers($active, $request->runId)[$server]->tools ?? [] as $candidate) {
@@ -553,7 +548,6 @@ final readonly class CliToolCallHandler
         }
     }
 
-    /** A schema's enum as `a|b`, or null without one. */
     private static function enum(mixed $schema): ?string
     {
         return \is_array($schema) && \is_array($schema['enum'] ?? null)

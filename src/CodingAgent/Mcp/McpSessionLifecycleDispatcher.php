@@ -45,8 +45,6 @@ final class McpSessionLifecycleDispatcher
     }
 
     /**
-     * Dispatch an MCP initialize command for the given session.
-     *
      * @param string                     $runId         the run/session identifier
      * @param string                     $reason        why initialization was triggered: 'start_run' | 'attach' | 'worker_replaced'
      * @param list<array<string, mixed>> $clientServers MCP servers the client of the session gave, each in the shape of a configured one

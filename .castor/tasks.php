@@ -126,9 +126,6 @@ function check(): void
     }
 }
 
-/**
- * Fail when the absolute castor check wall has already elapsed.
- */
 function castor_check_fail_if_wall_exceeded(float $checkWallDeadline, string $when): void
 {
     $remaining = $checkWallDeadline - (hrtime(true) / 1e9);
@@ -414,9 +411,6 @@ function _stale_check_worker_cwd_under_root(int $pid, string $root): bool
     return $cwdReal === $rootReal || str_starts_with($cwdReal, $prefix);
 }
 
-/**
- * Parent PID from Linux /proc, or null when unavailable.
- */
 function _stale_check_worker_parent_pid(int $pid): ?int
 {
     if ($pid <= 1) {

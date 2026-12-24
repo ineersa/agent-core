@@ -155,10 +155,6 @@ class ModelResolverTest extends TestCase
         $this->assertSame('deepseek/deepseek-v4-pro', $result->toString());
     }
 
-    // ──────────────────────────────────────────────
-    //  Reasoning resolution
-    // ──────────────────────────────────────────────
-
     public function testExplicitReasoningWins(): void
     {
         $resolver = $this->createResolver($this->standardAiData());
@@ -211,10 +207,6 @@ class ModelResolverTest extends TestCase
         $this->assertSame('deepseek/deepseek-v4-pro', $result->toString());
     }
 
-    // ──────────────────────────────────────────────
-    //  Thinking levels
-    // ──────────────────────────────────────────────
-
     public function testSupportsThinkingLevelsReturnsTrueForReasoningModel(): void
     {
         $resolver = $this->createResolver($this->standardAiData());
@@ -230,10 +222,6 @@ class ModelResolverTest extends TestCase
 
         $this->assertFalse($resolver->supportsThinkingLevelsForSession(''));
     }
-
-    // ──────────────────────────────────────────────
-    //  Supported reasoning levels
-    // ──────────────────────────────────────────────
 
     public function testGetSupportedReasoningLevelsReturnsModelLevels(): void
     {
@@ -369,10 +357,6 @@ class ModelResolverTest extends TestCase
         $this->assertSame(ThinkingLevelEnum::values(), $levels);
     }
 
-    // ──────────────────────────────────────────────
-    //  Display reasoning
-    // ──────────────────────────────────────────────
-
     public function testGetDisplayReasoningReturnsCurrentForThinkingModel(): void
     {
         $resolver = $this->createResolver($this->standardAiData());
@@ -404,10 +388,6 @@ class ModelResolverTest extends TestCase
 
         $this->assertSame('off', $resolver->getDisplayReasoning(''));
     }
-
-    // ──────────────────────────────────────────────
-    //  Clamp reasoning level
-    // ──────────────────────────────────────────────
 
     public function testClampReasoningLevelReturnsLevelWhenSupported(): void
     {
@@ -501,7 +481,6 @@ class ModelResolverTest extends TestCase
                                 'low' => 'low',
                                 'medium' => 'medium',
                                 'high' => 'high',
-                                // No xhigh entry
                             ],
                         ],
                     ],
