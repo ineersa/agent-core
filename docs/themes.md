@@ -31,7 +31,7 @@ Each bundled file lives in `config/themes/` and its id is the `name:` field insi
 
 ## Where custom themes are read
 
-`tui.theme_paths` is a list of directories. The default is `.hatfield/themes` (relative to the working directory), then `~/.hatfield/themes`. A `theme_paths` list in a settings file replaces the default list. Relative entries resolve against the working directory.
+`tui.theme_paths` is a list of directories. The default is `.hatfield/themes` (relative to the working directory), then `~/.hatfield/themes`. A `theme_paths` list in a settings file replaces the default list. Relative entries resolve against the working directory. Every entry must be a non-empty string; a blank or non-string entry stops startup with an error naming `tui.theme_paths`.
 
 - Only files ending in `.yaml` or `.yml` are read.
 - A theme is identified by the `name:` field inside the file. The file name does not matter.

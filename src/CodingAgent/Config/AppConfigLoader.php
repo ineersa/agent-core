@@ -70,14 +70,13 @@ final class AppConfigLoader
      *
      * Keys use Symfony PropertyAccess bracket notation for array access.
      * Value semantics:
-     *  - 'list': sequential list, each element resolved; non-string entries skipped
-     *  - 'strict-list': like 'list', but associative values and non-string or
-     *    blank entries are rejected (a dropped path would look configured but
-     *    never load)
+     *  - 'strict-list': sequential list, each element resolved; associative
+     *    values and non-string or blank entries are rejected (a dropped path
+     *    would look configured but never load)
      *  - 'string': single path resolved as a whole
      */
     private const PATH_CONFIG = [
-        '[tui][theme_paths]' => 'list',
+        '[tui][theme_paths]' => 'strict-list',
         '[sessions][path]' => 'string',
         '[logging][path]' => 'string',
         '[prompts]' => 'strict-list',
@@ -246,15 +245,11 @@ final class AppConfigLoader
                 throw new \InvalidArgumentException(\sprintf('Invalid value for %s: expected mappings along the config path.', $name), previous: $exception);
             }
 
-            if (('list' === $type || 'strict-list' === $type) && \is_array($value)) {
+            if ('strict-list' === $type && \is_array($value)) {
                 // Only arrays are checked here: null and scalars pass through
-                // unchanged, so PromptsConfig and AgentsConfig reject them.
-                $items = 'strict-list' === $type
-                    ? PromptsConfig::strictPathList($value, $name)
-                    // Legacy list keys (e.g. tui.theme_paths) skip non-strings.
-                    : array_filter($value, \is_string(...));
+                // unchanged, so PromptsConfig, AgentsConfig and TuiConfig reject them.
                 $resolved = [];
-                foreach ($items as $item) {
+                foreach (PromptsConfig::strictPathList($value, $name) as $item) {
                     $resolved[] = $this->pathResolver->resolve($item, $cwd);
                 }
                 $accessor->setValue($data, $path, $resolved);
