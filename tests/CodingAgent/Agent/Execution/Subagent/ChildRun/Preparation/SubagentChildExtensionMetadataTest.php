@@ -13,7 +13,6 @@ use Ineersa\AgentCore\Tests\Support\PlatformCollaborators;
 use Ineersa\CodingAgent\Agent\Definition\AgentDefinitionDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\ChildRun\Preparation\SubagentChildLaunchInputFactory;
-use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
 use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
@@ -93,7 +92,7 @@ final class SubagentChildExtensionMetadataTest extends IsolatedKernelTestCase
 
         $extensions = $prepared->metadata?->extensions;
         $this->assertIsArray($extensions);
-        $this->assertSame([SafeGuardExtension::class], $extensions);
+        $this->assertSame([], $extensions);
         $this->assertNotContains(ObservationalMemoryExtension::class, $extensions);
     }
 }

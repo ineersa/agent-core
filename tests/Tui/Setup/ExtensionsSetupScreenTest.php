@@ -10,9 +10,9 @@ use Ineersa\CodingAgent\Config\AppConfigLoader;
 use Ineersa\CodingAgent\Config\AppResourceLocator;
 use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsOverrideWriter;
-use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension;
 use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
+use Ineersa\HatfieldExt\Hatfield360\Hatfield360Extension;
 use Ineersa\HatfieldExt\TaskWorkflow\Settings\TaskWorkflowConfiguration;
 use Ineersa\Tui\Setup\ExtensionsSetupScreen;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
@@ -99,17 +99,10 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
             $terminal->simulateInput("\r"); // Re-enabling must not silently restore child choices.
             $this->assertSame(['parent' => 'true', 'agents' => 'false', 'addition' => 'false'], $flow->members);
             $terminal->simulateInput("\r");
-            for ($row = 0; $row < 3; ++$row) {
-                $terminal->simulateInput("\x1b[B");
-            }
-            $terminal->simulateInput("\r"); // Open the masked allow_command_patterns field.
-            $terminal->simulateInput("\r"); // Empty confirmation must not edit it.
-            $this->assertSame('(configured)', $settings->getValue('allow_command_patterns'));
             $saved = Yaml::parseFile($this->isolatedCwd().'/.hatfield/settings.yaml');
-            $this->assertSame([SchedulingExtension::class], $saved['extensions']['enabled']);
-            $this->assertSame([SchedulingExtension::class], $saved['agents']['extensions']['always_on']);
-            $this->assertFalse($saved['extensions']['settings']['safe_guard']['auto_deny_in_noninteractive']);
-            $this->assertSame(['fixture-command'], $saved['extensions']['settings']['safe_guard']['allow_command_patterns']);
+            $this->assertSame([Hatfield360Extension::class], $saved['extensions']['enabled']);
+            $this->assertSame([Hatfield360Extension::class], $saved['agents']['extensions']['always_on']);
+            $this->assertSame('acme/project', $saved['extensions']['settings']['task_workflow']['repository']);
             $this->assertSame('.hatfield/unchanged-log', $saved['logging']['path']);
             $this->assertSame('Saved to project scope. Changes load next session.', $notice->getText());
 
@@ -117,8 +110,8 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 self::getContainer()->get(AppResourceLocator::class)->getDefaultsPath(),
                 $this->isolatedCwd(),
             );
-            $this->assertNotContains(SafeGuardExtension::class, $layers->effective['extensions']['enabled']);
-            $this->assertNotContains(SafeGuardExtension::class, $layers->effective['agents']['extensions']['always_on']);
+            $this->assertNotContains(SchedulingExtension::class, $layers->effective['extensions']['enabled']);
+            $this->assertNotContains(SchedulingExtension::class, $layers->effective['agents']['extensions']['always_on']);
         } finally {
             $tui->stop();
         }
@@ -247,17 +240,32 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
 
     public function testRefusedHiddenValueIsNotShown(): void
     {
-        $flow = self::getContainer()->get(ExtensionsSetupFlow::class);
+        $flow = clone self::getContainer()->get(ExtensionsSetupFlow::class);
+        $cfg = new TaskWorkflowConfiguration();
+        foreach (['configuration' => $cfg, 'class' => 'fixture-task-workflow', 'key' => 'task_workflow'] as $property => $value) {
+            (new \ReflectionProperty($flow, $property))->setValue($flow, $value);
+        }
+        $flow->members = ['parent' => 'false', 'agents' => 'false', 'addition' => 'false'];
+        $flow->settings = ['repository' => 'acme/project'];
+        (new \ReflectionMethod($flow, 'collectNodes'))->invoke($flow, $cfg->getConfigTreeBuilder()->buildTree());
         $terminal = new VirtualTerminal(columns: 150, rows: 40);
         $tui = new Tui(terminal: $terminal);
         $screen = new ExtensionsSetupScreen($flow, new TuiTheme(VirtualTuiHarness::defaultVirtualPalette()), new NullLogger());
         $pane = new ContainerWidget();
         $tui->add($pane);
         $screen->mount($tui, $pane, $tui->stop(...));
+        (new \ReflectionMethod($screen, 'showForm'))->invoke($screen, 'fixture-task-workflow');
         $tui->start();
         try {
+            $settings = $tui->getFocus();
+            $this->assertInstanceOf(SettingsListWidget::class, $settings);
+            // Empty confirmation on a masked field must leave the saved value untouched.
+            $this->activateField($tui, $terminal, 'repository');
             $terminal->simulateInput("\r");
-            $this->editField($tui, $terminal, 'allow_command_patterns', '{auth: private-value');
+            $this->assertSame('(configured)', $settings->getValue('repository'));
+            $this->assertSame('acme/project', Yaml::parseFile($this->isolatedCwd().'/.hatfield/settings.yaml')['extensions']['settings']['task_workflow']['repository']);
+
+            $this->editField($tui, $terminal, 'hooks.setup', '{auth: private-value');
             $notice = (new \ReflectionProperty($screen, 'notice'))->getValue($screen)->getText();
             $this->assertStringContainsString('Not saved.', $notice);
             $this->assertStringContainsString('may quote a hidden value', $notice);
@@ -275,10 +283,10 @@ final class ExtensionsSetupScreenTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse(is_link($classCwd.'/.hatfield/settings.yaml'));
         file_put_contents($classCwd.'/.hatfield/settings.yaml', Yaml::dump([
             'extensions' => [
-                'enabled' => [SafeGuardExtension::class, SchedulingExtension::class],
-                'settings' => ['safe_guard' => ['auto_deny_in_noninteractive' => false, 'allow_command_patterns' => ['fixture-command']]],
+                'enabled' => [SchedulingExtension::class, Hatfield360Extension::class],
+                'settings' => ['task_workflow' => ['repository' => 'acme/project']],
             ],
-            'agents' => ['extensions' => ['always_on' => [SafeGuardExtension::class, SchedulingExtension::class]]],
+            'agents' => ['extensions' => ['always_on' => [SchedulingExtension::class, Hatfield360Extension::class]]],
             'logging' => ['path' => '.hatfield/unchanged-log'],
         ], 6));
     }

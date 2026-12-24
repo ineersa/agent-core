@@ -515,19 +515,8 @@ ai:
 
 
 extensions:
-    enabled:
-        - Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
-    settings:
-        safe_guard:
-            tool_names:
-                bash: bash
-                write: write
-                edit: edit
-                read: read
-            allow_command_patterns: []
-            allow_write_outside_cwd: []
-            protected_read_patterns: []
-            dangerous_command_patterns: []
+    enabled: []
+    settings: {}
 YAML;
 
         $extraYaml = $this->extraSettingsYaml();

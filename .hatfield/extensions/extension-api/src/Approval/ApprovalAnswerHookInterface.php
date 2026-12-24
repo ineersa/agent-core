@@ -40,7 +40,7 @@ interface ApprovalAnswerHookInterface
      * when RequireApproval was returned.
      *
      * This is called BEFORE resolveApprovalAnswer() and is intended
-     * for optional side-effects (SafeGuard currently no-ops).
+     * for optional side-effects (or a no-op).
      * It must not return a decision — use resolveApprovalAnswer() for that.
      */
     public function onApprovalAnswered(ApprovalAnswerContextDTO $context): void;

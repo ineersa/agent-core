@@ -70,6 +70,7 @@ final class HatfieldDeadCodeUsageProviderTest extends TestCase
     /** @return iterable<string, array{class-string, string, bool}> */
     public static function capabilityMethods(): iterable
     {
+        yield 'host tool-call hook' => [ExtensionToolRegistryBridge::class, 'registerToolCallHook', true];
         yield 'host rewrite hook' => [ExtensionToolRegistryBridge::class, 'registerToolCallRewriteHook', true];
         yield 'test rewrite hook' => [InMemoryExtensionApiBridge::class, 'registerToolCallRewriteHook', true];
         yield 'canonical session events path' => [ExtensionSessionContext::class, 'getSessionEventsPath', true];

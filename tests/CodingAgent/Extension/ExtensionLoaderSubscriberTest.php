@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Extension;
 
+use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Extension\ExtensionLoaderSubscriber;
 use Ineersa\CodingAgent\Extension\ExtensionManager;
 use Ineersa\CodingAgent\Runtime\Controller\ConsumerSupervisor;
@@ -178,6 +179,16 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         } finally {
             putenv(false === $previous ? 'HATFIELD_TOOL_SURFACE' : 'HATFIELD_TOOL_SURFACE='.$previous);
         }
+    }
+
+    /** One enabled extension, written before the kernel boots: boot already reads the settings. */
+    protected function createIsolatedWorkingDirectory(): string
+    {
+        $directory = parent::createIsolatedWorkingDirectory();
+        TestDirectoryIsolation::createHatfieldTree($directory);
+        file_put_contents($directory.'/.hatfield/settings.yaml', \sprintf("\nextensions:\n    enabled:\n        - %s\n", SchedulingExtension::class), \FILE_APPEND);
+
+        return $directory;
     }
 
     private function inherit(string $tools, string $toolsExcluded): void

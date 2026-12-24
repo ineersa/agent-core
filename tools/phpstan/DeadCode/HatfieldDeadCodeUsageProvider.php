@@ -85,7 +85,7 @@ final class HatfieldDeadCodeUsageProvider extends ReflectionBasedMemberUsageProv
         // (host bridge and test doubles), even without current in-repo callers.
         // The Castor extension was the last local rewrite-hook registration.
         // Task-workflow now installs a versioned project skill instead of registering one.
-        if (\in_array($method->getName(), ['registerToolCallRewriteHook', 'registerSkill'], true)
+        if (\in_array($method->getName(), ['registerToolCallHook', 'registerToolCallRewriteHook', 'registerSkill'], true)
             && $method->getDeclaringClass()->implementsInterface(ExtensionApiInterface::class)) {
             return VirtualUsageData::withNote('Published ExtensionApiInterface method with no current extension callers');
         }

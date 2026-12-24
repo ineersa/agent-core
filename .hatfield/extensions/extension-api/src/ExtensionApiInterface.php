@@ -126,7 +126,7 @@ interface ExtensionApiInterface
     /**
      * Register a tool-call argument rewrite hook.
      *
-     * Rewrite hooks run BEFORE SafeGuard/policy hooks and transform tool
+     * Rewrite hooks run BEFORE tool-call policy hooks and transform tool
      * arguments. The rewritten arguments are visible to subsequent hooks
      * and to the tool handler.
      *

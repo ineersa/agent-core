@@ -624,7 +624,7 @@ final class TickPollListenerTest extends TestCase
 
     public function testHandleHumanInputRequestedToolCallDisablesAllowOther(): void
     {
-        // Exact tool-call approvals (SafeGuard, etc.) must not offer free-form.
+        // Exact tool-call approvals must not offer free-form.
         $client = $this->createStub(AgentSessionClient::class);
         $coordinator = new QuestionCoordinator();
         $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'handleHumanInputRequested');

@@ -335,7 +335,7 @@ class QuestionControllerTest extends TestCase
     }
 
     #[Test]
-    public function testChoiceItemsWithSafeGuardVocabulary(): void
+    public function testChoiceItemsWithApprovalVocabulary(): void
     {
         $request = new QuestionRequest(
             requestId: 'choice-sg',

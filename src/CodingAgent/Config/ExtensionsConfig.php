@@ -20,7 +20,7 @@ final readonly class ExtensionsConfig
      *                                                enabled Hatfield extensions
      * @param array<string, mixed> $settings          Generic key-value settings for
      *                                                extensions. Extensions read their
-     *                                                section by key (e.g. 'safe_guard').
+     *                                                section by key (e.g. 'task_workflow').
      * @param list<class-string>   $projectExtensions Project-only additions to the enabled list
      */
     public function __construct(

@@ -102,9 +102,6 @@ services:
   Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow:
     arguments:
       $builtIns:
-        safe_guard:
-          label: 'SafeGuard (built in)'
-          class: Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension
         scheduling:
           label: 'Scheduling (built in)'
           class: Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension

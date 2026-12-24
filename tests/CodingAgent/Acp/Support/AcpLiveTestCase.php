@@ -43,8 +43,8 @@ abstract class AcpLiveTestCase extends AcpProcessTestCase
     private const float SCENARIO_TIMEOUT = 120.0;
 
     /**
-     * Names the tool and its exact arguments, and a command that keeps the turn at work for a while. Nothing in
-     * SafeGuard matches `sleep`: no approval is asked for it.
+     * Names the tool and its exact arguments, and a command that keeps the turn at work for a while. No approval
+     * hook matches `sleep`: no approval is asked for it.
      */
     private const string WAIT_PROMPT = 'Call the bash tool with the command `sleep 12` and wait for it to finish. Do not run it in the background. When it has finished, reply with the single word: done.';
 

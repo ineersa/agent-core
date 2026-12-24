@@ -1357,24 +1357,6 @@ parameters:
 			path: tests/CodingAgent/Extension/Agent/ExtensionAgentJobRegistryTest.php
 
 		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 1
-			path: tests/CodingAgent/Extension/Builtin/SafeGuard/Classifier/SafeGuardClassifierTest.php
-
-		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 1
-			path: tests/CodingAgent/Extension/Builtin/SafeGuard/Classifier/SafeGuardPathMatcherTest.php
-
-		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 1
-			path: tests/CodingAgent/Extension/Builtin/SafeGuard/SafeGuardToolCallHookTest.php
-
-		-
 			message: '#^Property Ineersa\\Hatfield\\ExtensionApi\\Agent\\ExtensionAgentJobHandlerInterface@anonymous/tests/CodingAgent/Extension/ChildExtensionOmIsolationTest\.php\:109\:\:\$handled is never read, only written\.$#'
 			identifier: property.onlyWritten
 			count: 1

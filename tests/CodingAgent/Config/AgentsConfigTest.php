@@ -198,14 +198,14 @@ final class AgentsConfigTest extends TestCase
         $config = AgentsConfig::fromRaw([
             'extensions' => [
                 'always_on' => [
-                    'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension',
+                    'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension',
                     'Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension',
                 ],
             ],
         ]);
 
         $this->assertSame([
-            'Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension',
+            'Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension',
             'Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension',
         ], $config->extensions->alwaysOn);
     }
@@ -229,7 +229,7 @@ final class AgentsConfigTest extends TestCase
 
         AgentsConfig::fromRaw([
             'extensions' => [
-                'always_on' => ['Ineersa\\CodingAgent\\Extension\\Builtin\\SafeGuard\\SafeGuardExtension'],
+                'always_on' => ['Ineersa\\CodingAgent\\Extension\\Builtin\\Scheduling\\SchedulingExtension'],
                 'enabled' => ['Ineersa\\HatfieldExt\\TaskWorkflow\\TaskWorkflowExtension'],
             ],
         ]);

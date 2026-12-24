@@ -17,7 +17,7 @@ use Ineersa\AcpSdk\Schema\SessionUpdate\AvailableCommandsUpdate;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
-use Ineersa\CodingAgent\Extension\Builtin\SafeGuard\SafeGuardExtension;
+use Ineersa\CodingAgent\Extension\Builtin\Scheduling\SchedulingExtension;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Acp\Support\AcpProcessTestCase;
 use Ineersa\CodingAgent\Tests\Acp\Support\IsolationSentinelExtension;
@@ -76,7 +76,7 @@ final class AcpCommandIsolatedSessionTest extends AcpProcessTestCase
 
         // Every level is written, so the scan of the logs sees whatever any of them would say.
         $this->extraSettings['logging']['level'] = 'debug';
-        $this->extraSettings['extensions']['enabled'] = [SafeGuardExtension::class, IsolationSentinelExtension::class];
+        $this->extraSettings['extensions']['enabled'] = [SchedulingExtension::class, IsolationSentinelExtension::class];
         // A second model, with levels, so that the model and the effort a client sets show in the request.
         $this->extraSettings['ai']['providers']['llama_cpp_test']['supports_thinking_levels'] = true;
         $this->extraSettings['ai']['providers']['llama_cpp_test']['models']['thinker'] = [

@@ -81,7 +81,7 @@ final class ToolLaunchContextConfiguredBoundaryTest extends IsolatedKernelTestCa
                 'step_id' => 'step-subagent',
                 'tool_call_id' => 'subagent-1',
             ],
-            requestPayload: ['hook' => 'safe_guard'],
+            requestPayload: ['hook' => 'approval_hook'],
         ));
         $ordinary = new ExecuteToolCall(
             runId: $runId,

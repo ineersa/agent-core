@@ -7,13 +7,16 @@ namespace Ineersa\Tui\Tests\Screen;
 use Ineersa\Tui\CompactHeader\CompactHeaderSnapshot;
 use Ineersa\Tui\Editor\PromptEditor;
 use Ineersa\Tui\Footer\FooterSegment;
+use Ineersa\Tui\Listener\CtrlCInputInterceptor;
 use Ineersa\Tui\Question\QuestionController;
 use Ineersa\Tui\Question\QuestionCoordinator;
 use Ineersa\Tui\Question\QuestionKind;
 use Ineersa\Tui\Question\QuestionOption;
 use Ineersa\Tui\Question\QuestionOverlayWidget;
 use Ineersa\Tui\Question\QuestionRequest;
+use Ineersa\Tui\Runtime\TuiSessionState;
 use Ineersa\Tui\Screen\ChatScreen;
+use Ineersa\Tui\Tests\Support\TuiRuntimeContextBuilderTrait;
 use Ineersa\Tui\Tests\Support\VirtualTuiHarness;
 use Ineersa\Tui\Theme\ThemePalette;
 use Ineersa\Tui\Theme\TuiTheme;
@@ -43,6 +46,62 @@ use Symfony\Component\Tui\Widget\VerticallyExpandableInterface;
 #[AllowMockObjectsWithoutExpectations]
 final class TuiQuestionOverlayBudgetVirtualTest extends TestCase
 {
+    use TuiRuntimeContextBuilderTrait;
+
+    public function testLongApprovalPromptCanBePagedWithCtrlArrowsBeforeAnswering(): void
+    {
+        $prompt = "Allow command?\n\n".implode("\n", array_map(static fn (int $i): string => 'printenv # OPERATION_'.$i, range(1, 20)))."\nrm FINAL_OPERATION";
+        $harness = new VirtualTuiHarness(columns: 42, rows: 24);
+        (new CtrlCInputInterceptor())->register($this->buildTuiContext()
+            ->withTui($harness->tui())
+            ->withScreen($harness->screen())
+            ->withState(new TuiSessionState('long-approval'))
+            ->build());
+        $coordinator = new QuestionCoordinator();
+        $controller = new QuestionController($coordinator, $harness->screen());
+        $request = new QuestionRequest(
+            requestId: 'long-approval',
+            kind: QuestionKind::Choice,
+            prompt: $prompt,
+            choices: [new QuestionOption('✅ Allow'), new QuestionOption('❌ Deny')],
+            allowOther: false,
+        );
+        $answers = [];
+        $coordinator->enqueue($request, onAnswer: static function (mixed $answer) use (&$answers): void {
+            $answers[] = $answer;
+        });
+        $harness->startInputLoop();
+        try {
+            $controller->open($request);
+            $first = $harness->plainScreenText();
+            $this->assertStringContainsString('Partial prompt', $first);
+            $this->assertStringContainsString('Ctrl+↑/↓', $first);
+            $this->assertStringNotContainsString('FINAL_OPERATION', $first);
+            $pages = $first;
+            for ($i = 0; $i < 20; ++$i) {
+                $harness->sendInput("\x1b[1;5B"); // Ctrl+Down pages the prompt, not the answer list.
+                $this->assertTrue($harness->tui()->isRunning(), 'Prompt paging must not exit the TUI');
+                $page = $harness->plainScreenText();
+                $this->assertStringContainsString('→ ✅ Allow', $page);
+                $this->assertStringContainsString('❌ Deny', $page);
+                $pages .= "\n".$page;
+            }
+            foreach (range(1, 20) as $i) {
+                $this->assertStringContainsString('OPERATION_'.$i, $pages);
+            }
+            $this->assertStringContainsString('FINAL_OPERATION', $harness->plainScreenText());
+            $this->assertSame([], $answers, 'Inspecting the prompt must not submit an approval');
+            for ($i = 0; $i < 20; ++$i) {
+                $harness->sendInput("\x1b[1;5A"); // Ctrl+Up returns to the prompt start.
+            }
+            $this->assertSame($first, $harness->plainScreenText());
+            $harness->sendInput("\x1b[B\r");
+            $this->assertSame(['❌ Deny'], $answers);
+        } finally {
+            $harness->stopInputLoop();
+        }
+    }
+
     public function testTextQuestionBudgetTracksEditorGrowthAndShrinkWithoutResize(): void
     {
         $harness = new VirtualTuiHarness(columns: 80, rows: 16, sessionId: 'question-resize');

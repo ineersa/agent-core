@@ -13,7 +13,7 @@ settings keys and discovery rules only.
 - Prompt templates → [prompt-templates.md](prompt-templates.md)
 - System prompt and AGENTS.md project instructions → [system-prompt.md](system-prompt.md)
 - Core settings → [settings.md](settings.md)
-- Approvals / SafeGuard → [approvals.md](approvals.md)
+- Approvals → [approvals.md](approvals.md)
 
 ## Agents (`agents:`)
 
@@ -23,7 +23,7 @@ settings keys and discovery rules only.
 | `agents.paths` | Extra definition files/dirs (highest precedence) | `[]` |
 | `agents.subagent_tool_timeout_seconds` | Deferred-batch deadline for foreground subagent tool | `86400` (min `60`) |
 | `agents.subagent_excluded_tools` | Tool names always removed from child runs | `hatfield_docs` |
-| `agents.extensions.always_on` | Extension classes always loaded for children | includes SafeGuard |
+| `agents.extensions.always_on` | Extension classes always loaded for children | `[]` |
 
 ### Discovery order (low → high)
 
@@ -64,8 +64,8 @@ Skills have no `skills:` settings key. Control them with the `--no-skills`, `--s
 | `extensions.settings.<key>` | Opaque settings bag returned by `ExtensionApiInterface::getSettings()` |
 
 Installing, enabling, configuring and auto-updating extensions, and the bundled
-extensions, are described in [extensions](extensions.md). SafeGuard is in the child
-always-on defaults. Scheduling and Hatfield 360 are optional and disabled by default.
+extensions, are described in [extensions](extensions.md). Scheduling and Hatfield 360
+are optional and disabled by default.
 
 ## MCP
 
