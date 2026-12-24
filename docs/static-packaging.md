@@ -15,8 +15,9 @@ Related: [distribution.md](distribution.md) · [phar-packaging.md](phar-packagin
 | `hatfield.darwin-arm64` | `macos-15` |
 
 Local builds support the **host** target only; there is no cross-compilation. The
-Release workflow runs the three-target matrix on `v*` tag releases and on manual
-runs from the default branch, which prepare runtimes without publishing an app release.
+Release workflow builds both Linux targets on tag pushes and warms their runtimes
+on manual runs from the default branch. Apple Silicon builds run [on demand for a
+published tag](distribution.md#release-workflow).
 Intel macOS has no native target; use the [PHAR with system PHP](installation.md#install-the-phar).
 
 ## Pin file

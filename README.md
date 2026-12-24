@@ -18,8 +18,9 @@ tools from your MCP servers while you follow its progress in the conversation.
 ## Install
 
 Hatfield supports Linux and macOS. Windows is not supported. The native binary
-includes PHP and is available for Linux on x86_64 and ARM64 and for Apple Silicon
-macOS. Install it into `~/.local/bin`:
+includes PHP and is available for Linux on x86_64 and ARM64. Apple Silicon builds
+are optional; if the release has no `hatfield.darwin-arm64`, use the
+[PHAR](docs/installation.md#install-the-phar). Install the native binary into `~/.local/bin`:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
