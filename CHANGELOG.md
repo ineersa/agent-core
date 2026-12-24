@@ -3,9 +3,9 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.6.0 (2026-12-24)
 
-### Removed
+### Breaking changes
 
 - **The built-in SafeGuard extension is gone.** Hatfield runs tool calls without asking:
   `rm`, `sudo`, forced pushes, reading secret files and writing outside the project are
@@ -16,9 +16,6 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
     agent files, and remove the `extensions.settings.safe_guard` section.
   - Subagents for which `agents.extensions.always_on` or their agent file still names
     the class do not start.
-
-### Changed
-
 - **An array returned by an extension tool is always its result.** An array with
   `kind: interrupt` used to stop the run with a question to the user; now the model
   gets it as data. An extension that needs the user's approval uses a tool-call hook;
