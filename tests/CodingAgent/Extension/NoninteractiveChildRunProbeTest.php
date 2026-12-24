@@ -16,9 +16,7 @@ use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Extension\ExtensionToolHookEventSubscriber;
 use Ineersa\CodingAgent\Extension\NoninteractiveChildRunProbe;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallContextDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallDecisionDTO;
-use Ineersa\Hatfield\ExtensionApi\Tool\ToolCallHookInterface;
+use Ineersa\CodingAgent\Tests\Support\CommandApprovalTestExtension;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\Agent\Toolbox\Event\ToolCallRequested;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -92,12 +90,7 @@ final class NoninteractiveChildRunProbeTest extends TestCase
         $store = new InMemoryEventStore();
         $store->seed($this->runStarted('child-run', 'agent_child', false));
         $hooks = new ExtensionHookRegistry();
-        $hooks->addToolCallHook(new class implements ToolCallHookInterface {
-            public function onToolCall(ToolCallContextDTO $context): ToolCallDecisionDTO
-            {
-                return ToolCallDecisionDTO::requireApproval(prompt: 'Allow?', questionId: 'q-1', schema: ['type' => 'string', 'enum' => ['Allow', 'Deny']]);
-            }
-        });
+        $hooks->addToolCallHook(new CommandApprovalTestExtension());
         $accessor = new StackToolExecutionContextAccessor();
         $subscriber = new ExtensionToolHookEventSubscriber(
             $hooks,
@@ -105,20 +98,27 @@ final class NoninteractiveChildRunProbeTest extends TestCase
             $accessor,
             noninteractiveChildProbe: new NoninteractiveChildRunProbe($store, AttributeSerializerValidatorTestFactory::denormalizer()),
         );
-        $call = new ToolCall('call-1', 'bash', ['command' => 'true']);
+        $call = new ToolCall('call-1', 'bash', ['command' => CommandApprovalTestExtension::COMMAND]);
         $event = new ToolCallRequested($call, new Tool(new ExecutionReference(self::class), 'bash', 'Fixture'));
 
-        $accessor->with(new ToolContext(
-            runId: 'child-run',
-            turnNo: 1,
-            toolCallId: 'call-1',
-            toolName: 'bash',
-            cancellationToken: new NullCancellationToken(),
-            timeoutSeconds: 30,
-            stepId: 'step-1',
-        ), static function () use ($subscriber, $event): void {
-            $subscriber->onToolCallRequested($event);
-        });
+        // The workers of a child inherit the channel of its parent, so the hook asks.
+        $channel = getenv('HATFIELD_APPROVAL_CHANNEL');
+        putenv('HATFIELD_APPROVAL_CHANNEL=controller');
+        try {
+            $accessor->with(new ToolContext(
+                runId: 'child-run',
+                turnNo: 1,
+                toolCallId: 'call-1',
+                toolName: 'bash',
+                cancellationToken: new NullCancellationToken(),
+                timeoutSeconds: 30,
+                stepId: 'step-1',
+            ), static function () use ($subscriber, $event): void {
+                $subscriber->onToolCallRequested($event);
+            });
+        } finally {
+            putenv('HATFIELD_APPROVAL_CHANNEL'.(false === $channel ? '' : '='.$channel));
+        }
 
         $refusal = $event->getResult()?->getResult();
         $this->assertInstanceOf(ToolExecutionRefusal::class, $refusal);

@@ -36,16 +36,6 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
     /** @var array<string, string|false> */
     private array $previousEnvironment = [];
 
-    /** One enabled extension, written before the kernel boots: boot already reads the settings. */
-    protected function createIsolatedWorkingDirectory(): string
-    {
-        $directory = parent::createIsolatedWorkingDirectory();
-        TestDirectoryIsolation::createHatfieldTree($directory);
-        file_put_contents($directory.'/.hatfield/settings.yaml', \sprintf("\nextensions:\n    enabled:\n        - %s\n", SchedulingExtension::class), \FILE_APPEND);
-
-        return $directory;
-    }
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -189,6 +179,16 @@ final class ExtensionLoaderSubscriberTest extends PerMethodIsolatedKernelTestCas
         } finally {
             putenv(false === $previous ? 'HATFIELD_TOOL_SURFACE' : 'HATFIELD_TOOL_SURFACE='.$previous);
         }
+    }
+
+    /** One enabled extension, written before the kernel boots: boot already reads the settings. */
+    protected function createIsolatedWorkingDirectory(): string
+    {
+        $directory = parent::createIsolatedWorkingDirectory();
+        TestDirectoryIsolation::createHatfieldTree($directory);
+        file_put_contents($directory.'/.hatfield/settings.yaml', \sprintf("\nextensions:\n    enabled:\n        - %s\n", SchedulingExtension::class), \FILE_APPEND);
+
+        return $directory;
     }
 
     private function inherit(string $tools, string $toolsExcluded): void
