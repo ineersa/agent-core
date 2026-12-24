@@ -3,6 +3,12 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- A shell command (`!command`) sent to a failed run whose last tool call has no result is now refused with a hint to run `/repair`, like a message, instead of running and leaving the session beyond repair.
+
 ## 0.5.5 (2026-12-23)
 
 ### Added
@@ -26,7 +32,7 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 - MCP servers now receive the running Hatfield version instead of a fixed `0.1.0`.
 - `/om-view` now shows the reason when observational memory is unavailable, such as the HTTP status, connection error, or a child-run or worktree restriction.
 - Blank or non-string entries in `tui.theme_paths` now stop startup with an error naming the setting instead of being skipped silently.
-- Sending a message or shell command (`!command`) to a failed run whose last tool call has no result is now refused with a hint to run `/repair` instead of damaging the session or being ignored after reload.
+- Sending a message to a failed run whose last tool call has no result is now refused with a hint to run `/repair` instead of damaging the session or being ignored after reload.
 - A message that Hatfield refuses is now shown in the transcript with the reason and its text instead of disappearing.
 - Finished replies and thinking blocks now always show their full text on screen instead of occasionally dropping the last streamed characters.
 
