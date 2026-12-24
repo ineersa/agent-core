@@ -398,11 +398,13 @@ PHP;
         $accepts = 0;
 
         try {
+            // One budget for the connection and its first line.
+            $deadline = microtime(true) + 2.0;
             $control = @stream_socket_accept($controlServer, 2) ?: null;
             if (null === $control) {
                 throw new \RuntimeException('SSE stall server did not connect: '.$process->getErrorOutput().$process->getOutput());
             }
-            stream_set_timeout($control, 2);
+            stream_set_timeout($control, 0, max(1, (int) (($deadline - microtime(true)) * 1_000_000)));
             if (1 === preg_match('/^URL:([^\n]+)\n$/', (string) fgets($control), $matches)) {
                 $url = 'http://'.$matches[1].'/';
             }
@@ -411,9 +413,14 @@ PHP;
             $acceptsFn = static function () use (&$control, &$accepts, $process): int {
                 fwrite($control, "ACCEPTS?\n");
                 fflush($control);
-                stream_set_timeout($control, 1);
-                // Accept notices written before the answer come first.
-                while (false !== ($line = fgets($control))) {
+                $deadline = microtime(true) + 1.0;
+                // Accept notices written before the answer come first; they share its budget.
+                while (($left = $deadline - microtime(true)) > 0) {
+                    stream_set_timeout($control, 0, max(1, (int) ($left * 1_000_000)));
+                    $line = fgets($control);
+                    if (false === $line) {
+                        break;
+                    }
                     if (1 === preg_match('/^ACCEPTS:(\d+)\n$/', $line, $matches)) {
                         return $accepts = (int) $matches[1];
                     }

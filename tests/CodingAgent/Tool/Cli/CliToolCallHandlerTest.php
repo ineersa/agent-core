@@ -86,6 +86,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 {
     private const string PROBE = 'cli_probe';
 
+    /** Safety cap of all that waits for the probe or a backgrounded CLI call; the exit of the job has its own 2 seconds. */
+    private const int CAP_SECONDS = 8;
+
     private string $tmpDir;
 
     private string $runId;
@@ -98,6 +101,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
     private static string $brokerDir;
 
     private static ?string $previousEndpoint = null;
+
+    /** Shared by every wait of the current bash call. */
+    private static TimeoutCancellation $budget;
 
     /**
      * Completed by the probe once it waits. Static as the next: the registry, and with it the probe, outlives a test.
@@ -164,7 +170,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $accessor = $container->get(StackToolExecutionContextAccessor::class);
         $wait = static function (): void {
             self::$probeEntered->complete();
-            self::$probeRelease->getFuture()->await(new TimeoutCancellation(10));
+            self::$probeRelease->getFuture()->await(self::$budget);
         };
         $container->get(ToolRegistry::class)->registerTool(
             name: self::PROBE,
@@ -661,7 +667,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $callId = $this->callId;
         $backgrounder = async(function () use ($manager, $runId, $callId): void {
             // The handler takes no CLI call before its bash call is recorded.
-            self::$probeEntered->getFuture()->await(new TimeoutCancellation(10));
+            self::$probeEntered->getFuture()->await(self::$budget);
             $selected = array_values(array_filter($manager->foregroundTools($runId), static fn ($tool): bool => $callId === $tool->toolCallId));
             $this->assertNotSame([], $selected);
             $this->assertTrue($manager->requestBackground($runId, $selected[0]->id, $callId));
@@ -828,7 +834,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 $requests->wait(100, new NullCancellation());
             }
         });
-        $context = new ToolContext($this->runId, 1, $this->callId, 'bash', $this->createStub(CancellationTokenInterface::class), 60, stepId: $stepId);
+        // A test that waits for the probe passes a status. The others wait for nothing but a script of many CLI calls.
+        $context = new ToolContext($this->runId, 1, $this->callId, 'bash', $this->createStub(CancellationTokenInterface::class), null === $status ? 60 : self::CAP_SECONDS, stepId: $stepId);
+        self::$budget = new TimeoutCancellation(self::CAP_SECONDS);
         $exit = new InheritedExitSignal();
         try {
             $result = $exit->launch(static fn (): ToolResult => $container->get(StackToolExecutionContextAccessor::class)->with($context,
@@ -837,7 +845,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                 $whenBackgrounded();
             }
             if ($backgrounded || null !== $whenBackgrounded) {
-                $handled->getFuture()->await(new TimeoutCancellation(20));
+                $handled->getFuture()->await(self::$budget);
                 $exit->awaitExit();
             }
         } finally {

@@ -1717,7 +1717,7 @@ parameters:
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-
-			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:460\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
+			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:467\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
 			identifier: impureMethod.pure
 			count: 1
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
@@ -1732,6 +1732,12 @@ parameters:
 			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
 			identifier: ternary.shortNotAllowed
 			count: 1
+			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
+
+		-
+			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
+			identifier: hatfield.testClock
+			count: 4
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-

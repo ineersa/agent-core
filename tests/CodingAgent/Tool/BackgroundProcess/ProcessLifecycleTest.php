@@ -469,6 +469,14 @@ PHP);
 
             // Closing stdin releases the child. No delayed fixture or signal race.
             fclose($pipes[0]);
+            // Safety cap only: the alarm interrupts the wait for a child that does not end.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(2);
+            // Keep ownership without waitpid/proc_get_status, which would reap it: WNOWAIT leaves the zombie.
+            $ended = pcntl_waitid(\P_PID, $pid, $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            $this->assertTrue($ended, 'The child did not end');
             if ($reap) {
                 $this->assertSame(0, proc_close($process));
                 $this->assertFalse($this->lifecycle->isAlive($pid));
@@ -476,11 +484,6 @@ PHP);
                 return;
             }
 
-            $read = [$pipes[1]];
-            $write = $except = null;
-            $this->assertSame(1, stream_select($read, $write, $except, 2), 'The child did not end');
-            // Keep ownership without waitpid/proc_get_status, which would reap it: WNOWAIT leaves the zombie.
-            $this->assertTrue(pcntl_waitid(\P_PID, $pid, $info, \WEXITED | \WNOWAIT));
             $this->assertFalse(
                 $this->lifecycle->isAlive($pid),
                 'Unreaped zombie /proc entries must not count as alive',

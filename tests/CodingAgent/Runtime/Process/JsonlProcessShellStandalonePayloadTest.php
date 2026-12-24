@@ -154,13 +154,13 @@ PHP);
         $this->assertIsResource($process);
         $status = proc_get_status($process);
         if ($status['running']) {
-            // The controller writes no errors, so its stderr becomes readable when it ends.
-            $stderr = (new \ReflectionProperty($client, 'pipes'))->getValue($client)[2];
-            $read = [$stderr];
-            $write = $except = null;
-            $this->assertSame(1, stream_select($read, $write, $except, 1), 'The controller is still running');
-            $this->assertSame('', stream_get_contents($stderr));
-            $this->assertTrue(pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT));
+            // Safety cap only: the alarm interrupts the wait for a controller that does not end.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(1);
+            $ended = pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            $this->assertTrue($ended, 'The controller is still running');
         }
         $this->assertFileExists($commandsFile, 'commands dump must exist after shell_command send');
         $commands = json_decode((string) file_get_contents($commandsFile), true);

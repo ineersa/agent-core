@@ -49,7 +49,6 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
             $this->assertFalse($this->processCommandLineContains($payload['pid'], 'setsid'));
 
             $owner->close();
-            // The probe ends itself with another exit code when nothing stops it.
             $this->assertSame(0, $process->wait(), 'supervised owner stdin EOF must terminate the broker');
         } finally {
             if ($process->isRunning()) {
@@ -120,7 +119,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         $script = $this->schedulerProbe();
 
         // The shell stands for the controller: it lives until it is killed, and is gone once it is reaped.
-        $controller = proc_open(['sh', '-c', 'HATFIELD_CONTROLLER_PID=$$ "$0" "$1"; :', \PHP_BINARY, $script], [1 => ['pipe', 'w']], $pipes);
+        $controller = proc_open(['sh', '-c', 'HATFIELD_CONTROLLER_PID=$$ "$0" "$1"; :', \PHP_BINARY, $script], [1 => ['socket']], $pipes); // A socket, because a pipe has no read timeout.
         $this->assertIsResource($controller);
         stream_set_timeout($pipes[1], 5);
         $workerPid = 0;
@@ -141,6 +140,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
                 posix_kill($workerPid, \SIGKILL);
             }
             fclose($pipes[1]);
+            proc_terminate($controller, \SIGKILL);
             proc_close($controller);
         }
     }
@@ -243,7 +243,7 @@ PHP);
             cwd: $projectRoot,
             env: $env,
             input: $owner,
-            timeout: null,
+            timeout: 5,
         );
         $process->start();
 

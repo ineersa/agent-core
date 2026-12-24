@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Session;
 
+use Amp\ByteStream\BufferedReader;
+use Amp\ByteStream\ReadableResourceStream;
+use Amp\TimeoutCancellation;
 use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use PHPUnit\Framework\TestCase;
@@ -110,40 +113,46 @@ PHP);
 
         $workerCount = 4;
         $perWorker = 8;
-        $workers = [];
-        for ($w = 0; $w < $workerCount; ++$w) {
-            $proc = proc_open(
-                [\PHP_BINARY, $workerFile, \dirname(__DIR__, 3).'/vendor/autoload.php', $this->tmpDir.'/sequence.cursor', (string) $perWorker],
-                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => \STDERR],
-                $pipes,
-            );
-            $this->assertIsResource($proc, 'Failed to start worker process '.$w);
-            $workers[$w] = ['proc' => $proc, 'stdin' => $pipes[0], 'output' => $pipes[1]];
-        }
-
-        $allSeqs = [];
+        // One budget for all that the workers write; their exit has its own 2 seconds.
+        $budget = new TimeoutCancellation(8);
+        $workers = $outputs = $allSeqs = [];
         try {
-            foreach ($workers as $w => $worker) {
-                $this->awaitOutput($worker['output'], 10, 'Worker '.$w.' did not start');
-                $this->assertSame("ready\n", fgets($worker['output']));
+            for ($w = 0; $w < $workerCount; ++$w) {
+                $proc = proc_open(
+                    [\PHP_BINARY, $workerFile, \dirname(__DIR__, 3).'/vendor/autoload.php', $this->tmpDir.'/sequence.cursor', (string) $perWorker],
+                    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => \STDERR],
+                    $pipes,
+                );
+                $this->assertIsResource($proc, 'Failed to start worker process '.$w);
+                $workers[$w] = ['proc' => $proc, 'stdin' => $pipes[0]];
+                $outputs[$w] = new BufferedReader(new ReadableResourceStream($pipes[1]));
+            }
+            foreach ($outputs as $output) {
+                $this->assertSame('ready', $output->readUntil("\n", $budget));
             }
             foreach ($workers as $worker) {
                 fclose($worker['stdin']);
             }
-            foreach ($workers as $w => $worker) {
-                // The numbers are the last thing a worker writes.
-                $this->awaitOutput($worker['output'], 5, 'Worker '.$w.' is stuck');
-                $output = (string) stream_get_contents($worker['output']);
-                $this->assertSame(0, proc_close($worker['proc']), 'Worker '.$w.': '.$output);
-                $seqs = array_map(intval(...), explode(',', $output));
+            foreach ($outputs as $output) {
+                $seqs = array_map(intval(...), explode(',', $output->buffer($budget)));
                 $this->assertCount($perWorker, $seqs);
                 $allSeqs = [...$allSeqs, ...$seqs];
             }
+            // Safety cap only: the alarm interrupts the wait for a worker that does not end.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(2);
+            foreach ($workers as $w => $worker) {
+                $status = proc_get_status($worker['proc']);
+                $this->assertTrue(!$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT), 'Worker '.$w.' did not end');
+                $this->assertSame(0, proc_close($worker['proc']), 'Worker '.$w);
+            }
         } finally {
-            // PHP waits for a child it still holds, so a stuck worker has to be ended.
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
             foreach ($workers as $worker) {
                 if (\is_resource($worker['proc'])) {
                     proc_terminate($worker['proc'], \SIGKILL);
+                    proc_close($worker['proc']);
                 }
             }
         }
@@ -151,13 +160,5 @@ PHP);
         $this->assertSame($allSeqs, array_values(array_unique($allSeqs)), 'Duplicate sequence numbers across processes');
         sort($allSeqs);
         $this->assertSame(range(1, $workerCount * $perWorker), $allSeqs);
-    }
-
-    /** @param resource $output */
-    private function awaitOutput($output, int $capSeconds, string $message): void
-    {
-        $read = [$output];
-        $write = $except = null;
-        $this->assertSame(1, stream_select($read, $write, $except, $capSeconds), $message);
     }
 }

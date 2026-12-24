@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\Tui\Tests\Runtime;
 
+use Amp\CancelledException;
+use Amp\DeferredFuture;
+use Amp\TimeoutCancellation;
 use Doctrine\ORM\EntityManagerInterface;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\ChildInvocationBackgroundService;
@@ -70,6 +73,7 @@ use Ineersa\Tui\Transcript\TranscriptBlockFactory;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
+use Revolt\EventLoop;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
@@ -159,6 +163,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $context->ticks->dispatch(new TickEvent());
         };
         $wait = function (callable $ready) use ($tick, $client, $state, $harness): void {
+            $budget = new TimeoutCancellation(3);
             while (true) {
                 $tick();
                 $this->assertTrue($this->peerRunning($client));
@@ -166,7 +171,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
                 if ($ready()) {
                     return;
                 }
-                $this->awaitPeerOutput($client, $harness);
+                $this->awaitPeerOutput($client, $harness, $budget);
             }
         };
         try {
@@ -610,6 +615,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $state->handle = $client->attach('42');
             $client->beginObservingChildRun('child-42');
             $childEvents = [];
+            $budget = new TimeoutCancellation(3);
             while (true) {
                 foreach ($client->events('child-42') as $event) {
                     $this->assertSame('child-42', $event->runId);
@@ -619,7 +625,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
                 if ([] !== $childEvents) {
                     break;
                 }
-                $this->awaitPeerOutput($client, $harness);
+                $this->awaitPeerOutput($client, $harness, $budget);
             }
             $this->assertCount(1, $childEvents);
             $this->assertSame(RuntimeEventTypeEnum::RunStarted->value, $childEvents[0]->type);
@@ -1092,6 +1098,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
 
     private function pumpUntil(JsonlProcessAgentSessionClient $client, TuiSessionState $state, VirtualTuiHarness $harness, RuntimeEventPoller $poller, callable $mount, callable $ready): void
     {
+        $budget = new TimeoutCancellation(3);
         while (true) {
             $state->lastPoll = 0;
             $changes = $poller->poll($state, $client, onBootstrapMounted: $mount);
@@ -1103,16 +1110,29 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             if ($ready()) {
                 return;
             }
-            $this->awaitPeerOutput($client, $harness);
+            $this->awaitPeerOutput($client, $harness, $budget);
         }
     }
 
-    /** Blocks until the owned peer has written more: nothing else changes what the next poll finds. */
-    private function awaitPeerOutput(JsonlProcessAgentSessionClient $client, VirtualTuiHarness $harness): void
+    /**
+     * Blocks until the owned peer has written more: nothing else changes what the next poll finds.
+     *
+     * @param TimeoutCancellation $budget of the whole wait, so that a peer that keeps writing cannot extend it
+     */
+    private function awaitPeerOutput(JsonlProcessAgentSessionClient $client, VirtualTuiHarness $harness, TimeoutCancellation $budget): void
     {
-        $read = [(new \ReflectionProperty($client, 'pipes'))->getValue($client)[1]];
-        $write = $except = null;
-        $this->assertSame(1, stream_select($read, $write, $except, 3), 'The owned peer wrote nothing more: '.$harness->plainScreenText());
+        $written = new DeferredFuture();
+        $watcher = EventLoop::onReadable((new \ReflectionProperty($client, 'pipes'))->getValue($client)[1], static function (string $watcher) use ($written): void {
+            EventLoop::cancel($watcher);
+            $written->complete();
+        });
+        try {
+            $written->getFuture()->await($budget);
+        } catch (CancelledException $exception) {
+            $this->fail('The owned peer did not get there in time: '.$exception->getMessage().' '.$harness->plainScreenText());
+        } finally {
+            EventLoop::cancel($watcher);
+        }
     }
 
     private function peerRunning(JsonlProcessAgentSessionClient $client): bool
@@ -1126,14 +1146,13 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     {
         if ($this->peerRunning($client)) {
             $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
-            // The peer writes no errors, so its stderr becomes readable when it ends.
-            $stderr = (new \ReflectionProperty($client, 'pipes'))->getValue($client)[2];
-            $read = [$stderr];
-            $write = $except = null;
-            $this->assertSame(1, stream_select($read, $write, $except, 3), 'Controlled exit/EOF must stop the owned peer without a signal.');
-            $this->assertSame('', stream_get_contents($stderr));
+            // Safety cap only: the alarm interrupts the wait for a peer that does not end.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(3);
             // WNOWAIT leaves reaping the peer to the client.
             pcntl_waitid(\P_PID, proc_get_status($process)['pid'], $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
         }
         $this->assertFalse($this->peerRunning($client), 'Controlled exit/EOF must stop the owned peer without a signal.');
     }

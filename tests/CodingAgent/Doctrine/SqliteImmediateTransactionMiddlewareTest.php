@@ -97,26 +97,31 @@ final class SqliteImmediateTransactionMiddlewareTest extends IsolatedKernelTestC
      */
     private function runKernelWorkerProcess(array $args): array
     {
+        // A file, so that no amount of output can block the worker.
+        $errors = tmpfile();
+        $this->assertIsResource($errors);
         $proc = proc_open(
-            array_merge([\PHP_BINARY, $this->workerScript], $args),
-            // One output pipe: reading it to its end cannot block on the other.
-            [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']],
+            [\PHP_BINARY, $this->workerScript, ...$args],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => $errors],
             $pipes,
             ProjectDir::get(),
             $this->kernelWorkerEnv(),
         );
         $this->assertIsResource($proc, 'kernel worker must start');
-        fclose($pipes[0]);
-        $read = [$pipes[2]];
-        $write = $except = null;
-        // Safety cap only: the worker is silent unless it fails, so this waits for its end.
-        if (1 !== stream_select($read, $write, $except, 60)) {
+        // Safety cap only: the alarm interrupts the wait for a worker that does not end.
+        pcntl_signal(\SIGALRM, static fn (): null => null, false);
+        pcntl_alarm(10);
+        $status = proc_get_status($proc);
+        $ended = !$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+        pcntl_alarm(0);
+        pcntl_signal(\SIGALRM, \SIG_DFL);
+        if (!$ended) {
             proc_terminate($proc, \SIGKILL);
         }
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[2]);
+        $exit = proc_close($proc);
+        rewind($errors);
 
-        return ['exit' => proc_close($proc), 'stderr' => $stderr];
+        return ['exit' => $exit, 'stderr' => ($ended ? '' : 'Killed after 10 seconds. ').stream_get_contents($errors)];
     }
 
     /**

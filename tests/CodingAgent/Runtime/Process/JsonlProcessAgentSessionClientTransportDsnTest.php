@@ -201,11 +201,11 @@ PHP);
 
             // The fixture exits after acknowledging start. Wait for actual death,
             // then exercise transparent recovery through the public event poll.
-            $this->awaitControllerExit($first);
+            $left = $this->awaitControllerExit($first, 2);
             unlink($firstDump.'.command');
             iterator_to_array($first->events($one->runId));
             // The replacement writes its command dump before it exits.
-            $this->awaitControllerExit($first);
+            $this->awaitControllerExit($first, $left);
             $this->assertFileExists($firstDump.'.command');
             $resume = json_decode((string) file_get_contents($firstDump.'.command'), true, 512, \JSON_THROW_ON_ERROR);
             $this->assertSame('resume', $resume['type']);
@@ -332,21 +332,28 @@ PHP);
         );
     }
 
-    /** Blocks until the controller of the client has exited, and leaves reaping it to the client. */
-    private function awaitControllerExit(JsonlProcessAgentSessionClient $client): void
+    /**
+     * Blocks until the controller of the client has exited, and leaves reaping it to the client.
+     *
+     * @return int the seconds left of the cap, for the next wait on the same budget
+     */
+    private function awaitControllerExit(JsonlProcessAgentSessionClient $client, int $capSeconds): int
     {
         $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
         $this->assertIsResource($process);
         $status = proc_get_status($process);
-        if ($status['running']) {
-            // The controller writes no errors, so its stderr becomes readable when it ends.
-            $stderr = (new \ReflectionProperty($client, 'pipes'))->getValue($client)[2];
-            $read = [$stderr];
-            $write = $except = null;
-            $this->assertSame(1, stream_select($read, $write, $except, 2), 'The controller is still running');
-            $this->assertSame('', stream_get_contents($stderr));
-            $this->assertTrue(pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT));
+        if (!$status['running']) {
+            return $capSeconds;
         }
+        // Safety cap only: the alarm interrupts the wait for a controller that does not end.
+        pcntl_signal(\SIGALRM, static fn (): null => null, false);
+        pcntl_alarm($capSeconds);
+        $ended = pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+        $left = pcntl_alarm(0);
+        pcntl_signal(\SIGALRM, \SIG_DFL);
+        $this->assertTrue($ended, 'The controller is still running');
+
+        return max(1, $left);
     }
 
     /**

@@ -33,8 +33,15 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             if (\is_resource($child['stdin'])) {
                 fclose($child['stdin']);
             }
-            // The end of its input ends the child; this waits for it.
-            @proc_close($child['process']);
+            // The end of its input ends the child. Safety cap only: the alarm interrupts the wait for one that stays.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(1);
+            $status = proc_get_status($child['process']);
+            $ended = !$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            $this->assertTrue($ended, 'A child outlived the end of its input');
+            proc_close($child['process']);
         }
         $this->children = [];
 
@@ -254,7 +261,7 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             ['php', '-r', 'echo getmypid(), "\n"; fread(STDIN, 1);'],
             [
                 0 => ['pipe', 'r'],
-                1 => ['pipe', 'w'],
+                1 => ['socket'], // A pipe has no read timeout.
                 2 => ['pipe', 'w'],
             ],
             $pipes,
@@ -265,9 +272,7 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
         $this->assertIsResource($pipes[0]);
         $this->children[] = ['process' => $process, 'stdin' => $pipes[0]];
         // Written once PHP runs, so the environment read below is the child's own.
-        $read = [$pipes[1]];
-        $write = $except = null;
-        $this->assertSame(1, stream_select($read, $write, $except, 2), 'child did not start');
+        stream_set_timeout($pipes[1], 2);
         $reported = trim((string) fgets($pipes[1]));
         fclose($pipes[1]);
         fclose($pipes[2]);

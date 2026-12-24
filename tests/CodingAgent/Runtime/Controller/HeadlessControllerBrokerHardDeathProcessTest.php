@@ -102,8 +102,8 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
         // death via supervise() and fail closed with protocol.error.
         $this->assertTrue(@posix_kill($brokerPid, \SIGKILL));
 
-        // Safety cap around SUPERVISE_INTERVAL (5s) plus shutdown; not synchronization.
-        $terminalEvents = $this->indexByType($this->collectEventsUntil('protocol.error', 12.0));
+        // Safety cap around SUPERVISE_INTERVAL (5s) plus shutdown, up to the exit of the controller; not synchronization.
+        $terminalEvents = $this->indexByType($this->collectEventsUntil(null, 10.0));
         $this->assertArrayHasKey('protocol.error', $terminalEvents);
         $this->assertArrayNotHasKey('session.ready', $terminalEvents, 'Fatal shutdown must not complete an attachment.');
         $error = $terminalEvents['protocol.error'][0];
@@ -115,7 +115,6 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
             (string) ($error['payload']['error'] ?? ''),
         );
 
-        $this->collectEventsUntil(null, 7.0);
         $this->assertFalse($this->isControllerPidAlive($controllerPid), 'controller must stop after broker death');
         $this->assertFalse($this->isControllerPidAlive($brokerPid), 'killed broker must stay dead');
         foreach ($driverTree as $driver) {

@@ -584,7 +584,7 @@ class McpConnectionManagerTest extends TestCase
             [
                 0 => ['pipe', 'r'],
                 1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
+                2 => ['socket'],
             ],
             $pipes,
             null,
@@ -737,7 +737,7 @@ class McpConnectionManagerTest extends TestCase
             [
                 0 => ['pipe', 'r'],
                 1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
+                2 => ['socket'],
             ],
             $pipes,
             null,
@@ -1031,14 +1031,12 @@ class McpConnectionManagerTest extends TestCase
     /**
      * PHP's built-in server names its address on stderr once it listens, or the reason why it cannot.
      *
-     * @param resource $stderr
+     * @param resource $stderr a socket, because a pipe has no read timeout
      */
     private function awaitListening($stderr): void
     {
-        $read = [$stderr];
-        $write = $except = null;
-        $this->assertSame(1, stream_select($read, $write, $except, 5), 'Stateful HTTP fixture reported nothing within 5s');
-        $this->assertStringContainsString('Development Server (http://', (string) fgets($stderr));
+        stream_set_timeout($stderr, 5);
+        $this->assertStringContainsString('Development Server (http://', (string) fgets($stderr), 'Stateful HTTP fixture did not listen within 5s');
     }
 
     private function findAvailablePort(): ?int
