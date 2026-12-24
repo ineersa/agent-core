@@ -70,6 +70,7 @@ use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 
 /**
@@ -276,7 +277,14 @@ final class HatfieldAcpAgent extends Agent
         $sessionId = $request->sessionId;
         $this->closeSession(new CloseSessionRequest($sessionId));
         // The store takes "007" for "7", whose owner locks another name: only the id as it was issued is one here.
-        if ($sessionId !== (string) (int) $sessionId || !$this->sessionStore->isResumable($sessionId)) {
+        if ($sessionId !== (string) (int) $sessionId) {
+            return new DeleteSessionResponse();
+        }
+        $directory = $this->sessionStore->resolveSessionsBasePath().'/'.$sessionId;
+        // The row goes before the files: when those could not be removed, the request that is sent again removes them
+        // rather than answer that nothing is left.
+        $leftFiles = !$this->sessionStore->exists($sessionId) && is_dir($directory);
+        if (!$leftFiles && !$this->sessionStore->isResumable($sessionId)) {
             return new DeleteSessionResponse();
         }
 
@@ -285,10 +293,10 @@ final class HatfieldAcpAgent extends Agent
             // the session while it is deleted.
             $owner = $this->sessionOwnerLockFactory->createLock(ControllerSessionOwnerLockStore::resource($this->appConfig->cwd, $sessionId), ttl: null);
             if (!$owner->acquire()) {
-                throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is open in another process and was not deleted. Close it there first.', $sessionId)));
+                throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is in use by another process and was not deleted.', $sessionId)));
             }
             try {
-                $this->sessionStore->deleteSession($sessionId, allowMissing: true);
+                $leftFiles ? (new Filesystem())->remove($directory) : $this->sessionStore->deleteSession($sessionId, allowMissing: true);
             } finally {
                 $owner->release();
             }

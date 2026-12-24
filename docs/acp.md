@@ -168,6 +168,8 @@ what belongs to it, such as the runs of its subagents. Extensions are told the s
   and stays as it is.
 - Only sessions of the agent's project are found. Session ids are numbers that each project counts for
   itself, so send the request to an agent that runs in the project the session belongs to.
+- When files of the session cannot be removed, the request is answered with an error that says why.
+  Send it again once the cause is gone: it removes what is left.
 - A session that is unknown or already deleted gets the same empty answer. A later `session/load`
   answers that there is no such session.
 - With `--temporary` the capability is not advertised and the request is answered as unsupported:

@@ -558,7 +558,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
         $refusal = $this->refused(static fn () => $agent->deleteSession(new DeleteSessionRequest($owned)));
         $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
-        $this->assertStringContainsString('is open in another process', $refusal->error->message);
+        $this->assertStringContainsString('is in use by another process', $refusal->error->message);
         // Another spelling of the id names no session, and so no way around the owner; the others hold no lock.
         foreach (['0'.$owned, $draft, $temporary] as $sessionId) {
             $this->assertEquals(new DeleteSessionResponse(), $agent->deleteSession(new DeleteSessionRequest($sessionId)));
@@ -571,6 +571,34 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $owner->release();
         $agent->deleteSession(new DeleteSessionRequest($owned));
         $this->assertFalse($store->exists($owned));
+    }
+
+    public function testADeletionThatLeftFilesIsFinishedByTheNextRequest(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $directory = $store->resolveSessionsBasePath().'/'.$sessionId;
+        $agent = $this->agentOverRuntimes([]);
+        mkdir($directory.'/blocked');
+        file_put_contents($directory.'/blocked/file', 'fixture');
+        chmod($directory.'/blocked', 0o500);
+        try {
+            // Asked again while the cause is there, it fails again.
+            foreach ([1, 2] as $request) {
+                $refusal = $this->refused(static fn () => $agent->deleteSession(new DeleteSessionRequest($sessionId)));
+                $this->assertSame(ErrorCode::InternalError, $refusal->error->code);
+                $this->assertDirectoryExists($directory);
+            }
+        } finally {
+            chmod($directory.'/blocked', 0o700);
+        }
+
+        $agent->deleteSession(new DeleteSessionRequest($sessionId));
+
+        $this->assertDirectoryDoesNotExist($directory);
     }
 
     public function testASessionWhoseCloseFailsIsNotDeleted(): void
