@@ -3,7 +3,7 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.5.2 (2026-12-23)
 
 ### Added
 
@@ -22,6 +22,10 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- The first model request in a new or resumed session waits for MCP discovery on
+  both the direct and CLI tool surfaces, including servers supplied by ACP clients.
+  If the [startup limit](docs/mcp.md#find-mcp-tools) expires, the session continues
+  with the tools discovered so far.
 - Leaving a session right after it started or was loaded no longer takes 5 seconds: a
   worker that was told to stop while it was starting missed the signal.
 - Failures say why. Log entries that named only an exception class now contain its
