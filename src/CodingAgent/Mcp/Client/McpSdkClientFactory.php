@@ -81,7 +81,8 @@ final class McpSdkClientFactory
         return new HttpTransport(
             endpoint: $server->url ?? throw new \RuntimeException('HTTP transport requires a URL.'),
             headers: $server->headers,
-            httpClient: new Psr18Client(new CurlHttpClient()),
+            // A server may send nothing while a tool runs: the idle timeout, 60 seconds by default, must not undercut its limit.
+            httpClient: new Psr18Client(new CurlHttpClient(['timeout' => max((float) \ini_get('default_socket_timeout'), $server->timeoutMs / 1000)])),
             auth: $this->authenticatorFactory->create($server, $oauthHttp, $handler, $diagnostic),
         );
     }

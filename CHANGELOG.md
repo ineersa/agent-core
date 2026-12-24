@@ -21,6 +21,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- A `timeoutMs` above 60 seconds now holds for an HTTP MCP server that sends nothing
+  while a tool runs. Such a call failed after 60 seconds.
 - MCP servers now receive the running Hatfield version instead of a fixed `0.1.0`.
 - `/om-view` now shows the reason when observational memory is unavailable, such as the HTTP status, connection error, or a child-run or worktree restriction.
 - Blank or non-string entries in `tui.theme_paths` now stop startup with an error naming the setting instead of being skipped silently.
