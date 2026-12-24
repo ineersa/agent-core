@@ -20,6 +20,7 @@ use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCallUpdate;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UsageUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
@@ -114,7 +115,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 // The turn streams: the call is announced, runs, completes with what it read, and the answer follows.
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
-                $updates = $client->updatesFor($sessionId);
+                $updates = self::withoutContextUse($client->updatesFor($sessionId));
 
                 $call = $updates[0];
                 self::assertInstanceOf(ToolCall::class, $call);
@@ -136,7 +137,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $client->forgetUpdates();
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::ECHO_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
-                $updates = $client->updatesFor($sessionId);
+                $updates = self::withoutContextUse($client->updatesFor($sessionId));
                 $call = self::lastToolUpdate($updates);
                 self::assertSame('call_client_echo', $call->toolCallId);
                 self::assertSame(ToolCallStatus::Completed, $call->status);
@@ -147,7 +148,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $client->forgetUpdates();
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
-                $updates = $client->updatesFor($sessionId);
+                $updates = self::withoutContextUse($client->updatesFor($sessionId));
                 self::assertInstanceOf(ToolCall::class, $updates[0]);
                 self::assertSame('call_acp_read', $updates[0]->toolCallId);
                 self::ranToCompletion(self::toolUpdates($updates));
@@ -175,7 +176,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                     $connection->cancel(new CancelNotification($sessionId));
 
                     self::assertSame('cancelled', self::stopReason($turn->await()));
-                    $updates = $client->updatesFor($sessionId);
+                    $updates = self::withoutContextUse($client->updatesFor($sessionId));
                     $call = $updates[0];
                     self::assertInstanceOf(ToolCall::class, $call);
                     self::assertSame('bash', $call->title);
@@ -224,7 +225,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT_AGAIN)]))->await();
 
                 self::assertSame('end_turn', self::stopReason($response));
-                $live = \array_slice($client->updatesFor($sessionId), \count($replayed));
+                $live = self::withoutContextUse(\array_slice($client->updatesFor($sessionId), \count($replayed)));
                 $call = $live[0];
                 self::assertInstanceOf(ToolCall::class, $call);
                 self::assertSame('call_acp_read_again', $call->toolCallId);
@@ -272,6 +273,8 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $load();
                 $conversation = $client->updatesFor($sessionId);
                 self::assertInstanceOf(UserMessageChunk::class, $conversation[0]);
+                // The context use of the last answer ends the replay, before the load is answered.
+                self::assertEquals(new UsageUpdate(48, 32768), array_pop($conversation));
                 self::assertSame(['The note says: hello from notes.'], self::agentMessages($conversation));
 
                 // During a turn: what is stored, with the call that runs in progress, and the turn goes on.
@@ -287,7 +290,7 @@ final class AcpCommandTest extends AcpProcessTestCase
                         && 'call_acp_wait' === $update->toolCallId && null !== $update->title);
                     $client->forgetUpdates();
                     $load();
-                    $replayed = $client->updatesFor($sessionId);
+                    $replayed = self::withoutContextUse($client->updatesFor($sessionId));
                     self::assertEquals($conversation, \array_slice($replayed, 0, \count($conversation)));
                     $call = $replayed[\count($replayed) - 1];
                     self::assertInstanceOf(ToolCall::class, $call);
@@ -353,7 +356,7 @@ final class AcpCommandTest extends AcpProcessTestCase
 
                 $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
                 self::assertSame('end_turn', self::stopReason($response));
-                $updates = $client->updatesFor($sessionId);
+                $updates = self::withoutContextUse($client->updatesFor($sessionId));
                 $call = $updates[0];
                 self::assertInstanceOf(ToolCall::class, $call);
                 self::assertSame('call_acp_read', $call->toolCallId);

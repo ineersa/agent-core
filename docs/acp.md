@@ -151,7 +151,7 @@ the numbers of the terminal's footer. No `cost` is sent.
 ```
 
 - **During a turn:** after each model answer, so several times in a turn with tool calls, and before
-  `session/prompt` is answered.
+  `session/prompt` is answered. It may come before the first update of a tool call of that answer.
 - **On `session/load`:** once, as the last update of the replay, before the load is answered.
 - **Not sent** when the provider reports no token count or the model has no `context_window`. A client keeps
   the last value it got.
