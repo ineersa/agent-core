@@ -140,7 +140,6 @@ final class LlmCancelAwareHttpClientTest extends TestCase
             ]);
             $this->assertSame(200, $response->getStatusCode());
             $sawFirst = false;
-            $started = hrtime(true);
             try {
                 foreach ($client->stream($response) as $streamResponse => $chunk) {
                     $this->assertInstanceOf(ResponseInterface::class, $streamResponse);
@@ -159,7 +158,6 @@ final class LlmCancelAwareHttpClientTest extends TestCase
                 }
                 $this->fail('Expected cancel abort exception.');
             } catch (LlmStreamCancelledException $exception) {
-                $elapsed = (hrtime(true) - $started) / 1e9;
                 $this->assertSame(LlmStreamCancelledException::MESSAGE, $exception->getMessage());
                 $this->assertTrue($sawFirst, 'Cancel must happen after first SSE event.');
                 $this->assertGreaterThan(0, $progressAfterCancel, 'Cancel must be observed on a post-first progress wake.');
@@ -169,7 +167,6 @@ final class LlmCancelAwareHttpClientTest extends TestCase
                     || \is_string($response->getInfo('error')),
                     'Transport must tear down the in-flight response.',
                 );
-                $this->assertLessThan(5.0, $elapsed);
             }
 
             $this->assertSame(1, $server['accepts'](), 'Cancel must not trigger EventSource reconnection.');

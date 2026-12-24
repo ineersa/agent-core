@@ -96,18 +96,23 @@ class McpConnectionManagerTest extends TestCase
 
     protected function tearDown(): void
     {
-        // Disconnect all clients to clean up any lingering processes
+        $firstError = null;
+
         try {
-            $this->manager->disconnectAll('test-run');
-            $this->manager->disconnectAll('test-run-fail');
-            $this->manager->disconnectAll('test-run-empty');
-            $this->manager->disconnectAll('test-run-http');
-            $this->manager->disconnectAll('test-run-http-session');
-        } catch (\Throwable) {
-            // Best-effort cleanup
+            foreach (['test-run', 'test-run-fail', 'test-run-empty', 'test-run-http', 'test-run-http-session'] as $runId) {
+                try {
+                    $this->manager->disconnectAll($runId);
+                } catch (\Throwable $e) {
+                    $firstError ??= $e;
+                }
+            }
+        } finally {
+            TestDirectoryIsolation::removeDirectory($this->projectDir);
         }
 
-        TestDirectoryIsolation::removeDirectory($this->projectDir);
+        if (null !== $firstError) {
+            throw $firstError;
+        }
     }
 
     public function testDiscoverStdioServerReturnsConnectedWithTools(): void
