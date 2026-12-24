@@ -1290,7 +1290,14 @@ final class AcpSession
      */
     private function pushContextUsage(int $latestInputTokens): void
     {
-        $window = $latestInputTokens > 0 ? $this->modelResolver->getCurrentContextWindow($this->sessionId) : 0;
+        try {
+            $window = $latestInputTokens > 0 ? $this->modelResolver->getCurrentContextWindow($this->sessionId) : 0;
+        } catch (\Throwable $e) {
+            // The database is read here, and a turn or a load must not fail over what only informs the client.
+            $this->logger->warning('acp.session.context_window_unreadable', $this->logContext('acp.session.context_window_unreadable', ['exception' => $e]));
+
+            return;
+        }
         if ($window > 0) {
             $this->push(new UsageUpdate($latestInputTokens, $window));
         }

@@ -8,6 +8,7 @@ use Amp\CancelledException;
 use Amp\DeferredCancellation;
 use Amp\NullCancellation;
 use Amp\TimeoutCancellation;
+use Doctrine\DBAL\Connection;
 use Ineersa\AcpSdk\Agent\Agent;
 use Ineersa\AcpSdk\Agent\AgentConnection;
 use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
@@ -2337,6 +2338,29 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             ['One.', ['sessionUpdate' => 'usage_update', 'used' => 1200, 'size' => 8192], 'Two.', 'Three.', 'Four.', ['sessionUpdate' => 'usage_update', 'used' => 1500, 'size' => 8192]],
             array_map(static fn (array $params): string|array => $params['update']['content']['text'] ?? $params['update'], $this->transport->sessionUpdates()),
         );
+    }
+
+    public function testAContextWindowThatCannotBeReadCostsTheTurnNothingButTheUpdate(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $turn = async(fn (): StopReason => $this->prompt($session, 'Thank it'));
+        $this->endRead();
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Thank it']);
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-1', 'text' => 'One.', 'usage' => ['input_tokens' => 1200]]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+
+        $database = self::getContainer()->get(Connection::class);
+        $database->executeStatement('ALTER TABLE hatfield_session RENAME TO hatfield_session_away');
+        try {
+            $this->assertSame(StopReason::EndTurn, await([$turn], new TimeoutCancellation(4))[0]);
+        } finally {
+            $database->executeStatement('ALTER TABLE hatfield_session_away RENAME TO hatfield_session');
+        }
+
+        $this->assertFalse($session->isFailed());
+        $this->assertSame(['agent_message_chunk'], array_map(static fn (array $params): string => $params['update']['sessionUpdate'], $this->transport->sessionUpdates()));
+        $this->assertContains('acp.session.context_window_unreadable', array_column(array_column($this->logger->records, 'context'), 'event_type'));
     }
 
     /** The numbers of the last answer end the replay, whether the session attaches or is open already. */
