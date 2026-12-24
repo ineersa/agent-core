@@ -56,6 +56,12 @@ if (null === $dumpFile) {
 fwrite(STDOUT, json_encode(['type' => 'runtime.ready', 'runId' => '', 'seq' => 0, 'payload' => ['version' => '1.0']]) . "\n");
 fflush(STDOUT);
 
+$writeDump = static function (string $path, array $data): void {
+    $tmp = $path.'.tmp.'.getmypid();
+    file_put_contents($tmp, json_encode($data));
+    rename($tmp, $path);
+};
+
 $commands = [];
 while (($line = fgets(STDIN)) !== false) {
     $line = trim($line);
@@ -72,11 +78,11 @@ while (($line = fgets(STDIN)) !== false) {
         fflush(STDOUT);
     }
     if ('shell_command' === ($cmd['type'] ?? '')) {
-        file_put_contents($dumpFile, json_encode($commands));
+        $writeDump($dumpFile, $commands);
         exit(0);
     }
 }
-file_put_contents($dumpFile, json_encode($commands));
+$writeDump($dumpFile, $commands);
 exit(0);
 PHP);
         chmod($this->fakeScript, 0o755);

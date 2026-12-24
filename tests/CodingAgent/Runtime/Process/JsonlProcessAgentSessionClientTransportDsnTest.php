@@ -71,12 +71,17 @@ foreach ($keys as $key) {
     $value = getenv($key);
     $out[$key] = false === $value ? '' : $value;
 }
-file_put_contents($dumpFile, json_encode($out));
+$writeDump = static function (string $path, mixed $data): void {
+    $tmp = $path.'.tmp.'.getmypid();
+    file_put_contents($tmp, json_encode($data));
+    rename($tmp, $path);
+};
+$writeDump($dumpFile, $out);
 fwrite(STDOUT, json_encode(['type' => 'runtime.ready', 'runId' => '', 'seq' => 0, 'payload' => ['version' => '1.0']]) . "\n");
 fflush(STDOUT);
 $line = fgets(STDIN);
 $command = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
-file_put_contents($dumpFile.'.command', json_encode($command));
+$writeDump($dumpFile.'.command', $command);
 fwrite(STDOUT, json_encode(['type' => 'run.started', 'runId' => $command['runId'], 'seq' => 1, 'payload' => ['status' => 'running']]) . "\n");
 exit(0);
 PHP);

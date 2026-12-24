@@ -521,14 +521,12 @@ final class SubmitListenerDispatchRuntimeTest extends IsolatedKernelTestCase
             ->method('start')
             ->willThrowException(new \RuntimeException('Boom'));
 
-        $this->dispatchSubmit('/review error');
+        $screen = $this->dispatchSubmit('/review error');
 
-        // The SubmitListener sets activity to Failed and adds an error
-        // transcript block on runtime exceptions. The working message
-        // is also cleared but there is no public ChatScreen API to query
-        // it directly — the visual outcome is covered by the combination
-        // of Failed state (this test) + error block (dispatchRuntimeErrorAddsErrorBlock).
+        // The SubmitListener sets activity to Failed, adds an error
+        // transcript block, and clears the working message on runtime exceptions.
         $this->assertSame(RunActivityStateEnum::Failed, $this->state->activity);
+        $this->assertSame('', $screen->workingMessage());
     }
 
     // ── Draft session promotion for DispatchRuntime ─────────────
