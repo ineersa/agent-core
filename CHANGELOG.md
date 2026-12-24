@@ -3,6 +3,12 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- A shell command (`!command`) sent to a failed run whose last tool call has no result is now refused with a hint to run `/repair`, like a message, instead of running and leaving the session beyond repair.
+
 ## 0.5.5 (2026-12-23)
 
 ### Added

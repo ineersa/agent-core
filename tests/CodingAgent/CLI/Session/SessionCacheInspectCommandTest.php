@@ -184,6 +184,8 @@ final class SessionCacheInspectCommandTest extends IsolatedKernelTestCase
         $display = $tester->getDisplay();
 
         $this->assertSame(Command::SUCCESS, $exit);
+        $this->assertStringContainsString('cache_read = cache_read_tokens; cache_write = cache_creation_tokens;', $display);
+        $this->assertStringNotContainsString('cached_tokens', $display);
         $this->assertStringContainsString('Per-family summary (not combined)', $display);
         $this->assertStringContainsString('openai-codex', $display);
         $this->assertStringContainsString('http', $display);

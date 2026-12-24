@@ -34,8 +34,10 @@ use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
+use Ineersa\AgentCore\Domain\Message\ExecuteShellToolCall;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Message\ToolCallResult;
 use Ineersa\AgentCore\Domain\Run\RunState;
@@ -51,6 +53,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchRegistration;
 use Ineersa\AgentCore\Tests\Support\TestTransitionFinalizerFactory;
+use Ineersa\CodingAgent\Application\Pipeline\ApplyShellCommandHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
@@ -374,6 +377,111 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $this->assertSame('Again.', $advanced->nextState->messages[4]->content[0]['text']);
         (new AgentMessageToolCallSequenceValidator())->validate($advanced->nextState->messages);
         $this->assertTrue(array_any($advanced->effects, static fn (object $effect): bool => $effect instanceof ExecuteLlmStep));
+    }
+
+    public function testShellCommandRefusedBeforeRepairAndRunsAfterRepair(): void
+    {
+        $runId = 'failed-unfinished-tool-shell';
+        $turnNo = 3;
+        $stepId = 'step-unfinished';
+        $toolCallId = 'call-unfinished';
+        $factory = new EventFactory();
+        $initialUser = new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]);
+        $persistedEvents = $factory->eventsFromSpecs($runId, $turnNo, 1, [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['payload' => ['messages' => [$initialUser->toArray()], 'metadata' => ['model' => 'test/model']]]],
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => $turnNo, 'step_id' => $stepId]],
+            ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => [
+                'step_id' => $stepId,
+                'assistant_message' => [
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [[
+                        'id' => $toolCallId,
+                        'name' => 'read',
+                        'arguments' => ['path' => 'a'],
+                        'order_index' => 0,
+                    ]],
+                ],
+            ]],
+            ['type' => RunEventTypeEnum::ToolExecutionStart->value, 'payload' => [
+                'tool_call_id' => $toolCallId,
+                'tool_name' => 'read',
+                'order_index' => 0,
+                'mode' => 'parallel',
+            ]],
+            ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => [
+                'reason' => 'failed',
+                'error' => 'Database is locked.',
+                'message_type' => AdvanceRun::class,
+            ]],
+        ]);
+        $this->persistRunEvents($runId, $persistedEvents);
+
+        $liveState = new RunState(
+            runId: $runId,
+            status: RunStatus::Failed,
+            turnNo: $turnNo,
+            lastSeq: 5,
+            messages: $this->replayMessages($runId),
+            model: 'test/model',
+        );
+        $runStore = new TestActiveRunContext();
+        $runStore->loadRecovered($liveState);
+
+        $eventStore = $this->createEventStore();
+        $shellHandler = new ApplyShellCommandHandler(
+            new EventFactory(),
+            $eventStore,
+            AttributeSerializerValidatorTestFactory::create()[0],
+            new class($eventStore) implements RunHistorySourceProviderInterface {
+                public function __construct(private SessionRunEventStore $store)
+                {
+                }
+
+                public function historySource(string $runId): RunHistorySourceDTO
+                {
+                    return $this->store->historySource($runId);
+                }
+            },
+        );
+
+        $shellCommand = new ApplyShellCommand($runId, $turnNo, 'shell-step-1', 1, 'shell-before-repair', '!ls');
+        $refused = $shellHandler->handle($shellCommand, $liveState);
+
+        $this->assertNotNull($refused->nextState);
+        $this->assertSame(RunStatus::Failed, $refused->nextState->status);
+        $this->assertEquals($liveState->messages, $refused->nextState->messages);
+        $this->assertSame([], $refused->effects);
+        $this->assertSame([], $refused->nextState->pendingShellToolCalls);
+        $this->assertCount(1, $refused->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $refused->events[0]->type);
+        $this->assertSame('shell_command', $refused->events[0]->payload['kind'] ?? null);
+        $this->assertSame('!ls', $refused->events[0]->payload['text'] ?? null);
+        $this->assertSame('shell-before-repair', $refused->events[0]->payload['idempotency_key'] ?? null);
+        $this->assertStringContainsString('/repair', (string) ($refused->events[0]->payload['reason'] ?? ''));
+
+        $persistedEvents = [...$persistedEvents, ...$refused->events];
+        $this->persistRunEvents($runId, $persistedEvents);
+        $liveState = $refused->nextState;
+        $runStore->loadRecovered($liveState);
+
+        // Real /repair closes the missing tool result.
+        $service = $this->createService($runStore);
+        $repaired = $service->repair($runId, true, Uuid::v4()->toRfc4122());
+        $this->assertTrue($repaired->staleCancellationRepaired);
+        $repairedState = $runStore->requireLoaded($runId);
+        $this->assertSame(RunStatus::Failed, $repairedState->status);
+        $this->assertSame(['user', 'assistant', 'tool'], array_map(static fn (AgentMessage $m): string => $m->role, $repairedState->messages));
+
+        // Sending the same command again (even with the same idempotency key) runs after /repair.
+        $accepted = $shellHandler->handle($shellCommand, $repairedState);
+        $this->assertNotNull($accepted->nextState);
+        $this->assertSame(RunStatus::Running, $accepted->nextState->status);
+        $this->assertCount(1, $accepted->effects);
+        $this->assertInstanceOf(ExecuteShellToolCall::class, $accepted->effects[0]);
+        $this->assertSame('ls', $accepted->effects[0]->commandText);
+        $this->assertSame(RunEventTypeEnum::AgentCommandApplied->value, $accepted->events[0]->type);
+        $this->assertSame('!ls', $accepted->events[0]->payload['text'] ?? null);
     }
 
     public function testCurrentLlmRepairPreservesInvocationIdentityOnNormalBus(): void
@@ -1098,6 +1206,23 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         }
 
         $this->persistRunEvents($runId, $factory->eventsFromSpecs($runId, 3, 1, $specs));
+    }
+
+    private function createEventStore(): SessionRunEventStore
+    {
+        $appConfig = new AppConfig(
+            tui: new TuiConfig(theme: 'default'),
+            logging: new LoggingConfig(),
+            cwd: $this->projectDir,
+        );
+        $hatfieldSessionStore = new HatfieldSessionStore(
+            appConfig: $appConfig,
+            entityManager: self::getContainer()->get(EntityManagerInterface::class),
+            dispatcher: new EventDispatcher(), lockFactory: new LockFactory(new FlockStore()));
+        $lockDir = $this->projectDir.'/.hatfield/locks';
+        TestDirectoryIsolation::ensureDirectory($lockDir);
+
+        return HistoryEventStoreFactory::create($hatfieldSessionStore, locks: new LockFactory(new FlockStore($lockDir)));
     }
 
     private function createService(?ActiveRunContextInterface $activeRunContext = null, ?TestLogger $logger = null, ?MessageBusInterface $dispatcherBus = null, ?ToolBatchStoreInterface $toolBatchStore = null, ?MessageBusInterface $commandBus = null): SessionRepairService

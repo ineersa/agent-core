@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Application\Pipeline;
 use Ineersa\AgentCore\Application\Pipeline\HandlerResult;
 use Ineersa\AgentCore\Application\Pipeline\RunMessageHandler;
 use Ineersa\AgentCore\Contract\EventStoreInterface;
+use Ineersa\AgentCore\Domain\Event\AgentCommandKindEnum;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -18,6 +19,7 @@ use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Run\ToolBatchIdentity;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 
@@ -37,6 +39,7 @@ final readonly class ApplyShellCommandHandler implements RunMessageHandler
         private EventStoreInterface $eventStore,
         private NormalizerInterface $normalizer,
         private RunHistorySourceProviderInterface $sources,
+        private AgentMessageToolCallSequenceValidator $toolCallSequenceValidator = new AgentMessageToolCallSequenceValidator(),
     ) {
     }
 
@@ -80,6 +83,27 @@ final readonly class ApplyShellCommandHandler implements RunMessageHandler
         $shellText = ltrim(substr($rawInput, 1));
         if ('' === $shellText) {
             throw new \InvalidArgumentException('Shell command must contain a non-empty command after "!".');
+        }
+
+        $refusal = $this->toolCallSequenceValidator->missingToolResultsRefusal($state);
+        if (null !== $refusal) {
+            $nextState = $state->with(['lastSeq' => $state->lastSeq + 1]);
+
+            return new HandlerResult(
+                nextState: $nextState,
+                events: [$this->eventFactory->event(
+                    runId: $state->runId,
+                    seq: $nextState->lastSeq,
+                    turnNo: $nextState->turnNo,
+                    type: RunEventTypeEnum::AgentCommandRejected->value,
+                    payload: [
+                        'kind' => AgentCommandKindEnum::ShellCommand->value,
+                        'reason' => $refusal,
+                        'idempotency_key' => $message->idempotencyKey(),
+                        'text' => $rawInput,
+                    ],
+                )],
+            );
         }
 
         // Ownership:
