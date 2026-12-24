@@ -3,6 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- A session opens again after its controller process was killed, instead of staying
+  locked by a leftover worker.
+
 ## 0.5.3 (2026-12-23)
 
 ### Upgrade notes
@@ -18,11 +25,6 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   and removes its conversation and files for good, as deleting it in `/resume` does. A
   session open in another process is refused. See
   [ACP agent](docs/acp.md#delete-a-session).
-
-### Fixed
-
-- A session opens again after its controller process was killed, instead of staying
-  locked by a leftover worker.
 
 ## 0.5.2 (2026-12-23)
 
