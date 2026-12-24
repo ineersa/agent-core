@@ -669,7 +669,7 @@ function allocate_phar_staging(?string $override): OwnedTemporaryDirectory
  * Precedence:
  *   1. HATFIELD_PHAR_BOX_BIN env var (explicit override).
  *   2. tools/phar/vendor/bin/box (isolated project-local toolchain).
- *   3. Global Box (from PATH or BOX_BIN env).
+ *   3. Global Box (from PATH).
  *
  * When the isolated toolchain at tools/phar/ exists but is not yet installed,
  * a lazy `composer install --no-dev` is triggered there so the binary becomes
@@ -721,12 +721,9 @@ function hatfield_phar_box_bin(): string
         }
     }
 
-    // 3. Global Box (PATH, or the legacy BOX_BIN env).
-    $globalBox = getenv('BOX_BIN');
-    if (false === $globalBox || '' === $globalBox) {
-        $whichBox = shell_exec('which box 2>/dev/null');
-        $globalBox = \is_string($whichBox) ? trim($whichBox) : '';
-    }
+    // 3. Global Box (from PATH).
+    $whichBox = shell_exec('which box 2>/dev/null');
+    $globalBox = \is_string($whichBox) ? trim($whichBox) : '';
     if ('' !== $globalBox && is_executable($globalBox)) {
         return $globalBox;
     }

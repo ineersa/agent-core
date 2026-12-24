@@ -133,7 +133,7 @@ final readonly class ContextBudgetReminderHookSubscriber implements EssentialAft
             return null;
         }
 
-        $tokens = $usage['input_tokens'] ?? $usage['prompt_tokens'] ?? null;
+        $tokens = $usage['input_tokens'] ?? null;
         if (\is_int($tokens) && $tokens > 0) {
             return $tokens;
         }

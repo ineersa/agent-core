@@ -134,13 +134,13 @@ final class DeferredChildRunEventProjector
                 $latestInputTokens = $turnInput;
                 if (null !== $cacheInputTokens) {
                     $cacheInputTokens += $turnInput;
-                    $turnCacheRead = $usage['cache_read_tokens'] ?? $usage['cached_tokens'] ?? null;
+                    $turnCacheRead = $usage['cache_read_tokens'] ?? null;
                     if (null !== $turnCacheRead) {
                         $cacheReadTokens = ($cacheReadTokens ?? 0) + $this->intVal($turnCacheRead);
                     }
                 }
                 $outputTokens += $this->intVal($usage['output_tokens'] ?? 0);
-                $reasoningTokens += $this->intVal($usage['thinking_tokens'] ?? $usage['reasoning_tokens'] ?? 0);
+                $reasoningTokens += $this->intVal($usage['thinking_tokens'] ?? 0);
                 $totalTokens += $this->intVal($usage['total_tokens'] ?? 0);
                 if (isset($usage['cost']) && is_numeric($usage['cost'])) {
                     $nextCost = ($cost ?? 0.0) + (float) $usage['cost'];

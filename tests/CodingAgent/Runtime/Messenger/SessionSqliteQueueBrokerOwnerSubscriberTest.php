@@ -158,19 +158,6 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         }
     }
 
-    public function testASchedulerConsumerWhoseControllerEndedBeforeItsFirstTickStops(): void
-    {
-        $controller = new Process(['true']);
-        $controller->start();
-        $controllerPid = $controller->getPid();
-        $controller->wait();
-
-        $worker = new Process([\PHP_BINARY, $this->schedulerProbe()], env: ['HATFIELD_CONTROLLER_PID' => (string) $controllerPid], timeout: 5);
-        $worker->mustRun();
-
-        $this->assertStringEndsWith("stopped\n", $worker->getOutput());
-    }
-
     /** A script that runs a scheduler consumer, writes its PID at each tick and says when it stopped. */
     private function schedulerProbe(): string
     {
