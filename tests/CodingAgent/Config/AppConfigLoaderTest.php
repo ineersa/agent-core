@@ -9,6 +9,7 @@ use Ineersa\CodingAgent\Config\SettingsLayerEnum;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
 use Ineersa\CodingAgent\Config\SettingsValueResolver;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\PropertyAccess\Exception\UnexpectedTypeException;
@@ -195,25 +196,34 @@ YAML
         $this->assertNotContains('/app/config/themes', $config['tui']['theme_paths']);
     }
 
-    public function testThemePathsSkipsNonStringEntriesAndResolvesValidOnes(): void
+    #[DataProvider('invalidThemePathsProvider')]
+    public function testThemePathsRejectsInvalidEntriesWithSettingName(string $yaml, string $expectedFragment): void
     {
         $cwd = $this->tmpDir.'/project';
         TestDirectoryIsolation::ensureDirectory($cwd.'/.hatfield');
 
-        // Legacy theme_paths behavior: a non-string entry is skipped, not
-        // fatal, while valid entries still resolve.
-        file_put_contents($cwd.'/.hatfield/settings.yaml', <<<'YAML'
-tui:
-    theme_paths:
-        - 'custom/themes'
-        - 42
-YAML
-        );
+        file_put_contents($cwd.'/.hatfield/settings.yaml', $yaml);
 
-        $resolution = $this->loader->load($this->defaultsPath, $cwd);
-        $config = $resolution->effective;
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($expectedFragment);
+        $this->loader->load($this->defaultsPath, $cwd);
+    }
 
-        $this->assertSame([$cwd.'/custom/themes'], $config['tui']['theme_paths']);
+    /** @return iterable<string, array{string, string}> */
+    public static function invalidThemePathsProvider(): iterable
+    {
+        yield 'non-string entry' => [
+            "tui:\n    theme_paths:\n        - 'custom/themes'\n        - 42\n",
+            'tui.theme_paths[1]',
+        ];
+        yield 'blank entry' => [
+            "tui:\n    theme_paths:\n        - '   '\n",
+            'tui.theme_paths[0]',
+        ];
+        yield 'associative mapping' => [
+            "tui:\n    theme_paths:\n        custom: 'custom/themes'\n",
+            'tui.theme_paths',
+        ];
     }
 
     public function testSessionsPathResolved(): void

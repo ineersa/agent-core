@@ -94,6 +94,11 @@ services:
     exclude:
       - '%kernel.project_dir%/src/CodingAgent/Extension/Builtin/Scheduling/'
 
+  Ineersa\CodingAgent\Build\ApplicationBuildIdentity:
+    factory: ['Ineersa\CodingAgent\Build\ApplicationBuildIdentity', 'resolve']
+    arguments:
+      $projectDir: '%kernel.project_dir%'
+
   Ineersa\CodingAgent\CLI\Extensions\ExtensionsSetupFlow:
     arguments:
       $builtIns:
