@@ -102,6 +102,42 @@ final class SubagentLiveChildViewPollerReplayTest extends TestCase
     }
 
     #[Test]
+    public function liveChildShowsFullReplyWhenCompactBufferDropsTrailingTextDelta(): void
+    {
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $poller = new SubagentLiveChildViewPoller($this->childLiveProjector(), new NullLogger(), SubagentProgressSerializerTestSupport::denormalizer());
+        $live = $this->liveState();
+        $harness = new VirtualTuiHarness();
+        $harness->screen()->setWorkingVisible(false);
+        $harness->screen()->setTranscriptBlocks($poller->replaySnapshot($live, new ChildRunTranscriptSnapshotDTO([], [], 0)));
+
+        $client = $this->createStub(AgentSessionClient::class);
+        $client->method('events')->willReturnCallback(static fn (): iterable => $buffer->drain(self::CHILD_RUN_ID));
+
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, self::CHILD_RUN_ID, 0, ['step_id' => 'step_1', 'block_id' => self::CHILD_RUN_ID.'_step_1_text', 'text' => '21:08']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, self::CHILD_RUN_ID, 0, ['step_id' => 'step_1', 'block_id' => self::CHILD_RUN_ID.'_step_1_text', 'text' => ':5']), observedRun: true);
+        $live->childLastPoll = 0.0;
+        $first = $poller->poll($live, $client);
+        $this->assertNotNull($first);
+        $harness->screen()->applyTranscriptChangeSet($first);
+        $this->assertStringContainsString('21:08:5', $harness->plainScreenText());
+
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, self::CHILD_RUN_ID, 0, ['step_id' => 'step_1', 'block_id' => self::CHILD_RUN_ID.'_step_1_text', 'text' => '1']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, self::CHILD_RUN_ID, 6, ['message_id' => 'step_1', 'text' => '21:08:51']), observedRun: true);
+        $live->childLastPoll = 0.0;
+        $second = $poller->poll($live, $client);
+        $this->assertNotNull($second);
+        $this->assertFalse($second->isFull());
+        $harness->screen()->applyTranscriptChangeSet($second);
+
+        $screen = $harness->plainScreenText();
+        $this->assertSame(1, substr_count($screen, '21:08:51'));
+        $this->assertCount(1, $live->childTranscript());
+        $this->assertSame('21:08:51', $live->childTranscript()[0]->text);
+        $this->assertFalse($live->childTranscript()[0]->streaming);
+    }
+
+    #[Test]
     public function replaySnapshotSetsChildLastSeqAndFiresUnresolvedHitlOnly(): void
     {
         $projector = new TranscriptProjector(new EventDispatcher(), new TranscriptProjectionState());

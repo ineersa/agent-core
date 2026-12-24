@@ -102,6 +102,8 @@ final class HatfieldAcpAgent extends Agent
 {
     /** What the override capability carries in its _meta: Hatfield's isolation guarantee, by version. */
     public const array ISOLATION_META = ['hatfield.isolation' => ['version' => 1]];
+    /** What a client sets in the _meta of an MCP server it gives: the timeoutMs of a configured one. */
+    private const string TIMEOUT_META = 'hatfield.timeoutMs';
     private const string AGENT_NAME = 'hatfield';
 
     private ?AgentConnection $connection = null;
@@ -603,6 +605,19 @@ final class HatfieldAcpAgent extends Agent
     }
 
     /**
+     * The limit of a call the client set in the _meta of its server, as the field of a configured one, which is
+     * validated with the others.
+     *
+     * @param array<string, mixed>|JsonNull|null $meta
+     *
+     * @return array{timeoutMs?: mixed}
+     */
+    private static function callTimeoutOf(array|JsonNull|null $meta): array
+    {
+        return \is_array($meta) && \array_key_exists(self::TIMEOUT_META, $meta) ? ['timeoutMs' => $meta[self::TIMEOUT_META]] : [];
+    }
+
+    /**
      * The declaration in the shape of a configured server. What Hatfield's MCP client has no transport for, and
      * what is no server this agent can read, is refused with its reason; for the latter the SDK's own.
      *
@@ -611,7 +626,7 @@ final class HatfieldAcpAgent extends Agent
     private function clientServerDefinition(McpServer $server): array
     {
         if ($server instanceof Stdio) {
-            $definition = ['name' => $server->name, 'command' => $server->command, 'args' => $server->args];
+            $definition = ['name' => $server->name, 'command' => $server->command, 'args' => $server->args, ...self::callTimeoutOf($server->meta)];
             if ([] !== $server->env) {
                 $definition['env'] = array_column($server->env, 'value', 'name');
             }
@@ -619,7 +634,7 @@ final class HatfieldAcpAgent extends Agent
             return $definition;
         }
         if ($server instanceof Http) {
-            $definition = ['name' => $server->name, 'url' => $server->url];
+            $definition = ['name' => $server->name, 'url' => $server->url, ...self::callTimeoutOf($server->meta)];
             if ([] !== $server->headers) {
                 $definition['headers'] = array_column($server->headers, 'value', 'name');
             }

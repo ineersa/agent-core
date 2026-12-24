@@ -417,10 +417,10 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $logger = new TestLogger();
         // One runtime alone: a load that asked for another would fail.
         $agent = $this->agentOverRuntimes([$this->attachingClient($sessionId)], logger: $logger, transport: $transport);
-        $request = static fn (array $env, ?string $prompt): LoadSessionRequest => new LoadSessionRequest(
+        $request = static fn (array $env, ?string $prompt, int $timeoutMs = 60000): LoadSessionRequest => new LoadSessionRequest(
             mcpServers: [new StdioServer(name: 'echo', command: 'php', args: ['server.php'], env: array_map(
                 static fn (string $name, string $value): EnvVariable => new EnvVariable($name, $value), array_keys($env), $env,
-            ))],
+            ), meta: ['hatfield.timeoutMs' => $timeoutMs])],
             cwd: (string) getcwd(),
             sessionId: $sessionId,
             systemPrompt: null === $prompt ? null : new SystemPrompt(mode: SystemPromptMode::Append, content: [new Text($prompt)]),
@@ -440,6 +440,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $transport->sent = [];
         $otherServers = $this->refused(static fn () => self::load($agent, $request(['TOKEN' => 'second-secret', 'MODE' => 'quiet'], null)));
         $otherPrompt = $this->refused(static fn () => self::load($agent, $request($env, 'Answer in German.')));
+        $otherLimit = $this->refused(static fn () => self::load($agent, $request($env, null, 90000)));
+        $this->assertSame($otherServers->error->message, $otherLimit->error->message);
         foreach (['mcpServers' => $otherServers, 'systemPrompt' => $otherPrompt] as $what => $refusal) {
             $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
             $this->assertStringContainsString($what, $refusal->error->message);
@@ -1170,8 +1172,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
         $sessionId = $agent->newSession(new NewSessionRequest(cwd: (string) getcwd(), mcpServers: [
             new StdioServer(name: 'echo', command: 'php', args: ['server.php', '--quiet'], env: [new EnvVariable('TOKEN', 'the-clients-token')]),
-            new HttpServer(name: 'notes', url: 'https://example.test/mcp', headers: [new HttpHeader('Authorization', 'Bearer the-clients-header')]),
-            new StdioServer(name: 'bare', command: 'npx', args: [], env: []),
+            new HttpServer(name: 'notes', url: 'https://example.test/mcp', headers: [new HttpHeader('Authorization', 'Bearer the-clients-header')], meta: ['hatfield.timeoutMs' => 600000]),
+            new StdioServer(name: 'bare', command: 'npx', args: [], env: [], meta: ['hatfield.timeoutMs' => 45000, 'example.other' => true]),
         ]), new NullCancellation())->sessionId;
         $reads[] = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, $sessionId, 1, [])];
 
@@ -1187,12 +1189,14 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             [
                 'name' => 'notes',
                 'url' => 'https://example.test/mcp',
+                'timeoutMs' => 600000,
                 'headers' => ['Authorization' => 'Bearer the-clients-header'],
             ],
             [
                 'name' => 'bare',
                 'command' => 'npx',
                 'args' => [],
+                'timeoutMs' => 45000,
             ],
         ]], $started);
         // Nothing was refused, so nothing was told.
@@ -1279,6 +1283,8 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 new StdioServer(name: 'broken', command: '', args: [], env: [new EnvVariable('TOKEN', 'the-clients-secret')]),
                 // A name that is a whole number: servers are kept by name, and such a name does not stay one.
                 new StdioServer(name: '123', command: 'php', args: [], env: []),
+                // A call limit no configured server could have.
+                new HttpServer(name: 'never', url: 'https://example.test/mcp', headers: [], meta: ['hatfield.timeoutMs' => 0]),
                 new HttpServer(name: 'api', url: 'https://example.test/mcp', headers: []),
             ]), new NullCancellation())->sessionId;
             $reads[] = [new RuntimeEvent(RuntimeEventTypeEnum::RunCompleted->value, $sessionId, 1, [])];
@@ -1293,9 +1299,10 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 self::refusedServer('bridge', 'MCP server "bridge": McpServer.command is required.'),
                 self::refusedServer('broken', 'MCP server "broken": "command": "command" must be a non-empty string.'),
                 self::refusedServer('123', 'MCP server "123": a name that is a whole number cannot be taken: Hatfield keeps its servers by name. Name it otherwise.'),
+                self::refusedServer('never', 'MCP server "never": "timeoutMs": "timeoutMs" must be a positive integer.'),
             ];
             $this->assertSame($notices, array_map(static fn (array $sent): array => $sent['update'], $transport->sessionUpdates()));
-            $this->assertSame(['stream', 'bridge', 'broken', '123'], self::refusedServerNamesIn($logger));
+            $this->assertSame(['stream', 'bridge', 'broken', '123', 'never'], self::refusedServerNamesIn($logger));
             $this->assertStringNotContainsString('the-clients-secret', json_encode($logger->records, \JSON_THROW_ON_ERROR));
 
             // Said once: the next prompt is not told again.

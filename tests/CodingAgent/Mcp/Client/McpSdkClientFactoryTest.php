@@ -15,9 +15,12 @@ use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Mcp\Client\Auth\AuthorizationHandlerInterface;
 use Mcp\Client\Client;
 use Mcp\Client\Configuration;
+use Mcp\Client\Transport\HttpTransport;
 use Mcp\Client\Transport\StdioTransport;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpClient\CurlHttpClient;
+use Symfony\Component\HttpClient\Psr18Client;
 
 final class McpSdkClientFactoryTest extends TestCase
 {
@@ -52,6 +55,24 @@ final class McpSdkClientFactoryTest extends TestCase
             $this->assertInstanceOf(Configuration::class, $config);
             $this->assertSame(3 + $extra, $config->initTimeout);
             $this->assertSame(7 + $extra, $config->requestTimeout);
+        }
+    }
+
+    public function testTheIdleTimeoutOfAnHttpServerNeverUndercutsItsCallLimit(): void
+    {
+        $factory = new McpSdkClientFactory(
+            new McpAuthenticatorFactory(new McpCredentialStorage(new SettingsPathResolver('/unused', '/unused'), new Filesystem())),
+            new ApplicationBuildIdentity('dev', 'unknown'),
+        );
+        $default = (float) \ini_get('default_socket_timeout');
+        foreach ([[1000, $default], [(int) ($default * 2000), $default * 2]] as [$timeoutMs, $expected]) {
+            $adapter = $factory->create(new McpServerDefinitionDTO('remote', url: 'https://example.test', headers: ['Authorization' => 'Bearer x'], timeoutMs: $timeoutMs));
+            $transport = new \ReflectionProperty(McpSdkClientAdapter::class, 'transport')->getValue($adapter);
+            $psr18 = new \ReflectionProperty(HttpTransport::class, 'httpClient')->getValue($transport);
+            $curl = new \ReflectionProperty(Psr18Client::class, 'client')->getValue($psr18);
+            $options = new \ReflectionProperty(CurlHttpClient::class, 'defaultOptions')->getValue($curl);
+            $this->assertIsArray($options);
+            $this->assertSame($expected, $options['timeout']);
         }
     }
 

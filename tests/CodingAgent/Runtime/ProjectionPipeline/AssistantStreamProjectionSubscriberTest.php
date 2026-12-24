@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\ProjectionPipeline;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\CodingAgent\Runtime\Process\RuntimeEventPerRunCompactBuffer;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
@@ -111,6 +112,97 @@ final class AssistantStreamProjectionSubscriberTest extends TestCase
         $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingCompleted->value, 'run', 0, $segment + ['thinking' => 'First plan.Second look.']));
         $this->assertSame('First plan.Second look.', $thinking()->text);
         $this->assertFalse($thinking()->streaming);
+    }
+
+    public function testCompletedMessageRestoresTextDroppedByCompactBuffer(): void
+    {
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_text', 'text' => '21:08']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_text', 'text' => ':5']), observedRun: true);
+        foreach ($buffer->drain('run') as $event) {
+            $this->projector->accept($event);
+        }
+        $this->assertSame(['21:08:5'], array_column($this->projector->blocks(), 'text'));
+        $this->assertTrue($this->projector->blocks()[0]->streaming);
+
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextDelta->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_text', 'text' => '1']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 10, ['message_id' => 'step', 'text' => '21:08:51']), observedRun: true);
+        foreach ($buffer->drain('run') as $event) {
+            $this->projector->accept($event);
+        }
+
+        $blocks = $this->projector->blocks();
+        $this->assertCount(1, $blocks);
+        $this->assertSame('run_step_text', $blocks[0]->id);
+        $this->assertSame(TranscriptBlockKindEnum::AssistantMessage, $blocks[0]->kind);
+        $this->assertSame('21:08:51', $blocks[0]->text);
+        $this->assertFalse($blocks[0]->streaming);
+        $this->assertTrue($blocks[0]->meta['message_completed'] ?? null);
+    }
+
+    public function testCompletedMessageRestoresThinkingDroppedByCompactBuffer(): void
+    {
+        $buffer = new RuntimeEventPerRunCompactBuffer();
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingStarted->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_thinking']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingDelta->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_thinking', 'thinking' => 'Checking the']), observedRun: true);
+        foreach ($buffer->drain('run') as $event) {
+            $this->projector->accept($event);
+        }
+        $this->assertSame(['Checking the'], array_column($this->projector->blocks(), 'text'));
+        $this->assertTrue($this->projector->blocks()[0]->streaming);
+
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingDelta->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_thinking', 'thinking' => ' clock.']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingCompleted->value, 'run', 0, ['step_id' => 'step', 'block_id' => 'run_step_thinking', 'thinking' => 'Checking the clock.']), observedRun: true);
+        $buffer->ingest(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 10, ['message_id' => 'step', 'text' => '21:08:51', 'details' => ['thinking' => 'Checking the clock.']]), observedRun: true);
+        foreach ($buffer->drain('run') as $event) {
+            $this->projector->accept($event);
+        }
+
+        $blocks = $this->projector->blocks();
+        $this->assertCount(2, $blocks);
+        $this->assertSame([TranscriptBlockKindEnum::AssistantThinking, TranscriptBlockKindEnum::AssistantMessage], array_column($blocks, 'kind'));
+        $this->assertSame('run_step_thinking', $blocks[0]->id);
+        $this->assertSame('Checking the clock.', $blocks[0]->text);
+        $this->assertFalse($blocks[0]->streaming);
+        $this->assertTrue($blocks[0]->meta['message_completed'] ?? null);
+        $this->assertSame('21:08:51', $blocks[1]->text);
+    }
+
+    public function testCompletedMessageReconciliationEdgeCases(): void
+    {
+        // Completed message without text/thinking keeps what is already shown.
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingStarted->value, 'run', 0, ['step_id' => 'empty', 'block_id' => 'run_empty_thinking']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantThinkingDelta->value, 'run', 0, ['step_id' => 'empty', 'block_id' => 'run_empty_thinking', 'thinking' => 'Kept thought']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'empty', 'block_id' => 'run_empty_text', 'text' => 'Kept reply']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 1, ['message_id' => 'empty', 'text' => '']));
+
+        $blocks = $this->projector->blocks();
+        $this->assertSame(['Kept thought', 'Kept reply'], array_column($blocks, 'text'));
+        $this->assertFalse($blocks[0]->streaming);
+        $this->assertFalse($blocks[1]->streaming);
+
+        // Unchanged text/thinking on an already completed message causes no dirty upsert (no repaint).
+        $this->projector->drainChanges();
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 2, ['message_id' => 'empty', 'text' => 'Kept reply', 'details' => ['thinking' => 'Kept thought']]));
+        $this->assertTrue($this->projector->drainChanges()->isEmpty());
+        $this->assertCount(2, $this->projector->blocks());
+
+        // A reply without any earlier streamed pieces still appears once.
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 3, ['message_id' => 'fresh', 'text' => 'Direct answer', 'details' => ['thinking' => 'Direct thought']]));
+        $blocks = $this->projector->blocks();
+        $this->assertSame(['Kept thought', 'Kept reply', 'Direct thought', 'Direct answer'], array_column($blocks, 'text'));
+
+        // Multiple text blocks for one message id without content are not overwritten with the combined text.
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'multi', 'block_id' => 'multi_1', 'text' => 'Part A']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantTextStarted->value, 'run', 0, ['step_id' => 'multi', 'block_id' => 'multi_2', 'text' => 'Part B']));
+        $this->projector->accept(new RuntimeEvent(RuntimeEventTypeEnum::AssistantMessageCompleted->value, 'run', 4, ['message_id' => 'multi', 'text' => 'Part APart B']));
+        $multiBlocks = array_values(array_filter(
+            $this->projector->blocks(),
+            static fn (TranscriptBlock $block): bool => 'multi' === ($block->meta['message_id'] ?? ''),
+        ));
+        $this->assertSame(['Part A', 'Part B'], array_column($multiBlocks, 'text'));
+        $this->assertFalse($multiBlocks[0]->streaming);
+        $this->assertFalse($multiBlocks[1]->streaming);
     }
 
     private function completion(): RuntimeEvent

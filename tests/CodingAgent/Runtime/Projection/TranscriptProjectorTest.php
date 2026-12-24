@@ -697,14 +697,16 @@ final class TranscriptProjectorTest extends TestCase
             'details' => ['thinking' => 'Canonical thinking text.'],
         ]);
 
-        // Must not create a duplicate 'think_step_live' block.
+        // Must not create a duplicate 'think_step_live' block, and must update
+        // the single existing block to the canonical completed thinking text.
         $thinkingBlocks = array_values(array_filter(
             $this->projector->blocks(),
             static fn (TranscriptBlock $b) => TranscriptBlockKindEnum::AssistantThinking === $b->kind,
         ));
         $this->assertCount(1, $thinkingBlocks, 'Must not create duplicate thinking block');
-        $this->assertSame('Live thinking done.', $thinkingBlocks[0]->text,
-            'Existing streaming-originated thinking text must be preserved');
+        $this->assertSame('think_live_0', $thinkingBlocks[0]->id);
+        $this->assertSame('Canonical thinking text.', $thinkingBlocks[0]->text);
+        $this->assertFalse($thinkingBlocks[0]->streaming);
     }
 
     public function testMessageCompletedReconstructsBothThinkingAndToolCalls(): void
