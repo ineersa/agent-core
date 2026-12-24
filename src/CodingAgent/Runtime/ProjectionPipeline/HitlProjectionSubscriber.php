@@ -31,8 +31,7 @@ final readonly class HitlProjectionSubscriber implements EventSubscriberInterfac
         $prompt = (string) ($p['prompt'] ?? '');
         // ui_kind carries the UI semantics (text/confirm/choice/approval);
         // kind is a transport marker (interrupt) from the tool layer.
-        // Prefer ui_kind when available.
-        $kind = (string) ($p['ui_kind'] ?? $p['kind'] ?? 'question');
+        $kind = (string) ($p['ui_kind'] ?? 'question');
         $blockId = 'hitl_'.$questionId;
 
         $meta = [

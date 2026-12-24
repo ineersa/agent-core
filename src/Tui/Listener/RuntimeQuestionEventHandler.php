@@ -34,11 +34,8 @@ final class RuntimeQuestionEventHandler
      * The event carries a question_id, schema, prompt, and metadata
      * from the tool that requested input.
      *
-     * The question kind is resolved from ui_kind (preferred) or schema:
-     *   - ui_kind=text/confirm/choice/approval -> direct kind mapping
-     *   - schema.type=boolean -> Confirm
-     *   - schema.enum non-empty -> Choice
-     *   - else -> Text
+     * The question kind is resolved from ui_kind only; a missing or
+     * unknown one is a Text question, which can always be answered.
      *
      * Choices are built from the payload 'choices' field (structured
      * QuestionOption-compatible array) or fall back to schema.enum.
@@ -168,43 +165,19 @@ final class RuntimeQuestionEventHandler
     }
 
     /**
-     * Resolve the QuestionKind from the human_input payload.
-     *
-     * Priority order:
-     *   1. ui_kind from payload (text/confirm/choice/approval)
-     *   2. Fallback kind from payload (legacy pre-factory events)
-     *   3. Fallback to schema-driven derivation (pre-QH-04 payloads)
+     * Resolve the QuestionKind from the ui_kind of the human_input payload
+     * (text/confirm/choice/approval). `kind` is a transport marker, not a UI kind.
      *
      * @param array<string, mixed> $p
      */
     private function resolveQuestionKind(array $p): QuestionKind
     {
-        $kind = (string) ($p['ui_kind'] ?? $p['kind'] ?? '');
-
-        // 'interrupt' is a transport marker from AskHumanPayloadFactory, not a UI
-        // kind. If ui_kind was absent and only the transport kind leaked through,
-        // fall through to schema-driven derivation instead of rendering an empty
-        // Choice overlay that the user cannot answer.
-        if ('' !== $kind && 'interrupt' !== $kind) {
-            return match ($kind) {
-                'text' => QuestionKind::Text,
-                'confirm', 'approval' => QuestionKind::Confirm,
-                'choice' => QuestionKind::Choice,
-                default => QuestionKind::Choice,
-            };
-        }
-
-        $schema = \is_array($p['schema'] ?? null) ? $p['schema'] : ['type' => 'string'];
-
-        if (($schema['type'] ?? '') === 'boolean') {
-            return QuestionKind::Confirm;
-        }
-
-        if (isset($schema['enum']) && \is_array($schema['enum']) && [] !== $schema['enum']) {
-            return QuestionKind::Choice;
-        }
-
-        return QuestionKind::Text;
+        return match ($p['ui_kind'] ?? null) {
+            'confirm', 'approval' => QuestionKind::Confirm,
+            'choice' => QuestionKind::Choice,
+            // Always answerable, unlike a Choice overlay without choices.
+            default => QuestionKind::Text,
+        };
     }
 
     /**

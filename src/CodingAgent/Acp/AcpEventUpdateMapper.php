@@ -23,6 +23,7 @@ use Ineersa\CodingAgent\Acp\DTO\AcpEventMappingResult;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommandTypeEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Tool\AskHumanTool;
 
 /**
  * Maps the runtime events of a session to ACP session updates.
@@ -246,7 +247,8 @@ final class AcpEventUpdateMapper
     private function completed(AcpToolCallTracker $toolCalls, array $payload): AcpEventMappingResult
     {
         $result = self::text($payload, 'result');
-        $question = json_decode($result, true);
+        // Only ask_human asks: the same array from any other tool is its data.
+        $question = AskHumanTool::NAME === ($payload['tool_name'] ?? null) ? json_decode($result, true) : null;
         if (\is_array($question) && 'interrupt' === ($question['kind'] ?? null) && \is_string($question['question_id'] ?? null)) {
             $toolCallId = self::text($payload, 'tool_call_id');
             $toolCalls->asked($toolCallId, $question['question_id']);

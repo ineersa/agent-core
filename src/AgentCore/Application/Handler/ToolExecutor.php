@@ -22,6 +22,7 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolLaunchContextDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolCall;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionHumanInputSuspension;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionInterrupt;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionMode;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionPolicy;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
@@ -504,6 +505,13 @@ final class ToolExecutor implements ToolExecutorInterface
             $rawResult = $rawResult->result;
         }
 
+        // Only the typed wrapper is a question to the user. Unwrapped here, its plain payload is what is stored;
+        // an array returned bare is data, even one that looks like a question.
+        $asksUser = $rawResult instanceof ToolExecutionInterrupt;
+        if ($asksUser) {
+            $rawResult = $rawResult->payload;
+        }
+
         // Supported top-level values are converted once. The same concrete
         // data feeds display and raw_result; no opaque object reaches storage.
         if ($rawResult instanceof \BackedEnum) {
@@ -530,7 +538,7 @@ final class ToolExecutor implements ToolExecutorInterface
             $details['sources'] = $sources;
         }
 
-        if (\is_array($rawResult) && 'interrupt' === ($rawResult['kind'] ?? null)) {
+        if ($asksUser) {
             $details = array_replace($details, $rawResult);
         }
 
