@@ -411,6 +411,7 @@ PHP;
             $acceptsFn = static function () use (&$control, &$accepts, $process): int {
                 fwrite($control, "ACCEPTS?\n");
                 fflush($control);
+                stream_set_timeout($control, 1);
                 // Accept notices written before the answer come first.
                 while (false !== ($line = fgets($control))) {
                     if (1 === preg_match('/^ACCEPTS:(\d+)\n$/', $line, $matches)) {

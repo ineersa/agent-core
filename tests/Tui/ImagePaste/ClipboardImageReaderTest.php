@@ -252,6 +252,7 @@ while true; do sleep 1; done');
     {
         $process = (new \ReflectionProperty($reader, 'process'))->getValue($reader);
         $this->assertInstanceOf(Process::class, $process);
+        $process->setTimeout(2.5);
         $process->wait();
         $result = $reader->poll();
         $this->assertNotNull($result, 'A read whose backend has exited is complete');

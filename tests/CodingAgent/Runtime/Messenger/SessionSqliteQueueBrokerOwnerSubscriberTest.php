@@ -93,10 +93,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
             $this->assertTrue($heartbeat, 'standalone broker must keep running and emit a post-EOF heartbeat');
             $this->assertTrue($process->isRunning(), 'standalone sqlite-queue:broker must keep vendor stdin behavior');
         } finally {
-            if ($process->isRunning()) {
-                $process->signal(\SIGTERM);
-                $process->wait();
-            }
+            $process->stop(2);
         }
     }
 
