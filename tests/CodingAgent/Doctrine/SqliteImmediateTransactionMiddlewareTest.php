@@ -107,6 +107,12 @@ final class SqliteImmediateTransactionMiddlewareTest extends IsolatedKernelTestC
         );
         $this->assertIsResource($proc, 'kernel worker must start');
         fclose($pipes[0]);
+        $read = [$pipes[2]];
+        $write = $except = null;
+        // Safety cap only: the worker is silent unless it fails, so this waits for its end.
+        if (1 !== stream_select($read, $write, $except, 60)) {
+            proc_terminate($proc, \SIGKILL);
+        }
         $stderr = (string) stream_get_contents($pipes[2]);
         fclose($pipes[2]);
 

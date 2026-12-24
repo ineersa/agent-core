@@ -1126,6 +1126,12 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
     {
         if ($this->peerRunning($client)) {
             $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
+            // The peer writes no errors, so its stderr becomes readable when it ends.
+            $stderr = (new \ReflectionProperty($client, 'pipes'))->getValue($client)[2];
+            $read = [$stderr];
+            $write = $except = null;
+            $this->assertSame(1, stream_select($read, $write, $except, 3), 'Controlled exit/EOF must stop the owned peer without a signal.');
+            $this->assertSame('', stream_get_contents($stderr));
             // WNOWAIT leaves reaping the peer to the client.
             pcntl_waitid(\P_PID, proc_get_status($process)['pid'], $info, \WEXITED | \WNOWAIT);
         }

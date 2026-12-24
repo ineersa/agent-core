@@ -476,6 +476,9 @@ PHP);
                 return;
             }
 
+            $read = [$pipes[1]];
+            $write = $except = null;
+            $this->assertSame(1, stream_select($read, $write, $except, 2), 'The child did not end');
             // Keep ownership without waitpid/proc_get_status, which would reap it: WNOWAIT leaves the zombie.
             $this->assertTrue(pcntl_waitid(\P_PID, $pid, $info, \WEXITED | \WNOWAIT));
             $this->assertFalse(

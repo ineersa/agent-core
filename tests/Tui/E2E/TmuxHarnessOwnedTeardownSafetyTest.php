@@ -265,6 +265,9 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
         $this->assertIsResource($pipes[0]);
         $this->children[] = ['process' => $process, 'stdin' => $pipes[0]];
         // Written once PHP runs, so the environment read below is the child's own.
+        $read = [$pipes[1]];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 2), 'child did not start');
         $reported = trim((string) fgets($pipes[1]));
         fclose($pipes[1]);
         fclose($pipes[2]);
