@@ -108,6 +108,12 @@ final class AcpToolCallTracker
         $this->asking[$questionId] = $toolCallId;
     }
 
+    /** @return list<string> The tool calls that ended by asking a question nobody answered yet */
+    public function waitingForAnswer(): array
+    {
+        return array_values($this->asking);
+    }
+
     /** The update completing the tool call that asked the question, with the answer as its result; null when none did. */
     public function answered(string $questionId, mixed $answer): ?ToolCallUpdate
     {

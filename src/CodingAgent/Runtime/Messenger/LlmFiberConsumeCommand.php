@@ -103,6 +103,9 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
     public function handleSignal(int $signal, int|false $previousExitCode = 0): int|false
     {
         if (null === $this->worker) {
+            // The command still starts, extensions included: the worker stops as soon as it exists.
+            $this->shouldStop = true;
+
             return false;
         }
 
@@ -189,6 +192,10 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
             $strategy,
             [],
         );
+        if ($this->shouldStop) {
+            // A signal that came before the worker existed, as for the stock command.
+            $this->worker->stop();
+        }
 
         $keepaliveSeconds = null;
         if ($input->hasParameterOption('--keepalive')) {

@@ -31,6 +31,7 @@ use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
 use PHPUnit\Framework\Assert;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -171,6 +172,32 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
                 'Amp/UvDriver defers pcntl_alarm; Fiber llm keepalive must use Revolt EventLoop::repeat.',
             );
         }
+    }
+
+    /** Extensions load after the console took over the signals and before the worker exists: a stop signal of that time counts. */
+    #[TestWith(['llm'])]
+    #[TestWith(['tool'])]
+    public function testAStopSignalThatCameBeforeTheWorkerExistedStopsIt(string $role): void
+    {
+        $receiver = $this->createMock(ReceiverInterface::class);
+        $receiver->expects($this->never())->method('get');
+        $bus = $this->createStub(MessageBusInterface::class);
+        $dispatcher = new EventDispatcher();
+        // Ends a worker that missed the signal; one that did not is never idle.
+        $dispatcher->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event): void {
+            $event->getWorker()->stop();
+        });
+        $command = new LlmFiberConsumeCommand(
+            new RoutableMessageBus(new ServiceLocator(['default' => static fn () => $bus]), $bus),
+            new ServiceLocator([$role => static fn () => $receiver]),
+            $dispatcher,
+            'test-session',
+        );
+        $input = new ArrayInput(['--transport' => $role]);
+        $input->bind($command->getDefinition());
+
+        $this->assertFalse($command->handleSignal(\SIGTERM));
+        $this->assertSame(0, $command->run($input, new BufferedOutput()));
     }
 
     public function testExecuteUsesFixedLlmAdmissionLimit(): void

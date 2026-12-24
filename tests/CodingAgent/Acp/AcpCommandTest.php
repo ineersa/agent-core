@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Acp;
 
 use Ineersa\AcpSdk\Schema\CancelNotification;
+use Ineersa\AcpSdk\Schema\CloseSessionRequest;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\EnvVariable;
 use Ineersa\AcpSdk\Schema\ErrorCode;
@@ -34,11 +35,12 @@ use function Amp\delay;
  * `hatfield acp` driven the way an ACP client drives it: the command, the process and its sessions,
  * over the real pipes, with a controller tree per session and a cassette as the provider.
  *
- * Two scenario tests walk what only a process can prove. The main one: a session streams the tool
+ * Three scenario tests walk what only a process can prove. The main one: a session streams the tool
  * call of its prompt, calls the tool of a stdio MCP server its client gave, a cancel ends its turn,
  * and another process loads the stored session and continues it. The failure one: a provider error
  * the cassette refuses fails the run, the failed session refuses work with the original error until
- * the client loads it again, and the loaded session takes a prompt again.
+ * the client loads it again, and the loaded session takes a prompt again. The one of an open session:
+ * it is loaded while it is idle and during a turn, and a close leaves none of its processes.
  *
  * No lower layer can prove the process, its protocol stream and the runtime it starts; the provider
  * is an HTTP fixture answering from a cassette. Timeouts are safety caps only. Everything this class
@@ -250,6 +252,61 @@ final class AcpCommandTest extends AcpProcessTestCase
         }
         $this->assertContains('edit', $requests[0]['tools'], 'The session that was started was not offered the edit tool directly.');
         $this->assertContains('edit', $requests[7]['tools'], 'The session that was loaded was not offered the edit tool directly.');
+    }
+
+    public function testAnOpenSessionIsLoadedAgainIdleAndDuringATurnAndAClosedOneLeavesNoRuntimeAndIsLoadedAgain(): void
+    {
+        $this->withCompletions('acp-main-path.json', function (): void {
+            $this->startAgent(function ($connection, AcpTestClient $client): void {
+                $sessionId = $this->newSession($connection);
+                $load = fn () => $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
+                $connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await();
+                $controllers = $this->controllerProcesses();
+                self::assertCount(1, $controllers);
+
+                // Idle: the whole conversation again, on the runtime that runs.
+                $client->forgetUpdates();
+                $load();
+                $conversation = $client->updatesFor($sessionId);
+                self::assertInstanceOf(UserMessageChunk::class, $conversation[0]);
+                self::assertSame(['The note says: hello from notes.'], self::agentMessages($conversation));
+
+                // During a turn: what is stored, with the call that runs in progress, and the turn goes on.
+                self::assertTrue(posix_mkfifo($this->tempDir.'/release.fifo', 0600));
+                try {
+                    $turn = $connection->prompt(new PromptRequest($sessionId, [new Text(self::HELD_PROMPT)]));
+                    // Awaited last: a scenario that fails before it reports its own failure.
+                    $turn->ignore();
+                    $running = static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate && ToolCallStatus::InProgress === $update->status;
+                    $client->awaitUpdate($sessionId, $running);
+                    // The arguments come from another worker than the start, in either order.
+                    $client->awaitUpdate($sessionId, static fn (SessionUpdate $update): bool => $update instanceof ToolCallUpdate
+                        && 'call_acp_wait' === $update->toolCallId && null !== $update->title);
+                    $client->forgetUpdates();
+                    $load();
+                    $replayed = $client->updatesFor($sessionId);
+                    self::assertEquals($conversation, \array_slice($replayed, 0, \count($conversation)));
+                    $call = $replayed[\count($replayed) - 1];
+                    self::assertInstanceOf(ToolCall::class, $call);
+                    self::assertSame('call_acp_wait', $call->toolCallId);
+                    self::assertSame(ToolCallStatus::InProgress, $call->status);
+                    self::assertSame($controllers, $this->controllerProcesses());
+
+                    // Closed during the turn: its prompt is cancelled, and nothing of the session runs once it is answered.
+                    $connection->closeSession(new CloseSessionRequest($sessionId))->await();
+                    self::assertSame([], $this->controllerProcesses());
+                    self::assertSame('cancelled', self::stopReason($turn->await()));
+                } finally {
+                    $this->releaseBlockedToolCall();
+                }
+                $connection->closeSession(new CloseSessionRequest($sessionId))->await();
+
+                $load();
+                $client->forgetUpdates();
+                self::assertSame('end_turn', self::stopReason($connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await()));
+                self::assertSame('The note says: hello from notes.', self::agentText($client->updatesFor($sessionId)));
+            });
+        });
     }
 
     public function testAProviderErrorFailsTheRunAndTheSessionIsLoadedAgainInTheSameProcessAndTakesAPrompt(): void

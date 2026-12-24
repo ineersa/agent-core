@@ -2101,6 +2101,225 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         );
     }
 
+    public function testCloseCancelsTheTurnAndReturnsOnceTheRuntimeStopped(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $calls = [];
+        $this->client->method('cancel')->willReturnCallback(function () use (&$calls, $sessionId): void {
+            $calls[] = 'cancel';
+            $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        });
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'shutdown';
+        });
+        $this->nothingReportedBeforeTheTurn();
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => 1 === \count($this->transport->sessionUpdates()), 'The turn does not run.');
+        // Asked twice: both are answered once the runtime stopped, and it is stopped once.
+        $close = async($session->close(...));
+        $again = async($session->close(...));
+
+        $this->assertSame(StopReason::Cancelled, await([$turn, $close, $again], new TimeoutCancellation(4))[0]);
+        $this->assertSame(['cancel', 'shutdown'], $calls);
+        $this->assertNotNull($this->store->findSession($sessionId));
+        $this->assertStringContainsString('is closed', $this->promptError($session, 'Second')->error->message);
+    }
+
+    public function testClosePutsAnEndToAPromptThatIsStillStarting(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->client->expects($this->never())->method('send');
+        // The start of the prompt waits for the client to take what the runtime still holds.
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantTextDelta, ['text' => 'Working']);
+        $this->transport->holdWrites();
+        $turn = async(static fn () => $session->prompt('First', new NullCancellation()));
+        $this->observed->awaitState(
+            fn (): bool => 1 === \count($this->transport->sessionUpdates()),
+            'The start of the prompt reported nothing that could hold it.',
+        );
+
+        $close = async($session->close(...));
+        $release = async($this->transport->releaseWrites(...));
+
+        $this->assertSame(StopReason::Cancelled, await([$turn, $close, $release], new TimeoutCancellation(4))[0]);
+    }
+
+    public function testCloseRemovesASessionThatWasNeverPrompted(): void
+    {
+        $draftId = $this->store->createSession(draft: true);
+
+        $this->session($draftId, draft: true)->close();
+
+        $this->assertNull($this->store->findSession($draftId));
+    }
+
+    public function testACallTheReplayShowsAsRunningIsNotAnnouncedAgainByAStreamThatComesLate(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $call = ['id' => 'call-1', 'name' => 'read', 'arguments' => ['path' => 'notes.txt'], 'order_index' => 0];
+        PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), [
+            RunEvent::forAppend($sessionId, 1, 'agent_command_applied', ['kind' => 'follow_up', 'text' => 'Read notes.txt']),
+            RunEvent::forAppend($sessionId, 1, 'turn_advanced', ['turn_no' => 1]),
+            RunEvent::forAppend($sessionId, 1, 'llm_step_completed', ['step_id' => 'step-1', 'assistant_message' => ['role' => 'assistant', 'content' => [], 'tool_calls' => [$call]]]),
+            RunEvent::forAppend($sessionId, 1, 'tool_execution_start', ['tool_call_id' => 'call-1', 'tool_name' => 'read', 'arguments' => ['path' => 'notes.txt']]),
+        ]);
+        $this->endRead();
+        $this->nextSeq = 4;
+        // The call is stored and runs, and the stream of the model, which comes from another worker, did not announce it yet.
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Read notes.txt']);
+        $turn = async(static fn () => $session->prompt('Read notes.txt', new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => [] === $this->reads, 'The turn was not read.');
+
+        $session->replay(new NullCancellation());
+        $replayed = \count($this->transport->sessionUpdates());
+        $last = $this->transport->sessionUpdates()[$replayed - 1]['update'];
+        $this->assertSame(['tool_call', 'call-1', 'in_progress'], [$last['sessionUpdate'], $last['toolCallId'], $last['status']]);
+
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::ToolCallStarted, ['tool_call_id' => 'call-1', 'tool_name' => 'read']);
+        $this->report($sessionId, RuntimeEventTypeEnum::ToolCallArgumentsCompleted, ['tool_call_id' => 'call-1', 'tool_name' => 'read', 'arguments' => ['path' => 'notes.txt']]);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        await([$turn], new TimeoutCancellation(4));
+
+        $this->assertCount($replayed, $this->transport->sessionUpdates());
+    }
+
+    public function testCloseWaitsForATurnWhosePromptRequestWasCancelled(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $calls = [];
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'shutdown';
+        });
+        $cancellation = new DeferredCancellation();
+        $turn = async(static fn () => $session->prompt('First', $cancellation->getCancellation()))->catch(static fn (CancelledException $e): CancelledException => $e);
+        await([$turn, async($cancellation->cancel(...))]);
+
+        $close = async($session->close(...));
+        // The turn is still read after the close was asked for: the runtime was not stopped.
+        $taken = $this->readsTaken;
+        $this->observed->awaitState(fn (): bool => $this->readsTaken >= $taken + 2, 'The close did not wait for the turn.');
+        $calls[] = 'ended';
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+        await([$close], new TimeoutCancellation(4));
+
+        $this->assertSame(['ended', 'shutdown'], $calls);
+    }
+
+    public function testACloseThatFailedIsTriedAgain(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $failures = [new \RuntimeException('The controller does not stop.')];
+        $this->client->method('shutdown')->willReturnCallback(static function () use (&$failures): void {
+            if (null !== $failure = array_shift($failures)) {
+                throw $failure;
+            }
+        });
+
+        try {
+            $session->close();
+            $this->fail('A close whose runtime did not stop was answered.');
+        } catch (JsonRpcException $e) {
+            self::assertError($e, 'The controller does not stop.');
+        }
+        $this->assertTrue($session->isFailed());
+
+        $session->close();
+    }
+
+    public function testAPromptTheRuntimeTakesAfterAReplayIsToldOnceItIsTaken(): void
+    {
+        $sessionId = $this->store->createSession('First');
+        $session = $this->session($sessionId);
+        $this->endRead();
+        $turn = async(static fn () => $session->prompt('Thank it', new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => [] === $this->reads, 'The turn was not read.');
+
+        $session->replay(new NullCancellation());
+        $this->assertSame([], $this->transport->sessionUpdates());
+
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Thank it']);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        await([$turn], new TimeoutCancellation(4));
+
+        $this->assertSame(
+            [['sessionId' => $sessionId, 'update' => ['sessionUpdate' => 'user_message_chunk', 'content' => ['type' => 'text', 'text' => 'Thank it']]]],
+            $this->transport->sessionUpdates(),
+        );
+    }
+
+    public function testTheFirstPromptIsReplayedBeforeTheRuntimeReportedAnythingAfterTheStart(): void
+    {
+        $sessionId = $this->store->createSession(draft: true);
+        $session = $this->session($sessionId, draft: true);
+        $this->client->method('start')->willReturn(new RunHandle($sessionId));
+        PreparedEventStoreSeeder::append(
+            self::getContainer()->get(PreparedTransitionEventStoreInterface::class),
+            RunEvent::forAppend($sessionId, 0, 'run_started', ['payload' => ['messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Read notes.txt']]]]]]),
+        );
+        $turn = async(static fn () => $session->prompt('Read notes.txt', new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => [] === $this->reads, 'The turn was not read.');
+
+        $session->replay(new NullCancellation());
+
+        $this->assertSame(['Read notes.txt'], array_map(static fn (array $params): string => $params['update']['content']['text'], $this->transport->sessionUpdates()));
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        await([$turn], new TimeoutCancellation(4));
+    }
+
+    public function testAReplayDuringATurnEndsWithWhatWasReportedAndTheTurnGoesOnAfterIt(): void
+    {
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        $this->client->expects($this->never())->method('attach');
+        // The store holds two exchanges, of four events each; the session read the first and the question of the second.
+        $this->recordExchanges($sessionId);
+        $this->endRead();
+        $this->nextSeq = 5;
+        $this->report($sessionId, RuntimeEventTypeEnum::UserMessageSubmitted, ['text' => 'Thank it']);
+        $turn = async(static fn () => $session->prompt('Thank it', new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => [] === $this->reads || [[]] === $this->reads, 'The turn was not read.');
+
+        $this->transport->holdWrites();
+        $replay = async(static fn () => $session->replay(new NullCancellation()));
+        $this->observed->awaitState(fn (): bool => 1 === \count($this->transport->sessionUpdates()), 'Nothing was replayed.');
+        // The answer arrives while the client takes the replay: the runtime is not read before the replay ended.
+        $this->nextSeq = 7;
+        $this->reads = [[]];
+        $this->report($sessionId, RuntimeEventTypeEnum::AssistantMessageCompleted, ['message_id' => 'step-2', 'text' => 'Thanked.']);
+        $this->report($sessionId, RuntimeEventTypeEnum::RunCompleted);
+        $taken = $this->readsTaken;
+        $session->drain();
+        $this->assertSame($taken, $this->readsTaken);
+        $this->transport->releaseWrites();
+
+        await([$replay], new TimeoutCancellation(4));
+        $this->assertSame(StopReason::EndTurn, await([$turn], new TimeoutCancellation(4))[0]);
+        // The answer the store already held came once, live, after the replay.
+        $this->assertSame(
+            ['Read notes.txt', 'The note says hello.', 'Thank it', 'Thanked.'],
+            array_map(static fn (array $params): string => $params['update']['content']['text'], $this->transport->sessionUpdates()),
+        );
+
+        // Idle again, the whole conversation is replayed.
+        $this->transport->sent = [];
+        $session->replay(new NullCancellation());
+        $this->assertSame(
+            ['Read notes.txt', 'The note says hello.', 'Thank it', 'Thanked.'],
+            array_map(static fn (array $params): string => $params['update']['content']['text'], $this->transport->sessionUpdates()),
+        );
+    }
+
     public function testShutdownRemovesADraftAndStopsTheRuntimeOfASession(): void
     {
         $draftId = $this->store->createSession(draft: true);

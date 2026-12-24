@@ -13,6 +13,8 @@ use Ineersa\AcpSdk\JsonRpc\JsonRpcException;
 use Ineersa\AcpSdk\Schema\AgentCapabilities;
 use Ineersa\AcpSdk\Schema\AvailableCommand;
 use Ineersa\AcpSdk\Schema\CancelNotification;
+use Ineersa\AcpSdk\Schema\CloseSessionRequest;
+use Ineersa\AcpSdk\Schema\CloseSessionResponse;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
 use Ineersa\AcpSdk\Schema\Error;
 use Ineersa\AcpSdk\Schema\ErrorCode;
@@ -33,6 +35,7 @@ use Ineersa\AcpSdk\Schema\NoticeSeverity;
 use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
+use Ineersa\AcpSdk\Schema\SessionCloseCapabilities;
 use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptModeCapabilities;
@@ -73,6 +76,9 @@ use Revolt\EventLoop;
  * session nothing. What the client said it can show when it initialized is what every session of the
  * connection goes by, and what the options of the process said is what every session it creates starts
  * with.
+ *
+ * A session/load of a session this process has open replays its conversation on the runtime it has, also during
+ * a turn. session/close ends one session and answers once its runtime stopped.
  *
  * Every session carries two session config options, its model and its reasoning effort, which
  * session/set_config_option changes for that session alone: through the row the controller resolves at
@@ -143,7 +149,7 @@ final class HatfieldAcpAgent extends Agent
                 mcpCapabilities: new McpCapabilities(http: true, sse: false),
                 // Append, which is what an empty object says, and override only where the process can isolate a
                 // session; elsewhere override is not offered and is refused.
-                sessionCapabilities: new SessionCapabilities(systemPrompt: true === $this->options?->isolation
+                sessionCapabilities: new SessionCapabilities(close: new SessionCloseCapabilities(), systemPrompt: true === $this->options?->isolation
                     ? new SessionSystemPromptCapabilities(mode: new SessionSystemPromptModeCapabilities(
                         override: new SessionSystemPromptOverrideCapabilities(meta: self::ISOLATION_META),
                     ))
@@ -200,7 +206,7 @@ final class HatfieldAcpAgent extends Agent
 
         $failed = $this->sessions->find($request->sessionId);
         if (null !== $failed && !$failed->isFailed()) {
-            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is already loaded.', $request->sessionId)));
+            return $this->replayOpenSession($failed, $request, $clientMcpServers, $refusals, $clientSystemPrompt, $cancellation);
         }
         if (!$this->sessionStore->isResumable($request->sessionId)) {
             throw new JsonRpcException(new Error(ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $request->sessionId)));
@@ -233,6 +239,18 @@ final class HatfieldAcpAgent extends Agent
         $this->advertisePromptTemplates($request->sessionId);
 
         return $response;
+    }
+
+    /** Closes the session. One this process does not hold, closed before or never opened, answers the same. */
+    public function closeSession(CloseSessionRequest $request): CloseSessionResponse
+    {
+        $session = $this->sessions->find($request->sessionId);
+        if (null !== $session) {
+            $session->close();
+            $this->sessions->remove($session);
+        }
+
+        return new CloseSessionResponse();
     }
 
     /**
@@ -296,6 +314,35 @@ final class HatfieldAcpAgent extends Agent
     public function cancel(CancelNotification $notification): void
     {
         $this->sessions->find($notification->sessionId)?->cancel();
+    }
+
+    /**
+     * Answers the load of a session this process holds with a replay of what is stored. Its runtime goes on as it
+     * is, with the MCP servers and the system prompt it has: a load that brings others is refused.
+     *
+     * @param list<array<string, mixed>> $clientMcpServers The MCP servers of the request, in the shape of configured ones
+     * @param list<Notice>               $refusals         Those of its servers this agent cannot take
+     */
+    private function replayOpenSession(AcpSession $session, LoadSessionRequest $request, array $clientMcpServers, array $refusals, ?string $clientSystemPrompt, Cancellation $cancellation): LoadSessionResponse
+    {
+        if ($session->isLoading()) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is already loading.', $request->sessionId)));
+        }
+        // The messages name what differs and never a value: headers, variables and the prompt are the client's own.
+        if (!$session->hasMcpServers($clientMcpServers)) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is open with other mcpServers than this load gives. Close it with session/close first to load it with these.', $request->sessionId)));
+        }
+        if (null !== $clientSystemPrompt && $clientSystemPrompt !== $this->sessionStore->findClientSystemPrompt($request->sessionId)) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is open with another systemPrompt than this load gives. Close it with session/close first to load it with this one.', $request->sessionId)));
+        }
+
+        $session->tell($refusals);
+        $session->replay($cancellation);
+
+        $response = new LoadSessionResponse(configOptions: $this->configOptions->for($request->sessionId));
+        $this->advertisePromptTemplates($request->sessionId);
+
+        return $response;
     }
 
     /**
