@@ -23,6 +23,7 @@ use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\Notice;
 use Ineersa\AcpSdk\Schema\SessionUpdate\ToolCall;
+use Ineersa\AcpSdk\Schema\SessionUpdate\UsageUpdate;
 use Ineersa\AcpSdk\Schema\SessionUpdate\UserMessageChunk;
 use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\ToolCallStatus;
@@ -30,6 +31,7 @@ use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\CodingAgent\Acp\DTO\AcpClientCapabilities;
 use Ineersa\CodingAgent\Acp\DTO\AcpPendingQuestion;
 use Ineersa\CodingAgent\Acp\DTO\AcpSessionStateEnum;
+use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
 use Ineersa\CodingAgent\Runtime\Contract\UserCommand;
@@ -197,6 +199,7 @@ final class AcpSession
         private readonly SessionTranscriptProvider $transcripts,
         private readonly HatfieldSessionStore $sessionStore,
         private readonly LoggerInterface $logger,
+        private readonly ModelResolver $modelResolver,
         array $clientMcpServers = [],
         /** The client's system prompt replaces Hatfield's context: the session takes one text-only prompt. */
         private readonly bool $isolated = false,
@@ -460,6 +463,7 @@ final class AcpSession
                 }
                 $this->push($update);
             }
+            $this->pushContextUsage($snapshot->latestInputTokens);
         } catch (\RuntimeException|\LengthException $e) {
             throw new JsonRpcException($this->internalError($e->getMessage()));
         } finally {
@@ -721,6 +725,9 @@ final class AcpSession
         foreach ($result->updates as $update) {
             $this->push($update);
         }
+        if (RuntimeEventTypeEnum::AssistantMessageCompleted->value === $event->type) {
+            $this->pushContextUsage((int) ($event->payload['usage']['input_tokens'] ?? 0));
+        }
 
         if (null !== $result->failure) {
             if ($result->refusedFollowUp && $this->cancelWhileQueued) {
@@ -817,9 +824,11 @@ final class AcpSession
     {
         try {
             // No position: the current history of the session, not the view at one of its turns.
-            foreach ($this->replayer->replay($this->transcripts->transcriptAtPosition($this->sessionId, null)) as $update) {
+            $snapshot = $this->transcripts->transcriptAtPosition($this->sessionId, null);
+            foreach ($this->replayer->replay($snapshot) as $update) {
                 $this->push($update);
             }
+            $this->pushContextUsage($snapshot->latestInputTokens);
         } catch (\RuntimeException $e) {
             $this->recordFailure($this->internalError($e->getMessage()));
 
@@ -1273,6 +1282,18 @@ final class AcpSession
             $update = AcpEventUpdateMapper::noticeAsAgentText($update);
         }
         $this->connection->sessionUpdate(new SessionNotification($this->sessionId, $update));
+    }
+
+    /**
+     * Tells the client how full the context window is, with the numbers of the terminal's footer: the input tokens
+     * of the last model answer and the window of the model the session has selected. Unknown numbers are not told.
+     */
+    private function pushContextUsage(int $latestInputTokens): void
+    {
+        $window = $latestInputTokens > 0 ? $this->modelResolver->getCurrentContextWindow($this->sessionId) : 0;
+        if ($window > 0) {
+            $this->push(new UsageUpdate($latestInputTokens, $window));
+        }
     }
 
     private function beginPolling(): void

@@ -49,7 +49,7 @@ final readonly class FooterStateInitializer
                 $rawReasoning,
                 $resolvedModel,
             );
-            $state->contextWindow = self::resolveContextWindowForRef($this->appConfig, $resolvedModel);
+            $state->contextWindow = $this->appConfig->contextWindow($resolvedModel);
         } else {
             $state->footerModel = '';
             $state->footerReasoning = '';
@@ -83,7 +83,7 @@ final readonly class FooterStateInitializer
     ): void {
         $state->footerModel = $ref->toString();
         $state->footerReasoning = $modelResolver->getDisplayReasoning($state->sessionId);
-        $state->contextWindow = self::resolveContextWindowForRef($appConfig, $ref);
+        $state->contextWindow = $appConfig->contextWindow($ref);
     }
 
     // ── Helpers ──
@@ -108,25 +108,5 @@ final readonly class FooterStateInitializer
         }
 
         return $parts[0] ?? '';
-    }
-
-    /**
-     * Resolve context window for an already-parsed model reference.
-     *
-     * Public so that callers doing model selection / footer update
-     * (e.g. ModelControlListener, ModelCommandHandler,
-     * ModelPickerController) can share the same catalog lookup
-     * without duplicating the logic.
-     */
-    public static function resolveContextWindowForRef(AppConfig $appConfig, AiModelReference $ref): int
-    {
-        $catalog = $appConfig->catalog;
-        if (null === $catalog) {
-            return 0;
-        }
-
-        $definition = $catalog->getModel($ref);
-
-        return null !== $definition ? ($definition->contextWindow ?? 0) : 0;
     }
 }

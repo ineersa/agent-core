@@ -148,6 +148,14 @@ final class ModelResolver
         return $this->resolveInitialModel(null, $sessionId);
     }
 
+    /** The context window of the session's current model, or 0 when it is unknown. */
+    public function getCurrentContextWindow(string $sessionId): int
+    {
+        $model = $this->getCurrentModel($sessionId);
+
+        return null === $model ? 0 : $this->appConfig->contextWindow($model);
+    }
+
     public function getCurrentReasoning(string $sessionId): string
     {
         return $this->resolveInitialReasoning(null, $sessionId);

@@ -1287,7 +1287,7 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
 
         $shown = static function (string $parent): array {
             $shown = [];
-            foreach (self::getContainer()->get(SessionReplayCoordinator::class)->transcriptAtPosition($parent, null) as $block) {
+            foreach (self::getContainer()->get(SessionReplayCoordinator::class)->transcriptAtPosition($parent, null)->transcriptBlocks as $block) {
                 if (\in_array($block->kind, [TranscriptBlockKindEnum::ToolCall, TranscriptBlockKindEnum::ToolResult], true)) {
                     $shown[$block->meta['tool_call_id']][$block->kind->value] = $block;
                 }

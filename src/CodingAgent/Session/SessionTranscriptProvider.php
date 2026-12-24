@@ -20,6 +20,6 @@ final readonly class SessionTranscriptProvider
      */
     public function transcriptAtPosition(string $runId, ?int $positionTurnNo, ?int $throughSeq = null): SessionTranscriptSnapshotDTO
     {
-        return new SessionTranscriptSnapshotDTO($this->coordinator->transcriptAtPosition($runId, $positionTurnNo, $throughSeq));
+        return $this->coordinator->transcriptAtPosition($runId, $positionTurnNo, $throughSeq);
     }
 }
