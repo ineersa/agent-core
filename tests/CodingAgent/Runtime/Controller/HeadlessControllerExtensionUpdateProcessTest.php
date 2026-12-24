@@ -9,7 +9,6 @@ use Ineersa\CodingAgent\Tests\Extension\Support\ThrowingExtension;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\ControllerReplayE2eTestCase;
 use Ineersa\CodingAgent\Tests\Support\ExtensionUpdateFixture;
 use PHPUnit\Framework\Attributes\Group;
-use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\FlockStore;
 
@@ -22,15 +21,24 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
 {
     private ExtensionUpdateFixture $fixture;
 
+    /** @var resource */
+    private $loading;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->fixture = new ExtensionUpdateFixture();
+        $this->assertTrue(posix_mkfifo($this->tempDir.'/loading.fifo', 0600));
+        // Held for reading and writing, so that no process blocks on opening it.
+        $loading = fopen($this->tempDir.'/loading.fifo', 'r+b');
+        $this->assertIsResource($loading);
+        $this->loading = $loading;
     }
 
     protected function tearDown(): void
     {
         parent::tearDown();
+        fclose($this->loading);
         $this->fixture->close();
     }
 
@@ -42,13 +50,12 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
 
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
-        $this->waitUntilEveryProcessLoadedExtensions();
+        $this->waitUntilEveryConsumerLoadsExtensions();
 
-        // The mock clock turns any wait for a held lock into an immediate timeout.
+        // The update waits for the loads in progress. A lock a process keeps after its load makes it time out.
         $updates = $this->fixture->service(
             ...AttributeSerializerValidatorTestFactory::create(),
             locks: new LockFactory(new FlockStore($this->tempDir.'/.hatfield/tmp/extension-update-locks')),
-            clock: new MockClock(),
         );
         try {
             $updates->apply($updates->prepare($this->fixture->project()));
@@ -74,36 +81,22 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
     {
         // Develop mode retains the local variables of caught exceptions, so
         // releasing through destructors alone would keep the locks.
-        return ['XDEBUG_MODE' => 'develop'];
+        return ['XDEBUG_MODE' => 'develop', ThrowingExtension::LOADING_FIFO => $this->tempDir.'/loading.fifo'];
     }
 
-    /** Each process logs the fixture's failure after its loading operation ended. */
-    private function waitUntilEveryProcessLoadedExtensions(): void
+    /** Each process reports its PID from within its loading operation, which holds the lock. */
+    private function waitUntilEveryConsumerLoadsExtensions(): void
     {
-        $deadline = microtime(true) + 10;
-        do {
-            $loaded = [];
-            // Logs rotate daily, so a run may span two files.
-            $lines = array_merge(...array_map(file(...), glob($this->tempDir.'/.hatfield/logs/agent-*.log')));
-            foreach ($lines as $line) {
-                $record = json_decode($line, true);
-                if ('Extension startup diagnostics' === ($record['message'] ?? null)) {
-                    $loaded[] = $record['extra']['pid'];
-                }
-            }
-            $root = $this->controllerRootPid();
-            $consumers = array_filter(
-                $this->discoverControllerProcessTreePids($root),
-                static fn (int $pid): bool => str_contains((string) @file_get_contents("/proc/{$pid}/cmdline"), 'messenger:consume'),
-            );
-            $pending = array_diff($consumers, $loaded);
-            if ([] !== $consumers && [] === $pending) {
-                return;
-            }
-            $this->assertTrue($this->isRunning(), 'Controller exited before its consumers loaded extensions.');
-            usleep(50_000);
-        } while (microtime(true) < $deadline);
-
-        $this->fail('Consumers did not finish loading extensions: '.implode(', ', $pending));
+        $pending = array_filter(
+            $this->discoverControllerProcessTreePids($this->controllerRootPid()),
+            static fn (int $pid): bool => str_contains((string) @file_get_contents("/proc/{$pid}/cmdline"), 'messenger:consume'),
+        );
+        $this->assertNotSame([], $pending);
+        while ([] !== $pending) {
+            $read = [$this->loading];
+            $write = $except = null;
+            $this->assertSame(1, stream_select($read, $write, $except, 10), 'Consumers did not load extensions: '.implode(', ', $pending));
+            $pending = array_diff($pending, [(int) fgets($this->loading)]);
+        }
     }
 }

@@ -395,18 +395,11 @@ final class BackgroundProcessManagerTest extends IsolatedKernelTestCase
             $this->assertSame([], $this->store->sessionSnapshots($foreign));
             $sweeper = $this->newManager();
             $this->assertSame(0, $sweeper->cleanupSessionSidecars([$this->runId, $child]));
-            // Zero grace can return after signaling but before either wrapper exits.
+            // The sweep returns once both wrappers are gone.
             // A synthetic stop marker is not a terminal native observation.
-            $deadline = hrtime(true) + 2_000_000_000;
             foreach ([[$local, $this->runId], [$nested, $child]] as [$owned, $sessionId]) {
-                do {
-                    $observation = $this->manager->observeNativeByStatusPath($owned->statusPath, $sessionId);
-                    $this->assertNotNull($observation);
-                    if (null !== $observation->finishedAt) {
-                        break;
-                    }
-                    \Amp\delay(0.01);
-                } while (hrtime(true) < $deadline);
+                $observation = $this->manager->observeNativeByStatusPath($owned->statusPath, $sessionId);
+                $this->assertNotNull($observation);
                 $this->assertNotNull($observation->finishedAt, 'Owned wrapper did not exit: '.$owned->pid);
             }
             $foreignObservation = $this->manager->observeNativeByStatusPath($other->statusPath, $foreign);

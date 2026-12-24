@@ -611,23 +611,7 @@ class McpConnectionManagerTest extends TestCase
         };
 
         try {
-            $ready = false;
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline) {
-                $status = proc_get_status($process);
-                if (!$status['running']) {
-                    $stderr = stream_get_contents($pipes[2]) ?: '';
-                    $this->fail('Stateful HTTP fixture exited before listen readiness: '.$stderr);
-                }
-                $socket = @stream_socket_client(\sprintf('tcp://%s:%d', $host, $port), $errno, $errstr, 0.05);
-                if (false !== $socket) {
-                    fclose($socket);
-                    $ready = true;
-                    break;
-                }
-                usleep(5_000);
-            }
-            $this->assertTrue($ready, 'Stateful HTTP fixture did not accept TCP connections within 5s');
+            $this->awaitListening($pipes[2]);
 
             file_put_contents(
                 $this->projectDir.'/.hatfield/mcp.json',
@@ -774,23 +758,7 @@ class McpConnectionManagerTest extends TestCase
         };
 
         try {
-            $ready = false;
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline) {
-                $status = proc_get_status($process);
-                if (!$status['running']) {
-                    $stderr = stream_get_contents($pipes[2]) ?: '';
-                    $this->fail('Stateful HTTP fixture exited before listen readiness: '.$stderr);
-                }
-                $socket = @stream_socket_client(\sprintf('tcp://%s:%d', $host, $port), $errno, $errstr, 0.05);
-                if (false !== $socket) {
-                    fclose($socket);
-                    $ready = true;
-                    break;
-                }
-                usleep(5_000);
-            }
-            $this->assertTrue($ready, 'Stateful HTTP fixture did not accept TCP connections within 5s');
+            $this->awaitListening($pipes[2]);
 
             file_put_contents(
                 $this->projectDir.'/.hatfield/mcp.json',
@@ -1058,6 +1026,19 @@ class McpConnectionManagerTest extends TestCase
         }
 
         return null;
+    }
+
+    /**
+     * PHP's built-in server names its address on stderr once it listens, or the reason why it cannot.
+     *
+     * @param resource $stderr
+     */
+    private function awaitListening($stderr): void
+    {
+        $read = [$stderr];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 5), 'Stateful HTTP fixture reported nothing within 5s');
+        $this->assertStringContainsString('Development Server (http://', (string) fgets($stderr));
     }
 
     private function findAvailablePort(): ?int

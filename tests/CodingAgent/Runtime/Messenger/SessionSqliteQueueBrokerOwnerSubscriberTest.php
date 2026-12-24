@@ -49,12 +49,8 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
             $this->assertFalse($this->processCommandLineContains($payload['pid'], 'setsid'));
 
             $owner->close();
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline && $process->isRunning()) {
-                usleep(20_000);
-            }
-            $this->assertFalse($process->isRunning(), 'supervised owner stdin EOF must terminate the broker');
-            $this->assertSame(0, $process->getExitCode());
+            // The probe ends itself with another exit code when nothing stops it.
+            $this->assertSame(0, $process->wait(), 'supervised owner stdin EOF must terminate the broker');
         } finally {
             if ($process->isRunning()) {
                 $process->stop(0);
@@ -99,13 +95,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         } finally {
             if ($process->isRunning()) {
                 $process->signal(\SIGTERM);
-                $deadline = microtime(true) + 2.0;
-                while (microtime(true) < $deadline && $process->isRunning()) {
-                    usleep(20_000);
-                }
-                if ($process->isRunning()) {
-                    $process->stop(0);
-                }
+                $process->wait();
             }
         }
     }

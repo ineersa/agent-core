@@ -159,17 +159,15 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             $context->ticks->dispatch(new TickEvent());
         };
         $wait = function (callable $ready) use ($tick, $client, $state, $harness): void {
-            $deadline = microtime(true) + 3;
-            do {
+            while (true) {
                 $tick();
                 $this->assertTrue($this->peerRunning($client));
                 $this->assertNull($state->bootstrapError, $state->lastRuntimePollError);
                 if ($ready()) {
                     return;
                 }
-                usleep(1_000); // Yield while the owned pipe's readiness predicate is pending.
-            } while (microtime(true) < $deadline);
-            $this->fail($harness->plainScreenText());
+                $this->awaitPeerOutput($client, $harness);
+            }
         };
         try {
             $state->handle = $client->attach('42');
@@ -611,9 +609,8 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             (new Filesystem())->dumpFile($directory.'/child-run', 'child-42');
             $state->handle = $client->attach('42');
             $client->beginObservingChildRun('child-42');
-            $deadline = microtime(true) + 3;
             $childEvents = [];
-            do {
+            while (true) {
                 foreach ($client->events('child-42') as $event) {
                     $this->assertSame('child-42', $event->runId);
                     $childEvents[] = $event;
@@ -622,8 +619,8 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
                 if ([] !== $childEvents) {
                     break;
                 }
-                usleep(1_000); // Yield while waiting for the owned peer's child event.
-            } while (microtime(true) < $deadline);
+                $this->awaitPeerOutput($client, $harness);
+            }
             $this->assertCount(1, $childEvents);
             $this->assertSame(RuntimeEventTypeEnum::RunStarted->value, $childEvents[0]->type);
             $this->assertSame('42', (new \ReflectionProperty($client, 'bootstrapDescriptor'))->getValue($client)->runId);
@@ -1095,8 +1092,7 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
 
     private function pumpUntil(JsonlProcessAgentSessionClient $client, TuiSessionState $state, VirtualTuiHarness $harness, RuntimeEventPoller $poller, callable $mount, callable $ready): void
     {
-        $deadline = microtime(true) + 3;
-        do {
+        while (true) {
             $state->lastPoll = 0;
             $changes = $poller->poll($state, $client, onBootstrapMounted: $mount);
             if (null !== $changes) {
@@ -1107,9 +1103,16 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
             if ($ready()) {
                 return;
             }
-            usleep(1_000); // Yield inside the bounded, liveness-coupled readiness predicate.
-        } while (microtime(true) < $deadline);
-        $this->fail('Bootstrap did not become usable: '.$harness->plainScreenText());
+            $this->awaitPeerOutput($client, $harness);
+        }
+    }
+
+    /** Blocks until the owned peer has written more: nothing else changes what the next poll finds. */
+    private function awaitPeerOutput(JsonlProcessAgentSessionClient $client, VirtualTuiHarness $harness): void
+    {
+        $read = [(new \ReflectionProperty($client, 'pipes'))->getValue($client)[1]];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 3), 'The owned peer wrote nothing more: '.$harness->plainScreenText());
     }
 
     private function peerRunning(JsonlProcessAgentSessionClient $client): bool
@@ -1121,9 +1124,10 @@ final class TuiBootstrapAssemblerTest extends IsolatedKernelTestCase
 
     private function awaitPeerExit(JsonlProcessAgentSessionClient $client): void
     {
-        $deadline = microtime(true) + 3;
-        while ($this->peerRunning($client) && microtime(true) < $deadline) {
-            usleep(1_000);
+        if ($this->peerRunning($client)) {
+            $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
+            // WNOWAIT leaves reaping the peer to the client.
+            pcntl_waitid(\P_PID, proc_get_status($process)['pid'], $info, \WEXITED | \WNOWAIT);
         }
         $this->assertFalse($this->peerRunning($client), 'Controlled exit/EOF must stop the owned peer without a signal.');
     }

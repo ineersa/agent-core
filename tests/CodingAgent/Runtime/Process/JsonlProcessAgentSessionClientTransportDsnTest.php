@@ -201,17 +201,11 @@ PHP);
 
             // The fixture exits after acknowledging start. Wait for actual death,
             // then exercise transparent recovery through the public event poll.
-            $running = new \ReflectionMethod($first, 'isProcessRunning');
-            $deadline = microtime(true) + 2.0;
-            while (true === $running->invoke($first) && microtime(true) < $deadline) {
-                usleep(10_000);
-            }
-            $this->assertFalse($running->invoke($first));
+            $this->awaitControllerExit($first);
             unlink($firstDump.'.command');
             iterator_to_array($first->events($one->runId));
-            while (!is_file($firstDump.'.command') && microtime(true) < $deadline) {
-                usleep(10_000);
-            }
+            // The replacement writes its command dump before it exits.
+            $this->awaitControllerExit($first);
             $this->assertFileExists($firstDump.'.command');
             $resume = json_decode((string) file_get_contents($firstDump.'.command'), true, 512, \JSON_THROW_ON_ERROR);
             $this->assertSame('resume', $resume['type']);
@@ -336,6 +330,17 @@ PHP);
             backgroundWork: self::getContainer()->get(BackgroundWorkSnapshotProvider::class),
             extensionEvents: self::getContainer()->get(ExtensionSessionEventPublisher::class),
         );
+    }
+
+    /** Blocks until the controller of the client has exited, and leaves reaping it to the client. */
+    private function awaitControllerExit(JsonlProcessAgentSessionClient $client): void
+    {
+        $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
+        $this->assertIsResource($process);
+        $status = proc_get_status($process);
+        if ($status['running']) {
+            $this->assertTrue(pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT));
+        }
     }
 
     /**

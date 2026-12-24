@@ -149,10 +149,12 @@ PHP);
         ));
 
         // Fake controller writes the commands dump before exiting after the
-        // shell_command line. Poll briefly only for that specific write.
-        $deadline = microtime(true) + 1.0;
-        while (!is_file($commandsFile) && microtime(true) < $deadline) {
-            usleep(10_000);
+        // shell_command line.
+        $process = (new \ReflectionProperty($client, 'process'))->getValue($client);
+        $this->assertIsResource($process);
+        $status = proc_get_status($process);
+        if ($status['running']) {
+            $this->assertTrue(pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT));
         }
         $this->assertFileExists($commandsFile, 'commands dump must exist after shell_command send');
         $commands = json_decode((string) file_get_contents($commandsFile), true);

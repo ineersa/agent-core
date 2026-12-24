@@ -14,6 +14,7 @@ use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Config\OutputCapConfig;
 use Ineersa\CodingAgent\Entity\BackgroundProcessStatusEnum;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
+use Ineersa\CodingAgent\Tests\Support\InheritedExitSignal;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -22,6 +23,7 @@ use Ineersa\CodingAgent\Tool\Arguments\BgStatusArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\DTO\BashProcessRecordDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\StartResult;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BgStatusTool;
 use Ineersa\CodingAgent\Tool\OutputCap;
@@ -67,6 +69,9 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
     /** @var list<resource> */
     private array $acceptanceReleases = [];
 
+    /** @var array<int, InheritedExitSignal> By PID */
+    private array $exits = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -105,6 +110,11 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
             fclose($release);
         }
         $this->acceptanceReleases = [];
+
+        foreach ($this->exits as $exit) {
+            $exit->close();
+        }
+        $this->exits = [];
 
         TestDirectoryIsolation::removeDirectory($this->tmpDir);
 
@@ -236,7 +246,7 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
             $this->assertSame('stopping', $data['processes'][0]['status']);
             $this->assertNull($entity->finishedAt);
             $this->assertSame(8, fwrite($release, "release\n"));
-            $this->waitUntilFinished($process->pid);
+            $this->exits[$process->pid]->awaitExit($process->pid);
 
             $data = $this->withContext(self::TEST_SESSION, fn (): array => ($this->tool)(new BgStatusArgumentsDTO(action: 'list')));
             $this->assertSame('stopped', $data['processes'][0]['status']);
@@ -253,7 +263,7 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
     {
         $started = $this->withContext(self::TEST_SESSION, fn () => $this->startAcceptedProcess('echo "hello from bg"', toolCallId: 'log-call'));
 
-        $this->waitUntilLogContains($started->logPath, 'hello from bg');
+        $this->exits[$started->pid]->awaitExit($started->pid);
 
         $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'log', pid: $started->pid)));
 
@@ -297,7 +307,7 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
     public function testStopAlreadyFinished(): void
     {
         $started = $this->withContext(self::TEST_SESSION, fn () => $this->startAcceptedProcess('echo "quick"', toolCallId: 'finished-call'));
-        $this->waitUntilFinished($started->pid);
+        $this->exits[$started->pid]->awaitExit($started->pid);
 
         $result = $this->withContext(self::TEST_SESSION, fn (): string => ($this->tool)(new BgStatusArgumentsDTO(action: 'stop', pid: $started->pid)));
 
@@ -385,7 +395,7 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         $command = 'printf \''.$padding.'\n'.$sentinel.'\n\'';
 
         $started = $this->withContext(self::TEST_SESSION, fn () => $this->startAcceptedProcess($command, toolCallId: 'cap-call'));
-        $this->waitUntilLogContains($started->logPath, $sentinel);
+        $this->exits[$started->pid]->awaitExit($started->pid);
 
         $result = $this->withContext(self::TEST_SESSION, static fn (): string => $lowCapTool(new BgStatusArgumentsDTO(action: 'log', pid: $started->pid)));
 
@@ -431,37 +441,6 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
 
     /* ── Helpers ── */
 
-    private function waitUntilLogContains(string $logPath, string $needle, float $timeoutSeconds = 2.0): void
-    {
-        $deadline = microtime(true) + $timeoutSeconds;
-        while (microtime(true) < $deadline) {
-            if (is_file($logPath)) {
-                $content = (string) @file_get_contents($logPath);
-                if (str_contains($content, $needle)) {
-                    return;
-                }
-            }
-            usleep(10_000);
-        }
-
-        $this->fail(\sprintf('Timed out waiting for log %s to contain %s', $logPath, $needle));
-    }
-
-    private function waitUntilFinished(int $pid, float $timeoutSeconds = 2.0): void
-    {
-        $deadline = microtime(true) + $timeoutSeconds;
-        while (microtime(true) < $deadline) {
-            foreach ($this->manager->list(self::TEST_SESSION) as $entity) {
-                if ($entity->pid === $pid && null !== $entity->finishedAt) {
-                    return;
-                }
-            }
-            usleep(10_000);
-        }
-
-        $this->fail(\sprintf('Timed out waiting for pid %d to finish', $pid));
-    }
-
     private function startAcceptedProcess(string $command, string $sessionId = self::TEST_SESSION, ?string $toolCallId = null): BashProcessRecordDTO
     {
         $toolCallId ??= 'call-'.bin2hex(random_bytes(4));
@@ -476,11 +455,13 @@ final class BgStatusToolTest extends IsolatedKernelTestCase
         // be buffered even before the child opens the FIFO. The child cannot
         // finish between candidate resolution and acceptance.
         $this->acceptanceReleases[] = $release;
-        $started = $this->manager->start(
+        $exit = new InheritedExitSignal();
+        $started = $exit->launch(fn (): StartResult => $this->manager->start(
             'IFS= read -r accepted < '.escapeshellarg($fifo).' && '.$command,
             $sessionId,
             $toolCallId,
-        );
+        ));
+        $this->exits[$started->pid] = $exit;
 
         $started = $this->manager->findByStatusPath($started->statusPath, $sessionId);
         $this->assertNotNull($started);

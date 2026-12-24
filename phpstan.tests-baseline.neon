@@ -469,18 +469,6 @@ parameters:
 			path: tests/CodingAgent/Acp/AcpCommandTest.php
 
 		-
-			message: '#^Amp\\delay\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/CodingAgent/Acp/AcpCommandTest.php
-
-		-
-			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Acp/AcpCommandTest.php
-
-		-
 			message: '#^Using nullsafe property access on non\-nullable type Ineersa\\AcpSdk\\Schema\\Error\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 2
@@ -1297,32 +1285,8 @@ parameters:
 			path: tests/CodingAgent/Docs/PharDocsStagingContractTest.php
 
 		-
-			message: '#^Method Ineersa\\CodingAgent\\Tests\\Doctrine\\SqliteImmediateTransactionMiddlewareTest\:\:openKernelWorkerProcess\(\) never assigns null to &\$pipes so it can be removed from the by\-ref type\.$#'
-			identifier: parameterByRef.unusedType
-			count: 1
-			path: tests/CodingAgent/Doctrine/SqliteImmediateTransactionMiddlewareTest.php
-
-		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 3
-			path: tests/CodingAgent/Doctrine/SqliteImmediateTransactionMiddlewareTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Doctrine/SqliteImmediateTransactionMiddlewareTest.php
-
-		-
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
-			count: 1
-			path: tests/CodingAgent/Doctrine/SqliteImmediateTransactionMiddlewareTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 1
 			path: tests/CodingAgent/Doctrine/SqliteImmediateTransactionMiddlewareTest.php
 
@@ -1753,7 +1717,7 @@ parameters:
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-
-			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:483\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
+			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:459\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
 			identifier: impureMethod.pure
 			count: 1
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
@@ -1771,21 +1735,9 @@ parameters:
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
-			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
-
-		-
 			message: '#^new Symfony\\Component\\Process\\Process is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
-			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 3
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-
@@ -1813,26 +1765,8 @@ parameters:
 			path: tests/CodingAgent/Mcp/Client/McpConnectionManagerTest.php
 
 		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 2
-			path: tests/CodingAgent/Mcp/Client/McpConnectionManagerTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
-			path: tests/CodingAgent/Mcp/Client/McpConnectionManagerTest.php
-
-		-
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
-			count: 2
-			path: tests/CodingAgent/Mcp/Client/McpConnectionManagerTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 2
 			path: tests/CodingAgent/Mcp/Client/McpConnectionManagerTest.php
 
@@ -1865,18 +1799,6 @@ parameters:
 			identifier: hatfield.silentCatch
 			count: 1
 			path: tests/CodingAgent/Mcp/Fixtures/http-stateful-session-server.php
-
-		-
-			message: '#^Amp\\delay\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/CodingAgent/Mcp/Handler/McpInitializeSessionHandlerTest.php
-
-		-
-			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Mcp/Handler/McpInitializeSessionHandlerTest.php
 
 		-
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
@@ -1999,20 +1921,8 @@ parameters:
 			path: tests/CodingAgent/Phar/PharArtifactCacheRelocationTest.php
 
 		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Phar/PharArtifactCacheRelocationTest.php
-
-		-
 			message: '#^new Symfony\\Component\\Process\\Process is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
-			count: 1
-			path: tests/CodingAgent/Phar/PharArtifactCacheRelocationTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 1
 			path: tests/CodingAgent/Phar/PharArtifactCacheRelocationTest.php
 
@@ -2091,12 +2001,6 @@ parameters:
 		-
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testClock
-			count: 6
-			path: tests/CodingAgent/Runtime/Controller/BackgroundProcessCompletionPollerTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 2
 			path: tests/CodingAgent/Runtime/Controller/BackgroundProcessCompletionPollerTest.php
 
@@ -2269,50 +2173,14 @@ parameters:
 			path: tests/CodingAgent/Runtime/Controller/E2E/Support/DraftSignalProcess.php
 
 		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerBrokerHardDeathProcessTest.php
-
-		-
 			message: '#^new Symfony\\Component\\Process\\Process is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 2
 			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerBrokerHardDeathProcessTest.php
 
 		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerBrokerHardDeathProcessTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerExtensionUpdateProcessTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerExtensionUpdateProcessTest.php
-
-		-
 			message: '#^PHPDoc tag @return with type list\<array\<string, mixed\>\> is incompatible with native type string\.$#'
 			identifier: return.phpDocType
-			count: 1
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerLlmWorkerPoolProcessTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerLlmWorkerPoolProcessTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 1
 			path: tests/CodingAgent/Runtime/Controller/HeadlessControllerLlmWorkerPoolProcessTest.php
 
@@ -2413,12 +2281,6 @@ parameters:
 			path: tests/CodingAgent/Runtime/Messenger/SessionSqliteQueueBrokerOwnerSubscriberTest.php
 
 		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
-			path: tests/CodingAgent/Runtime/Messenger/SessionSqliteQueueBrokerOwnerSubscriberTest.php
-
-		-
 			message: '#^new Symfony\\Component\\Process\\Process is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
@@ -2428,12 +2290,6 @@ parameters:
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
-			path: tests/CodingAgent/Runtime/Messenger/SessionSqliteQueueBrokerOwnerSubscriberTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
 			path: tests/CodingAgent/Runtime/Messenger/SessionSqliteQueueBrokerOwnerSubscriberTest.php
 
 		-
@@ -2513,30 +2369,6 @@ parameters:
 			identifier: ternary.shortNotAllowed
 			count: 3
 			path: tests/CodingAgent/Runtime/Process/JsonlProcessAgentSessionClientTransportDsnTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 3
-			path: tests/CodingAgent/Runtime/Process/JsonlProcessAgentSessionClientTransportDsnTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
-			path: tests/CodingAgent/Runtime/Process/JsonlProcessAgentSessionClientTransportDsnTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Runtime/Process/JsonlProcessShellStandalonePayloadTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/CodingAgent/Runtime/Process/JsonlProcessShellStandalonePayloadTest.php
 
 		-
 			message: '#^Cannot call method current\(\) on iterable\<Ineersa\\CodingAgent\\Runtime\\Protocol\\RuntimeEvent\>\.$#'
@@ -2635,33 +2467,9 @@ parameters:
 			path: tests/CodingAgent/Session/Export/EffectiveModelContextProjectorTest.php
 
 		-
-			message: '#^Call to function array_filter\(\) requires parameter \#2 to be passed to avoid loose comparison semantics\.$#'
-			identifier: arrayFilter.strict
-			count: 1
-			path: tests/CodingAgent/Session/FileRunSequenceAllocatorTest.php
-
-		-
-			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
-			identifier: ternary.shortNotAllowed
-			count: 1
-			path: tests/CodingAgent/Session/FileRunSequenceAllocatorTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 6
-			path: tests/CodingAgent/Session/FileRunSequenceAllocatorTest.php
-
-		-
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
-			path: tests/CodingAgent/Session/FileRunSequenceAllocatorTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 3
 			path: tests/CodingAgent/Session/FileRunSequenceAllocatorTest.php
 
 		-
@@ -2971,12 +2779,6 @@ parameters:
 			path: tests/CodingAgent/TestCase/IsolatedKernelTestCase.php
 
 		-
-			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 6
-			path: tests/CodingAgent/Tool/BackgroundProcess/ProcessLifecycleTest.php
-
-		-
 			message: '#^new Symfony\\Component\\Process\\Process is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
@@ -2986,12 +2788,6 @@ parameters:
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 2
-			path: tests/CodingAgent/Tool/BackgroundProcess/ProcessLifecycleTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 3
 			path: tests/CodingAgent/Tool/BackgroundProcess/ProcessLifecycleTest.php
 
 		-
@@ -3025,12 +2821,6 @@ parameters:
 			path: tests/CodingAgent/Tool/BackgroundProcessCleanupTaskTest.php
 
 		-
-			message: '#^Amp\\delay\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/CodingAgent/Tool/BackgroundProcessManagerTest.php
-
-		-
 			message: '#^Empty array passed to foreach\.$#'
 			identifier: foreach.emptyArray
 			count: 1
@@ -3039,7 +2829,7 @@ parameters:
 		-
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testClock
-			count: 7
+			count: 5
 			path: tests/CodingAgent/Tool/BackgroundProcessManagerTest.php
 
 		-
@@ -3099,38 +2889,8 @@ parameters:
 		-
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testClock
-			count: 5
-			path: tests/CodingAgent/Tool/BashToolTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 2
-			path: tests/CodingAgent/Tool/BashToolTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
-			path: tests/CodingAgent/Tool/BashToolTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
-			path: tests/CodingAgent/Tool/BgStatusToolTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
-			path: tests/CodingAgent/Tool/BgStatusToolTest.php
-
-		-
-			message: '#^Amp\\delay\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
 			count: 3
-			path: tests/CodingAgent/Tool/Cli/CliToolCallHandlerTest.php
+			path: tests/CodingAgent/Tool/BashToolTest.php
 
 		-
 			message: '#^Negated boolean expression is always true\.$#'
@@ -3153,7 +2913,7 @@ parameters:
 		-
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testClock
-			count: 7
+			count: 1
 			path: tests/CodingAgent/Tool/Cli/CliToolCallHandlerTest.php
 
 		-
@@ -3535,21 +3295,9 @@ parameters:
 			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
 
 		-
-			message: '#^Offset ''running'' on array\{command\: string, pid\: int, running\: bool, signaled\: bool, stopped\: bool, exitcode\: int, termsig\: int, stopsig\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 2
-			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
-
-		-
 			message: '#^Short ternary operator is not allowed\. Use null coalesce operator if applicable or consider using long ternary\.$#'
 			identifier: ternary.shortNotAllowed
 			count: 1
-			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 4
 			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
 
 		-
@@ -3562,12 +3310,6 @@ parameters:
 			message: '#^proc_open\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testProcess
 			count: 1
-			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 2
 			path: tests/Tui/E2E/TmuxHarnessOwnedTeardownSafetyTest.php
 
 		-
@@ -3611,12 +3353,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 9
 			path: tests/Tui/Extension/TuiSessionContextDecoratorTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 1
-			path: tests/Tui/ImagePaste/ClipboardImageReaderTest.php
 
 		-
 			message: '#^Call to an undefined method Ineersa\\CodingAgent\\Runtime\\Contract\\AgentSessionClient\:\:method\(\)\.$#'
@@ -3790,18 +3526,6 @@ parameters:
 			message: '#^hrtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
 			identifier: hatfield.testClock
 			count: 1
-			path: tests/Tui/Runtime/TuiBootstrapAssemblerTest.php
-
-		-
-			message: '#^microtime\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testClock
-			count: 8
-			path: tests/Tui/Runtime/TuiBootstrapAssemblerTest.php
-
-		-
-			message: '#^usleep\(\) is forbidden in tests\: test the logic directly, wait for a real event through an existing shared helper, or leave the test out; a new exception needs the owner''s approval\.$#'
-			identifier: hatfield.testSleep
-			count: 4
 			path: tests/Tui/Runtime/TuiBootstrapAssemblerTest.php
 
 		-

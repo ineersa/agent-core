@@ -89,7 +89,7 @@ final class ClipboardImageReaderTest extends TestCase
         $this->assertNull($reader->startRead());
         $this->assertTrue($reader->isReading());
 
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
         $this->assertFalse($reader->isReading());
         $this->assertSame(ClipboardImageReadOutcomeEnum::Image, $result->outcome);
         $this->assertNotNull($result->tempPath);
@@ -108,7 +108,7 @@ final class ClipboardImageReaderTest extends TestCase
 
         $reader = new ClipboardImageReader(new ImageToolConfig(maxBytes: 1024), new TestLogger());
         $this->assertNull($reader->startRead());
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
         $this->assertStringContainsString('too large', strtolower($result->userMessage ?? ''));
@@ -124,7 +124,7 @@ final class ClipboardImageReaderTest extends TestCase
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
         $this->assertNull($reader->startRead());
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::NoImage, $result->outcome);
     }
@@ -139,7 +139,7 @@ final class ClipboardImageReaderTest extends TestCase
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
         $this->assertNull($reader->startRead());
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
         $this->assertStringContainsString('permission denied', strtolower($result->diagnostic ?? ''));
@@ -156,7 +156,7 @@ echo "No image/png in clipboard" 1>&2; exit 1');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
         $this->assertNull($reader->startRead());
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::NoImage, $result->outcome);
     }
@@ -172,7 +172,7 @@ echo "xclip: Error: Can\'t open display" 1>&2; exit 1');
 
         $reader = new ClipboardImageReader(new ImageToolConfig(), new TestLogger());
         $this->assertNull($reader->startRead());
-        $result = $this->pollUntilTerminal($reader);
+        $result = $this->pollAfterExit($reader);
 
         $this->assertSame(ClipboardImageReadOutcomeEnum::Failed, $result->outcome);
         $this->assertStringContainsString('display', strtolower($result->diagnostic ?? ''));
@@ -248,17 +248,15 @@ while true; do sleep 1; done');
         yield 'missing exit' => ['xclip', null, '', 0, false];
     }
 
-    private function pollUntilTerminal(ClipboardImageReader $reader, int $maxSteps = 500): ClipboardImageReadResultDTO
+    private function pollAfterExit(ClipboardImageReader $reader): ClipboardImageReadResultDTO
     {
-        for ($i = 0; $i < $maxSteps; ++$i) {
-            $result = $reader->poll();
-            if (null !== $result) {
-                return $result;
-            }
-            usleep(5_000);
-        }
+        $process = (new \ReflectionProperty($reader, 'process'))->getValue($reader);
+        $this->assertInstanceOf(Process::class, $process);
+        $process->wait();
+        $result = $reader->poll();
+        $this->assertNotNull($result, 'A read whose backend has exited is complete');
 
-        $this->fail('Clipboard read did not complete within poll budget');
+        return $result;
     }
 
     private function installScript(string $name, string $contents): void

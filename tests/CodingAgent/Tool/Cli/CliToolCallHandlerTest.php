@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Tool\Cli;
 
+use Amp\DeferredFuture;
 use Amp\NullCancellation;
+use Amp\TimeoutCancellation;
 use Doctrine\DBAL\Connection;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
@@ -38,6 +40,7 @@ use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Extension\Support\RecordingExtensionToolHandler;
+use Ineersa\CodingAgent\Tests\Support\InheritedExitSignal;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Arguments\BashArgumentsDTO;
@@ -67,7 +70,6 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 use function Amp\async;
-use function Amp\delay;
 
 /**
  * The `hatfield` CLI end to end: a real bash call runs the per-session shim,
@@ -97,10 +99,19 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
     private static ?string $previousEndpoint = null;
 
-    private string $probeMarker;
+    /**
+     * Completed by the probe once it waits. Static as the next: the registry, and with it the probe, outlives a test.
+     *
+     * @var DeferredFuture<null>
+     */
+    private static DeferredFuture $probeEntered;
 
-    /** Created by a test to let a waiting probe finish without being cancelled. */
-    private string $probeRelease;
+    /**
+     * Completed by a test to let the waiting probe check its token.
+     *
+     * @var DeferredFuture<null>
+     */
+    private static DeferredFuture $probeRelease;
 
     /** Unique per test: native bash paths derive from run and call, and run IDs repeat across tests. */
     private string $callId;
@@ -147,20 +158,19 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
             $_SERVER['HATFIELD_SQLITE_QUEUE_ENDPOINT'] = self::$paths->endpointPath;
         }
 
-        // A tool that reports the context a CLI call gives it, or waits for its cancellation.
-        // The registry outlives a test, so the marker is the class's.
-        $this->probeMarker = self::$brokerDir.'/probe-entered';
-        $this->probeRelease = self::$brokerDir.'/probe-release';
-        @unlink($this->probeMarker);
-        @unlink($this->probeRelease);
+        // A tool that reports the context a CLI call gives it, or whether that call is cancelled once released.
+        self::$probeEntered = new DeferredFuture();
+        self::$probeRelease = new DeferredFuture();
         $accessor = $container->get(StackToolExecutionContextAccessor::class);
-        $marker = $this->probeMarker;
-        $release = $this->probeRelease;
+        $wait = static function (): void {
+            self::$probeEntered->complete();
+            self::$probeRelease->getFuture()->await(new TimeoutCancellation(10));
+        };
         $container->get(ToolRegistry::class)->registerTool(
             name: self::PROBE,
             description: 'Probe the CLI call context. Second sentence.',
-            handler: new class($accessor, $marker, $release) {
-                public function __construct(private StackToolExecutionContextAccessor $accessor, private string $marker, private string $release)
+            handler: new class($accessor, $wait) {
+                public function __construct(private StackToolExecutionContextAccessor $accessor, private \Closure $wait)
                 {
                 }
 
@@ -174,17 +184,11 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
                         return new ToolResult($context->toolCallId(), $context->toolName(), [['type' => 'text', 'text' => $failed ? 'probe failed' : 'probe data']], isError: $failed, structuredContent: ['items' => [['id' => 1, 'title' => 'first']], 'exit' => $failed ? 1 : 0]);
                     }
                     if ('wait' === ($arguments['mode'] ?? null)) {
-                        touch($this->marker);
-                        // Safety cap only: the test cancels the run, or releases the probe, once the marker exists.
-                        $deadline = hrtime(true) + 10_000_000_000;
-                        while (!$context->cancellationToken()->isCancellationRequested() && !file_exists($this->release) && hrtime(true) < $deadline) {
-                            delay(0.01);
-                        }
-                        // Checked once more after the release, which follows everything the test changed.
-                        if (!$context->cancellationToken()->isCancellationRequested() && file_exists($this->release)) {
+                        ($this->wait)();
+                        if (!$context->cancellationToken()->isCancellationRequested()) {
                             return 'probe kept running';
                         }
-                        throw new ToolCallException($context->cancellationToken()->isCancellationRequested() ? 'probe cancelled' : 'probe was never cancelled', retryable: false);
+                        throw new ToolCallException('probe cancelled', retryable: false);
                     }
 
                     return json_encode([
@@ -653,31 +657,19 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         });
         // As Ctrl+B does, once the CLI call runs: the call's token was built while bash was in the foreground.
         $manager = self::getContainer()->get(BackgroundProcessManager::class);
-        $marker = $this->probeMarker;
         $runId = $this->runId;
         $callId = $this->callId;
-        $backgrounder = async(function () use ($manager, $marker, $runId, $callId): void {
-            // Safety cap only: the probe's marker and the bash row are the readiness signals.
-            $deadline = hrtime(true) + 10_000_000_000;
-            $selected = [];
-            while (([] === $selected || !file_exists($marker)) && hrtime(true) < $deadline) {
-                $selected = array_values(array_filter($manager->foregroundTools($runId), static fn ($tool): bool => $callId === $tool->toolCallId));
-                delay(0.02);
-            }
+        $backgrounder = async(function () use ($manager, $runId, $callId): void {
+            // The handler takes no CLI call before its bash call is recorded.
+            self::$probeEntered->getFuture()->await(new TimeoutCancellation(10));
+            $selected = array_values(array_filter($manager->foregroundTools($runId), static fn ($tool): bool => $callId === $tool->toolCallId));
             $this->assertNotSame([], $selected);
             $this->assertTrue($manager->requestBackground($runId, $selected[0]->id, $callId));
         });
-        $release = $this->probeRelease;
-
         $this->runBash('{ '.self::cli('tools '.self::PROBE.' --mode wait').'; } > '.escapeshellarg($result.'.tmp').' 2>&1; mv '.escapeshellarg($result.'.tmp').' '.escapeshellarg($result),
-            status: $status, until: static function () use (&$cancelled, $release, $result): bool {
-                // Bash returned backgrounded: cancel the turn, then let the probe check its token once more.
-                if (!$cancelled) {
-                    $cancelled = true;
-                    touch($release);
-                }
-
-                return file_exists($result);
+            status: $status, whenBackgrounded: static function () use (&$cancelled): void {
+                $cancelled = true;
+                self::$probeRelease->complete();
             });
         $backgrounder->await();
 
@@ -708,10 +700,11 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
     public function testRunCancellationCancelsARunningCliCall(): void
     {
-        $marker = $this->probeMarker;
+        // The run is cancelled by the time the probe checks its token.
+        self::$probeRelease->complete();
         $status = $this->createStub(RunOperationalStatusReaderInterface::class);
         $status->method('findOperationalStatus')->willReturnCallback(static fn () => new RunOperationalStatusDTO(
-            file_exists($marker) ? RunStatus::Cancelling : RunStatus::Running, 0,
+            self::$probeEntered->isComplete() ? RunStatus::Cancelling : RunStatus::Running, 0,
         ));
 
         $sections = self::sections($this->runBash(self::cli('tools '.self::PROBE.' --mode wait'), status: $status));
@@ -784,7 +777,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $batches = $this->createStub(ToolBatchStoreInterface::class);
 
         $this->runBash(self::cli('tools bg_status --action list').' > '.escapeshellarg($result.'.tmp').' 2>&1; echo "exit=$?" >> '.escapeshellarg($result.'.tmp').'; mv '.escapeshellarg($result.'.tmp').' '.escapeshellarg($result),
-            toolSets: $toolSets, batches: $batches, backgrounded: true, until: static fn (): bool => file_exists($result));
+            toolSets: $toolSets, batches: $batches, backgrounded: true);
 
         $text = (string) file_get_contents($result);
         $this->assertStringContainsString('exit=0', $text);
@@ -795,7 +788,9 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
      * Runs one bash call of a model turn while consuming the `tool` queue with
      * the handler, and returns the call's output.
      *
-     * @param (\Closure(): bool)|null $until for a backgrounded call: consume until this holds
+     * A backgrounded call is consumed for until its job has exited.
+     *
+     * @param (\Closure(): void)|null $whenBackgrounded for a call backgrounded while it runs: called once bash returned
      */
     private function runBash(
         string $command,
@@ -804,7 +799,7 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         ?ToolBatchStoreInterface $batches = null,
         ?string $stepId = 'step-cli',
         bool $backgrounded = false,
-        ?\Closure $until = null,
+        ?\Closure $whenBackgrounded = null,
     ): string {
         $container = self::getContainer();
         if (null !== $stepId) {
@@ -818,29 +813,35 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
         $handler = $this->handler($toolSets, $status, $batches);
         $requests = $this->transport('tool');
         $done = false;
-        $consumer = async(function () use ($requests, $handler, &$done): void {
+        $handled = new DeferredFuture();
+        $consumer = async(function () use ($requests, $handler, $handled, &$done): void {
             while (!$done) {
                 foreach ($requests->get() as $envelope) {
                     $requests->ack($envelope);
                     $message = $envelope->getMessage();
                     $this->assertInstanceOf(CliToolCallDTO::class, $message);
                     $handler($message);
+                    if (!$handled->isComplete()) {
+                        $handled->complete();
+                    }
                 }
                 $requests->wait(100, new NullCancellation());
             }
         });
         $context = new ToolContext($this->runId, 1, $this->callId, 'bash', $this->createStub(CancellationTokenInterface::class), 60, stepId: $stepId);
+        $exit = new InheritedExitSignal();
         try {
-            $result = $container->get(StackToolExecutionContextAccessor::class)->with($context,
-                static fn (): ToolResult => $container->get(BashTool::class)(new BashArgumentsDTO(command: $command, backgrounded: $backgrounded)));
-            if (null !== $until) {
-                // Safety cap only: the job's own output file is the readiness signal.
-                $deadline = hrtime(true) + 20_000_000_000;
-                while (!$until() && hrtime(true) < $deadline) {
-                    delay(0.02);
-                }
+            $result = $exit->launch(static fn (): ToolResult => $container->get(StackToolExecutionContextAccessor::class)->with($context,
+                static fn (): ToolResult => $container->get(BashTool::class)(new BashArgumentsDTO(command: $command, backgrounded: $backgrounded))));
+            if (null !== $whenBackgrounded) {
+                $whenBackgrounded();
+            }
+            if ($backgrounded || null !== $whenBackgrounded) {
+                $handled->getFuture()->await(new TimeoutCancellation(20));
+                $exit->awaitExit();
             }
         } finally {
+            $exit->close();
             $done = true;
             $consumer->await();
             $requests->close();
