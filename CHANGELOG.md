@@ -5,6 +5,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ## Unreleased
 
+### Changed
+
+- **A SafeGuard `allow_command_patterns` entry now matches only at the start of a
+  command.** Entries that previously matched in the middle of a command, such as
+  in an argument, a comment or after a leading variable assignment, now ask
+  again; see [allowlist entries](docs/approvals.md#allowlist-entries).
+
 ### Fixed
 
 - MCP servers now receive the running Hatfield version instead of a fixed `0.1.0`.

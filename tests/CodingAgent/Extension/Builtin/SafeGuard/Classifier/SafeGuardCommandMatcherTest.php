@@ -185,11 +185,20 @@ final class SafeGuardCommandMatcherTest extends TestCase
     {
         yield 'whole command' => [['rm -rf'], 'rm -rf /tmp/safe', ';'];
         yield 'substring match' => [['rm'], 'rm -rf /tmp/safe', ';'];
+        yield 'leading whitespace' => [['rm -rf build'], '  rm -rf build/cache', ';'];
+        yield 'longer word prefix' => [['rm -rf build'], 'rm -rf build-old', ';'];
+        yield 'after separator' => [['rm -rf build'], 'cd app && rm -rf build', 'cd app &&;'];
+        yield 'entry with separator at command start' => [['cd app && rm -rf build'], 'cd app && rm -rf build', ';&;&;'];
         yield 'unrelated' => [['ls'], 'rm -rf /tmp', 'rm -rf /tmp'];
         yield 'case insensitive' => [['RM'], 'rm file', ';'];
         yield 'separators stay' => [['git status'], 'a; git status && b', 'a;;&& b'];
         yield 'regex characters are literal' => [['a.b'], 'axb', 'axb'];
         yield 'empty' => [['', ' '], 'rm file', 'rm file'];
+        yield 'in a comment' => [['git status'], 'rm -rf build # git status', 'rm -rf build # git status'];
+        yield 'in an argument' => [['git status'], 'rm -rf build git status', 'rm -rf build git status'];
+        yield 'in an argument before a separator' => [['git status'], 'echo git status > x; rm -rf build', 'echo git status > x; rm -rf build'];
+        yield 'leading variable assignment' => [['git status'], 'FOO=1 git status', 'FOO=1 git status'];
+        yield 'entry with separator in middle of command' => [['cd app && rm -rf build'], 'echo cd app && rm -rf build', 'echo cd app && rm -rf build'];
     }
 
     // ── Safe commands ──
