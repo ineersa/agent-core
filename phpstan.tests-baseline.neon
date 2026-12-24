@@ -1717,7 +1717,7 @@ parameters:
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
 
 		-
-			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:459\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
+			message: '#^Method Ineersa\\AgentCore\\Contract\\Hook\\CancellationTokenInterface@anonymous/tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest\.php\:460\:\:isCancellationRequested\(\) is marked as impure but does not have any side effects\.$#'
 			identifier: impureMethod.pure
 			count: 1
 			path: tests/CodingAgent/Infrastructure/SymfonyAi/Http/LlmCancelAwareHttpClientTest.php
