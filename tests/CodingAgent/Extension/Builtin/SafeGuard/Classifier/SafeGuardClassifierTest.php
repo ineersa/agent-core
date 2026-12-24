@@ -83,14 +83,19 @@ final class SafeGuardClassifierTest extends TestCase
     public static function allowlistedCommandProvider(): iterable
     {
         yield 'case and whitespace' => [['RM  -rf build'], "rm\t-rf   Build"];
-        yield 'arguments around the match' => [['-rf build'], 'rm -v -rf build/cache'];
+        yield 'exact command' => [['rm -rf build'], 'rm -rf build'];
+        yield 'leading whitespace and path suffix' => [['rm -rf build'], '  rm -rf build/cache'];
+        yield 'longer word suffix' => [['rm -rf build'], 'rm -rf build-old'];
+        yield 'leading variable assignment with own entry' => [['FOO=1 rm -rf build'], 'FOO=1 rm -rf build'];
         yield 'redirection' => [['rm -rf build'], 'rm -rf build 2>&1'];
         yield 'redirection to a file' => [['rm -rf build'], 'rm -rf build &> clean.log'];
+        yield 'chained after safe command' => [['rm -rf build'], 'cd app && rm -rf build'];
         yield 'chained to a safe command' => [['rm -rf build'], 'cd app && rm -rf build && ls'];
         yield 'every occurrence' => [['rm -rf build'], 'rm -rf build; ls; rm -rf build'];
         yield 'one entry per command' => [['rm -rf build', 'rm -rf dist'], 'rm -rf build; rm -rf dist'];
         yield 'command substitution' => [['rm -rf build'], 'echo $(rm -rf build)'];
         yield 'entry with separator' => [['cd app && rm -rf build'], 'cd app && rm -rf build'];
+        yield 'entry with separator after another command' => [['cd app && rm -rf build'], 'echo ok; cd app && rm -rf build'];
         yield 'entry with pipe spans parts' => [['env | grep path'], 'env | grep PATH'];
         yield 'entry with substitution' => [['rm -rf $(pwd)'], 'rm -rf $(pwd)/build'];
         yield 'variable as an argument' => [['rm -rf build'], 'rm -rf build/${name}'];
@@ -132,6 +137,12 @@ final class SafeGuardClassifierTest extends TestCase
         yield 'only a separator' => [['&&'], 'ls && rm -rf x', $destructive];
         yield 'words joined over a newline' => [['ls rm'], "ls\nrm -rf x", $destructive];
         yield 'empty entry' => [['', '  '], 'rm -rf x', $destructive];
+        yield 'entry in a comment' => [['git status'], 'rm -rf build # git status', $destructive];
+        yield 'entry as an argument' => [['git status'], 'rm -rf build git status', $destructive];
+        yield 'entry as an argument before a separator' => [['git status'], 'echo git status > x; rm -rf build', $destructive];
+        yield 'entry in the middle of a command' => [['-rf build'], 'rm -v -rf build/cache', $destructive];
+        yield 'leading variable assignment' => [['rm -rf build'], 'FOO=1 rm -rf build', $destructive];
+        yield 'entry with separator in the middle' => [['cd app && rm -rf build'], 'echo cd app && rm -rf build', $destructive];
         yield 'dangerous git' => [['git status'], 'git status; git rebase main', SafeGuardDecisionKind::DangerousGit];
         yield 'env at the start' => [['git status'], 'env; git status', SafeGuardDecisionKind::SensitiveInfo];
         yield 'env piped' => [['git status'], 'git status; env | sort', SafeGuardDecisionKind::SensitiveInfo];
