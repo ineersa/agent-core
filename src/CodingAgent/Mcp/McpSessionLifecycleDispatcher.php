@@ -6,6 +6,8 @@ namespace Ineersa\CodingAgent\Mcp;
 
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueEnv;
+use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 
@@ -63,6 +65,7 @@ final class McpSessionLifecycleDispatcher
                 reason: $reason,
                 correlationId: $correlationId,
                 clientServers: $clientServers,
+                brokerEndpoint: (string) EnvironmentVariableReader::read(SessionSqliteQueueEnv::ENDPOINT_PATH),
             ));
 
             return true;

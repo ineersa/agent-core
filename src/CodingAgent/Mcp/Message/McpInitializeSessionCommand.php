@@ -31,6 +31,7 @@ final readonly class McpInitializeSessionCommand
         public string $reason = 'start_run',
         public string $correlationId = '',
         public array $clientServers = [],
+        public string $brokerEndpoint = '',
     ) {
     }
 }

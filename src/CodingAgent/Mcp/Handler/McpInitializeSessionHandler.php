@@ -20,8 +20,10 @@ use Ineersa\CodingAgent\Mcp\Exception\McpRefreshRefusedException;
 use Ineersa\CodingAgent\Mcp\Message\McpInitializeSessionCommand;
 use Ineersa\CodingAgent\Mcp\Message\McpRefreshCatalogCommand;
 use Ineersa\CodingAgent\Runtime\Contract\RuntimeEventSinkInterface;
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueEnv;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
+use Ineersa\CodingAgent\Utility\EnvironmentVariableReader;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -75,6 +77,12 @@ final class McpInitializeSessionHandler
      */
     public function __invoke(McpInitializeSessionCommand $message): void
     {
+        // The queue survives a controller restart, its endpoint does not. An old initialize must not
+        // publish the previous client's servers or release the new attach's wait.
+        if ($message->brokerEndpoint !== (string) EnvironmentVariableReader::read(SessionSqliteQueueEnv::ENDPOINT_PATH)) {
+            return;
+        }
+
         $logContext = [
             'component' => 'mcp',
             'event_type' => 'session.initialize',

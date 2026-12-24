@@ -156,7 +156,7 @@ run has.
 On both surfaces, the first model request after starting or loading a session waits
 for discovery. The whole wait is bounded by the largest `startupTimeoutMs` among
 enabled servers (30 seconds by default and for servers supplied by ACP), measured
-from the start of discovery. If that limit expires, Hatfield logs a warning and
+from when the session queues discovery. If that limit expires, Hatfield logs a warning and
 continues with the tools already discovered. Later requests can use tools that
 finish loading afterwards. Cancelling the turn ends the wait. Sessions without
 servers, isolated sessions and `--tools=none` do not wait.

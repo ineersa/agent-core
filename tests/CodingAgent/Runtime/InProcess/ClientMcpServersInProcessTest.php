@@ -62,7 +62,7 @@ final class ClientMcpServersInProcessTest extends PerMethodIsolatedKernelTestCas
         $client->attach($runId);
         $this->assertNull($catalogs->read($runId)?->startupDeadline);
 
-        $container->get(ToolFilterRuntimeConfig::class)->tools = 'none';
+        $container->get(ToolFilterRuntimeConfig::class)->tools = ' none ';
         $client->attach($runId, clientMcpServers: [self::NOTES]);
         $this->assertNull($catalogs->read($runId)?->startupDeadline);
     }

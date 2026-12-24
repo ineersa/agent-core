@@ -158,7 +158,8 @@ snapshot preserves it; the final snapshot, including an empty one on failure,
 clears it. Generation alone cannot distinguish those writes. `McpStartupPlatform`
 yields in the LLM worker before tool resolution until discovery finishes, the
 turn is cancelled or the deadline expires. The controller and the ACP loop stay
-responsive. A reconnect does not start a new wait.
+responsive. A reconnect does not start a new wait. The queue survives a controller
+restart, so the MCP worker ignores an initialize sent for an earlier broker endpoint.
 
 The `/mcp` overlay reads through `McpStatusSnapshotProvider` on opening and at
 most every 2.5 seconds while open, matching the compact header cadence. It compares

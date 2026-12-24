@@ -111,6 +111,14 @@ class McpInitializeSessionHandlerTest extends TestCase
         TestDirectoryIsolation::removeDirectory($this->projectDir);
     }
 
+    public function testQueuedInitializeFromAPreviousControllerCannotReleaseStartup(): void
+    {
+        $pending = new McpToolCatalogDTO('1', 2, startupDeadline: 123.0);
+        $this->catalogStore->reads['1'] = $pending;
+        ($this->handler)(new McpInitializeSessionCommand('1', brokerEndpoint: '/previous-launch/q.sock'));
+        $this->assertSame($pending, $this->catalogStore->read('1'));
+    }
+
     public function testInitializeEmptyConfigLogsStructuredInfoAndWritesEmptyCatalog(): void
     {
         $command = new McpInitializeSessionCommand(
