@@ -2771,25 +2771,46 @@ function regenerate_dead_code_baseline(): array
 }
 
 /**
- * Regenerate phpstan-baseline.neon for the main PHPStan lane.
+ * Regenerate a PHPStan baseline file for the given config and baseline path.
  *
  * Reuses the dead-code regeneration flow so reportUnmatchedIgnoredErrors stays
  * on for ordinary runs while stale entries are replaced.
  *
  * @return array{exitCode: int, output: string}
  */
-function regenerate_phpstan_baseline(): array
+function regenerate_phpstan_baseline_for(string $configFile, string $baselineFile): array
 {
-    $baselinePath = project_root_dir().'/phpstan-baseline.neon';
+    $root = project_root_dir();
+    $baselinePath = $root.'/'.$baselineFile;
 
     return regenerate_dead_code_baseline_at(
         $baselinePath,
         qa_observability_env_command().' '.
             \PHP_BINARY.' vendor/bin/phpstan analyse -c '.
-            escapeshellarg(project_root_dir().'/phpstan.dist.neon').
+            escapeshellarg($root.'/'.$configFile).
             ' --no-progress --generate-baseline '.
             escapeshellarg($baselinePath).
             ' --allow-empty-baseline --no-ansi',
-        project_root_dir(),
+        $root,
     );
+}
+
+/**
+ * Regenerate phpstan-baseline.neon for the main PHPStan lane.
+ *
+ * @return array{exitCode: int, output: string}
+ */
+function regenerate_phpstan_baseline(): array
+{
+    return regenerate_phpstan_baseline_for('phpstan.dist.neon', 'phpstan-baseline.neon');
+}
+
+/**
+ * Regenerate phpstan.tests-baseline.neon for the test PHPStan lane.
+ *
+ * @return array{exitCode: int, output: string}
+ */
+function regenerate_phpstan_tests_baseline(): array
+{
+    return regenerate_phpstan_baseline_for('phpstan.tests.neon', 'phpstan.tests-baseline.neon');
 }
