@@ -14,11 +14,11 @@ Internals: [phar-packaging.md](phar-packaging.md) · [static-packaging.md](stati
 | `hatfield.phar` | Portable PHAR (system PHP ≥ 8.5) |
 | `hatfield.linux-amd64` | Fused PHP-micro native (Linux x86_64) |
 | `hatfield.linux-arm64` | Fused PHP-micro native (Linux aarch64) |
-| `hatfield.darwin-arm64` | Fused PHP-micro native (macOS arm64) |
+| `hatfield.darwin-arm64` | Fused PHP-micro native (macOS arm64, manual) |
 | `runtime-linux-amd64.json` | SPC download provenance (Linux x86_64) |
 | `runtime-linux-arm64.json` | SPC download provenance (Linux aarch64) |
-| `runtime-darwin-arm64.json` | SPC download provenance (macOS arm64) |
-| `SHA256SUMS` | SHA-256 for all seven payload assets above |
+| `runtime-darwin-arm64.json` | SPC download provenance (macOS arm64, manual) |
+| `SHA256SUMS` | SHA-256 for every published payload (five, or seven with macOS) |
 
 Native releases are single-file per target. Amp SQLite workers relaunch the same
 fused binary through `--internal-sqlite-worker`. Foreground and background Bash
@@ -89,14 +89,26 @@ or restart sessions. See the first-install migration requirement below.
 
 ## Release workflow
 
-`.github/workflows/release.yml` runs on `v*` tag pushes and on manual dispatch from
-the default branch. A tag run builds the PHAR and the three native targets, publishes
-the app release, then updates the extension package mirrors. A manual run builds the
-PHAR and native targets only to prepare [cached native runtimes](static-packaging.md#compiled-runtime-cache);
-it publishes no app release. Manual runs on other branches do nothing.
+On a `v*` tag push, `.github/workflows/release.yml` builds the PHAR and both
+Linux binaries, verifies all five payloads including the two provenance files,
+publishes the release and updates the extension package mirrors. No macOS runner
+is required. Manual dispatch on the default branch warms the Linux runtime caches
+without publishing an app release. Other branches do nothing.
 
-The workflow checks for all seven payload assets and verifies their checksums before
-publishing. It checks for clean system PHP startup before Composer, without
+To add the Apple Silicon binary later, dispatch the workflow **on the published
+tag** (starting with `v0.5.3`), not on `main`:
+
+```bash
+gh workflow run release.yml --ref v0.5.3
+```
+
+This runs only the macOS job. It checks the five published payloads against
+`SHA256SUMS`, builds from the released PHAR, verifies the native binary and adds
+`hatfield.darwin-arm64` and `runtime-darwin-arm64.json` to that same release.
+It updates `SHA256SUMS` to cover all seven payloads without republishing Linux
+binaries or splitting packages again.
+
+The workflow checks for clean system PHP startup before Composer, without
 provisioning optional `zstd` for system PHP. Native runtimes must include `zstd`.
 
 Native jobs share a GitHub concurrency group per target to avoid concurrent runtime
@@ -129,7 +141,8 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 
 ### Install the native binary
 
-The native binary includes PHP. Use `--static` on Linux (x86_64/ARM64) or Apple Silicon macOS:
+The native binary includes PHP. Use `--static` on Linux (x86_64/ARM64) or on Apple
+Silicon macOS if that release includes `hatfield.darwin-arm64`:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \

@@ -5,7 +5,9 @@ description: Read when installing, upgrading or pinning Hatfield, configuring it
 
 # Installation and upgrades
 
-Native binaries support Linux on x86_64/ARM64 and Apple Silicon macOS (ARM64).
+Linux releases include native binaries for x86_64 and ARM64. The Apple Silicon
+macOS binary is built separately. If the release has no `hatfield.darwin-arm64`
+asset, use [the PHAR](#install-the-phar) instead.
 Intel macOS is supported through the PHAR with system PHP, not a native binary.
 Windows is unsupported.
 No repository checkout is required. Choose either the native binary, which includes

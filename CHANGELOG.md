@@ -3,7 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.5.3 (2026-12-23)
+
+### Upgrade notes
+
+- This release includes the changes in 0.5.2, which was tagged but not published.
+- Releases now ship the PHAR and both Linux binaries without waiting for macOS.
+  Apple Silicon builds can be added separately. If `hatfield.darwin-arm64` is
+  missing, [install the PHAR](docs/installation.md#install-the-phar) instead.
 
 ### Added
 

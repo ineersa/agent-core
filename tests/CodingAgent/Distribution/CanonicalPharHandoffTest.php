@@ -174,7 +174,7 @@ PHP;
         }
     }
 
-    public function testReleaseArtifactCatalogIncludesSevenPayloads(): void
+    public function testDarwinIsAnOptionalAdditionToTheFivePublishedPayloads(): void
     {
         $root = ProjectDir::get();
         require_once $root.'/.castor/helpers.php';
@@ -196,11 +196,27 @@ PHP;
 
         $workflow = (string) file_get_contents($root.'/.github/workflows/release.yml');
         $definition = Yaml::parse($workflow);
-        $this->assertSame($targets, array_column($definition['jobs']['static']['strategy']['matrix']['include'], 'target'));
-        $this->assertStringContainsString(
-            'test "$(grep -cE \'^[a-f0-9]{64}  \' var/tmp/dist/SHA256SUMS)" -eq 7',
-            $workflow,
-        );
+        $jobs = $definition['jobs'];
+        $this->assertSame(['linux-amd64', 'linux-arm64'], array_column($jobs['static']['strategy']['matrix']['include'], 'target'));
+        $this->assertSame(['phar', 'static'], $jobs['publish']['needs']);
+        $publish = array_column($jobs['publish']['steps'], null, 'name');
+        $files = $publish['Create GitHub Release with complete asset set']['with']['files'];
+        $this->assertStringNotContainsString('darwin', $files);
+        $this->assertCount(6, explode("\n", trim($files)));
+        $this->assertStringContainsString('-eq 5', $publish['Generate one SHA256SUMS for every asset via Castor']['run']);
+
+        $darwin = $jobs['darwin'];
+        $this->assertSame("github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')", $darwin['if']);
+        $this->assertSame(['darwin-arm64'], $darwin['strategy']['matrix']['target']);
+        $this->assertSame('macos-15', $darwin['runs-on']);
+        $steps = array_column($darwin['steps'], null, 'name');
+        $this->assertStringContainsString('gh release download', $steps['Download published release']['run']);
+        $this->assertStringContainsString('castor distribution:verify', $steps['Build static binary via Castor (exact PHAR handoff)']['run']);
+        $upload = $steps['Add macOS assets to the release'];
+        $this->assertSame("matrix.target == 'darwin-arm64'", $upload['if']);
+        $this->assertStringContainsString('hatfield.darwin-arm64', $upload['run']);
+        $this->assertStringContainsString('runtime-darwin-arm64.json', $upload['run']);
+        $this->assertStringContainsString('SHA256SUMS', $upload['run']);
         $this->assertStringNotContainsString('darwin-amd64', $workflow);
         $this->assertStringNotContainsString('hatfield.${{ matrix.target }}.php', $workflow);
         $this->assertStringNotContainsString('var/tmp/dist/hatfield.linux-amd64.php', $workflow);
