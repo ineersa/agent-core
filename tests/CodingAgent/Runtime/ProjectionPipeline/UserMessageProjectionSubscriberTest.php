@@ -15,23 +15,34 @@ use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
+use Ineersa\AgentCore\Domain\Message\ApplyShellCommand;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\InMemoryCommandStore;
+use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
 use Ineersa\AgentCore\Tests\Support\TestToolBatchStore;
+use Ineersa\CodingAgent\Application\Pipeline\ApplyShellCommandHandler;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptProjectionState;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\ModelNotificationProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\TranscriptProjector;
 use Ineersa\CodingAgent\Runtime\ProjectionPipeline\UserMessageProjectionSubscriber;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
+use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
+use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
+use Ineersa\CodingAgent\Session\FileRunSequenceAllocator;
+use Ineersa\CodingAgent\Session\JsonlRunEventLog;
 use Ineersa\CodingAgent\Session\Replay\SessionResumeMetadataProjection;
+use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
+use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class UserMessageProjectionSubscriberTest extends TestCase
 {
@@ -177,6 +188,64 @@ final class UserMessageProjectionSubscriberTest extends TestCase
         $this->assertSame($expectedText, $reopenedBlocks[0]->text);
     }
 
+    public function testRejectedShellCommandProjectsErrorBlockLiveAndOnReopen(): void
+    {
+        $log = new JsonlRunEventLog(new EventPayloadNormalizer(), new LockFactory(new InMemoryStore()), new FileRunSequenceAllocator(), new EventLogMaxSeqBootstrapReader(), new NullLogger(), presentations: HistoryEventStoreFactory::presentationFactory());
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willReturn(new RunHistorySourceDTO($log, '/nonexistent/events.jsonl'));
+        $handler = new ApplyShellCommandHandler(
+            new EventFactory(),
+            new InMemoryEventStore(),
+            AttributeSerializerValidatorTestFactory::serializer(),
+            $sources,
+        );
+        $state = new RunState(
+            runId: 'run',
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 3,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'call-1', 'name' => 'read', 'arguments' => ['path' => 'a']]]]),
+            ],
+            model: 'test/model',
+        );
+        $result = $handler->handle(
+            new ApplyShellCommand('run', 1, 'step-1', 1, 'shell-key', '!ls'),
+            $state,
+        );
+
+        $event = $result->events[0];
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $event->type);
+        $expectedText = "Message not sent: The last run failed before a tool call returned its result. Run /repair, then send the message again.\n\n!ls";
+
+        // Live projection
+        $liveRuntime = $this->mapper->toRuntimeEvent($event);
+        $this->assertNotNull($liveRuntime);
+        $this->projector->accept($liveRuntime);
+        $liveBlocks = $this->projector->blocks();
+        $this->assertCount(1, $liveBlocks);
+        $this->assertSame(TranscriptBlockKindEnum::Error, $liveBlocks[0]->kind);
+        $this->assertSame($expectedText, $liveBlocks[0]->text);
+
+        // Reopen replay projection (JSON round-trip as stored in events.jsonl -> fresh projector)
+        $normalizer = new EventPayloadNormalizer();
+        $replayedEvent = $normalizer->denormalizeRunEvent(
+            json_decode(json_encode($normalizer->normalizeRunEvent($event), \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR),
+        );
+        $this->assertNotNull($replayedEvent);
+        $reopenedDispatcher = new EventDispatcher();
+        $reopenedDispatcher->addSubscriber(new UserMessageProjectionSubscriber());
+        $reopenedProjector = new TranscriptProjector($reopenedDispatcher, new TranscriptProjectionState());
+        $reopenedRuntime = $this->mapper->toRuntimeEvent($replayedEvent);
+        $this->assertNotNull($reopenedRuntime);
+        $reopenedProjector->accept($reopenedRuntime);
+        $reopenedBlocks = $reopenedProjector->blocks();
+        $this->assertCount(1, $reopenedBlocks);
+        $this->assertSame(TranscriptBlockKindEnum::Error, $reopenedBlocks[0]->kind);
+        $this->assertSame($expectedText, $reopenedBlocks[0]->text);
+    }
+
     public function testQueuedMessagesDroppedByCancelAndNonMessageRejectionsProduceNoBlock(): void
     {
         $store = new InMemoryCommandStore();
@@ -211,6 +280,7 @@ final class UserMessageProjectionSubscriberTest extends TestCase
             new RunEvent('run', 10, 1, RunEventTypeEnum::AgentCommandRejected->value, ['kind' => CoreCommandKind::AppendMessage, 'reason' => 'Mailbox full.', 'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Host note']]]]),
             new RunEvent('run', 11, 1, RunEventTypeEnum::AgentCommandRejected->value, ['kind' => CoreCommandKind::FollowUp, 'reason' => 'Retired by policy.']),
             new RunEvent('run', 12, 1, RunEventTypeEnum::AgentCommandRejected->value, ['kind' => CoreCommandKind::Cancel, 'reason' => 'Already terminal.']),
+            new RunEvent('run', 13, 1, RunEventTypeEnum::AgentCommandRejected->value, ['kind' => 'shell_command', 'reason' => 'Missing text.']),
         ] as $event) {
             $runtime = $this->mapper->toRuntimeEvent($event);
             if (null !== $runtime) {

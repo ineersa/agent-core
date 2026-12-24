@@ -283,6 +283,46 @@ final class TuiRuntimeEventApplierTest extends TestCase
         $this->assertSame([], $changes->removals);
     }
 
+    public function testRejectedShellCommandOnFailedRunKeepsFailedActivityWithoutStartingWait(): void
+    {
+        $serializer = AttributeSerializerValidatorTestFactory::serializer();
+        $mapper = new RuntimeEventMapper(new EventDispatcher(), new ToolExecutionEndPayloadCodec($serializer), $serializer);
+        $applier = $this->buildApplier();
+        $state = new TuiSessionState('run-failed-shell', true);
+        $state->activity = RunActivityStateEnum::Failed;
+
+        // ShellCommandHandler emits a transient seq=0 run.started before ApplyShellCommandHandler rejects.
+        $applier->apply($state, new RuntimeEvent(
+            type: RuntimeEventTypeEnum::RunStarted->value,
+            runId: 'run-failed-shell',
+            seq: 0,
+            payload: ['kind' => 'shell'],
+        ));
+        $rejected = $mapper->toRuntimeEvent(new RunEvent(
+            runId: 'run-failed-shell',
+            seq: 6,
+            turnNo: 1,
+            type: 'agent_command_rejected',
+            payload: [
+                'kind' => 'shell_command',
+                'reason' => 'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+                'idempotency_key' => 'shell-key',
+                'text' => '!ls',
+            ],
+        ));
+        $this->assertNotNull($rejected);
+        $applier->apply($state, $rejected);
+
+        $this->assertSame(RunActivityStateEnum::Failed, $state->activity);
+        $this->assertNull($state->activeSince);
+        $this->assertSame([], $state->queuedUserMessages);
+        $changes = $applier->drainProjectedChanges();
+        $this->assertCount(1, $changes->upserts);
+        $this->assertStringContainsString('Message not sent:', $changes->upserts[0]->text);
+        $this->assertStringContainsString('/repair', $changes->upserts[0]->text);
+        $this->assertStringContainsString('!ls', $changes->upserts[0]->text);
+    }
+
     public function testIdleFollowUpQueuedEventDoesNotPopulatePendingQueue(): void
     {
         // Thesis: idle follow_up should not emit user.message_queued (no ⏳ flicker).

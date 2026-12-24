@@ -46,7 +46,7 @@ final class SessionCacheInspectCommand
         $io->title(\sprintf('Session prompt-cache inspect: %s', $report['session_id']));
         $io->note([
             'usage_source=provider_reported; prefix diffs are local structural inference only.',
-            'cache_read = cache_read_tokens ?? cached_tokens; cache_write = cache_creation_tokens;',
+            'cache_read = cache_read_tokens; cache_write = cache_creation_tokens;',
             'uncached = input - read - write only when provider cache telemetry is present;',
             'cost uses persisted usage.cost (never recomputed from current pricing).',
             'Families are never combined across run/model/provider/transport/cache-family.',

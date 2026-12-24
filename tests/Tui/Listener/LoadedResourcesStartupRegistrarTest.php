@@ -49,7 +49,6 @@ use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
-use Symfony\Component\Tui\Event\TickEvent;
 use Symfony\Component\Validator\Validation;
 
 final class LoadedResourcesStartupRegistrarTest extends TestCase
@@ -132,7 +131,6 @@ final class LoadedResourcesStartupRegistrarTest extends TestCase
             ->build();
 
         (new LoadedResourcesStartupRegistrar($this->createMinimalBuilder(), $this->themeRegistry()))->register($context);
-        $context->ticks->dispatch(new TickEvent());
 
         $this->assertFalse($harness->screen()->hasLoadedResourcesBlock());
     }
