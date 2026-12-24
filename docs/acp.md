@@ -83,7 +83,8 @@ does not resolve it.
   assistant messages, thinking, and tool calls with their results. When the runtime fails to attach
   the session, the request is answered with a JSON-RPC error that carries the original message, and
   the session can be loaded again. A session that is open already is
-  [replayed](#load-an-open-session), and [`session/close`](#close-a-session) ends one.
+  [replayed](#load-an-open-session), [`session/close`](#close-a-session) ends one, and
+  [`session/delete`](#delete-a-session) removes one for good.
 - Every session runs in the project directory of the agent process. A `session/new` or
   `session/load` for another directory is refused with both directories named.
 - `session/prompt` returns when the turn ends: `end_turn` when the run completed, `cancelled` after
@@ -154,6 +155,27 @@ prompted or loaded holds several processes, so a client with many chats should c
 - The stored conversation stays. A session that was never prompted and a
   [temporary session](#temporary-sessions) are deleted, as when the client disconnects.
 - Closing a session that is unknown or already closed gets the same empty answer.
+
+### Delete a session
+
+The agent advertises `sessionCapabilities.delete: {}`. `session/delete` permanently removes a stored
+session, as deleting it in the terminal's `/resume` does: the conversation, the session directory and
+what belongs to it, such as the runs of its subagents. Extensions are told the same way. It cannot be undone.
+
+- A session this agent has open is closed first, as with `session/close`: a pending
+  `session/prompt` is answered with `cancelled`. If the close fails, nothing is deleted.
+- A session another process has open, the terminal or another agent, is refused with `invalid params`
+  and stays as it is.
+- Only sessions of the agent's project are found. Session ids are numbers that each project counts for
+  itself, so send the request to an agent that runs in the project the session belongs to.
+- When files of the session cannot be removed, the request is answered with an error that says why.
+  Send it again once the cause is gone: it removes what is left.
+- A session that is unknown or already deleted gets the same empty answer. A later `session/load`
+  answers that there is no such session.
+- With `--temporary` the capability is not advertised and the request is answered as unsupported:
+  [those sessions](#temporary-sessions) are deleted when they end.
+
+### Disconnect
 
 A client that disconnects should give the agent up to 10 seconds to exit before it kills it: a session
 whose MCP server does not answer takes 5 seconds to stop, and the sessions stop one after the other.

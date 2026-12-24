@@ -570,6 +570,10 @@ services:
       # Share sidecar locks across worker/cache/install identities in this project.
       $lockFactory: '@hatfield.bash.sidecar_lock_factory'
 
+  Ineersa\CodingAgent\Acp\HatfieldAcpAgent:
+    arguments:
+      $sessionOwnerLockFactory: '@hatfield.controller.session_owner.lock_factory'
+
   Ineersa\CodingAgent\Runtime\Controller\HeadlessController:
     arguments:
       $dispatcher: '@event_dispatcher'

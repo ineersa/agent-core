@@ -16,6 +16,8 @@ use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\CloseSessionRequest;
 use Ineersa\AcpSdk\Schema\CloseSessionResponse;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\DeleteSessionRequest;
+use Ineersa\AcpSdk\Schema\DeleteSessionResponse;
 use Ineersa\AcpSdk\Schema\Error;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\Implementation;
@@ -36,6 +38,7 @@ use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\PromptResponse;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionCloseCapabilities;
+use Ineersa\AcpSdk\Schema\SessionDeleteCapabilities;
 use Ineersa\AcpSdk\Schema\SessionNotification;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptModeCapabilities;
@@ -60,12 +63,15 @@ use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
+use Ineersa\CodingAgent\Runtime\Controller\ControllerSessionOwnerLockStore;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Lock\LockFactory;
 
 /**
  * The ACP agent of one connection: routes the ACP methods to the sessions of the registry.
@@ -78,7 +84,8 @@ use Revolt\EventLoop;
  * with.
  *
  * A session/load of a session this process has open replays its conversation on the runtime it has, also during
- * a turn. session/close ends one session and answers once its runtime stopped.
+ * a turn. session/close ends one session and answers once its runtime stopped. session/delete closes it the same
+ * way, then deletes it for good as the session picker of the terminal does.
  *
  * Every session carries two session config options, its model and its reasoning effort, which
  * session/set_config_option changes for that session alone: through the row the controller resolves at
@@ -115,6 +122,8 @@ final class HatfieldAcpAgent extends Agent
         private readonly McpConfigLoader $mcpConfigLoader,
         private readonly PromptTemplateService $promptTemplates,
         private readonly AppConfig $appConfig,
+        /** The factory the controllers lock their session with, not the default one. */
+        private readonly LockFactory $sessionOwnerLockFactory,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
     ) {
     }
@@ -149,7 +158,8 @@ final class HatfieldAcpAgent extends Agent
                 mcpCapabilities: new McpCapabilities(http: true, sse: false),
                 // Append, which is what an empty object says, and override only where the process can isolate a
                 // session; elsewhere override is not offered and is refused.
-                sessionCapabilities: new SessionCapabilities(close: new SessionCloseCapabilities(), systemPrompt: true === $this->options?->isolation
+                // Nothing is left to delete of a temporary session: its end deletes it.
+                sessionCapabilities: new SessionCapabilities(delete: $this->options?->temporary ? null : new SessionDeleteCapabilities(), close: new SessionCloseCapabilities(), systemPrompt: true === $this->options?->isolation
                     ? new SessionSystemPromptCapabilities(mode: new SessionSystemPromptModeCapabilities(
                         override: new SessionSystemPromptOverrideCapabilities(meta: self::ISOLATION_META),
                     ))
@@ -251,6 +261,52 @@ final class HatfieldAcpAgent extends Agent
         }
 
         return new CloseSessionResponse();
+    }
+
+    /**
+     * Deletes a stored session of this project, closed first when this process has it open: a close that fails ends
+     * the request before anything is deleted. What a load would not find is answered as deleted and left alone, as
+     * the draft or the temporary session of another process, which ends with that process.
+     */
+    public function deleteSession(DeleteSessionRequest $request): DeleteSessionResponse
+    {
+        if ($this->options?->temporary) {
+            return parent::deleteSession($request);
+        }
+
+        $sessionId = $request->sessionId;
+        $this->closeSession(new CloseSessionRequest($sessionId));
+        // The store takes "007" for "7", whose owner locks another name: only the id as it was issued is one here.
+        if ($sessionId !== (string) (int) $sessionId) {
+            return new DeleteSessionResponse();
+        }
+        $directory = $this->sessionStore->resolveSessionsBasePath().'/'.$sessionId;
+        // The row goes before the files: when those could not be removed, the request that is sent again removes them
+        // rather than answer that nothing is left.
+        $leftFiles = !$this->sessionStore->exists($sessionId) && is_dir($directory);
+        if (!$leftFiles && !$this->sessionStore->isResumable($sessionId)) {
+            return new DeleteSessionResponse();
+        }
+
+        try {
+            // Every running session has its controller hold this lock. Held here, it also keeps one from starting on
+            // the session while it is deleted.
+            $owner = $this->sessionOwnerLockFactory->createLock(ControllerSessionOwnerLockStore::resource($this->appConfig->cwd, $sessionId), ttl: null);
+            if (!$owner->acquire()) {
+                throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is in use by another process and was not deleted.', $sessionId)));
+            }
+            try {
+                $leftFiles ? (new Filesystem())->remove($directory) : $this->sessionStore->deleteSession($sessionId, allowMissing: true);
+            } finally {
+                $owner->release();
+            }
+        } catch (JsonRpcException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new JsonRpcException(new Error(ErrorCode::InternalError, $e->getMessage()));
+        }
+
+        return new DeleteSessionResponse();
     }
 
     /**

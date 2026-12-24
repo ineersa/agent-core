@@ -30,6 +30,14 @@ final class ControllerSessionOwnerLockStore implements PersistingStoreInterface
         $this->coordinator = new LockFactory(new FlockStore($root));
     }
 
+    /** The lock of the one process that runs the session: held by its controller, or by whoever deletes the session. */
+    public static function resource(string $cwd, string $sessionId): string
+    {
+        $canonicalCwd = realpath($cwd);
+
+        return 'hatfield.controller.session.'.hash('sha256', (false === $canonicalCwd ? $cwd : $canonicalCwd)."\0".$sessionId);
+    }
+
     public function save(Key $key): void
     {
         $this->synchronized(function () use ($key): void {
