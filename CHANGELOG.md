@@ -3,6 +3,15 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Changed
+
+- **A SafeGuard `allow_command_patterns` entry now matches only at the start of a
+  command.** Entries that previously matched in the middle of a command, such as
+  in an argument, a comment or after a leading variable assignment, now ask
+  again; see [allowlist entries](docs/approvals.md#allowlist-entries).
+
 ## 0.5.4 (2026-12-23)
 
 ### Fixed

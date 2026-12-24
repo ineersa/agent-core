@@ -150,13 +150,15 @@ final class SafeGuardCommandMatcher
     }
 
     /**
-     * Return the command with every part that an allowlist entry touches
-     * replaced by a separator, so that only the rest is left to classify.
+     * Return the command with every part that a qualifying allowlist entry
+     * touches replaced by a separator, so that only the rest is left to classify.
      *
      * Parts are what lies between separators; separators inside quotes split as
      * well, which can only lead to an additional prompt. Entries match as
-     * normalized substrings, but the space inside an entry never matches a
-     * newline, because a newline separates commands. An empty entry exempts nothing.
+     * normalized literal prefixes at the start of a part (leading whitespace
+     * allowed); the space inside an entry never matches a newline, because a
+     * newline separates commands. An entry containing separators can still cover
+     * the following parts once it begins at a part start. An empty entry exempts nothing.
      *
      * @param list<string> $allowCommandPatterns
      */
@@ -167,6 +169,13 @@ final class SafeGuardCommandMatcher
             return $command;
         }
 
+        $commandStarts = [];
+        foreach ($parts as $index => [$text, $start]) {
+            if (0 === $index % 2 && 1 === preg_match('/^\s*(?=\S)/u', $text, $leading)) {
+                $commandStarts[$start + \strlen($leading[0])] = true;
+            }
+        }
+
         $occurrences = [];
         foreach ($allowCommandPatterns as $pattern) {
             $regex = $this->allowPatternRegex($pattern);
@@ -174,7 +183,9 @@ final class SafeGuardCommandMatcher
                 continue;
             }
             foreach ($matches[1] as [$match, $offset]) {
-                $occurrences[] = [$offset, $offset + \strlen($match)];
+                if (isset($commandStarts[$offset])) {
+                    $occurrences[] = [$offset, $offset + \strlen($match)];
+                }
             }
         }
 

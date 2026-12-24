@@ -30,7 +30,7 @@ Configure under `extensions.settings.safe_guard`:
 | Key | Meaning | Default |
 |---|---|---|
 | `tool_names.bash` / `write` / `edit` / `read` | Aliases matched by policy | Built-in names |
-| `allow_command_patterns` | Command substrings exempted from dangerous/destructive checks; see [allowlist entries](#allowlist-entries) | `[]` |
+| `allow_command_patterns` | Command prefixes exempted from dangerous/destructive checks; see [allowlist entries](#allowlist-entries) | `[]` |
 | `allow_write_outside_cwd` | Allowed absolute outside-workspace paths | `[]` |
 | `protected_read_patterns` | Additional protected-read patterns | `[]` |
 | `dangerous_command_patterns` | Additional dangerous-command substrings | `[]` |
@@ -42,15 +42,23 @@ neither creates a sandbox.
 
 ### Allowlist entries
 
-An `allow_command_patterns` entry is a literal substring; case and the amount of
-whitespace do not matter. It exempts only the command it matches, with all its
-arguments, not the rest of the command line. Commands are separated by `;`, `&`,
-`&&`, `|`, `||`, newlines, parentheses and command, process or
-function (`${ …; }`) substitution. With `git status` allowed,
-`git status && rm -rf build` still asks because of the `rm`.
+An `allow_command_patterns` entry is a literal prefix matched only at the start
+of a command (leading whitespace is allowed); case and the amount of whitespace
+do not matter. It does not match in the middle of a command, such as in an
+argument or a comment, so with `git status` allowed, `rm -rf build # git status`
+still asks. Once it matches at the start, it exempts that command with all its
+arguments, not the rest of the command line; it also matches a longer word that
+starts with the entry, so `rm -rf build` covers `rm -rf build-old` as well.
+Commands are separated by `;`, `&`, `&&`, `|`, `||`, newlines, parentheses and
+command, process or function (`${ …; }`) substitution. With `git status`
+allowed, `git status && rm -rf build` still asks because of the `rm`.
 
+- Anything before the command other than whitespace prevents a match, so a
+  command with a leading variable assignment such as `FOO=1 git status` needs
+  its own entry.
 - To cover a chain, add one entry per command, or one entry that contains the
-  separators, such as `cd app && rm -rf build`.
+  separators, such as `cd app && rm -rf build` (starting at the start of a
+  command).
 - Separators inside quotes count too, which can cause an additional prompt.
 - `sudo` anywhere in the command line is refused, even when an entry matches it.
 
