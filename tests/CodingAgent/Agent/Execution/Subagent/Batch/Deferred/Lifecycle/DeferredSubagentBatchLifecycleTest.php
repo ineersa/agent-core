@@ -14,6 +14,7 @@ use Ineersa\AgentCore\Application\Handler\StepDispatcher;
 use Ineersa\AgentCore\Application\Handler\ToolBatchCollector;
 use Ineersa\AgentCore\Application\Handler\ToolCallResultFactory;
 use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\PendingTransitionRecovery;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
@@ -28,6 +29,7 @@ use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolExecutorInterface;
 use Ineersa\AgentCore\Contract\Tool\ToolLaunchInputStoreInterface;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
 use Ineersa\AgentCore\Domain\Event\DeferredToolCompletionRegisteredEvent;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
@@ -53,6 +55,7 @@ use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRegistry;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactRetrievalService;
 use Ineersa\CodingAgent\Agent\Artifact\AgentArtifactStatusEnum;
 use Ineersa\CodingAgent\Agent\Artifact\AgentRetrieveArgumentsDTO;
+use Ineersa\CodingAgent\Agent\Execution\AgentResumeCommandReader;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunIdentityDTO;
 use Ineersa\CodingAgent\Agent\Execution\ChildRun\Contract\ChildRunTerminalOutcomeDTO;
 use Ineersa\CodingAgent\Agent\Execution\Subagent\Batch\Deferred\Completion\DeferredSubagentBatchCompletionDispatcher;
@@ -397,6 +400,93 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
             $this->assertSame($map['handoff_id'], $retrieved['handoff_id']);
             $this->assertStringContainsString('boom-msg', $retrieved['handoff']);
         }
+    }
+
+    public function testResumeOfFailedChildWithOpenToolCallFailsImmediatelyWithRefusalReason(): void
+    {
+        $container = self::getContainer();
+        $repo = $container->get(DeferredSubagentBatchRepository::class);
+        $factory = new DeferredSubagentBatchIdentityFactory();
+        $parent = $container->get(HatfieldSessionStore::class)->createSession('resume failed child open tool');
+        $firstCall = 'tool-open-call-1';
+        ChildRunFixture::parentCall($container, $parent, $firstCall, 1);
+        $firstLifecycle = $factory->batchLifecycleId($parent, $firstCall);
+        $child = $factory->childIdentity($parent, $firstCall);
+        $repo->reserveBatch(
+            lifecycleId: $firstLifecycle,
+            parentRunId: $parent,
+            parentTurnNo: 1,
+            parentToolCallId: $firstCall,
+            parentOrderIndex: 0,
+            deadlineAt: new \DateTimeImmutable('+600 seconds'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'Initial task', 'test/model', 'medium'),
+        );
+        $repo->applyLaunchSuccessState($firstLifecycle, new \DateTimeImmutable());
+
+        $this->appendChildEvents(
+            $child['childRunId'],
+            [RunEventTypeEnum::RunStarted->value, ['payload' => ['messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Initial task']]]], 'metadata' => ['model' => 'test/model', 'reasoning' => 'medium', 'tools_scope' => ['allowed_tools' => []], 'session' => ['kind' => 'agent_child', 'parent_run_id' => $parent, 'agent_name' => 'scout', 'artifact_id' => $child['artifactId']]]]]],
+            [RunEventTypeEnum::LlmStepCompleted->value, ['step_id' => 'step-1', 'assistant_message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [['id' => 'call-open', 'name' => 'read', 'arguments' => ['path' => 'a'], 'order_index' => 0]]]]],
+            [RunEventTypeEnum::AgentEnd->value, ['reason' => 'failed', 'error' => 'Database is locked.']],
+        );
+        $this->registerCorrelation(new DeferredToolCompletionCorrelation($firstLifecycle, $parent, 1, 'turn-1-tools-1', 1, 'idem-1', $firstCall, 'subagent', [], 0));
+        $firstBus = new TestMessageBus();
+        $this->buildLifecycle($firstBus)->advance($firstLifecycle);
+        $this->assertCount(1, $firstBus->messages);
+
+        // Resume the failed child via agent_resume.
+        $resumeCall = 'tool-open-call-2';
+        ChildRunFixture::parentCall($container, $parent, $resumeCall, 2);
+        $resumeLifecycle = $factory->batchLifecycleId($parent, $resumeCall);
+        $repo->reserveBatch(
+            lifecycleId: $resumeLifecycle,
+            parentRunId: $parent,
+            parentTurnNo: 2,
+            parentToolCallId: $resumeCall,
+            parentOrderIndex: 0,
+            deadlineAt: new \DateTimeImmutable('+600 seconds'),
+            childIntent: new DeferredSubagentBatchChildIntentDTO($child['childRunId'], $child['artifactId'], 'scout', 'Continue task', 'test/model', 'medium', resumeAfterSequence: 3),
+        );
+        $repo->applyLaunchSuccessState($resumeLifecycle, new \DateTimeImmutable());
+        $this->registerCorrelation(new DeferredToolCompletionCorrelation($resumeLifecycle, $parent, 2, 'turn-2-tools-1', 1, 'idem-2', $resumeCall, 'agent_resume', [], 0));
+
+        $events = $container->get(EventStoreInterface::class)->allFor($child['childRunId']);
+        $reducer = new RunStateReducer(
+            AttributeSerializerValidatorTestFactory::serializer(),
+            new ToolExecutionEndPayloadCodec(AttributeSerializerValidatorTestFactory::serializer()),
+            new AgentMessageNormalizer(),
+            new ReplayAssistantMessageFactory(),
+        );
+        $replayedChild = $reducer->replay(RunState::queued($child['childRunId']), $events);
+        $commandKey = AgentResumeCommandReader::commandKey($child['childRunId'], $resumeLifecycle);
+        $refused = $container->get(ApplyCommandHandler::class)->handle(
+            new ApplyCommand(
+                runId: $child['childRunId'],
+                turnNo: $replayedChild->turnNo,
+                stepId: 'agent-resume-'.$resumeLifecycle,
+                attempt: 1,
+                idempotencyKey: $commandKey,
+                kind: CoreCommandKind::FollowUp,
+                payload: ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Continue task']]]],
+            ),
+            $replayedChild,
+        );
+        $this->assertCount(1, $refused->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $refused->events[0]->type);
+        $this->appendChildEvents($child['childRunId'], [$refused->events[0]->type, $refused->events[0]->payload]);
+
+        $resumeBus = new TestMessageBus();
+        $delivery = $this->buildLifecycle($resumeBus);
+        $delivery->advance($resumeLifecycle);
+
+        $this->assertCount(1, $resumeBus->messages, 'Resume refusal must complete immediately instead of waiting for deadline.');
+        $complete = $resumeBus->messages[0];
+        $this->assertInstanceOf(CompleteDeferredToolCall::class, $complete);
+        $this->assertSame('failed', $complete->structuredContent['status']);
+        $this->assertStringContainsString(
+            'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+            (string) ($complete->content[0]['text'] ?? ''),
+        );
     }
 
     #[DataProvider('singleInterruptionScenarioProvider')]

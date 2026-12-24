@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Runtime\ProjectionPipeline;
 
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\MessageContentText;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
@@ -23,12 +26,44 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  */
 final readonly class UserMessageProjectionSubscriber implements EventSubscriberInterface
 {
+    private const string RAW_TYPE_KEY = 'debug.raw_type';
+    private const string RAW_PAYLOAD_KEY = 'debug.raw_payload';
+
     public static function getSubscribedEvents(): array
     {
         return [
             RuntimeEventTypeEnum::UserMessageSubmitted->value => 'onUserMessageSubmitted',
             RuntimeEventTypeEnum::RunStarted->value => 'onRunStarted',
+            RuntimeEventTypeEnum::StatusUpdated->value => 'onStatusUpdated',
         ];
+    }
+
+    public function onStatusUpdated(TranscriptProjectionEvent $event): void
+    {
+        $p = $event->payload();
+        $rejection = $p[self::RAW_PAYLOAD_KEY] ?? null;
+        if (RunEventTypeEnum::AgentCommandRejected->value !== ($p[self::RAW_TYPE_KEY] ?? null)
+            || !\is_array($rejection)
+            || !\in_array($rejection['kind'] ?? null, [CoreCommandKind::Steer, CoreCommandKind::FollowUp], true)
+            || !\is_array($rejection['message'] ?? null)) {
+            return;
+        }
+
+        $reason = \is_string($rejection['reason'] ?? null) && '' !== trim($rejection['reason'])
+            ? trim($rejection['reason'])
+            : 'Command was rejected.';
+        $content = $rejection['message']['content'] ?? [];
+        $userText = \is_array($content) ? MessageContentText::joinTextParts($content, "\n") : '';
+        $text = 'Message not sent: '.$reason.('' !== $userText ? "\n\n".$userText : '');
+
+        $state = $event->state;
+        $state->addBlock(new TranscriptBlock(
+            id: 'user_message_rejected_'.$state->nextSeq(),
+            kind: TranscriptBlockKindEnum::Error,
+            runId: $event->runId(),
+            seq: $state->nextSeq(),
+            text: $text,
+        ));
     }
 
     public function onUserMessageSubmitted(TranscriptProjectionEvent $event): void

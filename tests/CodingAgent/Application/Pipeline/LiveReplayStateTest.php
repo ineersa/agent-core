@@ -289,6 +289,7 @@ final class LiveReplayStateTest extends TestCase
             'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
             $result->events[0]->payload['reason'],
         );
+        $this->assertSame($command->payload['message'], $result->events[0]->payload['message']);
         $this->assertCount(1, $result->postCommitActions);
         $this->assertInstanceOf(RejectCommandDTO::class, $result->postCommitActions[0]);
 
@@ -345,6 +346,32 @@ final class LiveReplayStateTest extends TestCase
     {
         yield 'live' => [false];
         yield 'after restart' => [true];
+    }
+
+    public function testUnclosedBatchOnFailedRunIsAcceptedAsBefore(): void
+    {
+        $state = new RunState(
+            runId: $this->run->runId,
+            status: RunStatus::Failed,
+            turnNo: 1,
+            lastSeq: 5,
+            messages: [
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]),
+                new AgentMessage('assistant', [], metadata: ['tool_calls' => [['id' => 'a', 'name' => 'read', 'arguments' => ['path' => 'a']]]]),
+                new AgentMessage('user', [['type' => 'text', 'text' => 'Already behind the open call.']]),
+            ],
+            model: 'test/model',
+        );
+        $command = new ApplyCommand($this->run->runId, $state->turnNo, 'command', 1, 'follow-up-unclosed', CoreCommandKind::FollowUp, [
+            'message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Again.']]],
+        ]);
+
+        $result = $this->commandHandler()->handle($command, $state);
+
+        $this->assertNotNull($result->nextState);
+        $this->assertCount(1, $result->events);
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $result->events[0]->type);
+        $this->assertTrue(array_any($result->postCommitActions, static fn (object $action): bool => $action instanceof DispatchCoordinationMessageDTO));
     }
 
     public function testRejectedMessage(): void

@@ -18,7 +18,6 @@ use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Coordination\MarkCommandAppliedDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
-use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
@@ -147,7 +146,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->applyCompactCommand($state, $message);
         }
 
-        if (RunStatus::Failed === $state->status && $this->hasUnclosedToolCallBatch($state->messages)) {
+        if (RunStatus::Failed === $state->status && $this->hasMissingToolResults($state)) {
             if (CoreCommandKind::AppendMessage === $message->kind) {
                 return $this->enqueueCommand($state, $message, advance: false);
             }
@@ -216,15 +215,23 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         );
     }
 
-    /** @param list<AgentMessage> $messages */
-    private function hasUnclosedToolCallBatch(array $messages): bool
+    private function hasMissingToolResults(RunState $state): bool
     {
         try {
-            $this->toolCallSequenceValidator->validate($messages);
+            $this->toolCallSequenceValidator->validate($state->messages);
 
             return false;
         } catch (MalformedToolCallSequenceException $exception) {
-            return \in_array($exception->violationType, ['missing_tool_results', 'unclosed_batch'], true);
+            $this->logger->debug('Failed run tool-call sequence check found a violation.', [
+                'component' => 'apply_command_handler',
+                'event_type' => 'apply.failed_run_sequence_violation',
+                'run_id' => $state->runId,
+                'session_id' => $state->runId,
+                'violation_type' => $exception->violationType,
+                'error_message' => $exception->getMessage(),
+            ]);
+
+            return 'missing_tool_results' === $exception->violationType;
         }
     }
 
@@ -242,16 +249,21 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             'lastSeq' => $state->lastSeq + 1,
         ]);
 
+        $payload = [
+            'kind' => $message->kind,
+            'reason' => $reason,
+            'idempotency_key' => $message->idempotencyKey(),
+        ];
+        if (\in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp], true)) {
+            $payload['message'] = $message->payload['message'] ?? null;
+        }
+
         $event = $this->eventFactory->event(
             runId: $runId,
             seq: $nextState->lastSeq,
             turnNo: $nextState->turnNo,
             type: RunEventTypeEnum::AgentCommandRejected->value,
-            payload: [
-                'kind' => $message->kind,
-                'reason' => $reason,
-                'idempotency_key' => $message->idempotencyKey(),
-            ],
+            payload: $payload,
         );
 
         return new HandlerResult(
