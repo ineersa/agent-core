@@ -817,13 +817,18 @@ class McpInitializeSessionHandlerTest extends TestCase
         ]], \JSON_THROW_ON_ERROR));
         $manager = $this->realManager();
         $handler = $this->handlerWithManager($manager);
+        // The server holds the write end for its whole life, so the pipe ends when the server does.
+        $serverPipe = $this->projectDir.'/server.fifo';
+        $this->assertTrue(posix_mkfifo($serverPipe, 0600));
+        $serverEnd = fopen($serverPipe, 'rn');
+        $this->assertIsResource($serverEnd);
 
         try {
             $handler(new McpInitializeSessionCommand(runId: 'run-with-servers', clientServers: [
                 [
                     'name' => 'client-echo',
-                    'command' => \PHP_BINARY,
-                    'args' => [__DIR__.'/../Fixtures/stdio-echo-server.php'],
+                    'command' => 'sh',
+                    'args' => ['-c', 'exec 9>"$0"; exec "$@"', $serverPipe, \PHP_BINARY, __DIR__.'/../Fixtures/stdio-echo-server.php'],
                     'env' => ['CLIENT_ECHO_TOKEN' => $token],
                 ],
                 [
@@ -857,7 +862,7 @@ class McpInitializeSessionHandlerTest extends TestCase
             // The session that was given the server ends.
             $manager->disconnectAll('run-without-servers');
             $manager->disconnectAll('run-with-servers');
-            $this->awaitNoProcessWith($token);
+            $this->awaitNoProcessWith($token, $serverEnd);
         } finally {
             $manager->disconnectAll('run-with-servers');
             $manager->disconnectAll('run-without-servers');
@@ -916,13 +921,15 @@ class McpInitializeSessionHandlerTest extends TestCase
      * Waits for what the disconnect set ending to be gone. The SDK terminates and reaps the shell it started a
      * stdio server through; the server under it ends once it reads the end of its input, which is not
      * synchronous with the disconnect.
+     *
+     * @param resource $serverEnd
      */
-    private function awaitNoProcessWith(string $token): void
+    private function awaitNoProcessWith(string $token, $serverEnd): void
     {
-        $deadline = hrtime(true) + 2_000_000_000;
-        while ([] !== ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token) && hrtime(true) < $deadline) {
-            \Amp\delay(0.01);
-        }
+        $read = [$serverEnd];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 2), 'The server ended with the session');
+        fclose($serverEnd);
         $this->assertSame([], ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The server ended with the session');
     }
 

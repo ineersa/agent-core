@@ -49,12 +49,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
             $this->assertFalse($this->processCommandLineContains($payload['pid'], 'setsid'));
 
             $owner->close();
-            $deadline = microtime(true) + 5.0;
-            while (microtime(true) < $deadline && $process->isRunning()) {
-                usleep(20_000);
-            }
-            $this->assertFalse($process->isRunning(), 'supervised owner stdin EOF must terminate the broker');
-            $this->assertSame(0, $process->getExitCode());
+            $this->assertSame(0, $process->wait(), 'supervised owner stdin EOF must terminate the broker');
         } finally {
             if ($process->isRunning()) {
                 $process->stop(0);
@@ -97,16 +92,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
             $this->assertTrue($heartbeat, 'standalone broker must keep running and emit a post-EOF heartbeat');
             $this->assertTrue($process->isRunning(), 'standalone sqlite-queue:broker must keep vendor stdin behavior');
         } finally {
-            if ($process->isRunning()) {
-                $process->signal(\SIGTERM);
-                $deadline = microtime(true) + 2.0;
-                while (microtime(true) < $deadline && $process->isRunning()) {
-                    usleep(20_000);
-                }
-                if ($process->isRunning()) {
-                    $process->stop(0);
-                }
-            }
+            $process->stop(2);
         }
     }
 
@@ -133,7 +119,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         $script = $this->schedulerProbe();
 
         // The shell stands for the controller: it lives until it is killed, and is gone once it is reaped.
-        $controller = proc_open(['sh', '-c', 'HATFIELD_CONTROLLER_PID=$$ "$0" "$1"; :', \PHP_BINARY, $script], [1 => ['pipe', 'w']], $pipes);
+        $controller = proc_open(['sh', '-c', 'HATFIELD_CONTROLLER_PID=$$ "$0" "$1"; :', \PHP_BINARY, $script], [1 => ['socket']], $pipes); // A socket, because a pipe has no read timeout.
         $this->assertIsResource($controller);
         stream_set_timeout($pipes[1], 5);
         $workerPid = 0;
@@ -154,6 +140,7 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
                 posix_kill($workerPid, \SIGKILL);
             }
             fclose($pipes[1]);
+            proc_terminate($controller, \SIGKILL);
             proc_close($controller);
         }
     }
@@ -256,7 +243,7 @@ PHP);
             cwd: $projectRoot,
             env: $env,
             input: $owner,
-            timeout: null,
+            timeout: 5,
         );
         $process->start();
 

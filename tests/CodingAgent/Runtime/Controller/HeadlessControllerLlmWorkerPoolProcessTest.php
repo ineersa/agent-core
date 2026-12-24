@@ -43,21 +43,17 @@ final class HeadlessControllerLlmWorkerPoolProcessTest extends ControllerReplayE
 
         $rootPid = $this->controllerRootPid();
         $this->assertGreaterThan(0, $rootPid, 'Controller root PID must be known after runtime.ready');
-        $this->refreshTrackedControllerPids();
 
-        $llmConsumers = $this->waitForControllerLlmConsumers(1, 10.0);
-        $this->assertCount(
-            1,
-            $llmConsumers,
-            'Expected one hatfield:messenger:consume-llm descendant under controller pid '
-            .$rootPid.' got: '.json_encode($llmConsumers),
-        );
-
+        // The controller records each launch before it reports runtime.ready. The command it launches is
+        // proven by ConsumerSupervisorTest.
         $logPath = $this->tempDir.'/.hatfield/logs/agent-'.date('Y-m-d').'.log';
         $this->assertFileExists($logPath, 'Controller agent log must exist for launch-key proof');
-        $log = (string) file_get_contents($logPath);
-        $this->assertStringContainsString('"key":"llm#0"', $log);
-        $this->assertStringNotContainsString('"key":"llm#1"', $log);
+        $launches = array_values(array_filter(
+            array_map(static fn (string $line): mixed => json_decode($line, true), file($logPath)),
+            static fn (mixed $record): bool => 'Launched messenger consumer' === ($record['message'] ?? null) && 'llm' === $record['context']['transport'],
+        ));
+        $this->assertSame(['llm#0'], array_column(array_column($launches, 'context'), 'key'));
+        $this->assertContains($launches[0]['context']['pid'], $this->discoverControllerProcessTreePids($rootPid));
     }
 
     protected function tempDirPrefix(): string
@@ -83,47 +79,5 @@ YAML;
     protected function controllerExtraArgs(): array
     {
         return [];
-    }
-
-    /**
-     * @return list<array{pid:int, cmd:string}>
-     */
-    private function waitForControllerLlmConsumers(int $expected, float $timeoutSeconds): array
-    {
-        $deadline = microtime(true) + $timeoutSeconds;
-        $last = [];
-        while (microtime(true) < $deadline) {
-            $this->refreshTrackedControllerPids();
-            $last = $this->listControllerLlmConsumers();
-            if (\count($last) >= $expected) {
-                return $last;
-            }
-            usleep(50_000);
-        }
-
-        return $last;
-    }
-
-    /**
-     * @return list<array{pid:int, cmd:string}>
-     */
-    private function listControllerLlmConsumers(): array
-    {
-        $rootPid = $this->controllerRootPid();
-        if ($rootPid <= 0) {
-            return [];
-        }
-
-        $matched = [];
-        foreach ($this->discoverControllerProcessTreePids($rootPid) as $pid) {
-            $cmdline = (string) @file_get_contents("/proc/{$pid}/cmdline");
-            $cmd = str_replace("\0", ' ', $cmdline);
-            if (!str_contains($cmd, 'hatfield:messenger:consume-llm') || !str_contains($cmd, '--transport=llm')) {
-                continue;
-            }
-            $matched[] = ['pid' => $pid, 'cmd' => trim($cmd)];
-        }
-
-        return $matched;
     }
 }

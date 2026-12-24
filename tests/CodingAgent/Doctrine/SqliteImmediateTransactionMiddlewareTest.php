@@ -97,73 +97,31 @@ final class SqliteImmediateTransactionMiddlewareTest extends IsolatedKernelTestC
      */
     private function runKernelWorkerProcess(array $args): array
     {
-        $proc = $this->openKernelWorkerProcess($args, $pipes, 'kernel worker must start');
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
-
-        return $this->waitForProcessExit($proc, $pipes, 60.0);
-    }
-
-    /**
-     * @param list<string>              $args
-     * @param array<int, resource>|null $pipes
-     *
-     * @return resource
-     */
-    private function openKernelWorkerProcess(array $args, ?array &$pipes, string $startFailureMessage)
-    {
-        $spec = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
+        // A file, so that no amount of output can block the worker.
+        $errors = tmpfile();
+        $this->assertIsResource($errors);
         $proc = proc_open(
-            array_merge([\PHP_BINARY, $this->workerScript], $args),
-            $spec,
+            [\PHP_BINARY, $this->workerScript, ...$args],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => $errors],
             $pipes,
             ProjectDir::get(),
             $this->kernelWorkerEnv(),
         );
-        $this->assertIsResource($proc, $startFailureMessage);
-        fclose($pipes[0]);
-
-        return $proc;
-    }
-
-    /**
-     * @param resource             $proc
-     * @param array<int, resource> $pipes
-     *
-     * @return array{exit: int, stderr: string}
-     */
-    private function waitForProcessExit($proc, array $pipes, float $timeoutSeconds): array
-    {
-        $deadline = microtime(true) + $timeoutSeconds;
-        $stderr = '';
-        while (microtime(true) < $deadline) {
-            $status = proc_get_status($proc);
-            if (!$status['running']) {
-                stream_get_contents($pipes[1]);
-                $stderr .= stream_get_contents($pipes[2]) ?: '';
-                fclose($pipes[1]);
-                fclose($pipes[2]);
-                $exit = proc_close($proc);
-
-                return ['exit' => $exit, 'stderr' => $stderr];
-            }
-            stream_get_contents($pipes[1]);
-            $stderr .= stream_get_contents($pipes[2]) ?: '';
-            usleep(5000);
+        $this->assertIsResource($proc, 'kernel worker must start');
+        // Safety cap only: the alarm interrupts the wait for a worker that does not end.
+        pcntl_signal(\SIGALRM, static fn (): null => null, false);
+        pcntl_alarm(10);
+        $status = proc_get_status($proc);
+        $ended = !$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+        pcntl_alarm(0);
+        pcntl_signal(\SIGALRM, \SIG_DFL);
+        if (!$ended) {
+            proc_terminate($proc, \SIGKILL);
         }
-
-        proc_terminate($proc);
-        stream_get_contents($pipes[1]);
-        $stderr .= stream_get_contents($pipes[2]) ?: '';
-        fclose($pipes[1]);
-        fclose($pipes[2]);
         $exit = proc_close($proc);
+        rewind($errors);
 
-        return ['exit' => $exit, 'stderr' => $stderr];
+        return ['exit' => $exit, 'stderr' => ($ended ? '' : 'Killed after 10 seconds. ').stream_get_contents($errors)];
     }
 
     /**

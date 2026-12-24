@@ -55,6 +55,7 @@ use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventMapper;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Session\SessionScratchDirectory;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
+use Ineersa\CodingAgent\Tests\Support\InheritedExitSignal;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
@@ -322,10 +323,11 @@ final class BashToolTest extends IsolatedKernelTestCase
             )),
         );
 
+        $exit = new InheritedExitSignal();
         try {
-            $result = $this->withContext($this->sessionId, function () use ($command) {
+            $exit->launch(fn (): mixed => $this->withContext($this->sessionId, function () use ($command) {
                 return ($this->makeBashTool())(new BashArgumentsDTO(command: $command));
-            });
+            }));
             $this->fail('Expected native timeout.');
         } catch (ToolCallException $exception) {
             $result = $exception->getMessage();
@@ -335,17 +337,14 @@ final class BashToolTest extends IsolatedKernelTestCase
         $this->assertStringContainsString('partial', $result);
         $this->assertStringNotContainsString('should-not-see', $result);
 
-        @unlink($aliveMarker);
-        $deadline = microtime(true) + 2.0;
-        $orphanCount = -1;
-        while (microtime(true) < $deadline) {
-            $orphanCount = $this->countProcessesHoldingMarker($aliveMarker);
-            if (0 === $orphanCount) {
-                break;
-            }
-            usleep(50_000);
+        try {
+            // The descendant runs until its marker is removed, so only the timeout can have ended it here.
+            $exit->awaitExit();
+            $this->assertSame(0, $this->countProcessesHoldingMarker($aliveMarker), 'Timeout must reap the setsid process group, including descendants');
+        } finally {
+            unlink($aliveMarker);
+            $exit->close();
         }
-        $this->assertSame(0, $orphanCount, 'Timeout must reap the setsid process group, including descendants');
     }
 
     public function testTimeoutStillReportsTheTimeoutWhenTheStopIsRefused(): void
@@ -1356,7 +1355,8 @@ final class BashToolTest extends IsolatedKernelTestCase
             $sibling = new ExecuteToolCall($session, 1, 'detach-step', 1, 'sibling', 'sibling', 'read', [], 1, mode: 'sequential');
             $initial = TestToolBatchRegistration::register($batch, $store, $session, 1, 'detach-step', [$first, $sibling]);
             $this->assertSame(['tc_bash'], array_column($initial, 'toolCallId'));
-            $result = $executor->execute($call);
+            $exit = new InheritedExitSignal();
+            $result = $exit->launch(static fn (): ToolResult => $executor->execute($call));
             $this->assertFalse($result->isError);
             $acknowledgment = $result->structuredContent;
             $receipt = ToolCallResultFactory::fromExecuteToolCallAndToolResult($first, $result);
@@ -1390,14 +1390,8 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertSame(['tc_bash', 'sibling'], array_column($settled->orderedResults, 'toolCallId'));
             $this->assertSame(8, fwrite($endpoint, "release\n"));
 
-            $deadline = hrtime(true) + 2_000_000_000;
-            do {
-                $record = $this->manager->findByRecordId($selected->id, $session);
-                if (null !== $record?->finishedAt) {
-                    break;
-                }
-                usleep(10_000);
-            } while (hrtime(true) < $deadline);
+            $exit->awaitExit($selected->pid);
+            $record = $this->manager->findByRecordId($selected->id, $session);
             $this->assertNotNull($record?->finishedAt);
             $this->assertSame(1, substr_count((string) file_get_contents($record->logPath), "started\n"));
             $bus = $this->createMock(MessageBusInterface::class);
@@ -1428,6 +1422,9 @@ final class BashToolTest extends IsolatedKernelTestCase
             $this->assertCount(1, $this->recordsForSession($session));
         } finally {
             fclose($endpoint);
+            if (isset($exit)) {
+                $exit->close();
+            }
         }
     }
 

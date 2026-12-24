@@ -147,24 +147,18 @@ final class PharArtifactCacheRelocationTest extends TestCase
                 'TERM' => 'dumb',
             ],
         );
-        $process->setTimeout(15.0);
+        $process->setTimeout(8.0);
         $process->setInput('');
         $process->start();
 
-        $deadline = microtime(true) + 8.0;
+        // Cyberpunk logo paint proves getOrThrow('cyberpunk') succeeded and
+        // InteractiveMode entered the TUI session loop.
         $combined = '';
-        while (microtime(true) < $deadline) {
-            $combined = $process->getOutput().$process->getErrorOutput();
-            // Cyberpunk logo paint proves getOrThrow('cyberpunk') succeeded and
-            // InteractiveMode entered the TUI session loop.
-            if (str_contains($combined, 'HATFIELD') || str_contains($combined, '██')) {
-                break;
-            }
-            if (!$process->isRunning()) {
-                break;
-            }
-            usleep(50_000);
-        }
+        $process->waitUntil(static function (string $type, string $data) use (&$combined): bool {
+            $combined .= $data;
+
+            return str_contains($combined, 'HATFIELD') || str_contains($combined, '██');
+        });
 
         if ($process->isRunning()) {
             // InteractiveMode SIGTERM handler exits 0 after theme resolution.

@@ -8,6 +8,7 @@ use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\CodingAgent\Config\BackgroundProcessConfig;
 use Ineersa\CodingAgent\Runtime\Process\AppExecutableLocator;
 use Ineersa\CodingAgent\Runtime\Process\RuntimeProcessConfig;
+use Ineersa\CodingAgent\Tests\Support\InheritedExitSignal;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
@@ -227,7 +228,8 @@ PHP;
             '$socket = stream_socket_client("tcp://'.$address.'"); fread($socket, 1); echo "done";',
         );
 
-        $launch = $this->lifecycle->launchProcess($command, $pidFile, $logFile, $statusFile);
+        $exit = new InheritedExitSignal();
+        $launch = $exit->launch(fn (): array => $this->lifecycle->launchProcess($command, $pidFile, $logFile, $statusFile));
         $connection = null;
         try {
             $connection = stream_socket_accept($server, 2);
@@ -247,12 +249,13 @@ PHP;
                 fclose($connection);
             }
             fclose($server);
-            $deadline = hrtime(true) + 2_000_000_000;
-            while (hrtime(true) < $deadline && null === $this->lifecycle->readStatusFile($statusFile)) {
-                usleep(1_000);
-            }
-            if ($this->lifecycle->isAlive($launch['pid'])) {
-                $this->lifecycle->withSidecarLock($statusFile, fn () => $this->lifecycle->sendKill($launch['pid'], $launch['pgid'], $statusFile));
+            try {
+                $exit->awaitExit($launch['pid']);
+            } finally {
+                $exit->close();
+                if ($this->lifecycle->isAlive($launch['pid'])) {
+                    $this->lifecycle->withSidecarLock($statusFile, fn () => $this->lifecycle->sendKill($launch['pid'], $launch['pgid'], $statusFile));
+                }
             }
         }
 
@@ -265,15 +268,14 @@ PHP;
     {
         $statusPath = $this->tmpDir.'/command.status';
         $logPath = $this->tmpDir.'/command.log';
-        $launch = $this->lifecycle->launchProcess("cat <<'END'\nheredoc output\nEND\nexit 7", $this->tmpDir.'/command.pid', $logPath, $statusPath);
+        $exit = new InheritedExitSignal();
+        $launch = $exit->launch(fn (): array => $this->lifecycle->launchProcess("cat <<'END'\nheredoc output\nEND\nexit 7", $this->tmpDir.'/command.pid', $logPath, $statusPath));
         try {
-            $deadline = hrtime(true) + 2_000_000_000;
-            while (hrtime(true) < $deadline && null === $this->lifecycle->readStatusFile($statusPath)) {
-                usleep(1_000);
-            }
+            $exit->awaitExit($launch['pid']);
             $this->assertSame(7, $this->lifecycle->readStatusFile($statusPath));
             $this->assertSame("heredoc output\n", file_get_contents($logPath));
         } finally {
+            $exit->close();
             if ($this->lifecycle->isAlive($launch['pid'])) {
                 $this->lifecycle->withSidecarLock($statusPath, fn () => $this->lifecycle->sendKill($launch['pid'], $launch['pgid'], $statusPath));
             }
@@ -467,6 +469,14 @@ PHP);
 
             // Closing stdin releases the child. No delayed fixture or signal race.
             fclose($pipes[0]);
+            // Safety cap only: the alarm interrupts the wait for a child that does not end.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(2);
+            // Keep ownership without waitpid/proc_get_status, which would reap it: WNOWAIT leaves the zombie.
+            $ended = pcntl_waitid(\P_PID, $pid, $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            $this->assertTrue($ended, 'The child did not end');
             if ($reap) {
                 $this->assertSame(0, proc_close($process));
                 $this->assertFalse($this->lifecycle->isAlive($pid));
@@ -474,23 +484,6 @@ PHP);
                 return;
             }
 
-            // Keep ownership without waitpid/proc_get_status, which would reap it.
-            $deadline = hrtime(true) + 2_000_000_000;
-            $becameZombie = false;
-            while (hrtime(true) < $deadline) {
-                $stat = @file_get_contents('/proc/'.$pid.'/stat');
-                if (false !== $stat) {
-                    $closeParen = strrpos($stat, ')');
-                    $state = false === $closeParen ? '' : ($stat[$closeParen + 2] ?? '');
-                    if ('Z' === $state) {
-                        $becameZombie = true;
-                        break;
-                    }
-                }
-                usleep(1_000);
-            }
-
-            $this->assertTrue($becameZombie, 'Child must become a zombie before reaping');
             $this->assertFalse(
                 $this->lifecycle->isAlive($pid),
                 'Unreaped zombie /proc entries must not count as alive',

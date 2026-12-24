@@ -34,6 +34,7 @@ use Ineersa\CodingAgent\Session\Event\RunOperationalProjectionControllerSessionL
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tests\Support\BackgroundProcessFixture;
 use Ineersa\CodingAgent\Tests\Support\ChildRunFixture;
+use Ineersa\CodingAgent\Tests\Support\InheritedExitSignal;
 use Ineersa\CodingAgent\Tests\Support\SqlLoggingKernel;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tests\Support\TestProcessRuntime;
@@ -41,6 +42,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\Arguments\BgStatusArgumentsDTO;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessLifecycle;
 use Ineersa\CodingAgent\Tool\BackgroundProcess\ProcessStore;
+use Ineersa\CodingAgent\Tool\BackgroundProcess\StartResult;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\BgStatusTool;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -135,15 +137,20 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $this->assertTrue(posix_mkfifo($fifo, 0600));
         $release = fopen($fifo, 'r+b');
         $this->assertIsResource($release);
+        $readyFifo = $this->tmpDir.'/ready';
+        $this->assertTrue(posix_mkfifo($readyFifo, 0600));
+        $ready = fopen($readyFifo, 'r+b');
+        $this->assertIsResource($ready);
+        $exitSignal = new InheritedExitSignal();
         try {
             $exit = 'failure' === $mode ? 7 : 0;
-            $command = 'printf ready; read -r release < '.escapeshellarg($fifo).'; printf done; exit '.$exit;
+            $command = 'printf ready; echo > '.escapeshellarg($readyFifo).'; read -r release < '.escapeshellarg($fifo).'; printf done; exit '.$exit;
 
-            $process = $manager->start(
+            $process = $exitSignal->launch(static fn (): StartResult => $manager->start(
                 $command,
                 'native-stop',
                 'call',
-            );
+            ));
             $process = $manager->findByStatusPath($process->statusPath);
             $this->assertNotNull($process);
             $store = self::getContainer()->get(ProcessStore::class);
@@ -153,18 +160,12 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
             $manager->acceptResolvedBackground($candidate);
             $record = BackgroundProcessFixture::record(self::getContainer(), $process->id);
             $this->assertNotNull($record);
-            $deadline = hrtime(true) + 2_000_000_000;
-            while (!str_contains((string) file_get_contents($record->logPath), 'ready') && hrtime(true) < $deadline) {
-                $this->assertTrue($lifecycle->isAlive($process->pid));
-                usleep(10_000);
-            }
-            $this->assertStringContainsString('ready', (string) file_get_contents($record->logPath));
+            $read = [$ready];
+            $write = $except = null;
+            $this->assertSame(1, stream_select($read, $write, $except, 2), 'The command did not start');
             if ('stop' !== $mode) {
                 fwrite($release, "release\n");
-                $deadline = hrtime(true) + 2_000_000_000;
-                while (null === $lifecycle->readStatusFile($record->statusPath) && hrtime(true) < $deadline) {
-                    usleep(10_000);
-                }
+                $exitSignal->awaitExit($process->pid);
                 $this->assertSame($exit, $lifecycle->readStatusFile($record->statusPath));
             }
             if (\in_array($mode, ['stop', 'already-finished'], true)) {
@@ -180,11 +181,16 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
             $this->assertCount(1, $this->sentCommands, 'Stop must not suppress completion delivery; duplicates stay blocked by the receipt.');
             $this->assertNotNull($store->snapshot($process->id)?->completionNotifiedAt);
             $this->assertNotNull($manager->findByRecordId($process->id)?->finishedAt);
-            $this->assertStringContainsString('ready', $manager->readLogTail('native-stop', $process->pid)->content);
+            if ('stop' !== $mode) {
+                // A stop can end the log writer before it has copied the output.
+                $this->assertStringContainsString('ready', $manager->readLogTail('native-stop', $process->pid)->content);
+            }
             $observedExit = $manager->findByRecordId($process->id)?->exitCode ?? $exit;
             $this->assertStringContainsString('exit '.$observedExit, $this->sentCommands[0][1]->text ?? '');
         } finally {
             fclose($release);
+            fclose($ready);
+            $exitSignal->close();
             if (isset($process)) {
                 $manager->stopByRecordId($process->id, $process->sessionId);
                 $manager->cleanupFinishedRecord($process->id, $process->sessionId);

@@ -76,7 +76,7 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
             'harness controller must stay untagged for teardown safety',
         );
 
-        $broker = $this->waitForOwnedBroker($controllerPid, 5.0);
+        $broker = $this->findOwnedBroker($controllerPid);
         $this->assertNotNull($broker, 'supervised sqlite-queue:broker must exist after runtime.ready');
         $brokerPid = $broker['pid'];
         $this->assertTrue($this->isSameUidProcess($brokerPid));
@@ -102,8 +102,8 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
         // death via supervise() and fail closed with protocol.error.
         $this->assertTrue(@posix_kill($brokerPid, \SIGKILL));
 
-        // Safety cap around SUPERVISE_INTERVAL (5s) plus shutdown; not synchronization.
-        $terminalEvents = $this->indexByType($this->collectEventsUntil('protocol.error', 12.0));
+        // Safety cap around SUPERVISE_INTERVAL (5s) plus shutdown, up to the exit of the controller; not synchronization.
+        $terminalEvents = $this->indexByType($this->collectEventsUntil(null, 10.0));
         $this->assertArrayHasKey('protocol.error', $terminalEvents);
         $this->assertArrayNotHasKey('session.ready', $terminalEvents, 'Fatal shutdown must not complete an attachment.');
         $error = $terminalEvents['protocol.error'][0];
@@ -115,10 +115,6 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
             (string) ($error['payload']['error'] ?? ''),
         );
 
-        $deadline = microtime(true) + 7.0;
-        while (microtime(true) < $deadline && $this->isControllerPidAlive($controllerPid)) {
-            usleep(20_000);
-        }
         $this->assertFalse($this->isControllerPidAlive($controllerPid), 'controller must stop after broker death');
         $this->assertFalse($this->isControllerPidAlive($brokerPid), 'killed broker must stay dead');
         foreach ($driverTree as $driver) {
@@ -204,27 +200,6 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
     {
         return <<<'YAML'
 YAML;
-    }
-
-    /**
-     * @return array{pid:int, cmd:string}|null
-     */
-    private function waitForOwnedBroker(int $controllerPid, float $timeoutSeconds): ?array
-    {
-        $deadline = microtime(true) + $timeoutSeconds;
-        $last = null;
-        while (microtime(true) < $deadline) {
-            if (!$this->isControllerPidAlive($controllerPid)) {
-                return null;
-            }
-            $last = $this->findOwnedBroker($controllerPid);
-            if (null !== $last) {
-                return $last;
-            }
-            usleep(20_000);
-        }
-
-        return $last;
     }
 
     /**

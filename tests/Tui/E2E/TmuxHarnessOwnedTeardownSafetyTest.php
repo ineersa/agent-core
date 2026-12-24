@@ -33,16 +33,15 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             if (\is_resource($child['stdin'])) {
                 fclose($child['stdin']);
             }
-            $deadline = microtime(true) + 1.0;
-            do {
-                $status = @proc_get_status($child['process']);
-                $running = \is_array($status) && ($status['running'] ?? false);
-                if (!$running) {
-                    break;
-                }
-                usleep(10_000);
-            } while (microtime(true) < $deadline);
-            @proc_close($child['process']);
+            // The end of its input ends the child. Safety cap only: the alarm interrupts the wait for one that stays.
+            pcntl_signal(\SIGALRM, static fn (): null => null, false);
+            pcntl_alarm(1);
+            $status = proc_get_status($child['process']);
+            $ended = !$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            $this->assertTrue($ended, 'A child outlived the end of its input');
+            proc_close($child['process']);
         }
         $this->children = [];
 
@@ -240,10 +239,6 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
      */
     private function spawnChildWithEnv(array $extraEnv, bool $clearInheritedEnv = false): int
     {
-        $this->tempDir ??= TestDirectoryIsolation::createOsTempDir('tmux-harness-safety-');
-        $pidFile = $this->tempDir.'/child-'.bin2hex(random_bytes(4)).'.pid';
-        @unlink($pidFile);
-
         $env = [];
         if (!$clearInheritedEnv) {
             foreach ($_ENV as $key => $value) {
@@ -261,17 +256,12 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             $env[$key] = $value;
         }
 
-        $script = \sprintf(
-            'file_put_contents(%s, (string) getmypid()); fread(STDIN, 1);',
-            var_export($pidFile, true),
-        );
-
         $pipes = [];
         $process = proc_open(
-            ['php', '-r', $script],
+            ['php', '-r', 'echo getmypid(), "\n"; fread(STDIN, 1);'],
             [
                 0 => ['pipe', 'r'],
-                1 => ['pipe', 'w'],
+                1 => ['socket'], // A pipe has no read timeout.
                 2 => ['pipe', 'w'],
             ],
             $pipes,
@@ -281,26 +271,13 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
         $this->assertIsResource($process);
         $this->assertIsResource($pipes[0]);
         $this->children[] = ['process' => $process, 'stdin' => $pipes[0]];
+        // Written once PHP runs, so the environment read below is the child's own.
+        stream_set_timeout($pipes[1], 2);
+        $reported = trim((string) fgets($pipes[1]));
         fclose($pipes[1]);
         fclose($pipes[2]);
 
-        $deadline = microtime(true) + 2.0;
-        $reported = '';
-        while (microtime(true) < $deadline) {
-            if (is_file($pidFile)) {
-                $reported = trim((string) file_get_contents($pidFile));
-                if ('' !== $reported && ctype_digit($reported)) {
-                    break;
-                }
-            }
-            $status = proc_get_status($process);
-            if (\is_array($status) && !($status['running'] ?? true)) {
-                break;
-            }
-            usleep(10_000);
-        }
-
-        $this->assertTrue(ctype_digit($reported), 'child did not publish pid file');
+        $this->assertTrue(ctype_digit($reported), 'child did not report its pid');
         $pid = (int) $reported;
         $this->assertGreaterThan(1, $pid);
         $this->assertTrue(@posix_kill($pid, 0), 'child pid must still be alive for predicate inspection');

@@ -396,50 +396,34 @@ PHP;
         $control = null;
         $url = null;
         $accepts = 0;
-        $buffer = '';
-        $deadline = microtime(true) + 2.0;
 
         try {
-            while (microtime(true) < $deadline) {
-                if (!$process->isRunning()) {
-                    throw new \RuntimeException('SSE stall server exited early: '.$process->getErrorOutput().$process->getOutput());
-                }
-                $control ??= @stream_socket_accept($controlServer, 0) ?: null;
-                if (null === $control) {
-                    usleep(5_000);
-                    continue;
-                }
-                stream_set_blocking($control, false);
-                $buffer .= (string) stream_get_contents($control);
-                if (preg_match('/URL:([^\n]+)\n/', $buffer, $matches)) {
-                    $url = 'http://'.$matches[1].'/';
-                    break;
-                }
-                usleep(5_000);
+            // One budget for the connection and its first line.
+            $deadline = microtime(true) + 2.0;
+            $control = @stream_socket_accept($controlServer, 2) ?: null;
+            if (null === $control) {
+                throw new \RuntimeException('SSE stall server did not connect: '.$process->getErrorOutput().$process->getOutput());
             }
-
+            stream_set_timeout($control, 0, max(1, (int) (($deadline - microtime(true)) * 1_000_000)));
+            if (1 === preg_match('/^URL:([^\n]+)\n$/', (string) fgets($control), $matches)) {
+                $url = 'http://'.$matches[1].'/';
+            }
             $this->assertNotNull($url, 'SSE stall server did not publish URL while alive.');
-            $this->assertIsResource($control);
 
             $acceptsFn = static function () use (&$control, &$accepts, $process): int {
                 fwrite($control, "ACCEPTS?\n");
                 fflush($control);
                 $deadline = microtime(true) + 1.0;
-                $msg = '';
-                while (microtime(true) < $deadline) {
-                    if (!$process->isRunning()) {
-                        throw new \RuntimeException('SSE server exited: '.$process->getErrorOutput().$process->getOutput());
+                // Accept notices written before the answer come first; they share its budget.
+                while (($left = $deadline - microtime(true)) > 0) {
+                    stream_set_timeout($control, 0, max(1, (int) ($left * 1_000_000)));
+                    $line = fgets($control);
+                    if (false === $line) {
+                        break;
                     }
-                    $msg .= (string) stream_get_contents($control);
-                    if (\is_string($msg)) {
-                        if (preg_match('/ACCEPT:(\d+)\n/', $msg, $matches)) {
-                            $accepts = max($accepts, (int) $matches[1]);
-                        }
-                        if (preg_match('/ACCEPTS:(\d+)\n/', $msg, $matches)) {
-                            return $accepts = (int) $matches[1];
-                        }
+                    if (1 === preg_match('/^ACCEPTS:(\d+)\n$/', $line, $matches)) {
+                        return $accepts = (int) $matches[1];
                     }
-                    usleep(5_000);
                 }
 
                 throw new \RuntimeException('SSE server did not acknowledge ACCEPTS: '.$process->getErrorOutput().$process->getOutput());

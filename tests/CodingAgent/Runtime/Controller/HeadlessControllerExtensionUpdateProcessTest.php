@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 
+use Amp\ByteStream\BufferedReader;
+use Amp\ByteStream\ReadableResourceStream;
+use Amp\CancelledException;
+use Amp\TimeoutCancellation;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\CodingAgent\Tests\Extension\Support\ThrowingExtension;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\ControllerReplayE2eTestCase;
@@ -22,15 +26,24 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
 {
     private ExtensionUpdateFixture $fixture;
 
+    /** @var resource */
+    private $loaded;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->fixture = new ExtensionUpdateFixture();
+        $this->assertTrue(posix_mkfifo($this->tempDir.'/loaded.fifo', 0600));
+        // Held for reading and writing, so that no process blocks on opening it.
+        $loaded = fopen($this->tempDir.'/loaded.fifo', 'r+b');
+        $this->assertIsResource($loaded);
+        $this->loaded = $loaded;
     }
 
     protected function tearDown(): void
     {
         parent::tearDown();
+        fclose($this->loaded);
         $this->fixture->close();
     }
 
@@ -42,7 +55,7 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
 
         $this->spawnController();
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
-        $this->waitUntilEveryProcessLoadedExtensions();
+        $this->waitUntilEveryConsumerLoadedExtensions();
 
         // The mock clock turns any wait for a held lock into an immediate timeout.
         $updates = $this->fixture->service(
@@ -74,36 +87,25 @@ final class HeadlessControllerExtensionUpdateProcessTest extends ControllerRepla
     {
         // Develop mode retains the local variables of caught exceptions, so
         // releasing through destructors alone would keep the locks.
-        return ['XDEBUG_MODE' => 'develop'];
+        return ['XDEBUG_MODE' => 'develop', ThrowingExtension::LOADED_FIFO => $this->tempDir.'/loaded.fifo'];
     }
 
-    /** Each process logs the fixture's failure after its loading operation ended. */
-    private function waitUntilEveryProcessLoadedExtensions(): void
+    /** Each process reports its PID after its loading operation ended. */
+    private function waitUntilEveryConsumerLoadedExtensions(): void
     {
-        $deadline = microtime(true) + 10;
-        do {
-            $loaded = [];
-            // Logs rotate daily, so a run may span two files.
-            $lines = array_merge(...array_map(file(...), glob($this->tempDir.'/.hatfield/logs/agent-*.log')));
-            foreach ($lines as $line) {
-                $record = json_decode($line, true);
-                if ('Extension startup diagnostics' === ($record['message'] ?? null)) {
-                    $loaded[] = $record['extra']['pid'];
-                }
+        $pending = array_filter(
+            $this->discoverControllerProcessTreePids($this->controllerRootPid()),
+            static fn (int $pid): bool => str_contains((string) @file_get_contents("/proc/{$pid}/cmdline"), 'messenger:consume'),
+        );
+        $this->assertNotSame([], $pending);
+        $reports = new BufferedReader(new ReadableResourceStream($this->loaded));
+        $budget = new TimeoutCancellation(10);
+        try {
+            while ([] !== $pending) {
+                $pending = array_diff($pending, [(int) $reports->readUntil("\n", $budget)]);
             }
-            $root = $this->controllerRootPid();
-            $consumers = array_filter(
-                $this->discoverControllerProcessTreePids($root),
-                static fn (int $pid): bool => str_contains((string) @file_get_contents("/proc/{$pid}/cmdline"), 'messenger:consume'),
-            );
-            $pending = array_diff($consumers, $loaded);
-            if ([] !== $consumers && [] === $pending) {
-                return;
-            }
-            $this->assertTrue($this->isRunning(), 'Controller exited before its consumers loaded extensions.');
-            usleep(50_000);
-        } while (microtime(true) < $deadline);
-
-        $this->fail('Consumers did not finish loading extensions: '.implode(', ', $pending));
+        } catch (CancelledException $exception) {
+            $this->fail('Consumers did not finish loading extensions: '.implode(', ', $pending).'. '.$exception->getMessage());
+        }
     }
 }

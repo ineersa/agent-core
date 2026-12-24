@@ -30,8 +30,6 @@ use Ineersa\CodingAgent\Tests\Support\ProcessEnvironmentProbe;
 use Ineersa\CodingAgent\Tests\Support\ProjectDir;
 use PHPUnit\Framework\Attributes\Group;
 
-use function Amp\delay;
-
 /**
  * `hatfield acp` driven the way an ACP client drives it: the command, the process and its sessions,
  * over the real pipes, with a controller tree per session and a cassette as the provider.
@@ -71,8 +69,13 @@ final class AcpCommandTest extends AcpProcessTestCase
     {
         // Tells the server the agent starts for the session from every other: nothing else carries it.
         $token = 'client-mcp-'.bin2hex(random_bytes(8));
+        // The server holds the write end for its whole life, so the pipe ends when the server does.
+        $serverPipe = $this->tempDir.'/server.fifo';
+        $this->assertTrue(posix_mkfifo($serverPipe, 0600));
+        $serverEnd = fopen($serverPipe, 'rn');
+        $this->assertIsResource($serverEnd);
         $sessionId = $this->withCompletions('acp-main-path.json', fn (): string => $this->startAgent(
-            function ($connection, AcpTestClient $client) use ($token): string {
+            function ($connection, AcpTestClient $client) use ($token, $serverPipe): string {
                 // The negotiation a client repeats is what the agent advertises; a second initialize answers it again.
                 $answer = $connection->initialize(new InitializeRequest(1))->await();
                 self::assertSame(1, $answer->protocolVersion);
@@ -102,8 +105,8 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $sessionId = $connection->newSession(new NewSessionRequest(cwd: $this->tempDir, mcpServers: [
                     new Stdio(
                         name: self::CLIENT_SERVER,
-                        command: \PHP_BINARY,
-                        args: [ProjectDir::get().'/tests/CodingAgent/Mcp/Fixtures/stdio-echo-server.php'],
+                        command: 'sh',
+                        args: ['-c', 'exec 9>"$0"; exec "$@"', $serverPipe, \PHP_BINARY, ProjectDir::get().'/tests/CodingAgent/Mcp/Fixtures/stdio-echo-server.php'],
                         env: [new EnvVariable('CLIENT_ECHO_TOKEN', $token)],
                     ),
                 ]))->await()->sessionId;
@@ -196,7 +199,7 @@ final class AcpCommandTest extends AcpProcessTestCase
         // The server the client gave ended with the agent that started it, and nothing the session wrote keeps
         // the value the client gave it: not its history, its catalog, a log, a setting or a database. The queue of
         // the session is left out: the servers cross to the process that connects them on it, as every command does.
-        $this->awaitNoProcessCarrying($token);
+        $this->awaitNoProcessCarrying($token, $serverEnd);
         $this->assertNoFileKeepsTheToken($token);
 
         // A second process attaches to the stored session the first one left: the load replays the conversation,
@@ -392,19 +395,16 @@ final class AcpCommandTest extends AcpProcessTestCase
     /**
      * Waits for the server to be gone once the agent is. The SDK stops the shell it started a stdio server
      * through; the server under it ends once it reads the end of its input, which is not synchronous with that.
+     *
+     * @param resource $serverEnd
      */
-    private function awaitNoProcessCarrying(string $token): void
+    private function awaitNoProcessCarrying(string $token, $serverEnd): void
     {
-        $deadline = hrtime(true) + 5_000_000_000;
-        do {
-            $left = ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token);
-            if ([] === $left) {
-                return;
-            }
-            delay(0.02);
-        } while (hrtime(true) < $deadline);
-
-        $this->assertSame([], $left, 'The server the client gave outlived the agent');
+        $read = [$serverEnd];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 5), 'The server the client gave outlived the agent');
+        fclose($serverEnd);
+        $this->assertSame([], ProcessEnvironmentProbe::pidsCarrying('CLIENT_ECHO_TOKEN', $token), 'The server the client gave outlived the agent');
     }
 
     private function assertNoFileKeepsTheToken(string $token): void
