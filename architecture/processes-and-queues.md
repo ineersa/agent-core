@@ -277,7 +277,7 @@ The parent client's stop grace is 7 seconds, longer than the controller's shared
 deadline. On later startup a controller must acquire the same session-owner lock
 before reaping matching leftovers. After a controller is killed, its broker ends on
 stdin EOF and its consumers with the broker. The scheduler consumer uses no broker: it
-stops at its next tick, within about a second, once its parent process has changed.
+stops at its next tick, within about a second, once the controller process is gone.
 Until then it holds the inherited owner lock and the session cannot be opened.
 Accepted background Bash survives worker recycling, not controller shutdown.
 

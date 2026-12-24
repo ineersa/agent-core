@@ -156,6 +156,7 @@ final class ConsumerSupervisor implements ConsumerStdoutSourceInterface
             $currentEnv = getenv();
             $env = array_merge(\is_array($currentEnv) ? $currentEnv : $_ENV, $this->toolFilterConfig->processEnv());
             $env['HATFIELD_CONSUMER_STDOUT_EVENTS'] = '1';
+            $env['HATFIELD_CONTROLLER_PID'] = (string) getmypid();
 
             if (\in_array($transportName, ['llm', 'tool'], true)) {
                 // Same-process Fiber capacity replaces execution process pools.

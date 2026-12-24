@@ -31,7 +31,6 @@ use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 final class SessionSqliteQueueBrokerOwnerSubscriber implements EventSubscriberInterface
 {
     private static bool $ownerWatchArmed = false;
-    private ?int $controllerPid = null;
 
     public static function getSubscribedEvents(): array
     {
@@ -43,9 +42,9 @@ final class SessionSqliteQueueBrokerOwnerSubscriber implements EventSubscriberIn
 
     public function onWorkerRunning(WorkerRunningEvent $event): void
     {
-        // A process gets another parent only when the one that started it is gone.
-        $this->controllerPid ??= posix_getppid();
-        if (posix_getppid() !== $this->controllerPid && ['scheduler_default'] === $event->getWorker()->getMetadata()->getTransportNames()) {
+        // Given by the controller: a worker that is still starting when it is killed cannot tell who its parent was.
+        $controllerPid = (int) getenv('HATFIELD_CONTROLLER_PID');
+        if ($controllerPid > 0 && !posix_kill($controllerPid, 0) && ['scheduler_default'] === $event->getWorker()->getMetadata()->getTransportNames()) {
             $event->getWorker()->stop();
         }
     }
