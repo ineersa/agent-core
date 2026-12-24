@@ -1,0 +1,16 @@
+includes:
+    - vendor/phpstan/phpstan-strict-rules/rules.neon
+    - vendor/phpstan/phpstan-phpunit/extension.neon
+
+rules:
+    - Ineersa\Tools\PHPStan\Rules\NoSilentCatchRule
+
+parameters:
+    level: 6
+    treatPhpDocTypesAsCertain: false
+    # Keep unmatched reporting on so the baseline shrinks as violations are fixed.
+    reportUnmatchedIgnoredErrors: true
+    stubFiles:
+        - phpstan/stubs/league-oauth2-client.stub
+    parallel:
+        maximumNumberOfProcesses: 1

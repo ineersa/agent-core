@@ -9,7 +9,7 @@ declare(strict_types=1);
  *
  * Lanes (typical shell timeouts):
  *   deptrac (30s), test ParaTest (120s), test:controller-replay (150s),
- *   test:tui (210s), phpstan (90s), lsp:check (110s),
+ *   test:tui (210s), phpstan (90s), phpstan:tests (150s), lsp:check (110s),
  *   dead-code (150s), cs-check (30s), docs:validate (30s).
  *   Absolute castor check wall clock: castor_test_runner_max_seconds() (210s)
  *   from check() entry — lock wait, QA init, preflight, lanes, and finalizers
@@ -170,10 +170,11 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
     }
     $strictFlags = phpunit_strict_issue_flags();
     $llmFlags = ' --colors=never --no-progress';
-    // The phpstan lane runs PHPStan directly, so write its Castor-only stub here;
+    // The phpstan lanes run PHPStan directly, so write their Castor-only stubs here;
     // the dead-code lane runs `castor dead-code`, which writes its own copy.
     try {
         ensure_castor_only_stub($root.'/var/phpstan');
+        ensure_castor_only_stub($root.'/var/phpstan-tests');
     } catch (Throwable $e) {
         fail_quality($e->getMessage());
     }
@@ -218,6 +219,13 @@ function _run_castor_check_body(string $root, string $qaRunId, float $checkWallD
                 qa_check_run_env_command().' '.$phpBin.' vendor/bin/phpstan analyse -c phpstan.dist.neon --no-progress'
                     .' --error-format=json --no-ansi',
                 90,
+            ),
+        ],
+        'phpstan:tests' => [
+            'cmd' => timeout_check_command(
+                qa_check_run_env_command().' '.$phpBin.' vendor/bin/phpstan analyse -c phpstan.tests.neon --no-progress'
+                    .' --error-format=json --no-ansi',
+                150,
             ),
         ],
         'lsp:check' => [

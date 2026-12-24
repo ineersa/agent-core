@@ -13,6 +13,7 @@ Run commands from the exact worktree. Use `castor list` for unlisted tasks and o
 | `castor test:tui --filter=X` | Focused replay-backed terminal proof |
 | `castor test:tui` | Full terminal replay group, ParaTest |
 | `castor phpstan --path=PATH` | Scoped static analysis |
+| `castor phpstan:tests --path=PATH` | Scoped static analysis on tests |
 | `castor lsp:check --path=PATH` | Scoped Symfony runtime diagnostics |
 | `castor cs-fix --path=PATH` | Scoped formatting |
 | `castor deptrac` | Architecture boundaries |

@@ -1,0 +1,59 @@
+includes:
+    - phpstan.common.neon
+    - phpstan.tests-baseline.neon
+
+services:
+    -
+        class: Ineersa\Tools\PHPStan\Rules\NoSleepClockOrProcessInTestsRule
+        tags:
+            - phpstan.rules.rule
+
+parameters:
+    paths:
+        - tests/
+        - .hatfield/extensions/task-workflow/tests
+        - .hatfield/extensions/observational-memory/tests
+    scanDirectories:
+        - .castor
+    scanFiles:
+        # Castor-only copy of .castor.stub.php, written by `castor phpstan:tests` and
+        # `castor check`; the full stub's Symfony classes would shadow vendor/.
+        - var/phpstan-tests/castor-stub.php
+    tmpDir: var/phpstan-tests
+    excludePaths:
+        - .castor/vendor/*
+        - var/*
+        - vendor/*
+        - .hatfield/extensions/vendor/*
+        # Intentional rule-test fixtures: analysed only by their RuleTestCase.
+        - tests/CodingAgent/Fixtures/PHPStan/*
+    ignoreErrors:
+        # CS Fixer enforces `$this->assert...`, the opposite of staticMethod.dynamicCall.
+        -
+            identifier: staticMethod.dynamicCall
+            reportUnmatched: false
+        -
+            identifier: missingType.iterableValue
+            reportUnmatched: false
+        -
+            identifier: missingType.generics
+            reportUnmatched: false
+        # PHPStan does not see values mutated inside callbacks in test assertions.
+        -
+            identifier: method.alreadyNarrowedType
+            reportUnmatched: false
+        -
+            identifier: method.impossibleType
+            reportUnmatched: false
+        -
+            identifier: function.alreadyNarrowedType
+            reportUnmatched: false
+        -
+            identifier: function.impossibleType
+            reportUnmatched: false
+        -
+            identifier: staticMethod.alreadyNarrowedType
+            reportUnmatched: false
+        -
+            identifier: staticMethod.impossibleType
+            reportUnmatched: false

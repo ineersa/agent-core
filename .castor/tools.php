@@ -22,6 +22,7 @@ use function CastorTasks\github_token;
 use function CastorTasks\project_root_dir;
 use function CastorTasks\regenerate_dead_code_baseline;
 use function CastorTasks\regenerate_phpstan_baseline;
+use function CastorTasks\regenerate_phpstan_tests_baseline;
 use function CastorTasks\run_quiet_command_with_environment;
 use function CastorTasks\run_with_environment;
 use function CastorTasks\summarize_deptrac_json;
@@ -70,19 +71,18 @@ function deptrac(): void
     exit(0);
 }
 
-#[AsTask(name: 'phpstan', description: 'Run PHPStan static analysis')]
-function phpstan(?string $path = null): void
+function run_phpstan_lane(string $configFile, string $cacheSubdir, ?string $path, string $label): void
 {
     try {
-        ensure_castor_only_stub(project_root_dir().'/var/phpstan');
+        ensure_castor_only_stub(project_root_dir().'/'.$cacheSubdir);
     } catch (Throwable $e) {
         fail_quality($e->getMessage());
     }
 
-    $cmd = qa_observability_env_command().' '.\PHP_BINARY.' vendor/bin/phpstan analyse -c phpstan.dist.neon --no-progress'
+    $cmd = qa_observability_env_command().' '.\PHP_BINARY.' vendor/bin/phpstan analyse -c '.escapeshellarg($configFile).' --no-progress'
         .' --error-format=json --no-ansi';
     if (null !== $path) {
-        $cmd .= ' '.$path;
+        $cmd .= ' '.escapeshellarg($path);
     }
     $exitCode = 0;
     $output = [];
@@ -94,8 +94,20 @@ function phpstan(?string $path = null): void
         echo $summary;
     }
     if (0 !== $exitCode) {
-        fail_quality(sprintf('PHPStan failed with exit code %d', $exitCode));
+        fail_quality(sprintf('%s failed with exit code %d', $label, $exitCode));
     }
+}
+
+#[AsTask(name: 'phpstan', description: 'Run PHPStan static analysis')]
+function phpstan(?string $path = null): void
+{
+    run_phpstan_lane('phpstan.dist.neon', 'var/phpstan', $path, 'PHPStan');
+}
+
+#[AsTask(name: 'phpstan:tests', description: 'Run PHPStan static analysis on tests')]
+function phpstan_tests(?string $path = null): void
+{
+    run_phpstan_lane('phpstan.tests.neon', 'var/phpstan-tests', $path, 'PHPStan (tests)');
 }
 
 #[AsTask(name: 'phpstan:baseline', description: 'Regenerate the main PHPStan baseline')]
@@ -114,6 +126,25 @@ function phpstan_baseline(): void
     }
     if (0 !== $result['exitCode']) {
         fail_quality(sprintf('PHPStan baseline generation failed with exit code %d', $result['exitCode']));
+    }
+}
+
+#[AsTask(name: 'phpstan:tests:baseline', description: 'Regenerate the test PHPStan baseline')]
+function phpstan_tests_baseline(): void
+{
+    try {
+        ensure_castor_only_stub(project_root_dir().'/var/phpstan-tests');
+        $result = regenerate_phpstan_tests_baseline();
+    } catch (Throwable $e) {
+        fail_quality($e->getMessage());
+    }
+
+    echo $result['output'];
+    if ('' !== $result['output'] && !str_ends_with($result['output'], "\n")) {
+        echo \PHP_EOL;
+    }
+    if (0 !== $result['exitCode']) {
+        fail_quality(sprintf('PHPStan (tests) baseline generation failed with exit code %d', $result['exitCode']));
     }
 }
 
@@ -264,5 +295,6 @@ function cs_check(string $path = ''): void
 function analyse(): void
 {
     phpstan();
+    phpstan_tests();
     deptrac();
 }
