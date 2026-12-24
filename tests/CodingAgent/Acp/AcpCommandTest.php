@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Acp;
 use Ineersa\AcpSdk\Schema\CancelNotification;
 use Ineersa\AcpSdk\Schema\CloseSessionRequest;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\DeleteSessionRequest;
 use Ineersa\AcpSdk\Schema\EnvVariable;
 use Ineersa\AcpSdk\Schema\ErrorCode;
 use Ineersa\AcpSdk\Schema\InitializeRequest;
@@ -40,7 +41,8 @@ use function Amp\delay;
  * and another process loads the stored session and continues it. The failure one: a provider error
  * the cassette refuses fails the run, the failed session refuses work with the original error until
  * the client loads it again, and the loaded session takes a prompt again. The one of an open session:
- * it is loaded while it is idle and during a turn, and a close leaves none of its processes.
+ * it is loaded while it is idle and during a turn, a close leaves none of its processes, and a
+ * delete none of its files.
  *
  * No lower layer can prove the process, its protocol stream and the runtime it starts; the provider
  * is an HTTP fixture answering from a cassette. Timeouts are safety caps only. Everything this class
@@ -252,7 +254,7 @@ final class AcpCommandTest extends AcpProcessTestCase
         $this->assertContains('edit', $requests[7]['tools'], 'The session that was loaded was not offered the edit tool directly.');
     }
 
-    public function testAnOpenSessionIsLoadedAgainIdleAndDuringATurnAndAClosedOneLeavesNoRuntimeAndIsLoadedAgain(): void
+    public function testAnOpenSessionIsLoadedAgainIdleAndDuringATurnAndAClosedOneLeavesNoRuntimeAndIsLoadedAgainAndDeleted(): void
     {
         $this->withCompletions('acp-main-path.json', function (): void {
             $this->startAgent(function ($connection, AcpTestClient $client): void {
@@ -303,6 +305,13 @@ final class AcpCommandTest extends AcpProcessTestCase
                 $client->forgetUpdates();
                 self::assertSame('end_turn', self::stopReason($connection->prompt(new PromptRequest($sessionId, [new Text(self::READ_PROMPT)]))->await()));
                 self::assertSame('The note says: hello from notes.', self::agentText($client->updatesFor($sessionId)));
+
+                // Deleted while it is open: neither a process nor a file of it is left, and it is not found anymore.
+                self::assertDirectoryExists($this->tempDir.'/.hatfield/sessions/'.$sessionId);
+                $connection->deleteSession(new DeleteSessionRequest($sessionId))->await();
+                self::assertSame([], $this->controllerProcesses());
+                self::assertDirectoryDoesNotExist($this->tempDir.'/.hatfield/sessions/'.$sessionId);
+                self::assertRpcError($load, ErrorCode::ResourceNotFound, \sprintf('No resumable session "%s".', $sessionId));
             });
         });
     }

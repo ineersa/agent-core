@@ -18,6 +18,8 @@ use Ineersa\AcpSdk\Schema\CloseSessionRequest;
 use Ineersa\AcpSdk\Schema\CloseSessionResponse;
 use Ineersa\AcpSdk\Schema\ContentBlock\Image;
 use Ineersa\AcpSdk\Schema\ContentBlock\Text;
+use Ineersa\AcpSdk\Schema\DeleteSessionRequest;
+use Ineersa\AcpSdk\Schema\DeleteSessionResponse;
 use Ineersa\AcpSdk\Schema\ElicitationCapabilities;
 use Ineersa\AcpSdk\Schema\ElicitationFormCapabilities;
 use Ineersa\AcpSdk\Schema\EnvVariable;
@@ -38,10 +40,12 @@ use Ineersa\AcpSdk\Schema\PromptRequest;
 use Ineersa\AcpSdk\Schema\SessionCapabilities;
 use Ineersa\AcpSdk\Schema\SessionCloseCapabilities;
 use Ineersa\AcpSdk\Schema\SessionConfigOptionCategory;
+use Ineersa\AcpSdk\Schema\SessionDeleteCapabilities;
 use Ineersa\AcpSdk\Schema\SessionSystemPromptCapabilities;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\Boolean as BooleanOption;
 use Ineersa\AcpSdk\Schema\SetSessionConfigOptionRequest\ValueId;
+use Ineersa\AcpSdk\Schema\StopReason;
 use Ineersa\AcpSdk\Schema\SystemPrompt;
 use Ineersa\AcpSdk\Schema\SystemPromptMode;
 use Ineersa\AcpSdk\Transport\Transport;
@@ -70,6 +74,7 @@ use Ineersa\CodingAgent\Config\ModelResolver;
 use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Config\PromptsConfig;
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
 use Ineersa\CodingAgent\Markdown\MarkdownFrontmatterExtractor;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateArgumentParser;
@@ -81,6 +86,7 @@ use Ineersa\CodingAgent\PromptTemplate\PromptTemplateSubstitutor;
 use Ineersa\CodingAgent\Runtime\Contract\AgentSessionClient;
 use Ineersa\CodingAgent\Runtime\Contract\RunHandle;
 use Ineersa\CodingAgent\Runtime\Contract\StartRunRequest;
+use Ineersa\CodingAgent\Runtime\Controller\ControllerSessionOwnerLockStore;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEvent;
 use Ineersa\CodingAgent\Runtime\Protocol\RuntimeEventTypeEnum;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
@@ -95,6 +101,8 @@ use Ineersa\CodingAgent\Tests\TestCase\PerMethodIsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
+use Ineersa\Hatfield\ExtensionApi\DTO\AfterSessionDeletedHookContextDTO;
+use Ineersa\Hatfield\ExtensionApi\Lifecycle\AfterSessionDeletedHookInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -238,12 +246,12 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
                 loadSession: true,
                 // The MCP servers a client may give: those Hatfield's MCP client has a transport for.
                 mcpCapabilities: new McpCapabilities(http: true, sse: false),
-                sessionCapabilities: new SessionCapabilities(close: new SessionCloseCapabilities(), systemPrompt: new SessionSystemPromptCapabilities()),
+                sessionCapabilities: new SessionCapabilities(delete: new SessionDeleteCapabilities(), close: new SessionCloseCapabilities(), systemPrompt: new SessionSystemPromptCapabilities()),
             ),
             $response->agentCapabilities,
         );
         $wire = json_encode($response->agentCapabilities->jsonSerialize(), \JSON_THROW_ON_ERROR);
-        $this->assertStringContainsString('"sessionCapabilities":{"systemPrompt":{},"close":{}}', $wire);
+        $this->assertStringContainsString('"sessionCapabilities":{"delete":{},"systemPrompt":{},"close":{}}', $wire);
         $this->assertStringNotContainsString('override', $wire);
         $this->assertStringContainsString('"mcpCapabilities":{"http":true,"sse":false}', $wire);
         $this->assertNull($response->authMethods);
@@ -357,6 +365,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             mcpConfigLoader: self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: self::getContainer()->get(PromptTemplateService::class),
             appConfig: self::getContainer()->get(AppConfig::class),
+            sessionOwnerLockFactory: self::getContainer()->get('test.hatfield.controller.session_owner.lock_factory'),
         );
         $agent->bind($this->connection($transport), '9.9.9');
         $request = new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId);
@@ -487,6 +496,117 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
 
         self::load($agent, $load);
         $this->assertFalse($registry->find($sessionId)?->isFailed() ?? true);
+    }
+
+    public function testADeletedSessionIsGoneWhetherItWasStoredOrOpenAndTheExtensionsAreTold(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $stored = $store->createSession('Stored');
+        $running = $store->createSession('Running');
+        $kept = $store->createSession('Kept');
+        $told = [];
+        $hook = $this->createStub(AfterSessionDeletedHookInterface::class);
+        $hook->method('onAfterSessionDeleted')->willReturnCallback(static function (AfterSessionDeletedHookContextDTO $context) use (&$told): void {
+            $told[] = $context->runId;
+        });
+        self::getContainer()->get(ExtensionHookRegistry::class)->addSessionDeletedHook($hook);
+        $runtime = $this->attachingClient($running);
+        $order = [];
+        $runtime->method('shutdown')->willReturnCallback(static function () use (&$order, $store, $running): void {
+            $order[] = $store->exists($running) ? 'stopped before the deletion' : 'stopped after the deletion';
+        });
+        $registry = null;
+        $agent = $this->agentOverRuntimes([$runtime], registry: $registry);
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $running));
+
+        $turn = async(static fn () => $agent->prompt(new PromptRequest($running, [new Text('Read notes.txt')]), new NullCancellation()));
+        $deleted = async(static fn () => $agent->deleteSession(new DeleteSessionRequest($running)));
+        [$answer, $response] = await([$turn, $deleted], new TimeoutCancellation(8));
+
+        $this->assertSame(StopReason::Cancelled, $answer->stopReason);
+        $this->assertEquals(new DeleteSessionResponse(), $response);
+        $this->assertSame(['stopped before the deletion'], $order);
+        $this->assertNull($registry->find($running));
+
+        // A stored one, and then both once more, and one that never was.
+        foreach ([$stored, $stored, $running, '999999', 'no-session'] as $sessionId) {
+            $this->assertEquals(new DeleteSessionResponse(), $agent->deleteSession(new DeleteSessionRequest($sessionId)));
+        }
+        foreach ([$stored, $running] as $sessionId) {
+            $this->assertFalse($store->exists($sessionId));
+            $this->assertDirectoryDoesNotExist($store->resolveSessionsBasePath().'/'.$sessionId);
+            $refusal = $this->refused(static fn () => self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId)));
+            $this->assertSame(ErrorCode::ResourceNotFound, $refusal->error->code);
+        }
+        $this->assertSame([$running, $stored], $told);
+        $this->assertTrue($store->isResumable($kept));
+    }
+
+    public function testASessionOfAnotherProcessIsNotDeleted(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $owned = $store->createSession('Owned');
+        $draft = $store->createSession(draft: true);
+        $temporary = $store->createSession('Temporary', temporary: true);
+        $agent = $this->agentOverRuntimes([]);
+        // As the controller of another process holds it while the session is open there.
+        $owner = self::getContainer()->get('test.hatfield.controller.session_owner.lock_factory')->createLock(
+            ControllerSessionOwnerLockStore::resource(self::getContainer()->get(AppConfig::class)->cwd, $owned),
+            ttl: null,
+        );
+        $this->assertTrue($owner->acquire());
+
+        $refusal = $this->refused(static fn () => $agent->deleteSession(new DeleteSessionRequest($owned)));
+        $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
+        $this->assertStringContainsString('is open in another process', $refusal->error->message);
+        // Another spelling of the id names no session, and so no way around the owner; the others hold no lock.
+        foreach (['0'.$owned, $draft, $temporary] as $sessionId) {
+            $this->assertEquals(new DeleteSessionResponse(), $agent->deleteSession(new DeleteSessionRequest($sessionId)));
+        }
+        foreach ([$owned, $draft, $temporary] as $sessionId) {
+            $this->assertTrue($store->exists($sessionId));
+            $this->assertDirectoryExists($store->resolveSessionsBasePath().'/'.$sessionId);
+        }
+
+        $owner->release();
+        $agent->deleteSession(new DeleteSessionRequest($owned));
+        $this->assertFalse($store->exists($owned));
+    }
+
+    public function testASessionWhoseCloseFailsIsNotDeleted(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $runtime = $this->attachingClient($sessionId);
+        $failures = [new \RuntimeException('The controller does not stop.')];
+        $runtime->method('shutdown')->willReturnCallback(static function () use (&$failures): void {
+            if (null !== $failure = array_shift($failures)) {
+                throw $failure;
+            }
+        });
+        $agent = $this->agentOverRuntimes([$runtime]);
+        self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId));
+
+        $refusal = $this->refused(static fn () => $agent->deleteSession(new DeleteSessionRequest($sessionId)));
+
+        $this->assertSame('The controller does not stop.', $refusal->error->message);
+        $this->assertTrue($store->isResumable($sessionId));
+
+        $agent->deleteSession(new DeleteSessionRequest($sessionId));
+        $this->assertFalse($store->exists($sessionId));
+    }
+
+    public function testAProcessThatServesTemporarySessionsDeletesNone(): void
+    {
+        $store = self::getContainer()->get(HatfieldSessionStore::class);
+        $sessionId = $store->createSession('Read notes.txt');
+        $this->agent()->bind($this->connection(), '9.9.9', new AcpProcessOptions(temporary: true));
+
+        $this->assertNull($this->agent()->initialize(new InitializeRequest(1))->agentCapabilities->sessionCapabilities->delete);
+        $refusal = $this->refused(fn () => $this->agent()->deleteSession(new DeleteSessionRequest($sessionId)));
+
+        $this->assertSame(ErrorCode::MethodNotFound, $refusal->error->code);
+        $this->assertTrue($store->isResumable($sessionId));
     }
 
     public function testASessionThatIsStillLoadingIsNotLoadedTwiceAndCanBeClosed(): void
@@ -1358,6 +1478,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $mcpConfigLoader ?? self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: $promptTemplates ?? self::getContainer()->get(PromptTemplateService::class),
             appConfig: self::getContainer()->get(AppConfig::class),
+            sessionOwnerLockFactory: self::getContainer()->get('test.hatfield.controller.session_owner.lock_factory'),
         );
         $agent->bind($this->connection($transport), '9.9.9');
 

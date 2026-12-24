@@ -3,6 +3,15 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Added
+
+- **`hatfield acp` deletes a session.** `session/delete` closes the session if it is open
+  and removes its conversation and files for good, as deleting it in `/resume` does. A
+  session open in another process is refused. See
+  [ACP agent](docs/acp.md#delete-a-session).
+
 ## 0.5.2 (2026-12-23)
 
 ### Added

@@ -615,6 +615,17 @@ free. A prompt that is still starting has not reached the runtime: it finds the 
 and is answered as `cancelled`. Every close of a session waits for the same one, and the
 agent takes the session out of the registry only after it.
 
+`session/delete` (`HatfieldAcpAgent::deleteSession()`) closes the session in the same way
+when the process holds it, and goes on only when that succeeded. It then takes the
+session-owner lock without waiting (`ControllerSessionOwnerLockStore::resource()` names it for
+the controller too), and with it held calls `HatfieldSessionStore::deleteSession()`, the call
+of the session picker, which also tells the extensions. A lock that is taken means a controller
+runs the session, in the terminal or for another client, so the request is refused; one held
+here keeps a controller from starting on a session that is going away. The store is the
+project's own (`.hatfield/state.sqlite`), so no session of another project is found in it. A
+draft or a temporary session of another process has no such lock while no controller runs: it is
+answered as unknown, as a load finds none, and ends with its process.
+
 A controller gives its consumers 5 seconds in all to exit. A consumer that is told to stop
 while it still starts remembers the signal and stops as soon as its worker exists
 (`LlmFiberConsumeCommand`, as Symfony's own command does). An MCP consumer that waits for a

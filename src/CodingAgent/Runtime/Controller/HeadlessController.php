@@ -554,7 +554,7 @@ final class HeadlessController
      */
     private function acquireSessionOwnerLock(): bool
     {
-        $lock = $this->sessionOwnerLockFactory->createLock($this->sessionOwnerLockResource(), ttl: null, autoRelease: true);
+        $lock = $this->sessionOwnerLockFactory->createLock(ControllerSessionOwnerLockStore::resource($this->runtimeCwd, $this->sessionId), ttl: null, autoRelease: true);
 
         if (!$lock->acquire(blocking: false)) {
             $this->logger->error('Controller session already owned by another live process', [
@@ -587,16 +587,6 @@ final class HeadlessController
         if ($lock->isAcquired()) {
             $lock->release();
         }
-    }
-
-    private function sessionOwnerLockResource(): string
-    {
-        $canonicalCwd = realpath($this->runtimeCwd);
-        if (false === $canonicalCwd) {
-            $canonicalCwd = $this->runtimeCwd;
-        }
-
-        return 'hatfield.controller.session.'.hash('sha256', $canonicalCwd."\0".$this->sessionId);
     }
 
     private function startSessionBroker(): void
