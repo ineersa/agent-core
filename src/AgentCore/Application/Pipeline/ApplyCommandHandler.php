@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
 use Ineersa\AgentCore\Domain\Coordination\MarkCommandAppliedDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
+use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
@@ -27,6 +28,8 @@ use Ineersa\AgentCore\Domain\Run\RunOperationalToolCallStatusEnum;
 use Ineersa\AgentCore\Domain\Run\RunState;
 use Ineersa\AgentCore\Domain\Run\RunStatus;
 use Ineersa\AgentCore\Domain\Tool\ToolCallHumanInputAnswerDTO;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
+use Ineersa\AgentCore\Infrastructure\SymfonyAi\Exception\MalformedToolCallSequenceException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -49,6 +52,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         private LoggerInterface $logger,
         private NormalizerInterface&DenormalizerInterface $serializer,
         private int $maxPendingCommands = 100,
+        private AgentMessageToolCallSequenceValidator $toolCallSequenceValidator = new AgentMessageToolCallSequenceValidator(),
     ) {
         $this->toolMessageProjector = new ToolMessageProjector($messageNormalizer, $serializer);
     }
@@ -143,11 +147,23 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             return $this->applyCompactCommand($state, $message);
         }
 
+        if (RunStatus::Failed === $state->status && $this->hasUnclosedToolCallBatch($state->messages)) {
+            if (CoreCommandKind::AppendMessage === $message->kind) {
+                return $this->enqueueCommand($state, $message, advance: false);
+            }
+
+            return $this->rejectCommand(
+                $state,
+                $message,
+                'The last run failed before a tool call returned its result. Run /repair, then send the message again.',
+            );
+        }
+
         return $this->enqueueCommand($state, $message);
     }
 
     /** Queue the command and advance only a run that is not active. */
-    private function enqueueCommand(RunState $state, ApplyCommand $message): HandlerResult
+    private function enqueueCommand(RunState $state, ApplyCommand $message, bool $advance = true): HandlerResult
     {
         $runId = $message->runId();
         $nextState = $state->with([
@@ -189,7 +205,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             idempotencyKey: $message->idempotencyKey(),
             payload: $message->payload,
         ))];
-        if (!self::isActive($state) && \in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp, CoreCommandKind::AppendMessage], true)) {
+        if ($advance && !self::isActive($state) && \in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp, CoreCommandKind::AppendMessage], true)) {
             $postCommitActions[] = $this->followUpAdvanceAction($runId, $state->turnNo, $message->kind);
         }
 
@@ -198,6 +214,18 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
             events: [$queuedEvent],
             postCommitActions: $postCommitActions,
         );
+    }
+
+    /** @param list<AgentMessage> $messages */
+    private function hasUnclosedToolCallBatch(array $messages): bool
+    {
+        try {
+            $this->toolCallSequenceValidator->validate($messages);
+
+            return false;
+        } catch (MalformedToolCallSequenceException $exception) {
+            return \in_array($exception->violationType, ['missing_tool_results', 'unclosed_batch'], true);
+        }
     }
 
     /** An active run drains queued commands itself at its next safe boundary. */

@@ -11,6 +11,8 @@ use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
+use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
+use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
 use Ineersa\AgentCore\Application\Pipeline\RunCommit;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
@@ -18,14 +20,20 @@ use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\ReplayEventPreparer;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
 use Ineersa\AgentCore\Contract\ActiveRunContextInterface;
+use Ineersa\AgentCore\Contract\CommandStoreInterface;
 use Ineersa\AgentCore\Contract\Tool\DeferredToolCompletionStatusEnum;
 use Ineersa\AgentCore\Contract\Tool\ToolBatchStoreInterface;
+use Ineersa\AgentCore\Domain\Command\CoreCommandKind;
+use Ineersa\AgentCore\Domain\Coordination\DispatchCoordinationMessageDTO;
+use Ineersa\AgentCore\Domain\Coordination\EnqueueCommandDTO;
+use Ineersa\AgentCore\Domain\Coordination\RejectCommandDTO;
 use Ineersa\AgentCore\Domain\Event\EventFactory;
 use Ineersa\AgentCore\Domain\Event\RunEvent;
 use Ineersa\AgentCore\Domain\Event\RunEventTypeEnum;
 use Ineersa\AgentCore\Domain\Message\AdvanceRun;
 use Ineersa\AgentCore\Domain\Message\AgentMessage;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
+use Ineersa\AgentCore\Domain\Message\ApplyCommand;
 use Ineersa\AgentCore\Domain\Message\ExecuteCompactionStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteLlmStep;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
@@ -37,6 +45,7 @@ use Ineersa\AgentCore\Domain\Tool\DTO\ToolBatchStateDTO;
 use Ineersa\AgentCore\Infrastructure\SymfonyAi\AgentMessageToolCallSequenceValidator;
 use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
+use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\TestActiveRunContext;
 use Ineersa\AgentCore\Tests\Support\TestLogger;
 use Ineersa\AgentCore\Tests\Support\TestMessageBus;
@@ -241,6 +250,130 @@ final class SessionRepairServiceTest extends IsolatedKernelTestCase
         $second = $service->repair($runId, true, Uuid::v4()->toRfc4122());
         $this->assertFalse($second->repairableStaleCancellationDetected);
         $this->assertSame($lineCountAfterFirst, \count($this->readRawLines($runId)));
+    }
+
+    public function testRefusedUserMessageAndQueuedAppendMessageResumeAfterRepair(): void
+    {
+        $runId = 'failed-unfinished-tool-resume';
+        $turnNo = 3;
+        $stepId = 'step-unfinished';
+        $toolCallId = 'call-unfinished';
+        $factory = new EventFactory();
+        $initialUser = new AgentMessage('user', [['type' => 'text', 'text' => 'Go.']]);
+        $persistedEvents = $factory->eventsFromSpecs($runId, $turnNo, 1, [
+            ['type' => RunEventTypeEnum::RunStarted->value, 'payload' => ['payload' => ['messages' => [$initialUser->toArray()], 'metadata' => ['model' => 'test/model']]]],
+            ['type' => RunEventTypeEnum::TurnAdvanced->value, 'payload' => ['turn_no' => $turnNo, 'step_id' => $stepId]],
+            ['type' => RunEventTypeEnum::LlmStepCompleted->value, 'payload' => [
+                'step_id' => $stepId,
+                'assistant_message' => [
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [[
+                        'id' => $toolCallId,
+                        'name' => 'read',
+                        'arguments' => ['path' => 'a'],
+                        'order_index' => 0,
+                    ]],
+                ],
+            ]],
+            ['type' => RunEventTypeEnum::ToolExecutionStart->value, 'payload' => [
+                'tool_call_id' => $toolCallId,
+                'tool_name' => 'read',
+                'order_index' => 0,
+                'mode' => 'parallel',
+            ]],
+            ['type' => RunEventTypeEnum::AgentEnd->value, 'payload' => [
+                'reason' => 'failed',
+                'error' => 'Database is locked.',
+                'message_type' => AdvanceRun::class,
+            ]],
+        ]);
+        $this->persistRunEvents($runId, $persistedEvents);
+
+        // Live state after WorkerFailedEventSubscriber: Failed with pendingToolCalls cleared.
+        $liveState = new RunState(
+            runId: $runId,
+            status: RunStatus::Failed,
+            turnNo: $turnNo,
+            lastSeq: 5,
+            messages: $this->replayMessages($runId),
+            model: 'test/model',
+        );
+        $runStore = new TestActiveRunContext();
+        $runStore->loadRecovered($liveState);
+
+        $container = self::getContainer();
+        $applyHandler = $container->get(ApplyCommandHandler::class);
+        $commandStore = $container->get(CommandStoreInterface::class);
+        $advanceHandler = $container->get(AdvanceRunHandler::class);
+
+        $followUpPayload = ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Again.']]]];
+        $refused = $applyHandler->handle(
+            new ApplyCommand($runId, $turnNo, 'cmd-1', 1, 'follow-up-before-repair', CoreCommandKind::FollowUp, $followUpPayload),
+            $liveState,
+        );
+        $this->assertNotNull($refused->nextState);
+        $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $refused->events[0]->type);
+        $this->assertStringContainsString('/repair', (string) ($refused->events[0]->payload['reason'] ?? ''));
+        $this->assertEquals($liveState->messages, $refused->nextState->messages);
+        $this->assertCount(1, $refused->postCommitActions);
+        $this->assertInstanceOf(RejectCommandDTO::class, $refused->postCommitActions[0]);
+        $persistedEvents = [...$persistedEvents, ...$refused->events];
+        $this->persistRunEvents($runId, $persistedEvents);
+        $liveState = $refused->nextState;
+        $runStore->loadRecovered($liveState);
+
+        // Background completion (AppendMessage) queues without starting a turn.
+        $appendPayload = ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Background job finished.']]]];
+        $queuedAppend = $applyHandler->handle(
+            new ApplyCommand($runId, $turnNo, 'cmd-2', 1, 'append-before-repair', CoreCommandKind::AppendMessage, $appendPayload),
+            $liveState,
+        );
+        $this->assertNotNull($queuedAppend->nextState);
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $queuedAppend->events[0]->type);
+        $this->assertCount(1, $queuedAppend->postCommitActions);
+        $this->assertInstanceOf(EnqueueCommandDTO::class, $queuedAppend->postCommitActions[0]);
+        $this->assertFalse(array_any($queuedAppend->postCommitActions, static fn (object $action): bool => $action instanceof DispatchCoordinationMessageDTO));
+        CoordinationActionTestRunner::run($queuedAppend->postCommitActions[0], store: $commandStore);
+        $persistedEvents = [...$persistedEvents, ...$queuedAppend->events];
+        $this->persistRunEvents($runId, $persistedEvents);
+        $liveState = $queuedAppend->nextState;
+        $runStore->loadRecovered($liveState);
+
+        // Real /repair closes the missing tool result.
+        $service = $this->createService($runStore);
+        $repaired = $service->repair($runId, true, Uuid::v4()->toRfc4122());
+        $this->assertTrue($repaired->staleCancellationRepaired);
+        $repairedState = $runStore->requireLoaded($runId);
+        $this->assertSame(RunStatus::Failed, $repairedState->status);
+        $this->assertSame(['user', 'assistant', 'tool'], array_map(static fn (AgentMessage $m): string => $m->role, $repairedState->messages));
+
+        // Sending the user message again after /repair starts a turn and drains the queued AppendMessage too.
+        $accepted = $applyHandler->handle(
+            new ApplyCommand($runId, $repairedState->turnNo, 'cmd-3', 1, 'follow-up-after-repair', CoreCommandKind::FollowUp, $followUpPayload),
+            $repairedState,
+        );
+        $this->assertNotNull($accepted->nextState);
+        $this->assertSame(RunEventTypeEnum::AgentCommandQueued->value, $accepted->events[0]->type);
+        $bus = new TestMessageBus();
+        foreach ($accepted->postCommitActions as $action) {
+            CoordinationActionTestRunner::run($action, bus: $bus, store: $commandStore);
+        }
+        $this->assertCount(1, $bus->messages);
+        $this->assertInstanceOf(AdvanceRun::class, $bus->messages[0]);
+
+        $advanced = $advanceHandler->handle($bus->messages[0], $accepted->nextState);
+        $this->assertNotNull($advanced->nextState);
+        $this->assertSame(RunStatus::Running, $advanced->nextState->status);
+        $this->assertGreaterThan($turnNo, $advanced->nextState->turnNo);
+        $this->assertSame(
+            ['user', 'assistant', 'tool', 'user', 'user'],
+            array_map(static fn (AgentMessage $m): string => $m->role, $advanced->nextState->messages),
+        );
+        $this->assertSame('Background job finished.', $advanced->nextState->messages[3]->content[0]['text']);
+        $this->assertSame('Again.', $advanced->nextState->messages[4]->content[0]['text']);
+        (new AgentMessageToolCallSequenceValidator())->validate($advanced->nextState->messages);
+        $this->assertTrue(array_any($advanced->effects, static fn (object $effect): bool => $effect instanceof ExecuteLlmStep));
     }
 
     public function testCurrentLlmRepairPreservesInvocationIdentityOnNormalBus(): void

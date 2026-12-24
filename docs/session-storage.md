@@ -208,6 +208,8 @@ reconstruct it. Then run `/reload` to attach. Damage anywhere other than the end
 
 It can also finish a cancellation that never settled, recording unfinished tool
 calls as cancelled, and add missing tool results to a malformed finished session.
+If a failed run still has a tool call without a result, new messages are refused
+until `/repair` closes the missing tool result.
 If nothing needs repair it reports so and changes nothing.
 
 If an old session still needs a `code_mode` result, use `/repair` in Hatfield
