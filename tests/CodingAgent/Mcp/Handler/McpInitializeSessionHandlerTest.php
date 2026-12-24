@@ -39,6 +39,8 @@ use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -117,6 +119,18 @@ class McpInitializeSessionHandlerTest extends TestCase
         $this->catalogStore->reads['1'] = $pending;
         ($this->handler)(new McpInitializeSessionCommand('1', brokerEndpoint: '/previous-launch/q.sock'));
         $this->assertSame($pending, $this->catalogStore->read('1'));
+    }
+
+    public function testQueuedInitializeWithoutBrokerEndpointIsDiscarded(): void
+    {
+        $class = McpInitializeSessionCommand::class;
+        $fields = (array) new McpInitializeSessionCommand('1');
+        unset($fields['brokerEndpoint']);
+        $serializer = new PhpSerializer();
+        $body = $serializer->encode(new Envelope((object) $fields))['body'];
+        $legacy = str_replace('O:8:\"stdClass\"', \sprintf('O:%d:\"%s\"', \strlen($class), addslashes($class)), $body);
+        ($this->handler)($serializer->decode(['body' => $legacy])->getMessage());
+        $this->assertFalse($this->catalogStore->wasWritten);
     }
 
     public function testInitializeEmptyConfigLogsStructuredInfoAndWritesEmptyCatalog(): void

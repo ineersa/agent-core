@@ -79,7 +79,8 @@ final class McpInitializeSessionHandler
     {
         // The queue survives a controller restart, its endpoint does not. An old initialize must not
         // publish the previous client's servers or release the new attach's wait.
-        if ($message->brokerEndpoint !== (string) EnvironmentVariableReader::read(SessionSqliteQueueEnv::ENDPOINT_PATH)) {
+        // @phpstan-ignore isset.property (native envelopes queued before brokerEndpoint was added leave it uninitialized)
+        if (!isset($message->brokerEndpoint) || $message->brokerEndpoint !== (string) EnvironmentVariableReader::read(SessionSqliteQueueEnv::ENDPOINT_PATH)) {
             return;
         }
 
