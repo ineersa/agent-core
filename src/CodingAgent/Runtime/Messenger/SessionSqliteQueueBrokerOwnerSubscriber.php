@@ -8,6 +8,7 @@ use Revolt\EventLoop;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 
 /**
  * Owns session-broker process-group isolation and supervised controller lifetime.
@@ -22,6 +23,10 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
  * by SessionSqliteQueueEnv. Standalone `sqlite-queue:broker --database=...` keeps
  * normal vendor stdin behavior (including /dev/null). Final vendor BrokerCommand
  * remains untouched.
+ *
+ * The scheduler consumer is stopped here too. The other consumers end with their
+ * broker, but this one never uses it, so it would outlive a killed controller and
+ * keep the session owner lock it inherited.
  */
 final class SessionSqliteQueueBrokerOwnerSubscriber implements EventSubscriberInterface
 {
@@ -31,7 +36,17 @@ final class SessionSqliteQueueBrokerOwnerSubscriber implements EventSubscriberIn
     {
         return [
             ConsoleEvents::COMMAND => ['onConsoleCommand', 0],
+            WorkerRunningEvent::class => 'onWorkerRunning',
         ];
+    }
+
+    public function onWorkerRunning(WorkerRunningEvent $event): void
+    {
+        // Given by the controller: a worker that is still starting when it is killed cannot tell who its parent was.
+        $controllerPid = (int) getenv('HATFIELD_CONTROLLER_PID');
+        if ($controllerPid > 0 && !posix_kill($controllerPid, 0) && ['scheduler_default'] === $event->getWorker()->getMetadata()->getTransportNames()) {
+            $event->getWorker()->stop();
+        }
     }
 
     public function onConsoleCommand(ConsoleCommandEvent $event): void

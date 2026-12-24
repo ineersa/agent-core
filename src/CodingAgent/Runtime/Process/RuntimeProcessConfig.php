@@ -42,6 +42,7 @@ final class RuntimeProcessConfig
         'HATFIELD_CWD',
         'HATFIELD_APPROVAL_CHANNEL',
         'HATFIELD_CONSUMER_STDOUT_EVENTS',
+        'HATFIELD_CONTROLLER_PID',
         'HATFIELD_TOOLS',
         'HATFIELD_TOOLS_EXCLUDED',
         'HATFIELD_TOOL_SURFACE',

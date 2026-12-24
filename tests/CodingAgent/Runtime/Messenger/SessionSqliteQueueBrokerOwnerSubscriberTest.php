@@ -127,6 +127,79 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    /** Only the scheduler consumer has no broker whose end stops it; it holds the inherited session owner lock. */
+    public function testTheSchedulerConsumerStopsOnceItsControllerIsGoneAndNotBefore(): void
+    {
+        $script = $this->schedulerProbe();
+
+        // The shell stands for the controller: it lives until it is killed, and is gone once it is reaped.
+        $controller = proc_open(['sh', '-c', 'HATFIELD_CONTROLLER_PID=$$ "$0" "$1"; :', \PHP_BINARY, $script], [1 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($controller);
+        stream_set_timeout($pipes[1], 5);
+        $workerPid = 0;
+        try {
+            for ($tick = 0; $tick < 5; ++$tick) {
+                $workerPid = (int) fgets($pipes[1]);
+                $this->assertGreaterThan(0, $workerPid, 'The worker of a live controller must keep running.');
+            }
+
+            posix_kill(proc_get_status($controller)['pid'], \SIGKILL);
+            for ($tick = 0; $tick < 500 && 0 !== (int) ($line = (string) fgets($pipes[1])); ++$tick) {
+                proc_get_status($controller); // Reaps the killed shell.
+            }
+            $this->assertSame("stopped\n", $line);
+            $workerPid = 0;
+        } finally {
+            if ($workerPid > 0) {
+                posix_kill($workerPid, \SIGKILL);
+            }
+            fclose($pipes[1]);
+            proc_close($controller);
+        }
+    }
+
+    public function testASchedulerConsumerWhoseControllerEndedBeforeItsFirstTickStops(): void
+    {
+        $controller = new Process(['true']);
+        $controller->start();
+        $controllerPid = $controller->getPid();
+        $controller->wait();
+
+        $worker = new Process([\PHP_BINARY, $this->schedulerProbe()], env: ['HATFIELD_CONTROLLER_PID' => (string) $controllerPid], timeout: 5);
+        $worker->mustRun();
+
+        $this->assertStringEndsWith("stopped\n", $worker->getOutput());
+    }
+
+    /** A script that runs a scheduler consumer, writes its PID at each tick and says when it stopped. */
+    private function schedulerProbe(): string
+    {
+        $tmp = TestDirectoryIsolation::createProjectTempDir('scheduler-owner');
+        self::$probeDirs[-1] = $tmp;
+        $script = $tmp.'/scheduler-probe.php';
+        $autoload = var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true);
+        file_put_contents($script, <<<PHP
+<?php
+
+require {$autoload};
+
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerOwnerSubscriber;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
+use Symfony\Component\Messenger\MessageBus;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\Messenger\Worker;
+
+\$events = new EventDispatcher();
+\$events->addSubscriber(new SessionSqliteQueueBrokerOwnerSubscriber());
+\$events->addListener(WorkerRunningEvent::class, static fn () => fwrite(STDOUT, getmypid()."\\n"), -1);
+(new Worker(['scheduler_default' => new InMemoryTransport()], new MessageBus(), \$events))->run(['sleep' => 10_000]);
+fwrite(STDOUT, "stopped\\n");
+PHP);
+
+        return $script;
+    }
+
     private function startOwnerProbe(bool $supervised, InputStream $owner): Process
     {
         $projectRoot = \dirname(__DIR__, 4);

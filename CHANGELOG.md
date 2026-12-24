@@ -3,6 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- A session opens again after its controller process was killed, instead of staying
+  locked by a leftover worker.
+
 ## 0.5.3 (2026-12-23)
 
 ### Upgrade notes
