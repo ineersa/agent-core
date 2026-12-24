@@ -84,11 +84,6 @@ final readonly class CompactionConfig
     }
 
     /**
-     * Resolve effective compaction runtime settings for a specific active
-     * model, applying provider and model overrides on top of global defaults.
-     *
-     * Override precedence: model > provider > global.
-     *
      * @param string|null $activeModel Active session model in provider/model format (e.g. 'openai/gpt-4.1')
      */
     public function resolveRuntimeSettings(?string $activeModel): CompactionRuntimeSettingsDTO
@@ -100,7 +95,6 @@ final readonly class CompactionConfig
         if (null !== $activeModel) {
             $providerId = $this->extractProviderId($activeModel);
 
-            // Provider override.
             if (isset($this->providerOverrides[$providerId])) {
                 $prov = $this->providerOverrides[$providerId];
                 $compactAfterTokens = (int) ($prov['compact_after_tokens'] ?? $compactAfterTokens);

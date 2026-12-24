@@ -115,9 +115,6 @@ final readonly class TranscriptBlockWidgetFactory
         return $this->toolRenderer;
     }
 
-    /**
-     * Build a single widget for one transcript block.
-     */
     public function buildWidget(TranscriptBlock $block, TuiTheme $theme): AbstractWidget
     {
         // Structured subagent result blocks stay on the dedicated renderer before generic ToolResult cards.

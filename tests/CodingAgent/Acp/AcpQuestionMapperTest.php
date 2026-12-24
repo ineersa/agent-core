@@ -113,7 +113,6 @@ final class AcpQuestionMapperTest extends TestCase
         $this->assertSame('123', $request->sessionId);
         $this->assertSame("Subagent scout asks\n\nContinue?", $request->message);
 
-        // A header of the question itself stands.
         $event = $this->event(['question_id' => 'q-4', 'prompt' => 'Which?', 'schema' => ['type' => 'string'], 'header' => 'Pick one']);
         $request = $this->mapper->request($event, $event->payload, '123', 'scout')->request;
         $this->assertInstanceOf(Form::class, $request);

@@ -71,15 +71,12 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // First Up — newest
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('newest prompt', $this->editor->getWidget()->getText());
 
-        // Second Up — middle
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('middle prompt', $this->editor->getWidget()->getText());
 
-        // Third Up — oldest
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('oldest prompt', $this->editor->getWidget()->getText());
 
@@ -101,11 +98,10 @@ final class PromptHistoryListenerTest extends TestCase
         $this->registerListener();
 
         // Up twice to get to oldest
-        $this->editor->getWidget()->handleInput("\x1b[A"); // prompt 2
+        $this->editor->getWidget()->handleInput("\x1b[A");
         $this->editor->getWidget()->handleInput("\x1b[A"); // prompt 1
 
-        // Down to go forward
-        $this->editor->getWidget()->handleInput("\x1b[B"); // prompt 2
+        $this->editor->getWidget()->handleInput("\x1b[B");
 
         $this->assertSame('prompt 2', $this->editor->getWidget()->getText());
     }
@@ -119,11 +115,9 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // Up to recall
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('only prompt', $this->editor->getWidget()->getText());
 
-        // Down past newest — clears
         $this->editor->getWidget()->handleInput("\x1b[B");
         $this->assertSame('', $this->editor->getWidget()->getText());
         $this->assertSame('', $this->editor->getWidget()->getText());
@@ -138,7 +132,6 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // Recall via Up
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('second prompt', $this->editor->getWidget()->getText());
 
@@ -191,7 +184,6 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // Up to recall
         $this->editor->getWidget()->handleInput("\x1b[A");
         $this->assertSame('previous prompt', $this->editor->getWidget()->getText());
 
@@ -224,7 +216,6 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // Type some text in the editor
         $this->editor->getWidget()->setText('hello');
 
         // Press Up — should NOT recall history (editor has content)
@@ -267,7 +258,6 @@ final class PromptHistoryListenerTest extends TestCase
         $this->editor->getWidget()->handleInput("\x1b[A"); // recall
         $this->assertSame('a prompt', $this->editor->getWidget()->getText());
 
-        // Alternate down sequence \x1bOB
         $this->editor->getWidget()->handleInput("\x1bOB");
         $this->assertSame('', $this->editor->getWidget()->getText());
     }
@@ -283,7 +273,6 @@ final class PromptHistoryListenerTest extends TestCase
 
         $this->registerListener();
 
-        // Alternate up sequence \x1bOA
         $this->editor->getWidget()->handleInput("\x1bOA");
 
         $this->assertSame('my prompt', $this->editor->getWidget()->getText());
@@ -356,7 +345,6 @@ final class PromptHistoryListenerTest extends TestCase
     #[Test]
     public function historyNavigatorWorksWithUpdatedTranscript(): void
     {
-        // Start with one user message
         $this->state->transcript = [
             self::userBlock('initial prompt', 1),
         ];

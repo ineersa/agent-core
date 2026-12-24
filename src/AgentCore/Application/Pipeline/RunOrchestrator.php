@@ -103,9 +103,6 @@ final readonly class RunOrchestrator
         );
     }
 
-    /**
-     * Handles ToolCallResult message to process tool execution outcomes.
-     */
     #[AsMessageHandler(bus: 'agent.command.bus')]
     public function onToolCallResult(ToolCallResult $message): void
     {

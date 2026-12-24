@@ -101,7 +101,6 @@ final class OutputCap
         return $this->fits($text, null);
     }
 
-    /** Whether text fits the cap that applies to the optional path. */
     public function fits(string $text, ?string $path): bool
     {
         return null === $this->oversizedCharacterCount($text, $this->resolveCap($path));

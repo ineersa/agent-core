@@ -174,7 +174,6 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertSame(11, $result->nextState->turnNo, 'Turn should advance to max(lastSeq, turnNo)+1');
         $this->assertNull($result->nextState->errorMessage, 'errorMessage should be cleared when transitioning Cancelled → Running');
 
-        // Should produce events including agent_command_applied, turn_advanced, and history_position_set
         $eventTypes = array_map(static fn ($e) => $e->type, $result->events);
         $this->assertContains('agent_command_applied', $eventTypes, 'Expected agent_command_applied event');
         $this->assertContains('turn_advanced', $eventTypes, 'Expected turn_advanced event');
@@ -278,7 +277,6 @@ final class AdvanceRunHandlerTest extends TestCase
         $this->assertNotNull($result->nextState);
         $this->assertSame(4, $result->nextState->turnNo);
 
-        // history_position_set must be present
         $this->assertCount(2, $result->events);
         $this->assertSame('turn_advanced', $result->events[0]->type);
         $this->assertSame('history_position_set', $result->events[1]->type);
@@ -317,7 +315,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // When Cancelled with no pending commands, AdvanceRun should be a no-op
         $this->assertNull($result->nextState, 'No state change when Cancelled with no pending commands');
         $this->assertSame([], $result->events);
         $this->assertSame([], $result->effects);
@@ -355,7 +352,6 @@ final class AdvanceRunHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // AdvanceRun must be a no-op when there are unresolved tool calls
         $this->assertNull($result->nextState, 'No state change when tool calls are still pending');
         $this->assertSame([], $result->events, 'No events when tool calls are still pending');
         $this->assertSame([], $result->effects, 'No effects when tool calls are still pending');
@@ -460,7 +456,6 @@ final class AdvanceRunHandlerTest extends TestCase
     {
         $commandStore = new InMemoryCommandStore();
 
-        // Pre-queue a compact command
         $commandStore->enqueue(new PendingCommand(
             runId: 'run-compact-completed',
             kind: CoreCommandKind::Compact,
@@ -499,7 +494,6 @@ final class AdvanceRunHandlerTest extends TestCase
             'Compact on Completed run must NOT transition to Running.',
         );
 
-        // Should produce agent_command_applied events (compact drained)
         $eventTypes = array_map(static fn ($e) => $e->type, $result->events);
         $this->assertContains('agent_command_applied', $eventTypes,
             'Compact drain must emit agent_command_applied event.',
@@ -513,7 +507,6 @@ final class AdvanceRunHandlerTest extends TestCase
             'Compact drain must NOT produce history_position_set event.',
         );
 
-        // The CompactRun effect must be passed through
         $this->assertNotEmpty($result->effects,
             'CompactRun effect must be included in the result.',
         );
@@ -533,7 +526,6 @@ final class AdvanceRunHandlerTest extends TestCase
             CoordinationActionTestRunner::run($action, store: $commandStore);
         }
 
-        // Compact command should be drained from the store
         $this->assertCount(0, $commandStore->pending('run-compact-completed'),
             'Compact command must be drained (marked applied).',
         );
@@ -547,7 +539,6 @@ final class AdvanceRunHandlerTest extends TestCase
     {
         $commandStore = new InMemoryCommandStore();
 
-        // Pre-queue a steer command (message-producing)
         $commandStore->enqueue(new PendingCommand(
             runId: 'run-steer-completed',
             kind: CoreCommandKind::Steer,

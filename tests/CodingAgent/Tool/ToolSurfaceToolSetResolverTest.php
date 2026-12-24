@@ -119,8 +119,6 @@ final class ToolSurfaceToolSetResolverTest extends IsolatedKernelTestCase
     }
 
     /**
-     * A run with its run_started record and operational projection; a child also has its parent and tool grant.
-     *
      * @param list<string> $allowedTools
      */
     private function startRun(string $run, ?string $parent, array $allowedTools): void

@@ -180,10 +180,6 @@ final class ProviderContextUsageResolverTest extends TestCase
         $this->assertNull($this->resolver->getLatestEligibleInputTokens('run-1'));
     }
 
-    /**
-     * Thesis: after auto compaction SUCCEEDS AND a newer LLM step runs,
-     * the newer measurement is eligible.
-     */
     public function testEligibleAfterSuccessfulCompactionAndNewLlmStep(): void
     {
         $this->mockEvents([
@@ -204,9 +200,6 @@ final class ProviderContextUsageResolverTest extends TestCase
         $this->assertSame(32660, $this->resolver->getLatestEligibleInputTokens('run-1'));
     }
 
-    /**
-     * Thesis: llm_step_aborted events also count as provider measurements.
-     */
     public function testLlmStepAbortedCountsAsProviderMeasurement(): void
     {
         $this->mockEvents([$this->makeLlmStepAborted(5, 15000)]);

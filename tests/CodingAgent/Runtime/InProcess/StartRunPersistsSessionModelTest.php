@@ -74,7 +74,6 @@ final class StartRunPersistsSessionModelTest extends IsolatedKernelTestCase
         $this->assertNotNull($this->spyRunner->lastStartInput,
             'Runner must have been called with a StartRunInput');
 
-        // Assert session metadata was persisted.
         $session = $this->sessionMetaStore()->findSession($sessionId);
         $this->assertNotNull($session);
         $this->assertSame('llama_cpp/flash', $session->model ?? null,
@@ -191,12 +190,10 @@ final class StartRunPersistsSessionModelTest extends IsolatedKernelTestCase
         $this->assertSame('llama_cpp/flash', $resolved->toString(),
             'Resolved model must come from session metadata, not global default');
 
-        // Reasoning must also come from session metadata.
         $resolvedReasoning = $resolver->resolveInitialReasoning(null, $sessionId);
         $this->assertSame('high', $resolvedReasoning,
             'Resolved reasoning must come from session metadata, not global default');
 
-        // Explicit model override still wins (Tier 1).
         $explicitResolved = $resolver->resolveInitialModel('deepseek/deepseek-v4-pro', $sessionId);
         $this->assertNotNull($explicitResolved);
         $this->assertSame('deepseek/deepseek-v4-pro', $explicitResolved->toString(),

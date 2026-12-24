@@ -27,8 +27,6 @@ final class CompactionTokenEstimator
     private const float CHARS_PER_TOKEN = 3.25;
 
     /**
-     * Estimate token count for a list of AgentMessages.
-     *
      * @param list<AgentMessage> $messages
      */
     public function estimateTokens(array $messages): int

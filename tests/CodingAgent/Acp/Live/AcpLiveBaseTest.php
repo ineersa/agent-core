@@ -79,7 +79,6 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $messages = self::agentMessages($client->updatesFor($sessionId));
             $this->assertNotEmpty($messages, 'The turn reported no agent message chunk.');
             $this->assertNotSame('', implode('', $messages), 'The agent message of the turn is empty.');
-            // Every report of the turn went to the session it was prompted in.
             $this->assertSame([$sessionId], array_values(array_unique($client->reportedSessionIds())));
         });
 
@@ -200,7 +199,6 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $connection->loadSession(new LoadSessionRequest(mcpServers: [], cwd: $this->tempDir, sessionId: $sessionId))->await();
             $replayed = $client->updatesFor($sessionId);
 
-            // The conversation, in order: what was asked and what was answered, twice.
             $this->assertSame(
                 [UserMessageChunk::class, AgentMessageChunk::class, UserMessageChunk::class, AgentMessageChunk::class],
                 array_map(get_class(...), $replayed),
@@ -208,7 +206,6 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $this->assertSame($prompts, self::userPrompts($replayed));
             $this->assertNotSame('', implode('', self::agentMessages($replayed)), 'The replayed answers are empty.');
 
-            // The loaded session takes a prompt, which is a turn of its own.
             $client->forgetUpdates();
             $response = $connection->prompt(new PromptRequest($sessionId, [new Text(self::THIRD_PROMPT)]))->await();
             $this->assertSame('end_turn', $this->stopReason($response));
@@ -242,7 +239,6 @@ final class AcpLiveBaseTest extends AcpLiveTestCase
             $this->assertSame('end_turn', $this->stopReason($turns[0]->await()));
             $this->assertSame('end_turn', $this->stopReason($turns[1]->await()));
 
-            // Every report named one of the two sessions.
             $ids = array_values(array_unique($client->reportedSessionIds()));
             sort($ids);
             $expected = $sessions;

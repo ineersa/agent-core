@@ -112,7 +112,6 @@ final class CompletionListener implements TuiListenerRegistrar
 
                 // ── Tab ──────────────────────────────────────────────
                 if ($keys->matches($data, 'trigger_completion')) {
-                    // Menu open: accept selected suggestion.
                     if ($state->isOpen()) {
                         $suggestion = $state->acceptSelected($menu->selectedValue());
                         if (null !== $suggestion) {
@@ -126,7 +125,6 @@ final class CompletionListener implements TuiListenerRegistrar
                         return;
                     }
 
-                    // Menu closed: query provider, open if suggestions.
                     $text = $editor->getWidget()->getText();
                     $ctx = CompletionContext::forCursorAtEnd($text);
                     $suggestions = $provider->getSuggestions($ctx);

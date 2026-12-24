@@ -676,7 +676,6 @@ Body
 
     public function testSkillsEntryWithSurroundingWhitespaceRejected(): void
     {
-        // Surrounding whitespace in skills entries must be rejected.
         $content = $this->wrapContent([
             'name' => 'skills-ws-surround',
             'description' => 'Skills with surrounding whitespace',
@@ -805,10 +804,6 @@ Body
 
         $this->parser->parseContent($raw, '/test/bad-dot-close.md');
     }
-
-    // -----------------------------------------------------------------
-    //  List-shape enforcement: mapping/associative arrays rejected
-    // -----------------------------------------------------------------
 
     public function testToolsAssociativeMapRejected(): void
     {

@@ -12,8 +12,6 @@ use Ineersa\AgentCore\Domain\Run\DTO\CurrentToolCallDTO;
 final readonly class RunState
 {
     /**
-     * Initializes run state with identifier, status, and progression counters.
-     *
      * @param list<AgentMessage>                $messages
      * @param array<string, bool>               $pendingToolCalls
      * @param array<string, bool>               $pendingShellToolCalls     current direct-shell tool call ids only; removed when execution ends

@@ -23,9 +23,6 @@ final readonly class SafeGuardDecision
     ) {
     }
 
-    /**
-     * Convenience factory for an "allow" decision.
-     */
     public static function allow(string $toolName): self
     {
         return new self(
@@ -36,8 +33,6 @@ final readonly class SafeGuardDecision
     }
 
     /**
-     * Convenience factory for a blocking decision.
-     *
      * @param list<array{start: int, length: int}> $matchSpans
      */
     public static function block(
@@ -56,9 +51,6 @@ final readonly class SafeGuardDecision
         );
     }
 
-    /**
-     * Whether this decision allows the tool to execute.
-     */
     public function isAllowed(): bool
     {
         return SafeGuardDecisionKind::Allow === $this->kind;

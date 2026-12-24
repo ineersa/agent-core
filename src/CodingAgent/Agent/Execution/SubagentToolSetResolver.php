@@ -93,9 +93,6 @@ final readonly class SubagentToolSetResolver implements ToolSetResolverInterface
     }
 
     /**
-     * The child tool policy: the inner set narrowed to the child's allowed
-     * tools and extensions.
-     *
      * @param list<string>      $allowedTools
      * @param list<string>|null $allowedExtensions
      * @param list<string>      $mcpTools

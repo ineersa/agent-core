@@ -33,7 +33,6 @@ final class ExecuteCompactionStepWorkerTest extends TestCase
         $responseText = 'summary text';
         $assistantMsg = new AssistantMessage(new Text($responseText));
 
-        // Verify the AssistantMessage returns text correctly.
         $this->assertSame($responseText, $assistantMsg->asText(), 'AssistantMessage::asText() precondition');
 
         $fakePlatform = $this->createFakePlatform($responseText, model: 'openai/gpt-4.1-mini', captureRequest: true);
@@ -61,7 +60,6 @@ final class ExecuteCompactionStepWorkerTest extends TestCase
         $this->assertSame('openai/gpt-4.1-mini', $result->model);
         $this->assertSame(['thinking_level' => 'low'], $result->modelOptions);
 
-        // Assert the captured ModelInvocationRequest has the correct options.
         $captured = $fakePlatform->lastRequest;
         $this->assertNotNull($captured, 'Platform should have captured the request.');
         $this->assertSame('openai/gpt-4.1-mini', $captured->model);

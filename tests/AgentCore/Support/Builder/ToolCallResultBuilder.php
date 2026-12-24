@@ -35,17 +35,11 @@ final class ToolCallResultBuilder
     /** @var ErrorPayload */
     private ?array $error = null;
 
-    /**
-     * Create a builder with success defaults.
-     */
     public static function success(string $runId = 'run-test'): self
     {
         return (new self())->withRunId($runId)->withIsError(false);
     }
 
-    /**
-     * Create a builder pre-configured for an error result.
-     */
     public static function error(string $runId = 'run-test', string $message = 'Tool execution failed'): self
     {
         return (new self())->withRunId($runId)

@@ -164,7 +164,6 @@ final class BuiltinDocsCatalogTest extends TestCase
                 "---\nbuiltin: true\ndescription: External\n---\n\n# External\n\nbody\n",
             );
 
-            // Replace in-tree docs/ with a symlink to the external fixture.
             $this->assertTrue(rmdir($this->appRoot.'/docs'));
             if (!@symlink($externalRoot.'/docs', $this->appRoot.'/docs')) {
                 $this->markTestSkipped('Unable to create docs-root symlink in test environment');

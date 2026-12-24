@@ -132,7 +132,6 @@ final class TranscriptVisualProjectorTest extends TestCase
         $this->assertSame([], $nodes[0]->runningMembers);
         $this->assertTrue($compact->isStable($nodes[0], followed: true));
 
-        // Ordinary transcript: every notice keeps its own visible node between the calls.
         $ordinary = self::ordinaryProjector()->replaceAll($blocks)->nodes;
         $this->assertSame(['exchange:a', 'notice-a', 'exchange:b', 'notice-b', 'orphan-result', 'notice-orphan', 'exchange:failed', 'notice-failed', 'answer', 'notice-late', 'notice-nudge'], $keys($ordinary));
         $this->assertSame([TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_TOOL_EXCHANGE, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_MARKDOWN, TranscriptVisualNode::KIND_GENERIC, TranscriptVisualNode::KIND_GENERIC], array_column($ordinary, 'kind'));

@@ -113,7 +113,7 @@ final class ToolResultDigestServiceTest extends TestCase
             toolName: 'phpunit',
             details: [
                 'command' => 'vendor/bin/phpunit',
-                'exit_code' => '0', // string zero
+                'exit_code' => '0',
             ],
         );
 
@@ -128,9 +128,6 @@ final class ToolResultDigestServiceTest extends TestCase
         $this->assertStringContainsString('status: ok', $digestText);
     }
 
-    /**
-     * Non-tool messages pass through unchanged.
-     */
     public function testNonToolMessagesPassthrough(): void
     {
         $user = new AgentMessage(

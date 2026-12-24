@@ -163,7 +163,6 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         $store = self::getContainer()->get(HatfieldSessionStore::class);
         $sessionId = $this->sessionWith('The old text.');
         $context = $this->contextHoldingNothingOf($sessionId);
-        // Three prompts, the first with the text the session started on.
         PreparedEventStoreSeeder::appendMany(self::getContainer()->get(PreparedTransitionEventStoreInterface::class), [
             RunEvent::forAppend($sessionId, 0, 'run_started', ['payload' => [
                 'metadata' => ['model' => 'test/model', 'session' => []],
@@ -188,7 +187,6 @@ final class ClientSystemPromptInProcessTest extends IsolatedKernelTestCase
         $this->assertSame(['First prompt.'], self::textsOfUserMessages($selected));
         $this->assertSame([$this->hatfieldSystemPrompt($sessionId)."\n\n".'The new text.'], self::systemTexts($selected));
 
-        // A runtime that then recovers the session from its history, where the selection left it, finds the same.
         $context->release($sessionId);
         $recovered = self::getContainer()->get(RunStateRebuilderInterface::class)->rebuildIfStale(RunState::queued($sessionId), $sessionId)->rebuiltState;
         $this->assertNotNull($recovered);

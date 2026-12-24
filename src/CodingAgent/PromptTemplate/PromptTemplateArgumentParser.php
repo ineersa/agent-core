@@ -23,8 +23,6 @@ namespace Ineersa\CodingAgent\PromptTemplate;
 final class PromptTemplateArgumentParser
 {
     /**
-     * Parse an argument string into a list of arguments.
-     *
      * @return list<string>
      */
     public function parse(string $argsString): array

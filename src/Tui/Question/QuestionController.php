@@ -73,9 +73,6 @@ final class QuestionController
         $this->mount($request);
     }
 
-    /**
-     * Remove the question overlay and clear status.
-     */
     public function close(): void
     {
         if (null !== $this->container) {
@@ -183,9 +180,6 @@ final class QuestionController
         $this->screen->requestRender(false);
     }
 
-    /**
-     * Add a kind-appropriate header to the container.
-     */
     private function addHeader(QuestionRequest $request): void
     {
         $headerText = $request->header ?? match ($request->kind) {
@@ -315,9 +309,6 @@ final class QuestionController
         return $items;
     }
 
-    /**
-     * Mount the container into the TUI widget tree and request focus.
-     */
     private function mount(QuestionRequest $request): void
     {
         // Insert the overlay above prompts/skills/agents/MCP and the editor:

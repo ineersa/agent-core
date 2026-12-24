@@ -141,9 +141,6 @@ function qa_check_run_env_command(): string
 
 // ─── Diagnostics ──────────────────────────────────────────────
 
-/**
- * Show Hatfield settings sourcing, basic app info, and env vars.
- */
 #[AsTask(name: 'diagnostic', namespace: 'diag', description: 'Show Hatfield settings sourcing, basic app info, and env vars')]
 function diagnostic(): void
 {

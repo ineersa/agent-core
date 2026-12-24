@@ -433,9 +433,6 @@ final class LlmStepResultHandler implements RunMessageHandler, RunMessageHandler
         ];
     }
 
-    /**
-     * Resolve the active toolset for the current turn.
-     */
     private function resolveActiveSet(?string $toolsRef, int $turnNo, string $runId): ?ActiveToolSet
     {
         if (!\is_string($toolsRef) || '' === $toolsRef) {

@@ -26,7 +26,6 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  */
 final class DeferredSubagentChildRepository extends ServiceEntityRepository
 {
-    /** SQL for the invocation a `child` row works for: its latest resume that reached it, else its launch. */
     public const string LATEST_INVOCATION = "COALESCE((SELECT resume.lifecycle_id FROM deferred_subagent_batch resume
         WHERE resume.resumed_child_run_id = child.child_run_id AND resume.launch_status <> 'failed' ORDER BY resume.id DESC LIMIT 1), child.batch_lifecycle_id)";
 

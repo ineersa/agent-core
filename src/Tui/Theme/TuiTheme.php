@@ -75,9 +75,6 @@ final class TuiTheme
 
     /* ───────── Internal ───────── */
 
-    /**
-     * Build (or retrieve from cache) a Style for a given ThemeColorEnum.
-     */
     private function buildStyleFor(ThemeColorEnum $color): Style
     {
         return $this->styleCache[$color->value] ??= new Style(color: $this->palette->get($color));

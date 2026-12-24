@@ -35,8 +35,6 @@ final class StatusPanelWidget extends AbstractWidget
     }
 
     /**
-     * Replace all status entries.
-     *
      * @param array<string, string> $entries
      */
     public function setEntries(array $entries): void

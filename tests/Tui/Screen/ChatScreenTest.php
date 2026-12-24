@@ -816,19 +816,15 @@ class ChatScreenTest extends TestCase
 
         $initialCount = \count($this->getRootChildren());
 
-        // 2. Create a uniquely-named overlay and insert it.
         $overlay = new TextWidget(text: 'approval-overlay');
         $overlay->setId('approval-overlay');
 
         $this->screen->insertOverlayBeforeEditor($overlay);
 
-        // 3. Inspect the root container's children.
         $children = $this->getRootChildren();
 
-        // Widget count increased by exactly 1.
         $this->assertCount($initialCount + 1, $children, 'Root should have one more child after overlay insertion');
 
-        // Overlay exists.
         $ids = array_map(static fn (AbstractWidget $w) => $w->getId(), $children);
         $this->assertContains('approval-overlay', $ids, 'Overlay widget must be present in root container');
 
@@ -854,14 +850,11 @@ class ChatScreenTest extends TestCase
 
         $initialCount = \count($this->getRootChildren());
 
-        // Verify overlay is present.
         $idsBefore = array_map(static fn (AbstractWidget $w) => $w->getId(), $this->getRootChildren());
         $this->assertContains('approval-overlay', $idsBefore, 'Overlay must be present before removal');
 
-        // Remove overlay.
         $this->screen->removeOverlay($overlay);
 
-        // Verify overlay is gone and count decreased.
         $childrenAfter = $this->getRootChildren();
         $idsAfter = array_map(static fn (AbstractWidget $w) => $w->getId(), $childrenAfter);
 

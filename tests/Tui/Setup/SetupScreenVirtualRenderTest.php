@@ -35,7 +35,6 @@ use Symfony\Component\Yaml\Yaml;
 #[CoversClass(SetupScreen::class)]
 final class SetupScreenVirtualRenderTest extends TestCase
 {
-    /** Catalog rows of the setup picker: four API-key providers, then two log-in providers. */
     private const string CATALOG = <<<'YAML'
         version: 1
         providers:
@@ -154,7 +153,7 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $flow = $this->flow();
         [$screen, $terminal] = $this->mount($flow);
 
-        $this->selectValue($screen, 'grok-cli'); // confirm Enable?
+        $this->selectValue($screen, 'grok-cli');
         $this->assertSame('confirm', $this->phase($screen));
         $this->selectValue($screen, 'yes'); // confirm → enable
         // After enable → Continue? → Continue to return.
@@ -504,7 +503,7 @@ final class SetupScreenVirtualRenderTest extends TestCase
         foreach (str_split('changed') as $ch) {
             $tui->handleInput($ch);
         }
-        $tui->handleInput("\x1b"); // Esc cancel
+        $tui->handleInput("\x1b");
         $tui->processRender();
 
         $this->assertSame('custom', $this->phase($screen));
@@ -700,7 +699,7 @@ final class SetupScreenVirtualRenderTest extends TestCase
         $this->selectValue($screen, 'zai');
         $this->selectValue($screen, 'env');
         $this->submitInput($screen, 'ZAI_API_KEY');
-        $this->selectValue($screen, 'yes'); // Continue → picker
+        $this->selectValue($screen, 'yes');
 
         $text = $this->plain($terminal);
         $this->assertSame('picker', $this->phase($screen));

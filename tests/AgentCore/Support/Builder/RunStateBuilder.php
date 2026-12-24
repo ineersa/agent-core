@@ -51,25 +51,16 @@ final class RunStateBuilder
         $this->status = $status;
     }
 
-    /**
-     * Create a builder pre-configured with Queued status.
-     */
     public static function queued(string $runId = 'run-test'): self
     {
         return new self(runId: $runId, status: RunStatus::Queued);
     }
 
-    /**
-     * Create a builder pre-configured with Running status.
-     */
     public static function running(string $runId = 'run-test'): self
     {
         return new self(runId: $runId, status: RunStatus::Running);
     }
 
-    /**
-     * Create a builder with defaults (Queued status).
-     */
     public static function create(string $runId = 'run-test'): self
     {
         return new self(runId: $runId, status: RunStatus::Queued);

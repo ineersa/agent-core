@@ -90,8 +90,6 @@ final class InMemoryExtensionApiBridge implements ExtensionApiInterface
     }
 
     /**
-     * Return all collected tool registrations and clear the buffer.
-     *
      * @return list<ToolRegistrationDTO>
      */
     public function drainRegistrations(): array

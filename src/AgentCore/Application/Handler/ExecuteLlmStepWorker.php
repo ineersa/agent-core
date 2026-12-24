@@ -34,9 +34,6 @@ final readonly class ExecuteLlmStepWorker
     ) {
     }
 
-    /**
-     * Handles ExecuteLlmStep message by delegating to execute method.
-     */
     #[AsMessageHandler(bus: 'agent.execution.bus')]
     public function __invoke(ExecuteLlmStep $message): LlmStepResult
     {

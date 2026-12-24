@@ -62,7 +62,7 @@ final class DefinitionSetupScreenTest extends PerMethodIsolatedKernelTestCase
             $this->assertSame($theme->muted('Source: '.$path.' · Owner: user · Built-in'), $metadata->getText());
             $expected = $theme->warning('Changes apply to the installed user copy, not the bundled resource.');
             $this->assertSame($expected, $warning->getText());
-            $terminal->simulateInput("\x1b[B"); // Description.
+            $terminal->simulateInput("\x1b[B");
             $terminal->simulateInput("\r");
             $terminal->simulateInput(' updated');
             $terminal->simulateInput("\r");
@@ -136,7 +136,7 @@ final class DefinitionSetupScreenTest extends PerMethodIsolatedKernelTestCase
                 $terminal->simulateInput("\r"); // Unchanged confirmation preserves scalar spelling.
                 $this->assertSame($before, $fs->readFile($agent));
                 $terminal->simulateInput("\r".str_repeat("\x1b[B", \count($selected))." \x1b");
-                $this->assertSame($before, $fs->readFile($agent)); // Cancel preserves selections.
+                $this->assertSame($before, $fs->readFile($agent));
                 $terminal->simulateInput("\r".str_repeat("\x1b[B", \count($selected))." \r");
                 $this->assertSame([...$selected, $known], $service->fields($fs->readFile($agent))[$field]);
             }

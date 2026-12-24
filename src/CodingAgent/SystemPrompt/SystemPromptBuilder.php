@@ -100,7 +100,6 @@ TEXT;
 
         $cwd = rtrim($this->appConfig->cwd, '/');
 
-        // Resolve and render the base template.
         $baseContent = $this->loadBaseTemplate($cwd);
 
         // Resolve and render append templates (with empty appends_part to avoid recursion).
@@ -173,7 +172,6 @@ TEXT;
      */
     private function loadBaseTemplate(string $cwd): string
     {
-        // Project override: {cwd}/.hatfield/SYSTEM.md
         $projectSystem = $cwd.'/.hatfield/SYSTEM.md';
         if (is_file($projectSystem)) {
             $content = file_get_contents($projectSystem);
@@ -184,7 +182,6 @@ TEXT;
             return $content;
         }
 
-        // Home override: ~/.hatfield/SYSTEM.md
         $homeDir = $this->pathResolver->getHomeDir();
         $homeSystem = $homeDir.'/.hatfield/SYSTEM.md';
         if (is_file($homeSystem)) {
@@ -196,7 +193,6 @@ TEXT;
             return $content;
         }
 
-        // Built-in default: {projectDir}/config/SYSTEM.md
         $defaultPath = $this->projectDir.'/config/SYSTEM.md';
         if (!is_file($defaultPath)) {
             throw new \RuntimeException(\sprintf('Built-in SYSTEM.md not found at "%s". Reinstall the application or check your config/ directory.', $defaultPath));
@@ -225,7 +221,6 @@ TEXT;
     {
         $parts = [];
 
-        // Home append: ~/.hatfield/APPEND_SYSTEM.md
         $homeDir = $this->pathResolver->getHomeDir();
         $homeAppend = $homeDir.'/.hatfield/APPEND_SYSTEM.md';
         if (is_file($homeAppend)) {
@@ -235,7 +230,6 @@ TEXT;
             }
         }
 
-        // Project append: {cwd}/.hatfield/APPEND_SYSTEM.md
         $projectAppend = $cwd.'/.hatfield/APPEND_SYSTEM.md';
         if (is_file($projectAppend)) {
             $content = file_get_contents($projectAppend);
@@ -257,7 +251,6 @@ TEXT;
             return '';
         }
 
-        // Concatenate with blank-line separator.
         $concatenated = implode("\n\n", $parts);
 
         // Render append content with empty {appends_part} to avoid recursion.

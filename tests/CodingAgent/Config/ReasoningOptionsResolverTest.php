@@ -420,7 +420,6 @@ class ReasoningOptionsResolverTest extends TestCase
         $resolver = $this->resolverForProviders(['zai' => $provider]);
         $ref = $this->modelRef('zai', 'glm-5.4');
 
-        // "off" runs at the lowest level instead of disabling thinking.
         $this->assertSame(
             ['thinking' => ['type' => 'enabled', 'clear_thinking' => false], 'reasoning_effort' => 'low'],
             $resolver->resolve($ref, 'off'),
@@ -552,13 +551,11 @@ class ReasoningOptionsResolverTest extends TestCase
 
         $resolver = $this->resolverForProviders(['deepseek' => $provider]);
 
-        // medium → mapped to 'high'
         $this->assertSame(
             ['thinking' => ['type' => 'enabled'], 'reasoning_effort' => 'high'],
             $resolver->resolve($this->modelRef('deepseek', 'deepseek-v4-pro'), 'medium'),
         );
 
-        // xhigh → mapped to 'max'
         $this->assertSame(
             ['thinking' => ['type' => 'enabled'], 'reasoning_effort' => 'max'],
             $resolver->resolve($this->modelRef('deepseek', 'deepseek-v4-pro'), 'xhigh'),

@@ -35,7 +35,6 @@ final class ClientMcpServersContextInProcessTest extends IsolatedKernelTestCase
 {
     private const array CLIENT_SERVER = ['name' => 'client-docs', 'command' => 'not-launched', 'args' => []];
 
-    /** Both configured servers, and not the client's. */
     private const string LISTING = "<mcp_servers>\nMCP servers in your scope, reached with `hatfield mcp` in bash:\nconfigured: Configured service\nplain: Plain service\n</mcp_servers>";
 
     private StartCapturingNoopAgentRunner $runner;

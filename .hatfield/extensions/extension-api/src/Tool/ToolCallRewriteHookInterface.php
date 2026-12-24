@@ -22,8 +22,6 @@ namespace Ineersa\Hatfield\ExtensionApi\Tool;
 interface ToolCallRewriteHookInterface
 {
     /**
-     * Rewrite tool call arguments.
-     *
      * @param ToolCallContextDTO $context Current tool call context with (possibly already rewritten) arguments
      *
      * @return array<string, mixed>|null Rewritten arguments, or null to leave unchanged

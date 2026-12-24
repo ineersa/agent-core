@@ -129,8 +129,6 @@ final class PromptTemplateLoader
     }
 
     /**
-     * Load a single explicit path (file or directory).
-     *
      * @param array<string, LoadedPromptTemplate> $loadedByName
      * @param list<PromptTemplateDiagnostic>      $diagnostics
      */
@@ -198,7 +196,6 @@ final class PromptTemplateLoader
             return;
         }
 
-        // Read file.
         try {
             $raw = (new Filesystem())->readFile($filePath);
         } catch (IOException $exception) {
@@ -218,10 +215,8 @@ final class PromptTemplateLoader
             return;
         }
 
-        // Parse frontmatter.
         $parsed = $this->frontmatterParser->parse($raw, $filePath);
 
-        // Collect any frontmatter parsing diagnostics.
         foreach ($parsed['diagnostics'] as $diag) {
             $diagnostics[] = $diag;
 
@@ -250,11 +245,6 @@ final class PromptTemplateLoader
         );
     }
 
-    /**
-     * Derive a description from the first non-empty line of the template body.
-     *
-     * Lines longer than 60 characters are truncated with "...".
-     */
     private function deriveDescriptionFromBody(string $body): string
     {
         $lines = explode("\n", $body);

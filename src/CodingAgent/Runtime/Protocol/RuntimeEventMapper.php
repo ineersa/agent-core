@@ -60,12 +60,10 @@ final class RuntimeEventMapper
             RunEventTypeEnum::LlmStepCompleted->value => $this->onLlmStepCompleted(...),
             RunEventTypeEnum::LlmStepFailed->value => $this->onLlmStepFailed(...),
             RunEventTypeEnum::LlmStepAborted->value => $this->onLlmStepAborted(...),
-            // Tool execution
             RunEventTypeEnum::ToolExecutionStart->value => $this->onToolExecutionStarted(...),
             RunEventTypeEnum::ToolExecutionUpdate->value => $this->onToolExecutionUpdate(...),
             RunEventTypeEnum::ToolCallAcknowledged->value => $this->onToolExecutionEnded(...),
             RunEventTypeEnum::ToolExecutionEnd->value => $this->onToolExecutionEnded(...),
-            // Model notification
             RunEventTypeEnum::ModelNotification->value => $this->onModelNotification(...),
             // HITL
             RunEventTypeEnum::WaitingHuman->value => $this->onWaitingHuman(...),
@@ -73,7 +71,6 @@ final class RuntimeEventMapper
             RunEventTypeEnum::AgentCommandApplied->value => $this->onAgentCommandApplied(...),
             // Cancel / fallback
             RunEventTypeEnum::AgentCommandRejected->value => $this->onAgentCommandRejected(...),
-            // Compaction
             RunEventTypeEnum::ContextCompactionStarted->value => $this->onCompactionStarted(...),
             RunEventTypeEnum::ContextCompacted->value => $this->onCompactionCompleted(...),
             RunEventTypeEnum::ContextCompactionFailed->value => $this->onCompactionFailed(...),
@@ -107,7 +104,6 @@ final class RuntimeEventMapper
             return $this->dispatchTable[$type]($runEvent);
         }
 
-        // Unknown event type → status.updated with debug metadata.
         return new RuntimeEvent(
             type: RuntimeEventTypeEnum::StatusUpdated->value,
             runId: $runEvent->runId,

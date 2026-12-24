@@ -411,7 +411,6 @@ final class CommandMailboxPolicyTest extends TestCase
         $this->assertCount(1, $applied);
         $this->assertSame("first part\nsecond part", $applied[0]['payload']['text']);
 
-        // The persisted message itself keeps its structured parts.
         $this->assertCount(1, $result->state->messages);
         $this->assertSame('first part', $result->state->messages[0]->content[0]['text']);
         $this->assertSame('second part', $result->state->messages[0]->content[1]['text']);

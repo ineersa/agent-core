@@ -126,7 +126,6 @@ final class SessionCatalogRecoveryServiceTest extends IsolatedKernelTestCase
         $this->assertCount(1, $blocks);
         $this->assertSame('Restoring session...', $blocks[0]->text);
 
-        // Subsequent create allocates a different id and leaves recovered bytes alone.
         $newId = $this->sessionStore->createSession('fresh after recovery');
         $this->assertNotSame($sessionId, $newId);
         $this->assertGreaterThan(42, (int) $newId);

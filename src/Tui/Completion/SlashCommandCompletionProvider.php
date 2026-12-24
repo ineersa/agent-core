@@ -43,7 +43,6 @@ final readonly class SlashCommandCompletionProvider implements CompletionProvide
         foreach ($this->catalog->allMetadata() as $meta) {
             $canonical = $meta->name;
 
-            // Match canonical name (empty prefix = show all)
             if ('' === $prefix || str_starts_with($canonical, $prefix)) {
                 $matched[$canonical] = $meta;
 
@@ -97,7 +96,6 @@ final readonly class SlashCommandCompletionProvider implements CompletionProvide
             return null;
         }
 
-        // Prefix is everything after the leading "/"
         $prefix = substr($text, 1);
 
         return [$prefix, 0];

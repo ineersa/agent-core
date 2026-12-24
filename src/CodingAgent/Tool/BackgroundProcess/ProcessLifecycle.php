@@ -155,9 +155,6 @@ final class ProcessLifecycle
 
     // ─── Signal delivery ─────────────────────────────────────────────
 
-    /**
-     * Send SIGTERM to a process (or its process group).
-     */
     public function sendTerm(int $pid, ?int $pgid, string $statusPath): void
     {
         $ownedGroup = $this->ownedPgid($pid, $statusPath);

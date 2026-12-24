@@ -309,7 +309,6 @@ final class ToolExecutorTest extends TestCase
     ], '{"denied":true,"reason":"approval_denied_noninteractive","message":"Tool \"bash\" was denied: human approval is not available for this noninteractive execution."}'])]
     public function testARefusalAHookSetIsRenderedAsSetBareAndMarkedRefused(array|string $refusal, string $rendered): void
     {
-        // The answer of the same call with the refusal set bare, then wrapped: what a hook set before the mark, and after.
         $answers = [];
         foreach ([false, true] as $wrapped) {
             $dispatcher = new EventDispatcher();
@@ -339,7 +338,6 @@ final class ToolExecutorTest extends TestCase
         $this->assertSame($bare->content, $wrapped->content);
         $this->assertSame($refusal, $wrapped->details['raw_result']);
 
-        // The differences: the mark, and the refused call is an error.
         $this->assertTrue($wrapped->details['refused']);
         $this->assertTrue($wrapped->isError);
         $this->assertFalse($bare->isError);

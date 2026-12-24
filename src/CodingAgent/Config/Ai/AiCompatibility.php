@@ -76,9 +76,6 @@ final readonly class AiCompatibility
         );
     }
 
-    /**
-     * Return the boolean value if it is a boolean, otherwise return the default.
-     */
     private static function boolOrDefault(mixed $value, bool $default): bool
     {
         if (\is_bool($value)) {

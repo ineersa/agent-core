@@ -35,8 +35,6 @@ final class MarkdownFrontmatterExtractor
     private const CLOSING_DELIMITERS = ['---', '...'];
 
     /**
-     * Extract frontmatter and body from raw file content.
-     *
      * @param string $raw Raw file bytes (may contain CRLF or CR, may carry a BOM)
      *
      * @return array{yamlBlock: string|null, body: string, hasOpeningDelimiter: bool, hasClosingDelimiter: bool}
@@ -47,10 +45,8 @@ final class MarkdownFrontmatterExtractor
      */
     public function extract(string $raw, bool $preserveBody = false): array
     {
-        // Normalize line endings: CRLF and CR to LF.
         $content = str_replace(["\r\n", "\r"], "\n", $raw);
 
-        // Strip UTF-8 BOM (U+FEFF) if present.
         if (str_starts_with($content, "\xEF\xBB\xBF")) {
             $content = substr($content, 3);
         }
@@ -68,8 +64,6 @@ final class MarkdownFrontmatterExtractor
 
         $afterOpening = substr($content, 3);
 
-        // The rest of the opening delimiter line must be empty or whitespace-only
-        // (reject "---title" and "--- extra junk").
         $openingLineEnd = strpos($afterOpening, "\n");
         $restOfOpeningLine = false !== $openingLineEnd
             ? substr($afterOpening, 0, $openingLineEnd)
@@ -84,7 +78,6 @@ final class MarkdownFrontmatterExtractor
             ];
         }
 
-        // Search for closing delimiter after offset 3.
         $closePos = $this->findClosingDelimiter($content, 3);
 
         if (null === $closePos) {
@@ -98,7 +91,6 @@ final class MarkdownFrontmatterExtractor
 
         $yamlBlock = trim(substr($content, 3, $closePos - 3));
 
-        // The body starts after the closing delimiter line.
         $closingLineEnd = strpos($content, "\n", $closePos + 1);
         $body = false !== $closingLineEnd
             ? trim(substr($content, $closingLineEnd + 1))
@@ -138,7 +130,6 @@ final class MarkdownFrontmatterExtractor
             $afterNewline = substr($content, $newline + 1, 3);
 
             if (\in_array($afterNewline, self::CLOSING_DELIMITERS, true)) {
-                // Verify the rest of the delimiter line is whitespace-only.
                 $lineEnd = strpos($content, "\n", $newline + 1);
                 $restOfLine = false !== $lineEnd
                     ? substr($content, $newline + 4, $lineEnd - $newline - 4)

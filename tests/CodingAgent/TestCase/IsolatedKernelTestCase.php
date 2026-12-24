@@ -132,7 +132,6 @@ abstract class IsolatedKernelTestCase extends KernelTestCase
         self::$class = null;
         self::$booted = false;
 
-        // Clean up the isolated directory tree.
         if (isset(self::$classCwd) && is_dir(self::$classCwd)) {
             TestDirectoryIsolation::removeDirectory(self::$classCwd);
         }

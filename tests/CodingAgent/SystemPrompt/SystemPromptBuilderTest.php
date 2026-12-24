@@ -74,7 +74,6 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertStringNotContainsString('{date}', $result);
         $this->assertStringNotContainsString('{cwd}', $result);
 
-        // Verify date is present (any date in Y-m-d format)
         $this->assertMatchesRegularExpression('/\d{4}-\d{2}-\d{2}/', $result);
 
         // Verify CWD is present
@@ -174,7 +173,6 @@ final class SystemPromptBuilderTest extends TestCase
         $builder = $this->createBuilder($registry);
         $result = $builder->build($this->toolNames($registry));
 
-        // Deduped lines: '- read: Read file contents' appears only once
         $this->assertSame(1, substr_count($result, '- read: Read file contents'));
 
         // Within-tool guideline dedupe for read; read2 still owns its own copy.
@@ -202,11 +200,6 @@ final class SystemPromptBuilderTest extends TestCase
         $this->assertStringNotContainsString('Use read for files', $main);
     }
 
-    /**
-     * A run's own sections fill their placeholders in the built-in templates, the CLI and MCP
-     * sections after the tool guidelines and the scratch directory after the working directory;
-     * bash's guidelines stay its own. Empty sections leave no gap.
-     */
     public function testRunSectionsFillTheirPlaceholdersAndBashKeepsOnlyItsGuidelines(): void
     {
         $registry = new ToolRegistry();
@@ -361,7 +354,6 @@ XML;
 
     public function testAppendTemplatesRenderedAndInserted(): void
     {
-        // Add project APPEND_SYSTEM.md
         file_put_contents(
             $this->tmpDir.'/.hatfield/APPEND_SYSTEM.md',
             'Append content. Date: {date} CWD: {cwd}',
@@ -371,7 +363,6 @@ XML;
 
         $result = $builder->build([]);
 
-        // Append content should be rendered
         $this->assertStringContainsString('Append content.', $result);
         $this->assertStringContainsString(date('Y-m-d'), $result);
         $this->assertStringContainsString($this->tmpDir, $result);
@@ -399,11 +390,9 @@ XML;
 
             $result = $builder->build([]);
 
-            // Home append appears first, then project append
             $this->assertStringContainsString('Home append: '.$this->tmpDir, $result);
             $this->assertStringContainsString('Project append: '.$this->tmpDir, $result);
 
-            // Home content appears before project content
             $homePos = strpos($result, 'Home append:');
             $projectPos = strpos($result, 'Project append:');
             $this->assertNotFalse($homePos);
@@ -416,7 +405,6 @@ XML;
 
     public function testAppendTemplateDoesNotRecurseIntoAppendsPart(): void
     {
-        // APPEND_SYSTEM.md that contains {appends_part}
         file_put_contents(
             $this->tmpDir.'/.hatfield/APPEND_SYSTEM.md',
             'Append with appends_part placeholder: [{appends_part}]',
@@ -578,7 +566,6 @@ XML;
 
         $result = $builder->build([]);
 
-        // CWD in output should not have trailing slash
         $this->assertStringContainsString('CWD: '.$this->tmpDir, $result);
         $this->assertStringNotContainsString('CWD: '.$this->tmpDir.'/', $result);
         $this->assertStringNotContainsString('//.hatfield', $result);

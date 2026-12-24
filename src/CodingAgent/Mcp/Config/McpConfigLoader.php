@@ -45,8 +45,6 @@ final class McpConfigLoader
     }
 
     /**
-     * Load the merged MCP configuration.
-     *
      * @throws \RuntimeException for validation or interpolation failures
      */
     public function load(): McpConfigDTO
@@ -67,7 +65,6 @@ final class McpConfigLoader
         // Merge: project overrides global by whole-server replacement
         $mergedRaw = array_merge($globalServers, $projectServers);
 
-        // Remove any server with enabled:false from the final config
         foreach ($mergedRaw as $name => $data) {
             if (\is_array($data) && ($data['enabled'] ?? true) === false) {
                 unset($mergedRaw[$name]);

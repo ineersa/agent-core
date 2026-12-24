@@ -146,10 +146,6 @@ function launch_agent_direct_terminal(string $innerShellCommand): void
     }
 }
 
-/**
- * Return a project-root-relative path for absolute paths under the
- * project root; return the input unchanged otherwise.
- */
 function project_relative_path(string $absolute): string
 {
     $root = (false !== ($_rp = realpath(__DIR__.'/..')) ? $_rp : __DIR__.'/..');

@@ -120,7 +120,6 @@ final class RuntimeEventMapperTest extends TestCase
 
     public function testNormalizesRunStartedWithoutUserMessages(): void
     {
-        // When the normalized payload has no user-role messages.
         $event = $this->runEvent('run_started', [
             'step_id' => 'start-3',
             'payload' => [
@@ -139,7 +138,6 @@ final class RuntimeEventMapperTest extends TestCase
 
     public function testNormalizesRunStartedWithEmptyUserMessageSkipped(): void
     {
-        // User-role messages with empty text should be skipped.
         $event = $this->runEvent('run_started', [
             'step_id' => 'start-4',
             'payload' => [
@@ -473,13 +471,11 @@ final class RuntimeEventMapperTest extends TestCase
 
         $this->assertNotNull($result);
         $this->assertSame(RuntimeEventTypeEnum::HumanInputRequested->value, $result->type);
-        // Core fields
         $this->assertSame('q-approve-1', $result->payload['question_id']);
         $this->assertSame('Approve deployment?', $result->payload['prompt']);
         $this->assertSame(['type' => 'boolean'], $result->payload['schema']);
         $this->assertSame('call-ask', $result->payload['tool_call_id']);
         $this->assertSame('ask_human', $result->payload['tool_name']);
-        // Both transport marker (kind) and UI semantics (ui_kind) survive
         $this->assertSame('interrupt', $result->payload['kind']);
         $this->assertSame('approval', $result->payload['ui_kind']);
         // Rich UI fields survive via generic passthrough (no blanket array_filter)

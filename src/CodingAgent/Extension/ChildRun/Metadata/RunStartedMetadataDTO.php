@@ -67,8 +67,6 @@ final readonly class RunStartedMetadataDTO
     }
 
     /**
-     * Child tool allowlist, or null when not a child.
-     *
      * @return list<string>|null
      */
     public function allowedToolsForChild(): ?array

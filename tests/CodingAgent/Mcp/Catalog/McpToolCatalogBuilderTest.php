@@ -108,7 +108,6 @@ final class McpToolCatalogBuilderTest extends TestCase
 
         $array = $catalog->toArray();
 
-        // Root keys, metadata, and server ordering.
         $this->assertSame(
             ['runId', 'generation', 'servers'],
             array_keys($array),

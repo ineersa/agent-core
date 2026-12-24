@@ -61,7 +61,6 @@ final class PromptTemplateSubstitutorTest extends TestCase
 
     public function testDollarOneDotFive(): void
     {
-        // $1.5 replaces $1 and leaves .5 literal.
         $this->assertSame('hello.5', $this->substitutor->substitute('$1.5', ['hello']));
     }
 
@@ -90,7 +89,6 @@ final class PromptTemplateSubstitutorTest extends TestCase
     {
         $content = '$ARGUMENTS $arguments $Arguments';
         $result = $this->substitutor->substitute($content, ['x', 'y']);
-        // Only the exact $ARGUMENTS is replaced.
         $this->assertSame('x y $arguments $Arguments', $result);
     }
 

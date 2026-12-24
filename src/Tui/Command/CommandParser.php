@@ -48,23 +48,19 @@ final readonly class CommandParser
             return new ShellCommand($command, $text);
         }
 
-        // Shell: "!..."
         if (str_starts_with($text, '!')) {
             $command = trim(substr($text, 1));
 
             return new ShellCommand($command, $text);
         }
 
-        // Slash command: "/<name>[ <args>]"
         if (str_starts_with($text, '/')) {
             $rest = substr($text, 1);
 
-            // "/" alone or "/ " or "/@something" (not a word char) → NormalPrompt
             if ('' === $rest || !$this->isWordChar($rest[0])) {
                 return new NormalPromptCommand();
             }
 
-            // Extract name (first word) and args (rest)
             $parts = preg_split('/\s+/', $rest, 2);
             \assert(\is_array($parts));
             $path = '/'.$parts[0];
@@ -81,9 +77,6 @@ final readonly class CommandParser
         return new NormalPromptCommand();
     }
 
-    /**
-     * Check whether a character is a "word character" (alphanumeric or underscore).
-     */
     private function isWordChar(string $char): bool
     {
         return ctype_alnum($char) || '_' === $char;

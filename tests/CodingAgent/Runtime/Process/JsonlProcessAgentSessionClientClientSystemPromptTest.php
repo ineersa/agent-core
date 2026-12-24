@@ -131,7 +131,6 @@ final class JsonlProcessAgentSessionClientClientSystemPromptTest extends PerMeth
         }
     }
 
-    /** The extension session events of this process are given an ordinary session it attaches, never an isolated one. */
     #[DataProvider('isolation')]
     public function testAnIsolatedSessionIsNeverSelectedForTheExtensionSessionEvents(bool $isolated): void
     {

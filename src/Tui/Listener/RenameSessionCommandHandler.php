@@ -71,7 +71,6 @@ final class RenameSessionCommandHandler implements SlashCommandHandler
             );
         }
 
-        // Missing/blank new name → error with concrete hint
         if ('' === trim($newName)) {
             return new TranscriptMessage(
                 \sprintf('Provide a name. Example: `/rename %s My session name`', $sessionId),

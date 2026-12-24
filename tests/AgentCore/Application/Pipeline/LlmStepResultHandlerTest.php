@@ -201,13 +201,11 @@ final class LlmStepResultHandlerTest extends TestCase
 
         $result = $handler->handle($message, $state);
 
-        // State must transition to Cancelled
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
         $this->assertNull($result->nextState->activeStepId);
         $this->assertNull($result->nextState->currentOperation);
 
-        // The aborted assistant message must NOT be appended to messages
         $this->assertCount(
             \count($existingMessages),
             $result->nextState->messages,
@@ -217,7 +215,6 @@ final class LlmStepResultHandlerTest extends TestCase
             'Existing messages must remain unchanged.',
         );
 
-        // Events: llm_step_aborted + agent_end
         $this->assertCount(2, $result->events);
         $this->assertSame('llm_step_aborted', $result->events[0]->type);
         $this->assertSame('agent_end', $result->events[1]->type);
@@ -295,7 +292,6 @@ final class LlmStepResultHandlerTest extends TestCase
         $this->assertNotNull($result->nextState);
         $this->assertSame(RunStatus::Cancelled, $result->nextState->status);
 
-        // No assistant message appended (even text-only aborted output)
         $this->assertCount(
             \count($existingMessages),
             $result->nextState->messages,
@@ -383,7 +379,6 @@ final class LlmStepResultHandlerTest extends TestCase
             'Stop-boundary mailbox drain must not drop CompactRun effects.',
         );
 
-        // At least one effect should be a CompactRun
         $hasCompactRun = false;
         foreach ($result->effects as $effect) {
             if ($effect instanceof CompactRun) {
@@ -402,7 +397,6 @@ final class LlmStepResultHandlerTest extends TestCase
             CoordinationActionTestRunner::run($action, store: $commandStore, batches: new TestToolBatchStore());
         }
 
-        // Compact command should be marked applied in the store
         $this->assertCount(0, $commandStore->pending('run-stop-boundary-compact'),
             'Compact command must be drained (marked applied) from the store.',
         );
@@ -472,7 +466,6 @@ final class LlmStepResultHandlerTest extends TestCase
             'Thinking-only assistant must cause run failure, not success.',
         );
 
-        // The error must NOT append any assistant message to state.
         $this->assertCount(
             \count($existingMessages),
             $result->nextState->messages,

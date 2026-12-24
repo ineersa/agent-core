@@ -84,7 +84,6 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
     {
         $registry = new ToolRegistry();
 
-        // Inner resolver delegates to the registry directly
         $inner = new class($registry) implements ToolSetResolverInterface {
             public function __construct(private ToolRegistry $registry)
             {
@@ -294,7 +293,6 @@ final class McpCatalogRegisteringToolSetResolverTest extends TestCase
 
         $this->assertSame(['perm'], $result->toolNames, 'Inner resolver result should be returned');
 
-        // Verify structured warning was logged
         $warnings = array_values(array_filter(
             $logger->records,
             static fn (array $r): bool => 'warning' === $r['level']

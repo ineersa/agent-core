@@ -66,7 +66,6 @@ final readonly class ModelNotificationProjectionSubscriber implements EventSubsc
             $meta['tool_call_id'] = $notification->toolCallId;
         }
 
-        // Carry through any extra producer metadata.
         if ([] !== $notification->metadata) {
             $meta['producer_metadata'] = $notification->metadata;
         }
@@ -139,8 +138,6 @@ final readonly class ModelNotificationProjectionSubscriber implements EventSubsc
             ? $resolvedName.($isError ? ' failed' : ' completed')
             : ($isError ? 'failed' : 'completed');
 
-        // The compact notification keeps correlation and status, not the
-        // full result text or its display details.
         $meta = $existing->meta;
         unset($meta['details'], $meta['result']);
         $meta['compact_label'] = true;

@@ -82,7 +82,6 @@ final readonly class TranscriptBlockRenderer
             return $this->buildSystemWidget($block, $theme);
         }
 
-        // All remaining kinds → existing TextWidget path.
         $prefix = $this->prefixFor($block);
         $color = $this->colorFor($block);
         $displayText = $this->displayTextFor($block);
@@ -244,7 +243,6 @@ final readonly class TranscriptBlockRenderer
         };
     }
 
-    // Display text when block->text is empty (meta fallbacks and kind placeholders).
     private function displayTextFor(TranscriptBlock $block): string
     {
         if ('' !== $block->text) {
@@ -264,7 +262,6 @@ final readonly class TranscriptBlockRenderer
         };
     }
 
-    // System block severity → glyph prefix.
     private function severityPrefix(TranscriptBlock $block): string
     {
         $severity = \is_string($block->meta['severity'] ?? null)
@@ -279,7 +276,6 @@ final readonly class TranscriptBlockRenderer
         };
     }
 
-    // System block severity → theme color.
     private function severityColor(TranscriptBlock $block): ThemeColorEnum
     {
         $severity = \is_string($block->meta['severity'] ?? null)

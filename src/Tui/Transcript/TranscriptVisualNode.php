@@ -39,9 +39,6 @@ final readonly class TranscriptVisualNode
     ) {
     }
 
-    /**
-     * Whether this node depends on the same sources and presentation revision.
-     */
     public function sameSources(self $other): bool
     {
         if ($this->key !== $other->key || $this->kind !== $other->kind

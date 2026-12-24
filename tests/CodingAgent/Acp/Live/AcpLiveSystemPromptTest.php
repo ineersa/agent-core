@@ -31,7 +31,6 @@ final class AcpLiveSystemPromptTest extends AcpLiveTestCase
     /** Scenario 21. One turn per agent: the request ends with the text the session was given. */
     public function testAClientsSystemPromptEndsTheSystemMessageTheModelIsAskedWith(): void
     {
-        // Given at session/new.
         $sessionId = $this->startAgent(function (ClientConnection $connection): string {
             $sessionId = $connection->newSession(new NewSessionRequest(
                 cwd: $this->tempDir,
@@ -84,9 +83,6 @@ final class AcpLiveSystemPromptTest extends AcpLiveTestCase
     }
 
     /**
-     * Every request carries one system message, and nothing after the client's text: Hatfield's instructions come
-     * first, then the client's text after a blank line.
-     *
      * @param list<array<string, mixed>> $requests
      */
     private function assertEveryRequestEndsWith(array $requests, string $text, string $session): void

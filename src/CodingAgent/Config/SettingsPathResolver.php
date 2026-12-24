@@ -31,7 +31,6 @@ final class SettingsPathResolver
         private readonly string $appRoot,
         ?string $homeDir = null,
     ) {
-        // Resolve home directory: explicit arg > HOME env var > getpwuid > /tmp
         $envHome = getenv('HOME');
         $pwHome = null;
         if (\function_exists('posix_getpwuid')) {
@@ -63,7 +62,6 @@ final class SettingsPathResolver
             return '';
         }
 
-        // Expand known placeholders
         $resolved = str_replace(
             ['%kernel.project_dir%'],
             [$this->appRoot],

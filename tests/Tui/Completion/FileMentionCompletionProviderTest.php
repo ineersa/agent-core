@@ -122,7 +122,6 @@ final class FileMentionCompletionProviderTest extends TestCase
     #[Test]
     public function returnsEmptyWhenIndexIsEmpty(): void
     {
-        // Create provider with no index file.
         $reader = new FileMentionIndexReader($this->tmpDir.'/nonexistent.jsonl');
         $provider = new FileMentionCompletionProvider($reader);
 
@@ -241,7 +240,6 @@ final class FileMentionCompletionProviderTest extends TestCase
             CompletionContext::forCursorAtEnd('@src'),
         );
 
-        // Find the directory suggestion by its display trailing slash.
         $dirSuggestion = null;
         foreach ($suggestions as $s) {
             if (str_ends_with(trim($s->display), '/')) {
@@ -351,7 +349,6 @@ final class FileMentionCompletionProviderTest extends TestCase
             new FileMentionIndexEntryDTO('Version.php', false),
         ]);
 
-        // Text after whitespace: "Hello @Version asd asd ..."
         $suggestions = $provider->getSuggestions(
             CompletionContext::forCursorAtEnd('Hello @Version asd asd'),
         );
@@ -490,7 +487,7 @@ final class FileMentionCompletionProviderTest extends TestCase
 
         $this->assertCount(1, $suggestions);
         $this->assertSame(6, $suggestions[0]->replacementStart); // position of @
-        $this->assertSame(4, $suggestions[0]->replacementLength); // '@src' length
+        $this->assertSame(4, $suggestions[0]->replacementLength);
     }
 
     // ── Case-insensitive matching ──────────────────────────────────
@@ -537,7 +534,6 @@ final class FileMentionCompletionProviderTest extends TestCase
 
         // The applied text must start with @ so the @ token remains visible.
         $this->assertStringStartsWith('@', $applied);
-        // Should look like @"some dir/file.php" with trailing space.
         $this->assertSame('@"some dir/file.php" ', $applied);
     }
 
@@ -555,7 +551,6 @@ final class FileMentionCompletionProviderTest extends TestCase
         $this->assertCount(1, $suggestions);
         $this->assertSame('', $suggestions[0]->description);
 
-        // Insert text starts with @" and ends with / (no trailing space for dirs).
         $this->assertStringStartsWith('@"', $suggestions[0]->insertText);
         $this->assertStringEndsWith('/', $suggestions[0]->insertText);
 

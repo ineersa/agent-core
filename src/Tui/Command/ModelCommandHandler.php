@@ -106,7 +106,6 @@ final class ModelCommandHandler implements SlashCommandHandler
 
         FooterStateInitializer::applyModelSelection($this->state, $ref, $this->modelResolver, $this->appConfig);
 
-        // Apply editor border colour matching the new reasoning level.
         $this->screen?->applyEditorBorderColor($this->state->footerReasoning);
 
         return new TranscriptMessage(

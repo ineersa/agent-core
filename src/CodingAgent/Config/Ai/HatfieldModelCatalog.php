@@ -29,17 +29,12 @@ final readonly class HatfieldModelCatalog
         return $this->config;
     }
 
-    /**
-     * Get a provider by ID.
-     */
     public function getProvider(string $id): ?AiProviderConfig
     {
         return $this->config->providers[$id] ?? null;
     }
 
     /**
-     * Get a model definition by reference or string.
-     *
      * @param AiModelReference|string $ref Model reference or "provider/model" string
      */
     public function getModel(AiModelReference|string $ref): ?AiModelDefinition
@@ -68,8 +63,6 @@ final readonly class HatfieldModelCatalog
     }
 
     /**
-     * Return all available model references across all enabled providers.
-     *
      * @return list<AiModelReference>
      */
     public function allModels(): array
@@ -89,9 +82,6 @@ final readonly class HatfieldModelCatalog
         return $refs;
     }
 
-    /**
-     * Get the default model reference from config, or null.
-     */
     public function defaultModelReference(): ?AiModelReference
     {
         if (null === $this->config->defaultModel || '' === $this->config->defaultModel) {

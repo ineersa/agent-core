@@ -82,7 +82,6 @@ final class OutputCapLlmTransformHookTest extends TestCase
         $this->assertStringContainsString('Output capped', $providerContent);
         $this->assertStringNotContainsString($sentinel, $providerContent);
 
-        // The persisted file must contain the full sentinel.
         $this->assertDirectoryExists($cfg->storageDir);
         $files = glob($cfg->storageDir.'/run-'.hash('sha256', 'test-run').'/*.txt') ?: [];
         $this->assertNotEmpty($files, 'Expected at least one persisted file');
@@ -562,7 +561,6 @@ final class OutputCapLlmTransformHookTest extends TestCase
 
         $message = $normalizer->toolMessage($result);
 
-        // The model-facing text must NOT contain the raw sentinel.
         $contentText = '';
         foreach ($message->content as $part) {
             if (\is_array($part) && ($part['type'] ?? null) === 'text') {

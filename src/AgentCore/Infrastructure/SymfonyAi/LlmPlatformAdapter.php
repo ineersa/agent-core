@@ -300,8 +300,6 @@ final readonly class LlmPlatformAdapter implements PlatformInterface
     }
 
     /**
-     * True when any non-system AgentMessage is present.
-     *
      * @param list<AgentMessage> $messages
      */
     private function hasConversationMessages(array $messages): bool

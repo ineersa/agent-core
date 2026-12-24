@@ -35,9 +35,6 @@ final readonly class RunStateReplayResult
         return new self(rebuiltState: null);
     }
 
-    /**
-     * Factory for a rebuilt result.
-     */
     public static function rebuilt(RunState $state): self
     {
         return new self(rebuiltState: $state);

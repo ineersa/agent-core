@@ -55,9 +55,6 @@ final readonly class AgentsContextRenderer
             ."\n</project_context>";
     }
 
-    /**
-     * XML-escape a string value using PHP's standard htmlspecialchars.
-     */
     private function escapeXml(string $value): string
     {
         return htmlspecialchars($value, \ENT_XML1 | \ENT_QUOTES, 'UTF-8');

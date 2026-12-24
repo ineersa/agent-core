@@ -65,7 +65,6 @@ final class AgentMessageToolCallSequenceValidatorTest extends TestCase
         $messages = [
             new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'Call tools']]),
             $this->assistantWithToolCalls(['tc-1']),
-            // User message before tool result for tc-1
             new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'Wait']]),
         ];
 
@@ -81,7 +80,6 @@ final class AgentMessageToolCallSequenceValidatorTest extends TestCase
         $messages = [
             new AgentMessage(role: 'user', content: [['type' => 'text', 'text' => 'Call tools']]),
             $this->assistantWithToolCalls(['tc-1']),
-            // System message before tool result for tc-1
             new AgentMessage(role: 'system', content: [['type' => 'text', 'text' => 'You are a helpful assistant.']]),
         ];
 
@@ -129,7 +127,6 @@ final class AgentMessageToolCallSequenceValidatorTest extends TestCase
             $this->assistantWithToolCalls(['tc-1', 'tc-2']),
             $this->toolResult('tc-1', false),
             $this->toolResult('tc-2', false),
-            // Second tool result for tc-1 — duplicate
             $this->toolResult('tc-1', false),
         ];
 
@@ -163,8 +160,6 @@ final class AgentMessageToolCallSequenceValidatorTest extends TestCase
     }
 
     /**
-     * Create an assistant message with tool_calls in metadata.
-     *
      * @param list<string> $toolCallIds
      */
     private function assistantWithToolCalls(array $toolCallIds): AgentMessage

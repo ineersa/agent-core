@@ -16,8 +16,6 @@ namespace Ineersa\Hatfield\ExtensionApi\Command;
 interface CommandRegistryInterface
 {
     /**
-     * Register a command with its handler.
-     *
      * @param CommandDefinitionDTO             $definition Command metadata
      * @param ExtensionCommandHandlerInterface $handler    The handler implementation
      */

@@ -26,8 +26,6 @@ final class GrokOAuthService
     }
 
     /**
-     * Run the full OAuth PKCE login flow.
-     *
      * @throws \RuntimeException on any step failure
      */
     public function login(
@@ -119,8 +117,6 @@ final class GrokOAuthService
     }
 
     /**
-     * Refresh stored credentials.
-     *
      * @throws \RuntimeException when no stored credentials or refresh fails
      */
     public function refreshCredentials(): GrokAuthRecord

@@ -36,7 +36,6 @@ final readonly class SafeGuardConfig
         '.env.prod.local',
         '.env.staging.local',
         '.env.test.local',
-        // auth / credentials
         'auth.json',
         'credentials.json',
         '.netrc',
@@ -49,18 +48,15 @@ final readonly class SafeGuardConfig
         '.profile',
         '.bash_history',
         '.zsh_history',
-        // SSH
         '.ssh/id_',
         '.ssh/config',
         '.ssh/known_hosts',
-        // Cloud / kube
         '.aws/credentials',
         '.aws/config',
         '.kube/config',
         '.gcp/',
         '.config/gcloud/',
         '.azure/',
-        // Key / certificate files
         '.pem',
         '.pkcs12',
         '.p12',

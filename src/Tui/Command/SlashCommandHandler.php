@@ -16,8 +16,5 @@ namespace Ineersa\Tui\Command;
  */
 interface SlashCommandHandler
 {
-    /**
-     * Execute the command and return its result.
-     */
     public function handle(SlashCommand $command): CommandResult;
 }

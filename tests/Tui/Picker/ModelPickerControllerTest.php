@@ -78,7 +78,6 @@ class ModelPickerControllerTest extends TestCase
         // First item should be the favorite
         $this->assertStringContainsString('llama_cpp/flash', $items[0]['label']);
 
-        // Favorite should have ★ marker
         $this->assertStringContainsString('★', $items[0]['label']);
     }
 

@@ -36,7 +36,6 @@ final readonly class McpWorkerShutdownSubscriber
 
     public function __invoke(WorkerStoppedEvent $event): void
     {
-        // Only react when the mcp transport worker is stopping.
         $transportNames = $event->getWorker()->getMetadata()->getTransportNames();
 
         if (!\in_array('mcp', $transportNames, true)) {

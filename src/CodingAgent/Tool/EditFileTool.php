@@ -11,9 +11,6 @@ use Ineersa\CodingAgent\Tool\Edit\PatchFailureFormatter;
 use Ineersa\Hatfield\ExtensionApi\Path\PathResolver;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
-/**
- * Edit an existing file by applying @@ hunks.
- */
 final class EditFileTool implements HatfieldToolProviderInterface
 {
     public const string NAME = 'edit';

@@ -144,7 +144,7 @@ function run_commands_parallel(array $commands, array $timeouts = [], mixed $loc
             continue;
         }
 
-        fclose($pipes[0]); // close stdin immediately
+        fclose($pipes[0]);
 
         // Non-blocking so the poll loop never blocks on reads when
         // grandchildren hold the write end of the pipe open after the
@@ -283,7 +283,7 @@ function run_commands_parallel(array $commands, array $timeouts = [], mixed $loc
         }
 
         if (count($processes) > 0) {
-            usleep(50000); // 50 ms
+            usleep(50000);
         }
     }
 
@@ -580,7 +580,6 @@ function _reap_session(?int $sid): void
     }
     usleep(500_000); // 0.5 s grace
 
-    // SIGKILL any survivors.
     foreach ($pids as $pid) {
         @posix_kill($pid, \SIGKILL);
     }

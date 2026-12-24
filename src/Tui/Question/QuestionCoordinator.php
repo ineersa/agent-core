@@ -73,9 +73,6 @@ final class QuestionCoordinator
         }
     }
 
-    /**
-     * Return the currently active question request, or null if none.
-     */
     public function activeRequest(): ?QuestionRequest
     {
         return $this->active;
@@ -218,9 +215,6 @@ final class QuestionCoordinator
         unset($this->callbacks[$requestId], $this->cancelCallbacks[$requestId], $this->requestIds[$requestId]);
     }
 
-    /**
-     * Advance to the next queued request, or clear the active slot.
-     */
     private function advance(): void
     {
         $this->forgetRequest($this->active->requestId);
@@ -234,9 +228,6 @@ final class QuestionCoordinator
         $this->activate($this->queue->dequeue());
     }
 
-    /**
-     * Set a request as the active one.
-     */
     private function activate(QuestionRequest $request): void
     {
         $this->active = $request;

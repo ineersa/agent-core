@@ -118,7 +118,6 @@ final class UsageProjection
             return;
         }
 
-        // Record LLM end time when the response completes
         $this->llmEndTime = hrtime(true) / 1_000_000_000;
 
         $usage = $event->payload['usage'] ?? [];
@@ -149,7 +148,6 @@ final class UsageProjection
             $this->hasCacheTelemetry = true;
         }
 
-        // Cache-creation tokens: only accumulate when explicitly reported
         $turnCacheCreation = $usage['cache_creation_tokens'] ?? null;
         if (null !== $turnCacheCreation) {
             $this->cacheCreationTokens += (int) $turnCacheCreation;

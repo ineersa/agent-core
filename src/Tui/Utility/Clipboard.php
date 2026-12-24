@@ -42,7 +42,7 @@ class Clipboard
                 // Best-effort: also push to host clipboard via OSC-52 passthrough
                 self::osc52ToStdout($text, true);
 
-                return true; // tmux buffer loaded successfully
+                return true;
             }
             // 2) Direct OSC-52 passthrough to the outer terminal
             if (self::osc52ToStdout($text, true)) {

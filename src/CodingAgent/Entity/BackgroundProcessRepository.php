@@ -8,8 +8,6 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
- * Doctrine repository for BackgroundProcess entities.
- *
  * @extends ServiceEntityRepository<BackgroundProcess>
  */
 final class BackgroundProcessRepository extends ServiceEntityRepository

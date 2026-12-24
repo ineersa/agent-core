@@ -865,7 +865,6 @@ final class RegistryBackedToolboxTest extends TestCase
             $toolbox->execute(new ToolCall('call-excluded', 'bash', []));
             $this->fail('Expected ToolNotFoundException.');
         } catch (ToolNotFoundException) {
-            // Handler must NOT be invoked
             $this->assertSame(0, $handler->calls);
         }
     }
@@ -878,7 +877,6 @@ final class RegistryBackedToolboxTest extends TestCase
         $registry->registerTool(name: 'bash', description: 'Bash', parametersJsonSchema: [], handler: $handler, promptLine: 'bash: Shell');
         $registry->registerTool(name: 'read', description: 'Read', parametersJsonSchema: [], handler: $this->dummyHandler('ok'), promptLine: 'read: Read');
 
-        // Only 'read' is allowed
         $registry->setAllowedToolNames(['read']);
 
         $this->assertSame(['read'], $registry->activeToolNames());
@@ -890,7 +888,6 @@ final class RegistryBackedToolboxTest extends TestCase
             $toolbox->execute(new ToolCall('call-allowlisted', 'bash', []));
             $this->fail('Expected ToolNotFoundException.');
         } catch (ToolNotFoundException) {
-            // Handler must NOT be invoked
             $this->assertSame(0, $handler->calls);
         }
     }
@@ -947,7 +944,7 @@ final class RegistryBackedToolboxTest extends TestCase
             new readonly class implements ToolCallRewriteHookInterface {
                 public function rewriteArguments(ToolCallContextDTO $context): ?array
                 {
-                    return null; // no-op
+                    return null;
                 }
             },
         ]);
@@ -1524,9 +1521,6 @@ final class RegistryBackedToolboxTest extends TestCase
         };
     }
 
-    /**
-     * Handler that records the last arguments it was called with.
-     */
     private function capturingHandler(): object
     {
         return new class {

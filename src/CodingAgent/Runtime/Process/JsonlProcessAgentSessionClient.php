@@ -862,15 +862,12 @@ final class JsonlProcessAgentSessionClient implements AgentSessionClient
     }
 
     /**
-     * Enforce restart rate limiting: max MAX_RESTARTS per RESTART_WINDOW seconds.
-     *
      * @throws RuntimeTransportException when the restart limit is exceeded
      */
     private function enforceRestartRateLimit(): void
     {
         $now = hrtime(true) / 1_000_000_000;
 
-        // Prune timestamps outside the sliding window.
         foreach ($this->restartTimestamps as $i => $ts) {
             if ($now - $ts > self::RESTART_WINDOW) {
                 unset($this->restartTimestamps[$i]);

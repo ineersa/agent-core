@@ -26,10 +26,8 @@ final readonly class CompactionPrepareResult
         /** Approximate token count before compaction. */
         public int $tokenEstimateBefore,
 
-        /** Number of messages being summarized away. */
         public int $messagesCompacted,
 
-        /** Number of messages retained in the tail. */
         public int $messagesRetained,
 
         /** Index of the first message in the retained tail. */

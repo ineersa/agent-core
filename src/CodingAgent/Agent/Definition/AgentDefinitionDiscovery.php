@@ -63,9 +63,6 @@ final class AgentDefinitionDiscovery
         return array_reverse($this->sources, true);
     }
 
-    /**
-     * Discover all agent definitions, caching the result.
-     */
     public function discover(): AgentDefinitionCatalog
     {
         if (null !== $this->cachedCatalog) {
@@ -174,8 +171,6 @@ final class AgentDefinitionDiscovery
     }
 
     /**
-     * Load a single explicit path (file or directory).
-     *
      * @param array<string, AgentDefinitionDTO>  $definitionsByName
      * @param list<AgentDefinitionDiagnosticDTO> $diagnostics
      */

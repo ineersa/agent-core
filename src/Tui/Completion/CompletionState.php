@@ -25,10 +25,6 @@ final class CompletionState
     private array $suggestions = [];
 
     /**
-     * Open the completion menu with the given suggestions.
-     *
-     * If the list is empty, the menu remains closed.
-     *
      * @param list<CompletionSuggestion> $suggestions
      */
     public function open(array $suggestions): void

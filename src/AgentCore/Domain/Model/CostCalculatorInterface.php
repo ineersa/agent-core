@@ -14,8 +14,6 @@ namespace Ineersa\AgentCore\Domain\Model;
 interface CostCalculatorInterface
 {
     /**
-     * Calculate cost from token usage for a given model.
-     *
      * @param string               $modelRef "provider/model" string
      * @param array<string, mixed> $usage    Token usage array from extractUsage()
      *

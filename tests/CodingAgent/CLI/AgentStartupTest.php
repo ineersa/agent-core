@@ -88,7 +88,6 @@ final class AgentStartupTest extends TestCase
             $this->assertSame('read,write', $toolFilter->tools);
             $this->assertSame('bash,edit', $toolFilter->toolsExcluded);
             $this->assertSame(['read', 'write'], $registry->activeToolNames(), 'The allowlist did not reach the registry.');
-            // With the allowlist cleared, only the excluded tools stay hidden.
             $registry->setAllowedToolNames([]);
             $this->assertSame(['read', 'write', 'grep'], $registry->activeToolNames(), 'The excluded tools did not reach the registry.');
         } finally {

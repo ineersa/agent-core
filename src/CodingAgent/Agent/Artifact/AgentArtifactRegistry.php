@@ -33,7 +33,6 @@ final class AgentArtifactRegistry
     ) {
     }
 
-    /** Writes the handoff of an invocation once. A repetition keeps the first text, which is returned. */
     public function storeHandoff(string $parentRunId, string $artifactId, string $handoffId, string $content): string
     {
         $path = $this->handoffPath($parentRunId, $artifactId, $handoffId);

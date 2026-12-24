@@ -59,7 +59,6 @@ final readonly class RunStateReducer
         foreach ($events as $event) {
             $state = $this->applyEvent($state, $event, $messages, $pendingToolCalls, $completedToolResultsByCallId);
 
-            // Advance lastSeq to the current event's sequence number.
             $state = $state->with(['lastSeq' => $event->seq]);
             // Drop the processed record before the source decodes its successor.
             unset($event);
@@ -368,7 +367,6 @@ final readonly class RunStateReducer
             ]);
         }
 
-        // cancel: transition to Cancelling and drop outstanding human-input waits.
         if (AgentCommandKindEnum::Cancel->value === $kind) {
             $reason = \is_string($payload['reason'] ?? null) ? $payload['reason'] : null;
 
@@ -420,7 +418,6 @@ final readonly class RunStateReducer
                 $messages[] = $msg;
             }
 
-            // Track pending tool calls from the assistant message.
             $toolCalls = \is_array($assistantPayload['tool_calls'] ?? null) ? $assistantPayload['tool_calls'] : [];
             foreach ($toolCalls as $toolCall) {
                 if (!\is_array($toolCall) || !\is_string($toolCall['id'] ?? null)) {

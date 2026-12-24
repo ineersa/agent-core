@@ -95,7 +95,6 @@ final class SessionCompactor
             }
         }
 
-        // Compactable body starts after the prologue.
         $body = \array_slice($messages, $prologueCount);
         $bodyCount = \count($body);
 
@@ -124,14 +123,12 @@ final class SessionCompactor
             return CompactionPrepareResult::failed(CompactionSkipReasonEnum::NoBoundary->value);
         }
 
-        // Move the boundary to a safe cut point.
         $safeBoundary = $this->boundarySelector->findSafeBoundary($body, $boundary);
 
         if (null === $safeBoundary) {
             return CompactionPrepareResult::failed(CompactionSkipReasonEnum::NoSafeBoundary->value);
         }
 
-        // Compactable region: body messages before the safe boundary.
         $messagesToSummarize = \array_slice($body, 0, $safeBoundary);
 
         // Retained region: prologue (immutable) + body tail after boundary.
@@ -262,8 +259,6 @@ final class SessionCompactor
     // ── Prior summary detection ───────────────────────────────────────
 
     /**
-     * Detect whether any message in the list already has compact_summary metadata.
-     *
      * @param list<AgentMessage> $messages
      */
     private function detectPriorCompactSummary(array $messages): bool

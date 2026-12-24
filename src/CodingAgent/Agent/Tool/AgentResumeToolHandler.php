@@ -10,9 +10,6 @@ use Ineersa\CodingAgent\Tool\DTO\AgentResumeArgumentsDTO;
 use Ineersa\CodingAgent\Tool\ToolRuntime;
 use Symfony\AI\Agent\Toolbox\Attribute\MapToolArguments;
 
-/**
- * Execution handler for the `agent_resume` tool.
- */
 final class AgentResumeToolHandler
 {
     public const string NAME = 'agent_resume';

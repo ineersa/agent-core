@@ -223,7 +223,6 @@ final class RuntimeEventPollerTest extends TestCase
 
     public function testTurnStartedResetsUsage(): void
     {
-        // Pre-set some usage values
         $this->state->usage->turnOutputTokens = 500;
         $this->state->usage->llmEndTime = 100.0;
         $this->state->usage->latestInputTokens = 200;
@@ -283,7 +282,6 @@ final class RuntimeEventPollerTest extends TestCase
 
     public function testActivityTransitionsOnEvent(): void
     {
-        // Start with Starting
         $this->state->activity = RunActivityStateEnum::Starting;
 
         $event = new RuntimeEvent(
@@ -468,7 +466,6 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        // Expect the client to receive a follow_up command with the queued text
         $this->client->expects($this->once())
             ->method('send')
             ->with(
@@ -728,7 +725,6 @@ final class RuntimeEventPollerTest extends TestCase
             ->with('test-run', $this->anything())
             ->willReturn([$event]);
 
-        // Must NOT dispatch — send() should not be called
         $this->client->expects($this->never())
             ->method('send');
 
@@ -860,7 +856,6 @@ final class RuntimeEventPollerTest extends TestCase
 
         $result = $poller->poll($this->state, $this->client);
 
-        // Transcript wholesale replaced (old block gone, new block present)
         $this->assertInstanceOf(TranscriptChangeSet::class, $result);
         $this->assertTrue($result->isFull());
         $this->assertSame($result->blocks(), $this->state->transcript);
@@ -873,7 +868,6 @@ final class RuntimeEventPollerTest extends TestCase
         // Activity becomes Idle after RunHistoryPositionChanged
         $this->assertSame(RunActivityStateEnum::Idle, $this->state->activity);
 
-        // queuedFollowUps cleared
         $this->assertSame([], $this->state->queuedFollowUps);
         $this->assertSame([], $this->state->queuedUserMessages, 'Discarded-tail queued commands must not linger as ⏳');
 
@@ -1040,7 +1034,6 @@ final class RuntimeEventPollerTest extends TestCase
 
         $result = $poller->poll($this->state, $this->client);
 
-        // Both the rebuilt retained-history block AND the post-position block must appear
         $this->assertInstanceOf(TranscriptChangeSet::class, $result, 'Result must not be null when events were processed');
         $this->assertTrue($result->isFull());
         $this->assertSame(['Answer 1', 'Answer 2', 'Post-position event'], array_column($result->blocks(), 'text'), 'Both rebuilt and post-position blocks must be present');

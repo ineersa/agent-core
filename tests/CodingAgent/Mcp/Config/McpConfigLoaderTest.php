@@ -30,11 +30,9 @@ class McpConfigLoaderTest extends TestCase
 
     protected function setUp(): void
     {
-        // Create two isolated directories simulating home and project
         $this->globalDir = TestDirectoryIsolation::createProjectTempDir('mcp-global');
         $this->projectDir = TestDirectoryIsolation::createProjectTempDir('mcp-project');
 
-        // Scaffold .hatfield trees
         TestDirectoryIsolation::createHatfieldTree($this->globalDir);
         TestDirectoryIsolation::createHatfieldTree($this->projectDir);
 
@@ -208,7 +206,6 @@ JSON;
 
     public function testProjectOverridesGlobalByWholeServerReplacement(): void
     {
-        // Global: defines filesystem with env var
         file_put_contents($this->globalDir.'/.hatfield/mcp.json', json_encode([
             'mcpServers' => [
                 'filesystem' => [
@@ -648,7 +645,6 @@ JSON;
      */
     public static function invalidServerFieldCases(): iterable
     {
-        // Scalar / type / constraint rejection
         yield 'enabled non-bool' => [['command' => 'cmd', 'enabled' => 'yes'], 'enabled'];
         yield 'command empty' => [['command' => ''], 'command'];
         yield 'command non-string' => [['command' => 12], 'command'];
@@ -664,7 +660,6 @@ JSON;
         yield 'availability invalid' => [['command' => 'cmd', 'availability' => 'sometimes'], 'availability'];
         yield 'availability non-string' => [['command' => 'cmd', 'availability' => 1], 'availability'];
 
-        // List rejection
         yield 'args non-array' => [['command' => 'cmd', 'args' => 'a'], 'args'];
         yield 'args non-list' => [['command' => 'cmd', 'args' => ['x' => 'y']], 'args'];
         yield 'args non-string item' => [['command' => 'cmd', 'args' => [1]], 'args'];
@@ -672,7 +667,6 @@ JSON;
         yield 'excludeTools non-list' => [['command' => 'cmd', 'excludeTools' => ['a' => 'b']], 'excludeTools'];
         yield 'excludeTools non-string item' => [['command' => 'cmd', 'excludeTools' => [false]], 'excludeTools'];
 
-        // Map rejection
         yield 'env non-map' => [['command' => 'cmd', 'env' => 'TOKEN'], 'env'];
         yield 'env non-string value' => [['command' => 'cmd', 'env' => ['TOKEN' => 1]], 'env'];
         yield 'headers non-map' => [['url' => 'https://example.test', 'headers' => 'Bearer x'], 'headers'];
@@ -732,7 +726,6 @@ JSON;
             true,
         ];
 
-        // Malformed allowed fields on inherited disable markers are now rejected.
         yield 'inherited disable rejects malformed allowed fields' => [
             ['filesystem' => ['command' => 'npx']],
             ['filesystem' => [

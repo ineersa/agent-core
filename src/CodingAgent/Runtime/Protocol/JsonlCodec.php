@@ -12,25 +12,16 @@ namespace Ineersa\CodingAgent\Runtime\Protocol;
  */
 final class JsonlCodec
 {
-    /**
-     * Encodes a RuntimeCommand to a JSONL line.
-     */
     public static function encodeCommand(RuntimeCommand $command): string
     {
         return self::encodeLine($command->toArray());
     }
 
-    /**
-     * Decodes a JSONL line into a RuntimeCommand.
-     */
     public static function decodeCommand(string $line): RuntimeCommand
     {
         return RuntimeCommand::fromArray(self::decodeLine($line));
     }
 
-    /**
-     * Encodes a RuntimeEvent to a JSONL line.
-     */
     public static function encodeEvent(RuntimeEvent $event): string
     {
         $wire = $event->toArray();

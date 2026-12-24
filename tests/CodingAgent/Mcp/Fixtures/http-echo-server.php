@@ -91,7 +91,6 @@ if ('/' !== $path && '/mcp' !== $path) {
     exit(1);
 }
 
-// Read request body
 $body = file_get_contents('php://input');
 if (false === $body || '' === $body) {
     http_response_code(400);
@@ -172,9 +171,6 @@ http_response_code(200);
 header('Content-Type: application/json');
 echo json_encode($response);
 
-/**
- * Handle MCP initialize.
- */
 function handleInitialize(mixed $id): array
 {
     return [
@@ -194,9 +190,6 @@ function handleInitialize(mixed $id): array
     ];
 }
 
-/**
- * Handle tools/list — returns two simple tools.
- */
 function handleListTools(mixed $id): array
 {
     return [

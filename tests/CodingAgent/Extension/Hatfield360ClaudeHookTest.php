@@ -601,7 +601,6 @@ final class Hatfield360ClaudeHookTest extends TestCase
             $send($turn + ['hook_event_name' => 'UserPromptSubmit', 'prompt' => 'Watch the review.']);
             $scheduled = $send($tool + ['tool_input' => ['delaySeconds' => 1200, 'reason' => 'Fallback.', 'prompt' => 'Check the review.', 'noop' => true], 'tool_response' => ['scheduledFor' => $at, 'clampedDelaySeconds' => 1200]]);
             $this->assertSame([['id' => 'wakeup', 'label' => 'Self-paced loop', 'recurring' => true, 'nextRunAt' => $at]], $scheduled['schedules']);
-            // A stop has no prompt and its result is plain text.
             $stopped = $send($tool + ['tool_input' => ['stop' => true], 'tool_response' => 'Loop stopped — cancelled 1 pending wakeup(s).']);
             $this->assertArrayNotHasKey('schedules', $stopped);
             $this->assertArrayNotHasKey('schedules', $send($turn + ['hook_event_name' => 'Stop', 'stop_hook_active' => false, 'background_tasks' => []]));

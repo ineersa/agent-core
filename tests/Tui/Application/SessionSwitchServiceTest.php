@@ -65,7 +65,6 @@ final class SessionSwitchServiceTest extends TestCase
         $this->assertSame('42', $target->sessionId);
         $this->assertNull($target->request);
 
-        // After consume, nothing pending
         $this->assertNull($service->consumePendingSwitch());
         $this->assertNull($service->consumePendingSwitch());
     }
@@ -293,8 +292,6 @@ final class SessionSwitchServiceTest extends TestCase
 
     public function testSelectHistoryTurnWithoutHandleThrows(): void
     {
-        // Thesis: calling selectHistoryTurn without a run handle raises
-        // RuntimeException — not a silent no-op.
         $service = $this->createService();
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Cannot select history');

@@ -154,7 +154,7 @@ final class McpToolRegistrarTest extends TestCase
                             hatfieldName: 'srv_tool',
                             serverName: 'srv',
                             mcpName: 'tool',
-                            description: '',  // empty
+                            description: '',
                             inputSchema: [],
                         ),
                     ],
@@ -257,7 +257,6 @@ final class McpToolRegistrarTest extends TestCase
         $registrar->registerUsingCatalogFrom('run-1', 'run-1');
         $this->assertContains('srv_x', $this->registry->activeToolNames());
 
-        // Add an unrelated dynamic tool directly to the registry
         $unrelatedHandler = $this->dummyHandler();
         $this->registry->addDynamicTool(
             name: 'unrelated',
@@ -345,7 +344,6 @@ final class McpToolRegistrarTest extends TestCase
         $this->assertContains('collision_target', $names, 'Permanent tool should remain');
         $this->assertContains('srv1_good', $names, 'Non-colliding MCP tool should register');
 
-        // Verify collision warning
         $warnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']
@@ -396,11 +394,9 @@ final class McpToolRegistrarTest extends TestCase
 
         $registrar->registerUsingCatalogFrom('run-dyn-collide', 'run-dyn-collide');
 
-        // Only the unrelated dynamic should be present
         $names = $this->registry->activeToolNames();
         $this->assertSame(['existing_dynamic'], $names);
 
-        // Collision warning logged
         $warnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']
@@ -471,11 +467,9 @@ final class McpToolRegistrarTest extends TestCase
         // hidden_perm should NOT be registered as a dynamic tool
         // (the collision was caught); but srv_good should be registered.
         $names = $this->registry->activeToolNames();
-        // hidden_perm is excluded from visibility but srv_good should be visible.
         $this->assertNotContains('hidden_perm', $names, 'Hidden permanent should not appear in active names');
         $this->assertContains('srv_good', $names, 'Non-colliding MCP tool should register and be visible');
 
-        // Verify register_failed warning was logged with run_id/session_id
         $warnings = array_values(array_filter(
             $this->logger->records,
             static fn (array $r): bool => 'warning' === $r['level']

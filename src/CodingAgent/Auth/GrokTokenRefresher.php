@@ -25,8 +25,6 @@ class GrokTokenRefresher
     }
 
     /**
-     * Exchange a refresh token for a new credential record.
-     *
      * @param non-empty-string $refreshToken The saved refresh token
      *
      * @throws \RuntimeException on network failure or missing access/expires

@@ -76,7 +76,6 @@ final class PromptHistoryListener implements TuiListenerRegistrar
 
             // ── Up ──
             if ($isUp) {
-                // Only intercept when the editor is empty OR already navigating.
                 if ('' === $editor->getText() || $history->isNavigating()) {
                     $text = $history->previous();
                     if (null !== $text) {

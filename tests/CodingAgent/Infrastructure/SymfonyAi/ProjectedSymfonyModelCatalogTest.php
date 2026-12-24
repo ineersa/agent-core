@@ -158,7 +158,6 @@ class ProjectedSymfonyModelCatalogTest extends TestCase
 
     public function testZaiStreamingToolModel(): void
     {
-        // z.ai glm-5.1: tool_calling + reasoning both true
         $catalog = $this->createCatalog();
         $model = $catalog->getModel('glm-5.1');
 
