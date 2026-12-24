@@ -15,6 +15,8 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
 
 ### Fixed
 
+- Leaving a session right after it started or was loaded no longer takes 5 seconds: a
+  worker that was told to stop while it was starting missed the signal.
 - Failures say why. Log entries that named only an exception class now contain its
   message, with credentials removed, and PHP warnings and notices are logged. Errors
   shown for rejected or failed tool calls, a history selection, an extension setup
