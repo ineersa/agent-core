@@ -127,6 +127,57 @@ final class SessionSqliteQueueBrokerOwnerSubscriberTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    /** Only the scheduler consumer has no broker whose end stops it; it holds the inherited session owner lock. */
+    public function testTheSchedulerConsumerStopsOnceItsControllerIsGoneAndNotBefore(): void
+    {
+        $tmp = TestDirectoryIsolation::createProjectTempDir('scheduler-owner');
+        self::$probeDirs[-1] = $tmp;
+        $script = $tmp.'/scheduler-probe.php';
+        $autoload = var_export(\dirname(__DIR__, 4).'/vendor/autoload.php', true);
+        file_put_contents($script, <<<PHP
+<?php
+
+require {$autoload};
+
+use Ineersa\CodingAgent\Runtime\Messenger\SessionSqliteQueueBrokerOwnerSubscriber;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
+use Symfony\Component\Messenger\MessageBus;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\Messenger\Worker;
+
+\$events = new EventDispatcher();
+\$events->addSubscriber(new SessionSqliteQueueBrokerOwnerSubscriber());
+\$events->addListener(WorkerRunningEvent::class, static fn () => fwrite(STDOUT, getmypid()."\\n"), -1);
+(new Worker(['scheduler_default' => new InMemoryTransport()], new MessageBus(), \$events))->run(['sleep' => 10_000]);
+fwrite(STDOUT, "stopped\\n");
+PHP);
+
+        // The shell stands for the controller: it stays the parent of the worker until it is killed.
+        $controller = proc_open(['sh', '-c', '"$0" "$1"; :', \PHP_BINARY, $script], [1 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($controller);
+        stream_set_timeout($pipes[1], 5);
+        $workerPid = 0;
+        try {
+            for ($tick = 0; $tick < 5; ++$tick) {
+                $workerPid = (int) fgets($pipes[1]);
+                $this->assertGreaterThan(0, $workerPid, 'The worker of a live controller must keep running.');
+            }
+
+            posix_kill(proc_get_status($controller)['pid'], \SIGKILL);
+            for ($tick = 0; $tick < 500 && 0 !== (int) ($line = (string) fgets($pipes[1])); ++$tick) {
+            }
+            $this->assertSame("stopped\n", $line);
+            $workerPid = 0;
+        } finally {
+            if ($workerPid > 0) {
+                posix_kill($workerPid, \SIGKILL);
+            }
+            fclose($pipes[1]);
+            proc_close($controller);
+        }
+    }
+
     private function startOwnerProbe(bool $supervised, InputStream $owner): Process
     {
         $projectRoot = \dirname(__DIR__, 4);

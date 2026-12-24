@@ -12,6 +12,11 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   session open in another process is refused. See
   [ACP agent](docs/acp.md#delete-a-session).
 
+### Fixed
+
+- A session opens again after its controller process was killed, instead of staying
+  locked by a leftover worker.
+
 ## 0.5.2 (2026-12-23)
 
 ### Added
