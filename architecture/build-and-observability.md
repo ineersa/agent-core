@@ -72,7 +72,7 @@ flowchart TB
     Migrate --> Lanes[Parallel lane subprocesses]
     Lanes --> Tests["test: ParaTest unit and integration"]
     Lanes --> Replay["test:controller-replay, test:tui"]
-    Lanes --> Static["deptrac, phpstan, lsp:check,<br/>dead-code, cs-check"]
+    Lanes --> Static["deptrac, phpstan, phpstan:tests, lsp:check,<br/>dead-code, cs-check"]
     Lanes --> Meta["docs:validate, catalog:version-check"]
     Tests --> Reports["var/reports/check-lane.log<br/>one log per lane"]
     Replay --> Reports
