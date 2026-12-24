@@ -325,41 +325,25 @@ final class TickPollListenerTest extends TestCase
         $this->assertSame(QuestionKind::Confirm, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'approval']));
 
         $this->assertSame(QuestionKind::Choice, $ref->invoke($this->runtimeQuestionHandler(), ['ui_kind' => 'choice']));
-
-        // legacy kind fallback (no ui_kind)
-        $this->assertSame(QuestionKind::Confirm, $ref->invoke($this->runtimeQuestionHandler(), ['kind' => 'approval']));
-        $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), ['kind' => 'text']));
     }
 
-    public function testResolveQuestionKindFallsBackToSchemaBoolean(): void
+    /** @param array<string, mixed> $payload */
+    #[DataProvider('questionsWithoutAKnownUiKind')]
+    public function testAQuestionWithoutAKnownUiKindIsATextQuestion(array $payload): void
     {
         $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
 
-        $result = $ref->invoke($this->runtimeQuestionHandler(), [
-            'schema' => ['type' => 'boolean'],
-        ]);
-
-        $this->assertSame(QuestionKind::Confirm, $result);
+        $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), $payload));
     }
 
-    public function testResolveQuestionKindFallsBackToSchemaEnum(): void
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function questionsWithoutAKnownUiKind(): iterable
     {
-        $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
-
-        $result = $ref->invoke($this->runtimeQuestionHandler(), [
-            'schema' => ['type' => 'string', 'enum' => ['Yes', 'No']],
-        ]);
-
-        $this->assertSame(QuestionKind::Choice, $result);
-    }
-
-    public function testResolveQuestionKindFallsBackToTextWhenNoHints(): void
-    {
-        $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
-
-        $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), []));
-        $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), ['schema' => ['type' => 'string']]));
-        $this->assertSame(QuestionKind::Text, $ref->invoke($this->runtimeQuestionHandler(), ['schema' => ['type' => 'integer']]));
+        yield 'nothing' => [[]];
+        yield 'unknown' => [['ui_kind' => 'slider']];
+        yield 'transport kind' => [['kind' => 'approval']];
+        yield 'boolean schema' => [['kind' => 'interrupt', 'schema' => ['type' => 'boolean']]];
+        yield 'enum schema' => [['kind' => 'interrupt', 'schema' => ['type' => 'string', 'enum' => ['Yes', 'No']]]];
     }
 
     public function testBuildChoicesFromPayloadChoicesField(): void
@@ -652,35 +636,6 @@ final class TickPollListenerTest extends TestCase
     }
 
     // ── QH-06 follow-up: interrupt transport marker and bare-string choices ──
-
-    public function testResolveQuestionKindIgnoresInterruptTransportMarkerWithStringSchema(): void
-    {
-        $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
-
-        // kind='interrupt' with no ui_kind and a string schema should
-        // fall through to schema-driven derivation (QuestionKind::Text),
-        // NOT match default => Choice which would render an empty overlay.
-        $result = $ref->invoke($this->runtimeQuestionHandler(), [
-            'kind' => 'interrupt',
-            'schema' => ['type' => 'string'],
-        ]);
-
-        $this->assertSame(QuestionKind::Text, $result);
-    }
-
-    public function testResolveQuestionKindIgnoresInterruptTransportMarkerWithBooleanSchema(): void
-    {
-        $ref = new \ReflectionMethod(RuntimeQuestionEventHandler::class, 'resolveQuestionKind');
-
-        // kind='interrupt' with no ui_kind and a boolean schema should
-        // derive Confirm, not fall to default => Choice.
-        $result = $ref->invoke($this->runtimeQuestionHandler(), [
-            'kind' => 'interrupt',
-            'schema' => ['type' => 'boolean'],
-        ]);
-
-        $this->assertSame(QuestionKind::Confirm, $result);
-    }
 
     public function testResolveQuestionKindStillMatchesUiKindWhenInterruptKindPresent(): void
     {

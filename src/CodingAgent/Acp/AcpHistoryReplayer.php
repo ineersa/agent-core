@@ -16,6 +16,7 @@ use Ineersa\AcpSdk\Schema\ToolCallStatus;
 use Ineersa\CodingAgent\Runtime\Contract\SessionTranscriptSnapshotDTO;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlock;
 use Ineersa\CodingAgent\Runtime\Projection\TranscriptBlockKindEnum;
+use Ineersa\CodingAgent\Tool\AskHumanTool;
 
 /**
  * Replays a stored session as the ACP session updates a client shows for its history.
@@ -102,8 +103,9 @@ final class AcpHistoryReplayer
     {
         $result = $meta['result'] ?? null;
         $text = \is_string($result) ? $result : '';
-        // The question such a tool call carries for its result is of the moment, like its answer.
-        $question = json_decode($text, true);
+        // The question an ask_human call carries for its result is of the moment, like its answer. The same array
+        // from any other tool is its data.
+        $question = AskHumanTool::NAME === ($meta['tool_name'] ?? null) ? json_decode($text, true) : null;
         if (\is_array($question) && 'interrupt' === ($question['kind'] ?? null)) {
             return [];
         }

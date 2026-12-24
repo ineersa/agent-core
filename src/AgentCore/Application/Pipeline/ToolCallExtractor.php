@@ -54,26 +54,16 @@ final readonly class ToolCallExtractor
             ? $result->result['details']
             : [];
 
-        $interrupt = null;
-
-        // Check details first (interrupt payloads nest kind=interrupt under details)
-        if ('interrupt' === ($details['kind'] ?? null)) {
-            $interrupt = $details;
-        }
-
-        // Fallback: check result.kind (older interrupt path)
-        if (null === $interrupt && 'interrupt' === ($result->result['kind'] ?? null)) {
-            $interrupt = $result->result;
-        }
-
-        if (null === $interrupt) {
+        // The executor puts the keys of a question, kind=interrupt among them, into details.
+        // The data of any other tool stays under details.raw_result.
+        if ('interrupt' !== ($details['kind'] ?? null)) {
             return null;
         }
 
         // Generic passthrough: start with all keys from the interrupt array.
         // AgentCore does not enumerate the carried fields — whatever the tool
         // produced (structural markers, UI metadata, future fields) survives.
-        $payload = $interrupt;
+        $payload = $details;
 
         // ── Core typed fallbacks (applied ON TOP of passthrough values) ──
 

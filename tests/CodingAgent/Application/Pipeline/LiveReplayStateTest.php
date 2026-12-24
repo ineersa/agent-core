@@ -9,6 +9,8 @@ use Ineersa\AgentCore\Application\Handler\HookDispatcher;
 use Ineersa\AgentCore\Application\Handler\RunLockManager;
 use Ineersa\AgentCore\Application\Handler\RunTracer;
 use Ineersa\AgentCore\Application\Handler\StepDispatcher;
+use Ineersa\AgentCore\Application\Handler\ToolExecutionResultStore;
+use Ineersa\AgentCore\Application\Handler\ToolExecutor;
 use Ineersa\AgentCore\Application\Pipeline\AdvanceRunHandler;
 use Ineersa\AgentCore\Application\Pipeline\ApplyCommandHandler;
 use Ineersa\AgentCore\Application\Pipeline\CommandMailboxPolicy;
@@ -20,6 +22,7 @@ use Ineersa\AgentCore\Application\Pipeline\ToolCallResultHandler;
 use Ineersa\AgentCore\Application\Pipeline\ToolExecutionEndPayloadCodec;
 use Ineersa\AgentCore\Application\Replay\ReplayAssistantMessageFactory;
 use Ineersa\AgentCore\Application\Replay\RunStateReducer;
+use Ineersa\AgentCore\Application\Tool\StackToolExecutionContextAccessor;
 use Ineersa\AgentCore\Contract\Compaction\CompactionPrepareResult;
 use Ineersa\AgentCore\Contract\Compaction\CompactionServiceInterface;
 use Ineersa\AgentCore\Contract\Compaction\CompactResult;
@@ -50,6 +53,7 @@ use Ineersa\AgentCore\Schema\EventPayloadNormalizer;
 use Ineersa\AgentCore\Tests\Support\AttributeSerializerValidatorTestFactory;
 use Ineersa\AgentCore\Tests\Support\Builder\AdvanceRunMessageBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\StartRunMessageBuilder;
+use Ineersa\AgentCore\Tests\Support\Builder\ToolCallBuilder;
 use Ineersa\AgentCore\Tests\Support\Builder\ToolCallResultBuilder;
 use Ineersa\AgentCore\Tests\Support\CoordinationActionTestRunner;
 use Ineersa\AgentCore\Tests\Support\InMemoryEventStore;
@@ -67,8 +71,10 @@ use Ineersa\CodingAgent\Application\Pipeline\CompactRunHandler;
 use Ineersa\CodingAgent\Config\AppConfig;
 use Ineersa\CodingAgent\Config\LoggingConfig;
 use Ineersa\CodingAgent\Config\TuiConfig;
+use Ineersa\CodingAgent\Extension\ChildRunExtensionAllowlistReaderInterface;
 use Ineersa\CodingAgent\Extension\ExtensionCompactionHookDispatcher;
 use Ineersa\CodingAgent\Extension\ExtensionHookRegistry;
+use Ineersa\CodingAgent\Extension\ExtensionToolHandlerAdapter;
 use Ineersa\CodingAgent\Runtime\Messenger\WorkerFailedEventSubscriber;
 use Ineersa\CodingAgent\Session\Contract\RunHistorySourceProviderInterface;
 use Ineersa\CodingAgent\Session\EventLogMaxSeqBootstrapReader;
@@ -78,18 +84,27 @@ use Ineersa\CodingAgent\Session\JsonlRunEventLog;
 use Ineersa\CodingAgent\Session\RunHistorySourceDTO;
 use Ineersa\CodingAgent\Tests\Support\HistoryEventStoreFactory;
 use Ineersa\CodingAgent\Tests\Support\StubRunRelationshipReader;
+use Ineersa\CodingAgent\Tests\Tool\Support\NativeToolSchemaProbe;
+use Ineersa\CodingAgent\Tool\AskHuman\AskHumanPayloadFactory;
+use Ineersa\CodingAgent\Tool\AskHumanTool;
+use Ineersa\CodingAgent\Tool\RawAwareToolCallArgumentResolver;
+use Ineersa\CodingAgent\Tool\RegistryBackedToolbox;
+use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookContextDTO;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookInterface;
 use Ineersa\Hatfield\ExtensionApi\Compaction\BeforeCompactionHookResultDTO;
+use Ineersa\Hatfield\ExtensionApi\Tool\ExtensionToolHandlerInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\AI\Agent\Toolbox\ToolboxInterface;
+use Symfony\AI\Agent\Toolbox\ToolCallArgumentResolver;
 use Symfony\AI\Platform\Message\AssistantMessage;
 use Symfony\AI\Platform\Message\Content\Text;
 use Symfony\AI\Platform\Message\Content\Thinking;
 use Symfony\AI\Platform\Result\ToolCall;
+use Symfony\Component\Clock\MonotonicClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
@@ -510,6 +525,89 @@ final class LiveReplayStateTest extends TestCase
         $this->assertOtherReducersAgree();
     }
 
+    public function testAnArrayAnExtensionToolReturnsIsDataWhateverItsKeys(): void
+    {
+        $data = ['kind' => 'interrupt', 'question_id' => 'q-1', 'prompt' => 'Continue?', 'schema' => ['type' => 'boolean'], 'ui_kind' => 'confirm'];
+        $handler = new class($data) implements ExtensionToolHandlerInterface {
+            /** @param array<string, mixed> $data */
+            public function __construct(private readonly array $data)
+            {
+            }
+
+            public function __invoke(array $arguments): mixed
+            {
+                return $this->data;
+            }
+        };
+        $contexts = new StackToolExecutionContextAccessor();
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'lookup', description: 'Lookup', parametersJsonSchema: [], handler: new ExtensionToolHandlerAdapter($handler, $contexts, $this->createStub(ChildRunExtensionAllowlistReaderInterface::class)), promptLine: 'lookup');
+
+        $this->start();
+        $this->answer(new ToolCall('call', 'lookup', []));
+        $stored = $this->executed($registry, $contexts, 'call', 'lookup', []);
+        $this->toolResult('call', 0, result: $stored);
+
+        $this->assertSame(RunStatus::Running, $this->run->live->status);
+        $this->assertSame([], $this->run->live->pendingHumanInputRequests);
+        $this->assertSame($data, $stored['details']['raw_result']);
+        $toolMessage = $this->run->live->messages[array_key_last($this->run->live->messages)];
+        $this->assertSame('tool', $toolMessage->role);
+        $this->assertSame($data, json_decode($toolMessage->content[0]['text'], true, flags: \JSON_THROW_ON_ERROR));
+        $this->advance();
+        $this->answer(new Text('Done.'));
+        $this->assertSame(RunStatus::Completed, $this->run->live->status);
+        $this->assertOtherReducersAgree();
+    }
+
+    /**
+     * The stored form of a question: sessions with an open or answered one are read back from it.
+     *
+     * @param array<string, mixed> $arguments
+     * @param array<string, mixed> $question
+     */
+    #[DataProvider('askedQuestions')]
+    public function testAskHumanStoresItsQuestionAsAPlainArray(array $arguments, array $question): void
+    {
+        $registry = new ToolRegistry();
+        $registry->registerTool(name: 'ask_human', description: 'Ask', parametersJsonSchema: null, handler: new AskHumanTool(new AskHumanPayloadFactory()), promptLine: 'ask_human');
+
+        $this->start();
+        $this->answer(new ToolCall('ask', 'ask_human', $arguments));
+        $stored = $this->executed($registry, new StackToolExecutionContextAccessor(), 'ask', 'ask_human', $arguments);
+        $this->toolResult('ask', 0, result: $stored);
+
+        $this->assertIsInt($stored['details']['duration_ms']);
+        unset($stored['details']['duration_ms']);
+        $this->assertSame([
+            'tool_name' => 'ask_human',
+            'content' => [['type' => 'text', 'text' => json_encode($question, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE)]],
+            'details' => ['raw_result' => $question, ...$question, 'mode' => 'sequential', 'timeout_seconds' => null],
+        ], $stored);
+        $this->assertSame(RunStatus::WaitingHuman, $this->run->live->status);
+        $waiting = array_values(array_filter($this->run->events, static fn (RunEvent $event): bool => RunEventTypeEnum::WaitingHuman->value === $event->type));
+        $this->assertCount(1, $waiting);
+        $this->assertSame($question, array_intersect_key($waiting[0]->payload, $question));
+        $this->assertSame('ask', $waiting[0]->payload['tool_call_id']);
+        $this->assertSame('ask_human', $waiting[0]->payload['tool_name']);
+        $this->assertOtherReducersAgree();
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, array<string, mixed>}> */
+    public static function askedQuestions(): iterable
+    {
+        yield 'text' => [['question' => 'Name?'], [
+            'kind' => 'interrupt', 'question_id' => 'ah_d32f7ea4b09f568fe7e60eca', 'prompt' => 'Name?', 'schema' => ['type' => 'string'], 'ui_kind' => 'text',
+        ]];
+        yield 'confirm' => [['question' => 'Go?', 'kind' => 'confirm'], [
+            'kind' => 'interrupt', 'question_id' => 'ah_16b1d7db9cb389df56d11d3d', 'prompt' => 'Go?', 'schema' => ['type' => 'boolean'], 'ui_kind' => 'confirm',
+        ]];
+        yield 'choice' => [['question' => 'Where?', 'choices' => ['a', 'b'], 'header' => 'Target'], [
+            'kind' => 'interrupt', 'question_id' => 'ah_22de4339ffa0dda4649efbd6', 'prompt' => 'Where?', 'schema' => ['type' => 'string', 'enum' => ['a', 'b']], 'ui_kind' => 'choice',
+            'header' => 'Target', 'choices' => [['label' => 'a', 'description' => ''], ['label' => 'b', 'description' => '']],
+        ]];
+    }
+
     /**
      * Recorded outside the handlers: by a history selection, or by earlier versions.
      *
@@ -711,6 +809,28 @@ final class LiveReplayStateTest extends TestCase
             ->withTurnNo($this->run->live->turnNo)->withStepId((string) $this->run->live->activeStepId)->withToolCallId($id)->withOrderIndex($order)
             ->withIdempotencyKey(hash('sha256', \sprintf('%s|%s|%s', $this->run->runId, $this->run->live->activeStepId, $id)))
             ->withIsError($isError)->withResult($result ?? ['tool_name' => 'read', 'content' => [['type' => 'text', 'text' => 'Result '.$id]]])->build());
+    }
+
+    /**
+     * Runs a registered tool and returns its result as the run stores it.
+     *
+     * @param array<string, mixed> $arguments
+     *
+     * @return array<string, mixed>
+     */
+    private function executed(ToolRegistry $registry, StackToolExecutionContextAccessor $contexts, string $id, string $name, array $arguments): array
+    {
+        $toolbox = new RegistryBackedToolbox(
+            registry: $registry,
+            argumentResolver: new RawAwareToolCallArgumentResolver(new ToolCallArgumentResolver()),
+            schemaFactory: NativeToolSchemaProbe::schemaFactory(),
+            eventDispatcher: new EventDispatcher(),
+        );
+        $executor = new ToolExecutor(resultStore: new ToolExecutionResultStore(), toolbox: $toolbox, contextAccessor: $contexts, toolSetResolver: PlatformCollaborators::toolSetResolver(), clock: new MonotonicClock(), tracer: new RunTracer(new NullLogger()));
+        $result = $executor->execute(ToolCallBuilder::create($id)->withToolName($name)->withArguments($arguments)->withRunId($this->run->runId)->build());
+        $this->assertFalse($result->isError);
+
+        return ['tool_name' => $result->toolName, 'content' => $result->content, 'details' => $result->details];
     }
 
     private function askHuman(): void

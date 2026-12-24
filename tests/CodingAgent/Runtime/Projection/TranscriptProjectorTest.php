@@ -1556,7 +1556,7 @@ final class TranscriptProjectorTest extends TestCase
     public function testHumanInputRequestedUsesUiKindForMetaKind(): void
     {
         // The real factory emits kind='interrupt' (transport marker) with UI
-        // semantics in ui_kind. The subscriber must prefer ui_kind when present
+        // semantics in ui_kind. The subscriber reads ui_kind only
         // so the transcript block's meta['kind'] carries the semantic kind, not
         // the transport-level marker.
         $this->accept('human_input.requested', [
@@ -1602,7 +1602,7 @@ final class TranscriptProjectorTest extends TestCase
     {
         $this->accept('human_input.requested', [
             'request_id' => 'req_01', 'question_id' => 'q_01',
-            'kind' => 'approval', 'prompt' => 'Approve deletion?',
+            'ui_kind' => 'approval', 'prompt' => 'Approve deletion?',
             'tool_call_id' => 'tc_42', 'tool_name' => 'ask_human',
         ]);
 

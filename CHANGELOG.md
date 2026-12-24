@@ -17,6 +17,13 @@ its section before its tag is pushed; see [distribution](docs/distribution.md#ch
   - Subagents for which `agents.extensions.always_on` or their agent file still names
     the class do not start.
 
+### Changed
+
+- **An array returned by an extension tool is always its result.** An array with
+  `kind: interrupt` used to stop the run with a question to the user; now the model
+  gets it as data. An extension that needs the user's approval uses a tool-call hook;
+  see [extension tools](.hatfield/extensions/extension-api/docs/extension-api-tools.md#tool-call-hooks).
+
 ### Fixed
 
 - A shell command (`!command`) sent to a failed run whose last tool call has no result is now refused with a hint to run `/repair`, like a message, instead of running and leaving the session beyond repair.

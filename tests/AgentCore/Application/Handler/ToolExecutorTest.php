@@ -18,6 +18,7 @@ use Ineersa\AgentCore\Contract\Tool\ToolSetResolverInterface;
 use Ineersa\AgentCore\Domain\Message\AgentMessageNormalizer;
 use Ineersa\AgentCore\Domain\Message\ExecuteToolCall;
 use Ineersa\AgentCore\Domain\Tool\DeferredToolCompletionOutcome;
+use Ineersa\AgentCore\Domain\Tool\ToolExecutionInterrupt;
 use Ineersa\AgentCore\Domain\Tool\ToolExecutionRefusal;
 use Ineersa\AgentCore\Domain\Tool\ToolResult;
 use Ineersa\AgentCore\Domain\Tool\ToolResultText;
@@ -209,10 +210,9 @@ final class ToolExecutorTest extends TestCase
 
     public function testToolboxInterruptResultIsPreservedInDetails(): void
     {
-        $toolbox = new Toolbox([new InterruptTool()]);
         $executor = new ToolExecutor(
             resultStore: new ToolExecutionResultStore(),
-            toolbox: $toolbox,
+            toolbox: new Toolbox([new InterruptTool()]),
             contextAccessor: new StackToolExecutionContextAccessor(),
             toolSetResolver: PlatformCollaborators::toolSetResolver(),
             clock: new MonotonicClock(),
@@ -1135,17 +1135,14 @@ final class ToolExecutorTest extends TestCase
 #[AsTool(name: 'human_gate', description: 'Ask for human input.')]
 final class InterruptTool
 {
-    /**
-     * @return array{kind: string, question_id: string, prompt: string, schema: array{type: string}}
-     */
-    public function __invoke(): array
+    public function __invoke(): ToolExecutionInterrupt
     {
-        return [
+        return new ToolExecutionInterrupt([
             'kind' => 'interrupt',
             'question_id' => 'test-q-1',
             'prompt' => 'Approve deployment?',
             'schema' => ['type' => 'boolean'],
-        ];
+        ]);
     }
 }
 
