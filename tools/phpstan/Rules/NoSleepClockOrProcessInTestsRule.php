@@ -8,6 +8,7 @@ use Amp\Process\Process as AmpProcess;
 use PhpParser\Node;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\ShellExec;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -19,6 +20,7 @@ use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\ObjectType;
+use Revolt\EventLoop;
 use Symfony\Component\Process\Process as SymfonyProcess;
 
 /**
@@ -75,6 +77,7 @@ final class NoSleepClockOrProcessInTestsRule implements Rule
         $match = match (true) {
             $node instanceof FuncCall => $this->matchFuncCall($node, $scope),
             $node instanceof StaticCall => $this->matchStaticCall($node, $scope),
+            $node instanceof ShellExec => [self::IDENTIFIER_PROCESS, 'backtick shell execution'],
             $node instanceof New_ => $this->matchNew($node, $scope),
             default => null,
         };
@@ -137,12 +140,15 @@ final class NoSleepClockOrProcessInTestsRule implements Rule
     private function matchStaticCall(StaticCall $node, Scope $scope): ?array
     {
         $method = $node->name instanceof Identifier ? $node->name->toLowerString() : null;
-        if ('fromshellcommandline' !== $method && 'start' !== $method) {
+        if ('fromshellcommandline' !== $method && 'start' !== $method && 'delay' !== $method) {
             return null;
         }
         $classType = $node->class instanceof Name
             ? $scope->resolveTypeByName($node->class)
             : $scope->getType($node->class)->getObjectTypeOrClassStringObjectType();
+        if ('delay' === $method && (new ObjectType(EventLoop::class))->isSuperTypeOf($classType)->yes()) {
+            return [self::IDENTIFIER_SLEEP, EventLoop::class.'::delay()'];
+        }
         if ('fromshellcommandline' === $method && (new ObjectType(SymfonyProcess::class))->isSuperTypeOf($classType)->yes()) {
             return [self::IDENTIFIER_PROCESS, SymfonyProcess::class.'::fromShellCommandline()'];
         }

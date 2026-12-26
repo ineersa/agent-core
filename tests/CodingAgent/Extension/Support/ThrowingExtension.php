@@ -21,7 +21,10 @@ final class ThrowingExtension implements HatfieldExtensionInterface
             static $reported = false;
             if (!$reported && !\in_array(ExtensionInstallationLocks::class, array_column(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), 'class'), true)) {
                 $reported = true;
-                file_put_contents((string) getenv(self::LOADED_FIFO), getmypid()."\n");
+                $fifo = getenv(self::LOADED_FIFO);
+                if (false !== $fifo && '' !== $fifo) {
+                    file_put_contents($fifo, getmypid()."\n");
+                }
             }
         }, prepend: true);
         throw new \RuntimeException('Fixture extension failed to register');
