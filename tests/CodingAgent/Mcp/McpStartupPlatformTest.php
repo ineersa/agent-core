@@ -32,15 +32,18 @@ final class McpStartupPlatformTest extends TestCase
         $this->assertSame([], $logger->records);
     }
 
-    public function testExpiredDeadlineProceedsWithWarning(): void
+    public function testExpiredDeadlineProceedsWithWarningOncePerRun(): void
     {
         $catalogs = $this->createStub(McpToolCatalogStoreInterface::class);
-        $catalogs->method('read')->willReturn(new McpToolCatalogDTO('1', 2, startupDeadline: 0.0));
+        $catalogs->method('read')->willReturnCallback(static fn (string $runId): McpToolCatalogDTO => new McpToolCatalogDTO($runId, 2, startupDeadline: 0.0));
         $inner = $this->createMock(PlatformInterface::class);
-        $inner->expects($this->once())->method('invoke')->willReturn(new PlatformInvocationResult(null));
+        $inner->expects($this->exactly(3))->method('invoke')->willReturn(new PlatformInvocationResult(null));
         $logger = new TestLogger();
         $platform = new McpStartupPlatform($inner, $catalogs, $this->createStub(RunOperationalStatusReaderInterface::class), $logger);
         $platform->invoke(new ModelInvocationRequest('', new ModelInvocationInput(runId: '1')));
+        $platform->invoke(new ModelInvocationRequest('', new ModelInvocationInput(runId: '1')));
+        $platform->invoke(new ModelInvocationRequest('', new ModelInvocationInput(runId: '2')));
+        $this->assertSame(['1', '2'], array_column(array_column($logger->records, 'context'), 'run_id'));
         $this->assertSame('warning', $logger->records[0]['level']);
         $this->assertSame('mcp.startup_timeout', $logger->records[0]['context']['event_type']);
     }

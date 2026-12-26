@@ -2105,9 +2105,9 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $sessionId = $this->store->createSession('First');
         $session = $this->session($sessionId);
         $calls = [];
-        $this->client->method('cancel')->willReturnCallback(function () use (&$calls, $sessionId): void {
-            $calls[] = 'cancel';
+        $this->client->method('cancel')->willReturnCallback(function () use (&$calls, $sessionId, $session): void {
             $this->report($sessionId, RuntimeEventTypeEnum::RunCancelled);
+            $calls[] = $this->configurationError($session)->error->code;
         });
         $this->client->method('shutdown')->willReturnCallback(static function () use (&$calls): void {
             $calls[] = 'shutdown';
@@ -2122,7 +2122,7 @@ final class AcpSessionTest extends IsolatedKernelTestCase
         $again = async($session->close(...));
 
         $this->assertSame(StopReason::Cancelled, await([$turn, $close, $again], new TimeoutCancellation(4))[0]);
-        $this->assertSame(['cancel', 'shutdown'], $calls);
+        $this->assertSame([ErrorCode::InvalidParams, 'shutdown'], $calls);
         $this->assertNotNull($this->store->findSession($sessionId));
         $this->assertStringContainsString('is closed', $this->promptError($session, 'Second')->error->message);
     }
@@ -3038,6 +3038,29 @@ final class AcpSessionTest extends IsolatedKernelTestCase
             [['reason' => 'Rejected because cancel command was accepted.']],
             $this->reasonsOf('acp.session.prompt_refused_by_cancel'),
         );
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testInvalidHistoryMetadataBecomesAProtocolError(bool $open): void
+    {
+        $sources = $this->createStub(RunHistorySourceProviderInterface::class);
+        $sources->method('historySource')->willThrowException(new \InvalidArgumentException('Invalid prompt turn.'));
+        $this->transcripts = SessionProviderTestFactory::transcripts($sources);
+        $sessionId = $this->store->createSession('Read notes.txt');
+        $session = $this->session($sessionId);
+        try {
+            if ($open) {
+                $session->replay(new NullCancellation());
+            } else {
+                $this->client->method('attach')->willReturn(new RunHandle($sessionId));
+                $this->report($sessionId, RuntimeEventTypeEnum::SessionReady, ['canonical_seq' => 12, 'end_offset' => 340]);
+                $session->load(new NullCancellation());
+            }
+            $this->fail('Invalid history was accepted.');
+        } catch (JsonRpcException $e) {
+            self::assertError($e, 'Invalid prompt turn.');
+        }
     }
 
     public function testAHistoryThatCannotBeReadFailsTheLoadWithTheOriginalError(): void

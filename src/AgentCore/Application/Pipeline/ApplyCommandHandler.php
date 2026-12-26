@@ -228,6 +228,7 @@ final readonly class ApplyCommandHandler implements RunMessageHandler
         $payload = [
             'kind' => $message->kind,
             'reason' => $reason,
+            ...(RunStatus::Cancelling === $state->status ? ['cancelling' => true] : []),
             'idempotency_key' => $message->idempotencyKey(),
         ];
         if (\in_array($message->kind, [CoreCommandKind::Steer, CoreCommandKind::FollowUp], true)) {

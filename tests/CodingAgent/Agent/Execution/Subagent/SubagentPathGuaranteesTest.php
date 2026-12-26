@@ -1164,6 +1164,17 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         }
     }
 
+    public function testReopenedSessionKeepsHealthyCardsWhenOneProjectionIsCorrupt(): void
+    {
+        $children = $this->launchTwo();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement("UPDATE deferred_subagent_child SET child_lifecycle_projection = '{\"child_status\":\"bogus\"}' WHERE child_run_id = ?", [$children['call-2']]);
+        $this->sealView();
+
+        $cards = $this->cardsAtAttach();
+        $this->assertSame([$children['call-1'], 'inspect call-1', 'running'], self::identity($cards['call-1']));
+        $this->assertArrayNotHasKey('subagent_progress', $cards['call-2']['meta']);
+    }
+
     public function testReopenedSessionShowsAQueuedResumeAndLeavesSettledCardsAsTheyAre(): void
     {
         $child = $this->launch();
@@ -1226,6 +1237,15 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->sealView();
 
         $this->assertSame([$child, 'running'], [self::identity($this->cardsAtAttach()['call-1'])[0], self::identity($this->cardsAtAttach()['call-1'])[2]]);
+    }
+
+    public function testOversizedSnapshotCannotPreventOpeningAnUntrimmableView(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement('UPDATE deferred_subagent_child SET task = ? WHERE child_run_id = ?', [str_repeat('t', 4 * 1024 * 1024), $child]);
+        $this->sealView();
+
+        $this->assertArrayNotHasKey('subagent_progress', $this->cardsAtAttach()['call-1']['meta']);
     }
 
     public function testParentCancelLeavesABackgroundedChildRunning(): void

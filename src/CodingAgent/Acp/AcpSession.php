@@ -262,10 +262,13 @@ final class AcpSession
      * resolves. A session that failed refuses with the error it failed with, as it refuses a prompt; one that is
      * loading a stored session refuses until the load is over.
      *
-     * @throws JsonRpcException when the session failed earlier or is loading
+     * @throws JsonRpcException when the session failed earlier, is loading or is closing
      */
     public function assertCanChangeConfiguration(): void
     {
+        if (null !== $this->closing) {
+            throw new JsonRpcException($this->closingError());
+        }
         if (AcpSessionStateEnum::Failed === $this->state) {
             throw new JsonRpcException($this->failure ?? $this->internalError('The session failed.'));
         }
@@ -464,7 +467,7 @@ final class AcpSession
                 $this->push($update);
             }
             $this->pushContextUsage($snapshot->latestInputTokens);
-        } catch (\RuntimeException|\LengthException $e) {
+        } catch (\RuntimeException|\LengthException|\InvalidArgumentException $e) {
             throw new JsonRpcException($this->internalError($e->getMessage()));
         } finally {
             $this->reading = null;
@@ -829,7 +832,7 @@ final class AcpSession
                 $this->push($update);
             }
             $this->pushContextUsage($snapshot->latestInputTokens);
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
             $this->recordFailure($this->internalError($e->getMessage()));
 
             return;

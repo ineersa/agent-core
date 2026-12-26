@@ -309,6 +309,7 @@ final class ReadFileTargetValidator extends ConstraintValidator
      */
     private function readSample(string $resolvedPath): ?string
     {
+        error_clear_last();
         $fh = @fopen($resolvedPath, 'rb');
         if (false === $fh) {
             $lastError = error_get_last();
@@ -317,6 +318,7 @@ final class ReadFileTargetValidator extends ConstraintValidator
             return null;
         }
 
+        error_clear_last();
         $sample = @fread($fh, self::INSPECTION_SAMPLE_BYTES);
         if (false === $sample) {
             $lastError = error_get_last();

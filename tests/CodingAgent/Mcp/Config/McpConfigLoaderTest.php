@@ -130,8 +130,13 @@ JSON;
 
     public function testEmptyConfigWhenNoFilesExist(): void
     {
-        $loader = $this->createLoader();
-        $config = $loader->load();
+        // Runtime handlers can consume silenced warnings before error_get_last() sees them.
+        set_error_handler(static fn (): bool => true);
+        try {
+            $config = $this->createLoader()->load();
+        } finally {
+            restore_error_handler();
+        }
 
         $this->assertCount(0, $config->servers);
     }
@@ -547,6 +552,27 @@ JSON;
         $this->expectExceptionMessage('unknown field');
 
         $loader->load();
+    }
+
+    public function testUnreadableConfigReportsThePermissionFailure(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $path = $this->projectDir.'/.hatfield/mcp.json';
+        file_put_contents($path, '{}');
+        chmod($path, 0o000);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Permission denied');
+        $this->createLoader()->load();
+    }
+
+    public function testDirectoryInsteadOfConfigReportsTheReadFailure(): void
+    {
+        mkdir($this->projectDir.'/.hatfield/mcp.json');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('File is a directory');
+        $this->createLoader()->load();
     }
 
     // ─── Invalid JSON file fails clearly ───

@@ -3,6 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## Unreleased
+
+### Fixed
+
+- Unreadable MCP configuration files now report the read error instead of silently disabling servers.
+- Reopening a session keeps healthy subagent progress cards even if one card cannot be restored.
+
 ## 0.6.1 (2026-12-24)
 
 ### Added

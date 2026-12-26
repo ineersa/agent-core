@@ -815,6 +815,7 @@ final class BackgroundProcessCompletionPollerTest extends IsolatedKernelTestCase
         $this->assertNotNull(self::getContainer()->get(ProcessStore::class)->snapshot($completed->id)?->completionNotifiedAt);
         $errors = array_filter($logger->records, static fn (array $record): bool => 'bg_process_completion.refresh_failed' === $record['message']);
         $this->assertCount(1, $errors);
+        $this->assertSame('isolated status resolution failure', array_first($errors)['context']['error']);
         $poll->invoke($poller);
         $this->assertCount(2, $this->sentCommands);
         $this->assertNotNull(self::getContainer()->get(ProcessStore::class)->snapshot($failed->id)?->completionNotifiedAt);

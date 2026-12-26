@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Config;
 
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Exception\ExtraAttributesException;
 use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
@@ -26,7 +28,7 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  *  - A project server with only `{ "enabled": false }` disables an inherited server.
  *  - Non-inherited disable-only entries fail validation.
  *
- * Empty or missing files produce an empty McpConfigDTO (no error).
+ * Missing files contribute no servers. Read errors are reported with PHP's reason.
  */
 final class McpConfigLoader
 {
@@ -165,10 +167,16 @@ final class McpConfigLoader
     {
         $resolved = $this->pathResolver->resolve($pathPattern, $baseDir);
 
-        $content = @file_get_contents($resolved);
+        try {
+            $content = (new Filesystem())->readFile($resolved);
+        } catch (IOException $e) {
+            // A failed stat also means the directory might not be searchable.
+            $parent = \dirname($resolved);
+            if (!file_exists($resolved) && !is_link($resolved) && (!file_exists($parent) || is_executable($parent))) {
+                return [];
+            }
 
-        if (false === $content) {
-            return [];
+            throw new \RuntimeException($e->getMessage(), previous: $e);
         }
 
         $decoded = json_decode($content, true);

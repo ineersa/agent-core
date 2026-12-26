@@ -168,6 +168,7 @@ final class UserMessageProjectionSubscriberTest extends TestCase
         $liveBlocks = $this->projector->blocks();
         $this->assertCount(1, $liveBlocks);
         $this->assertSame(TranscriptBlockKindEnum::Error, $liveBlocks[0]->kind);
+        $this->assertSame('user_message_rejected_'.$liveBlocks[0]->seq, $liveBlocks[0]->id);
         $this->assertSame($expectedText, $liveBlocks[0]->text);
 
         // Reopen replay projection (JSON round-trip as stored in events.jsonl -> fresh projector)

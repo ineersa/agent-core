@@ -59,10 +59,13 @@ final readonly class OutputCapToolResultProcessor implements ToolResultProcessor
             if ('' === $text) {
                 $text = $structured;
             } elseif (!$this->mirrors($text, $result->structuredContent)
-                && (!$this->outputCap->fits($text, $path)
-                    ? !$this->envelopeRepeats($text, $result->structuredContent)
-                    : !$this->outputCap->fits($structured, $path))) {
-                $text .= "\n".$structured;
+                && (!$this->outputCap->fits($text, $path) || !$this->outputCap->fits($structured, $path))) {
+                if (!$this->envelopeRepeats($text, $result->structuredContent)) {
+                    $text .= "\n".$structured;
+                } elseif ($this->outputCap->fits($text, $path)) {
+                    // Only the redundant envelope is oversized. Keep the model-facing text inline.
+                    return new ToolResult($result->toolCallId, $result->toolName, $result->content, $result->details, $result->isError);
+                }
             }
         }
         if ('' === $text) {
