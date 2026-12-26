@@ -1239,6 +1239,15 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         $this->assertSame([$child, 'running'], [self::identity($this->cardsAtAttach()['call-1'])[0], self::identity($this->cardsAtAttach()['call-1'])[2]]);
     }
 
+    public function testOversizedSnapshotCannotPreventOpeningAnUntrimmableView(): void
+    {
+        $child = $this->launch();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement('UPDATE deferred_subagent_child SET task = ? WHERE child_run_id = ?', [str_repeat('t', 4 * 1024 * 1024), $child]);
+        $this->sealView();
+
+        $this->assertArrayNotHasKey('subagent_progress', $this->cardsAtAttach()['call-1']['meta']);
+    }
+
     public function testParentCancelLeavesABackgroundedChildRunning(): void
     {
         $child = $this->launch(['backgrounded' => true]);

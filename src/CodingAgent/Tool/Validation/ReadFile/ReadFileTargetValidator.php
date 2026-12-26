@@ -253,7 +253,6 @@ final class ReadFileTargetValidator extends ConstraintValidator
         // Count logical lines with bounded reads, including giant unselected
         // lines. Stop once the offset is in range. Read failures still defer
         // to the handler, and the handle closes on every exit path.
-        error_clear_last();
         $fh = @fopen($resolvedPath, 'rb');
         if (false === $fh) {
             return; // Race/operational read failure — the handler reports it
@@ -310,6 +309,7 @@ final class ReadFileTargetValidator extends ConstraintValidator
      */
     private function readSample(string $resolvedPath): ?string
     {
+        error_clear_last();
         $fh = @fopen($resolvedPath, 'rb');
         if (false === $fh) {
             $lastError = error_get_last();

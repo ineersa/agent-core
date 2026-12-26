@@ -162,7 +162,13 @@ final class SessionBootstrapProducer
             }
         }
 
-        // The view was cut to its budget without the snapshots.
-        return $blocks === $this->blocks ? $blocks : $this->coordinator->boundDisplay($blocks);
+        // The view was cut to its budget without the snapshots. An open group may not be trimmable.
+        try {
+            return $blocks === $this->blocks ? $blocks : $this->coordinator->boundDisplay($blocks);
+        } catch (\LengthException|\JsonException $exception) {
+            $this->logger->warning('session.bootstrap.subagent_display_failed', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.subagent_display_failed', 'exception_class' => $exception::class, 'exception_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
+
+            return $this->blocks;
+        }
     }
 }
