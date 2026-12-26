@@ -706,14 +706,17 @@ final class CliToolCallHandlerTest extends IsolatedKernelTestCase
 
     public function testRunCancellationCancelsARunningCliCall(): void
     {
-        // The run is cancelled by the time the probe checks its token.
-        self::$probeRelease->complete();
         $status = $this->createStub(RunOperationalStatusReaderInterface::class);
         $status->method('findOperationalStatus')->willReturnCallback(static fn () => new RunOperationalStatusDTO(
-            self::$probeEntered->isComplete() ? RunStatus::Cancelling : RunStatus::Running, 0,
+            self::$probeRelease->isComplete() ? RunStatus::Cancelling : RunStatus::Running, 0,
         ));
+        $cancel = async(static function (): void {
+            self::$probeEntered->getFuture()->await(self::$budget);
+            self::$probeRelease->complete();
+        });
 
         $sections = self::sections($this->runBash(self::cli('tools '.self::PROBE.' --mode wait'), status: $status));
+        $cancel->await();
 
         $this->assertSame(1, $sections[0]['exit']);
         $this->assertStringContainsString('probe cancelled', $sections[0]['text']);

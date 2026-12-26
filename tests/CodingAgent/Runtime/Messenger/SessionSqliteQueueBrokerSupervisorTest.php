@@ -216,6 +216,10 @@ final class SessionSqliteQueueBrokerSupervisorTest extends TestCase
 
         $supervisor->shutdownUntil(hrtime(true));
 
+        // TERM may already have ended the broker before the escalation check.
+        $events = array_column(array_column($logger->records, 'context'), null, 'event_type');
+        $this->assertContains($events['sqlite_queue.broker.shutdown_begin']['grace_seconds'], [0, 0.0]);
+
         $this->assertFalse($process->isRunning());
         $this->assertFalse($this->brokerProcessAlive($supervisor));
     }

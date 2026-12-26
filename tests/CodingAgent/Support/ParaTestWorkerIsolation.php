@@ -106,6 +106,8 @@ final class ParaTestWorkerIsolation
     /** Remove the HOMEs directly inside $temporaryRoot whose owner is provably dead; anything uncertain stays. */
     public static function reclaimAbandonedHomes(string $temporaryRoot, string $namespace): void
     {
+        $resolvedRoot = realpath($temporaryRoot);
+        $temporaryRoot = false === $resolvedRoot ? $temporaryRoot : $resolvedRoot;
         foreach (scandir($temporaryRoot) ?: [] as $name) {
             if (1 !== preg_match('/^qa-worker-home-(\d+)-(\d+)-[a-f0-9]{16}$/D', $name, $match) || $match[1] !== $namespace) {
                 continue;

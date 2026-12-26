@@ -17,18 +17,19 @@ use Symfony\Component\Process\Process;
  * a tmux session while protected descendants remain (kill-session would SIGHUP
  * them). Unreadable/empty environ is fail-closed as protected.
  *
- * Children used here exit by closing stdin (no signals), so this file itself
- * never violates the session-tag rule during cleanup.
+ * Children exit by closing stdin. Only an untagged non-root child may be
+ * signalled if it outlives EOF.
  */
 final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
 {
-    /** @var list<array{process: resource, stdin: resource}> */
+    /** @var list<array{process: resource, stdin: resource, tagged: bool}> */
     private array $children = [];
 
     private ?string $tempDir = null;
 
     protected function tearDown(): void
     {
+        $allEnded = true;
         foreach ($this->children as $child) {
             if (\is_resource($child['stdin'])) {
                 fclose($child['stdin']);
@@ -40,7 +41,14 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             $ended = !$status['running'] || pcntl_waitid(\P_PID, $status['pid'], $info, \WEXITED | \WNOWAIT);
             pcntl_alarm(0);
             pcntl_signal(\SIGALRM, \SIG_DFL);
-            $this->assertTrue($ended, 'A child outlived the end of its input');
+            if (!$ended) {
+                $allEnded = false;
+                // Never signal a protected child or block on proc_close() while it is stuck.
+                if ($child['tagged'] || 0 === posix_geteuid()) {
+                    continue;
+                }
+                proc_terminate($child['process']);
+            }
             proc_close($child['process']);
         }
         $this->children = [];
@@ -49,6 +57,7 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
             TestDirectoryIsolation::removeDirectory($this->tempDir);
             $this->tempDir = null;
         }
+        $this->assertTrue($allEnded, 'A child outlived the end of its input');
     }
 
     #[Test]
@@ -270,7 +279,7 @@ final class TmuxHarnessOwnedTeardownSafetyTest extends TestCase
         );
         $this->assertIsResource($process);
         $this->assertIsResource($pipes[0]);
-        $this->children[] = ['process' => $process, 'stdin' => $pipes[0]];
+        $this->children[] = ['process' => $process, 'stdin' => $pipes[0], 'tagged' => isset($env['HATFIELD_SESSION_ID'])];
         // Written once PHP runs, so the environment read below is the child's own.
         stream_set_timeout($pipes[1], 2);
         $reported = trim((string) fgets($pipes[1]));

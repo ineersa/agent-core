@@ -175,7 +175,9 @@ final class ParaTestWorkerIsolationTest extends TestCase
             $survivor->start();
             $survivor->waitUntil(static fn (string $type, string $output): bool => 'x' === $output);
 
-            ParaTestWorkerIsolation::reclaimAbandonedHomes($temporary, $namespace);
+            // TMPDIR can traverse a symlink while the descendant inherited a canonical cache path.
+            $this->assertTrue(symlink($temporary, $temporary.'/tmp-link'));
+            ParaTestWorkerIsolation::reclaimAbandonedHomes($temporary.'/tmp-link', $namespace);
 
             $this->assertDirectoryDoesNotExist($abandoned);
             foreach ($kept as $case => $directory) {

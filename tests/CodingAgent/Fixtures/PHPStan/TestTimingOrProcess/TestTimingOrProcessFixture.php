@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Tests\Fixtures\PHPStan\TestTimingOrProcess;
 
 use Amp\Process\Process as AmpProcess;
+use Revolt\EventLoop;
 use Symfony\Component\Process\PhpProcess;
 use Symfony\Component\Process\PhpSubprocess;
 use Symfony\Component\Process\Process;
@@ -47,6 +48,8 @@ final class TestTimingOrProcessFixture
         shell_exec('echo');
         passthru('echo');
         system('echo');
+        `echo "test"`;
+        EventLoop::delay(1.0, static function (): void {});
     }
 
     public function forbiddenIgnores(): void
