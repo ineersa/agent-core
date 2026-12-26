@@ -146,8 +146,8 @@ final class SessionBootstrapProducer
     private function withRunningSubagents(string $runId): array
     {
         $blocks = $this->blocks;
-        try {
-            foreach ($blocks as $index => $block) {
+        foreach ($blocks as $index => $block) {
+            try {
                 if (!$block->streaming || TranscriptBlockKindEnum::ToolResult !== $block->kind || !\in_array($block->meta['tool_name'] ?? null, [SubagentToolHandler::NAME, AgentResumeToolHandler::NAME], true)) {
                     continue;
                 }
@@ -156,15 +156,13 @@ final class SessionBootstrapProducer
                     $progress = $this->subagentProgress->build($call);
                     $blocks[$index] = $block->with(text: $this->subagentProgressFormatter->format($progress), meta: ['subagent_progress' => $progress] + $block->meta);
                 }
+            } catch (\Throwable $exception) {
+                // Only this card has to wait for the next event of its child.
+                $this->logger->warning('session.bootstrap.subagent_progress_failed', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.subagent_progress_failed', 'exception_class' => $exception::class, 'exception_message' => DiagnosticMessageSanitizer::sanitize($exception->getMessage())]);
             }
-
-            // The view was cut to its budget without the snapshots.
-            return $blocks === $this->blocks ? $blocks : $this->coordinator->boundDisplay($blocks);
-        } catch (\Throwable $exception) {
-            // Without the snapshots the cards wait for the next event of their child. That never stops an attach.
-            $this->logger->warning('session.bootstrap.subagent_progress_failed', ['run_id' => $runId, 'session_id' => $runId, 'component' => 'session_bootstrap', 'event_type' => 'session.bootstrap.subagent_progress_failed', 'exception_class' => $exception::class, 'exception_message' => $exception->getMessage()]);
-
-            return $this->blocks;
         }
+
+        // The view was cut to its budget without the snapshots.
+        return $blocks === $this->blocks ? $blocks : $this->coordinator->boundDisplay($blocks);
     }
 }

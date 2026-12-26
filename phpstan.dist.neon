@@ -75,11 +75,6 @@ parameters:
             identifier: hatfield.silentCatch
             path: src/Tui/Setup/ExtensionsSetupScreen.php
             count: 1
-        # An MCP config file that cannot be read counts as absent by decision.
-        -
-            identifier: hatfield.droppedPhpReason
-            path: src/CodingAgent/Mcp/Config/McpConfigLoader.php
-            count: 1
         # The index is rebuilt when the old one cannot be compared.
         -
             identifier: hatfield.droppedPhpReason

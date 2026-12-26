@@ -549,6 +549,27 @@ JSON;
         $loader->load();
     }
 
+    public function testUnreadableConfigReportsThePermissionFailure(): void
+    {
+        if (0 === posix_geteuid()) {
+            $this->markTestSkipped('Root bypasses the filesystem permission contract.');
+        }
+        $path = $this->projectDir.'/.hatfield/mcp.json';
+        file_put_contents($path, '{}');
+        chmod($path, 0o000);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Permission denied');
+        $this->createLoader()->load();
+    }
+
+    public function testDirectoryInsteadOfConfigReportsTheReadFailure(): void
+    {
+        mkdir($this->projectDir.'/.hatfield/mcp.json');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Is a directory');
+        $this->createLoader()->load();
+    }
+
     // ─── Invalid JSON file fails clearly ───
 
     public function testInvalidJsonFileFailsClearly(): void

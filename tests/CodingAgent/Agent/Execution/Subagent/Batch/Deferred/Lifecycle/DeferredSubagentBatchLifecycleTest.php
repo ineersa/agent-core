@@ -401,7 +401,9 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         }
     }
 
-    public function testResumeOfFailedChildWithOpenToolCallFailsImmediatelyWithRefusalReason(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testResumeRefusalWaitsForAgentEndOnlyDuringCancellation(bool $cancelling): void
     {
         $container = self::getContainer();
         $repo = $container->get(DeferredSubagentBatchRepository::class);
@@ -468,7 +470,7 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
                 kind: CoreCommandKind::FollowUp,
                 payload: ['message' => ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Continue task']]]],
             ),
-            $replayedChild,
+            $cancelling ? $replayedChild->with(['status' => RunStatus::Cancelling]) : $replayedChild,
         );
         $this->assertCount(1, $refused->events);
         $this->assertSame(RunEventTypeEnum::AgentCommandRejected->value, $refused->events[0]->type);
@@ -477,6 +479,16 @@ final class DeferredSubagentBatchLifecycleTest extends IsolatedKernelTestCase
         $resumeBus = new TestMessageBus();
         $delivery = $this->buildLifecycle($resumeBus);
         $delivery->advance($resumeLifecycle);
+
+        if ($cancelling) {
+            $this->assertSame([], $resumeBus->messages);
+            $this->appendChildEvents($child['childRunId'], [RunEventTypeEnum::AgentEnd->value, ['reason' => 'cancelled']]);
+            $delivery->advance($resumeLifecycle);
+            $this->assertCount(1, $resumeBus->messages);
+            $this->assertSame('cancelled', $resumeBus->messages[0]->structuredContent['status']);
+
+            return;
+        }
 
         $this->assertCount(1, $resumeBus->messages, 'Resume refusal must complete immediately instead of waiting for deadline.');
         $complete = $resumeBus->messages[0];

@@ -26,7 +26,7 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
  *  - A project server with only `{ "enabled": false }` disables an inherited server.
  *  - Non-inherited disable-only entries fail validation.
  *
- * Empty or missing files produce an empty McpConfigDTO (no error).
+ * Missing files contribute no servers. Read errors are reported with PHP's reason.
  */
 final class McpConfigLoader
 {
@@ -165,10 +165,16 @@ final class McpConfigLoader
     {
         $resolved = $this->pathResolver->resolve($pathPattern, $baseDir);
 
+        error_clear_last();
         $content = @file_get_contents($resolved);
+        $reason = error_get_last()['message'] ?? null;
+        // A directory or a partial read can return a string alongside a PHP read error.
+        if (false === $content || null !== $reason) {
+            if (false === $content && str_ends_with($reason ?? '', 'No such file or directory') && !is_link($resolved)) {
+                return [];
+            }
 
-        if (false === $content) {
-            return [];
+            throw new \RuntimeException(\sprintf('Cannot read MCP config file "%s": %s', $resolved, $reason ?? 'read failed'));
         }
 
         $decoded = json_decode($content, true);

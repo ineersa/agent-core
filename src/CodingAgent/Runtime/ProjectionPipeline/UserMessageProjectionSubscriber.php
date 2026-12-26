@@ -65,11 +65,12 @@ final readonly class UserMessageProjectionSubscriber implements EventSubscriberI
         $text = 'Message not sent: '.$reason.('' !== $userText ? "\n\n".$userText : '');
 
         $state = $event->state;
+        $seq = $state->nextSeq();
         $state->addBlock(new TranscriptBlock(
-            id: 'user_message_rejected_'.$state->nextSeq(),
+            id: 'user_message_rejected_'.$seq,
             kind: TranscriptBlockKindEnum::Error,
             runId: $event->runId(),
-            seq: $state->nextSeq(),
+            seq: $seq,
             text: $text,
         ));
     }

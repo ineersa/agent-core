@@ -64,12 +64,14 @@ use Ineersa\CodingAgent\Config\ModelSelectionService;
 use Ineersa\CodingAgent\Mcp\Config\McpConfigLoader;
 use Ineersa\CodingAgent\PromptTemplate\PromptTemplateService;
 use Ineersa\CodingAgent\Runtime\Controller\ControllerSessionOwnerLockStore;
+use Ineersa\CodingAgent\Session\Event\SessionDeletedEvent;
 use Ineersa\CodingAgent\Session\HatfieldSessionStore;
 use Ineersa\CodingAgent\Tool\AskHumanTool;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use Ineersa\CodingAgent\Tool\ToolRegistry;
 use Psr\Log\LoggerInterface;
 use Revolt\EventLoop;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Lock\LockFactory;
 
@@ -124,6 +126,7 @@ final class HatfieldAcpAgent extends Agent
         private readonly McpConfigLoader $mcpConfigLoader,
         private readonly PromptTemplateService $promptTemplates,
         private readonly AppConfig $appConfig,
+        private readonly EventDispatcherInterface $dispatcher,
         /** The factory the controllers lock their session with, not the default one. */
         private readonly LockFactory $sessionOwnerLockFactory,
         private AcpClientCapabilities $clientCapabilities = new AcpClientCapabilities(),
@@ -217,6 +220,9 @@ final class HatfieldAcpAgent extends Agent
         $clientSystemPrompt = $this->clientSystemPromptOf($request->systemPrompt, false)?->text;
 
         $failed = $this->sessions->find($request->sessionId);
+        if ($failed?->isIsolated()) {
+            throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Isolated session "%s" cannot be loaded.', $request->sessionId)));
+        }
         if (null !== $failed && !$failed->isFailed()) {
             return $this->replayOpenSession($failed, $request, $clientMcpServers, $refusals, $clientSystemPrompt, $cancellation);
         }
@@ -227,8 +233,12 @@ final class HatfieldAcpAgent extends Agent
         // A session that failed keeps refusing work until the client loads it again: it is replaced, and what it
         // still held ends here.
         if (null !== $failed) {
+            try {
+                $failed->shutdown();
+            } catch (\Throwable $e) {
+                throw new JsonRpcException(new Error(ErrorCode::InternalError, $e->getMessage()));
+            }
             $this->sessions->remove($failed);
-            $failed->shutdown();
         }
 
         $session = $this->factory->loaded($this->connection(), $request->sessionId, $this->clientCapabilities);
@@ -279,7 +289,7 @@ final class HatfieldAcpAgent extends Agent
         $sessionId = $request->sessionId;
         $this->closeSession(new CloseSessionRequest($sessionId));
         // The store takes "007" for "7", whose owner locks another name: only the id as it was issued is one here.
-        if ($sessionId !== (string) (int) $sessionId) {
+        if ((int) $sessionId <= 0 || $sessionId !== (string) (int) $sessionId) {
             return new DeleteSessionResponse();
         }
         $directory = $this->sessionStore->resolveSessionsBasePath().'/'.$sessionId;
@@ -298,7 +308,12 @@ final class HatfieldAcpAgent extends Agent
                 throw new JsonRpcException(new Error(ErrorCode::InvalidParams, \sprintf('Session "%s" is in use by another process and was not deleted.', $sessionId)));
             }
             try {
-                $leftFiles ? (new Filesystem())->remove($directory) : $this->sessionStore->deleteSession($sessionId, allowMissing: true);
+                if ($leftFiles) {
+                    (new Filesystem())->remove($directory);
+                    $this->dispatcher->dispatch(new SessionDeletedEvent($sessionId, $this->appConfig->cwd));
+                } else {
+                    $this->sessionStore->deleteSession($sessionId, allowMissing: true);
+                }
             } finally {
                 $owner->release();
             }

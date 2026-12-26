@@ -368,7 +368,7 @@ final class RuntimeEventPoller
                 } catch (\Throwable $cleanupFailure) {
                     $this->logger->warning('tui.bootstrap.cancel_failed', ['run_id' => $state->handle->runId,
                         'session_id' => $state->sessionId, 'component' => 'tui', 'event_type' => 'tui.bootstrap.cancel_failed',
-                        'exception_class' => $cleanupFailure::class, 'exception' => DiagnosticMessageSanitizer::sanitize($cleanupFailure->getMessage())]);
+                        'exception_class' => $cleanupFailure::class, 'error' => DiagnosticMessageSanitizer::sanitize($cleanupFailure->getMessage())]);
                 }
                 if (!$e instanceof RuntimeTransportException) {
                     $e = new RuntimeTransportException('Session bootstrap could not complete.', 0, $e);

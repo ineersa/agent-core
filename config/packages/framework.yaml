@@ -11,10 +11,19 @@ framework:
     php_errors:
         # This map replaces Symfony's default: an error type that is not listed is not logged.
         log:
+            !php/const E_ERROR: critical
+            !php/const E_RECOVERABLE_ERROR: critical
+            !php/const E_USER_ERROR: critical
+            !php/const E_PARSE: critical
+            !php/const E_CORE_ERROR: critical
+            !php/const E_COMPILE_ERROR: critical
+            !php/const E_CORE_WARNING: warning
+            !php/const E_COMPILE_WARNING: warning
             !php/const E_WARNING: warning
             !php/const E_USER_WARNING: warning
             !php/const E_NOTICE: notice
             !php/const E_USER_NOTICE: notice
+            !php/const E_DEPRECATED: debug
             !php/const E_USER_DEPRECATED: debug
 
     # CLI-only — disable HTTP/routing stack

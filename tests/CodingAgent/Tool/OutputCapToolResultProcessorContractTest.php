@@ -74,7 +74,7 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
 
     /** @param array<string, mixed> $raw */
     #[DataProvider('mcpEnvelopeCases')]
-    public function testOversizedMcpTextIsSavedOnceUnlessTheEnvelopeAddsData(array $raw, string $text, bool $savedOnce): void
+    public function testOversizedMcpTextIsSavedOnceUnlessTheEnvelopeAddsData(array $raw, string $text, ?bool $savedOnce): void
     {
         $payloads = $this->createStub(ToolPayloadStoreInterface::class);
         $processor = new OutputCapToolResultProcessor($this->outputCap(new OutputCapConfig(storageDir: $this->tmpDir, defaultCap: 100)), AttributeSerializerValidatorTestFactory::denormalizer(), $payloads);
@@ -83,11 +83,18 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         $processed = $processor->process($mapped, new ToolCall('call-1', 'mcp_fixture', [], 0, runId: 'test-run'));
 
         $this->assertNull($processed->structuredContent);
+        if (null === $savedOnce) {
+            $this->assertSame($mapped->content, $processed->content);
+            $this->assertSame($mapped->details, $processed->details);
+            $this->assertSame([], glob($this->tmpDir.'/*'));
+
+            return;
+        }
         $envelope = json_encode($mapped->structuredContent, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR);
         $this->assertStringEqualsFile($processed->details['output_cap']['saved_path'], $savedOnce ? $text : $text."\n".$envelope);
     }
 
-    /** @return iterable<string, array{array<string, mixed>, string, bool}> */
+    /** @return iterable<string, array{array<string, mixed>, string, ?bool}> */
     public static function mcpEnvelopeCases(): iterable
     {
         $long = str_repeat('m', 200);
@@ -102,9 +109,9 @@ final class OutputCapToolResultProcessorContractTest extends TestCase
         yield 'structured value only' => [['content' => [], 'isError' => false, 'structuredContent' => $value], $json, true];
         yield 'different structured value' => [['content' => [$block], 'isError' => false, 'structuredContent' => ['id' => 'abc']], $long, false];
         yield 'annotated block' => [['content' => [$block + ['annotations' => ['audience' => ['user']]]], 'isError' => false], $long, false];
-        // The text fits, but its envelope does not: the result is still capped.
+        // The text fits, but its envelope does not: only the redundant envelope is dropped.
         $short = str_repeat('s', 90);
-        yield 'only the envelope is oversized' => [['content' => [['type' => 'text', 'text' => $short]], 'isError' => false], $short, false];
+        yield 'only the envelope is oversized' => [['content' => [['type' => 'text', 'text' => $short]], 'isError' => false], $short, null];
     }
 
     public function testStructuredOnlyOverflowRetainsArtifactAndDropsCanonicalMap(): void

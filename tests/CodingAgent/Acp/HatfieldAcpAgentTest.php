@@ -365,6 +365,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             mcpConfigLoader: self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: self::getContainer()->get(PromptTemplateService::class),
             appConfig: self::getContainer()->get(AppConfig::class),
+            dispatcher: self::getContainer()->get('event_dispatcher'),
             sessionOwnerLockFactory: self::getContainer()->get('test.hatfield.controller.session_owner.lock_factory'),
         );
         $agent->bind($this->connection($transport), '9.9.9');
@@ -574,6 +575,27 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $this->assertFalse($store->exists($owned));
     }
 
+    public function testDeletionIgnoresDirectoriesWithNonPositiveIds(): void
+    {
+        $agent = $this->agentOverRuntimes([]);
+        $base = self::getContainer()->get(HatfieldSessionStore::class)->resolveSessionsBasePath();
+        foreach (['0', '-1'] as $id) {
+            mkdir($base.'/'.$id, recursive: true);
+            $agent->deleteSession(new DeleteSessionRequest($id));
+            $this->assertDirectoryExists($base.'/'.$id);
+        }
+    }
+
+    public function testAnOpenIsolatedSessionCannotBeLoaded(): void
+    {
+        $agent = $this->agent();
+        $agent->bind($this->connection(), '9.9.9', new AcpProcessOptions(isolation: true));
+        $cwd = (string) getcwd();
+        $session = $agent->newSession(new NewSessionRequest(cwd: $cwd, mcpServers: [], systemPrompt: new SystemPrompt(SystemPromptMode::Override, [new Text('Replace everything.')])), new NullCancellation());
+        $refusal = $this->refused(static fn () => self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: $cwd, sessionId: $session->sessionId)));
+        $this->assertSame(ErrorCode::InvalidParams, $refusal->error->code);
+    }
+
     public function testADeletionThatLeftFilesIsFinishedByTheNextRequest(): void
     {
         if (0 === posix_geteuid()) {
@@ -583,6 +605,9 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $sessionId = $store->createSession('Read notes.txt');
         $directory = $store->resolveSessionsBasePath().'/'.$sessionId;
         $agent = $this->agentOverRuntimes([]);
+        $hook = $this->createMock(AfterSessionDeletedHookInterface::class);
+        $hook->expects($this->once())->method('onAfterSessionDeleted')->with($this->callback(static fn (AfterSessionDeletedHookContextDTO $context): bool => $sessionId === $context->runId && !is_dir($directory)));
+        self::getContainer()->get(ExtensionHookRegistry::class)->addSessionDeletedHook($hook);
         mkdir($directory.'/blocked');
         file_put_contents($directory.'/blocked/file', 'fixture');
         chmod($directory.'/blocked', 0o500);
@@ -863,6 +888,18 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $response = self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: $cwd, sessionId: $sessionId));
         $this->assertInstanceOf(LoadSessionResponse::class, $response);
         $this->assertFalse($registry->find($sessionId)->isFailed());
+    }
+
+    public function testFailedShutdownRefusesLoadAndKeepsTheFailedSession(): void
+    {
+        $sessionId = self::getContainer()->get(HatfieldSessionStore::class)->createSession('Read notes.txt');
+        $registry = null;
+        $agent = $this->agentWhoseTurnFailed($sessionId, $registry, failShutdown: true);
+        $failed = $registry->find($sessionId);
+        $refusal = $this->refused(static fn () => self::load($agent, new LoadSessionRequest(mcpServers: [], cwd: (string) getcwd(), sessionId: $sessionId)));
+        $this->assertSame(ErrorCode::InternalError, $refusal->error->code);
+        $this->assertSame('Shutdown refused.', $refusal->error->message);
+        $this->assertSame($failed, $registry->find($sessionId));
     }
 
     public function testALoadWithASystemPromptReplacesTheFailedSession(): void
@@ -1429,7 +1466,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
      * An agent serving one session whose turn failed, as a client has it after a failed run: the session is still
      * the client's, with its error, and a second runtime is ready for the load that replaces it.
      */
-    private function agentWhoseTurnFailed(string $sessionId, ?AcpSessionRegistry &$registry = null): HatfieldAcpAgent
+    private function agentWhoseTurnFailed(string $sessionId, ?AcpSessionRegistry &$registry = null, bool $failShutdown = false): HatfieldAcpAgent
     {
         // The runtime attaches, then reports that the turn failed: the session keeps that failure, and its error,
         // until the client loads it again.
@@ -1443,6 +1480,9 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
         $failing->method('events')->willReturnCallback(static function () use (&$reads): array {
             return array_shift($reads) ?? [];
         });
+        if ($failShutdown) {
+            $failing->method('shutdown')->willThrowException(new \RuntimeException('Shutdown refused.'));
+        }
         // A third runtime stands by for the load that follows the one replacing the failed session.
         $agent = $this->agentOverRuntimes([$failing, $this->attachingClient($sessionId), $this->attachingClient($sessionId)], registry: $registry);
 
@@ -1504,6 +1544,7 @@ final class HatfieldAcpAgentTest extends PerMethodIsolatedKernelTestCase
             $mcpConfigLoader ?? self::getContainer()->get(McpConfigLoader::class),
             promptTemplates: $promptTemplates ?? self::getContainer()->get(PromptTemplateService::class),
             appConfig: self::getContainer()->get(AppConfig::class),
+            dispatcher: self::getContainer()->get('event_dispatcher'),
             sessionOwnerLockFactory: self::getContainer()->get('test.hatfield.controller.session_owner.lock_factory'),
         );
         $agent->bind($this->connection($transport), '9.9.9');

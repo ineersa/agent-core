@@ -201,6 +201,7 @@ final class AiCatalog
         }
 
         // @: Symfony's debug ErrorHandler would convert the warning into an ErrorException.
+        error_clear_last();
         $content = @file_get_contents($path);
         if (false === $content) {
             throw self::invalid($path, error_get_last()['message'] ?? 'the file cannot be read');

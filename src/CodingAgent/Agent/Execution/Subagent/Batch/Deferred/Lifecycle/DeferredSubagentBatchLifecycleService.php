@@ -153,14 +153,14 @@ final readonly class DeferredSubagentBatchLifecycleService
                 && \in_array($event->type, [RunEventTypeEnum::AgentCommandApplied->value, RunEventTypeEnum::AgentCommandRejected->value], true));
             $events = null === $answer ? [] : \array_slice($events, $answer);
             // A child that is stopped rejects the task it did not start. The resume ends with it, but takes nothing else.
-            // A direct refusal (carrying the rejected message payload) will never be followed by a cancelled AgentEnd,
+            // Outside cancellation a direct refusal will not be followed by a cancelled AgentEnd,
             // so fail the resume immediately with the refusal reason instead of waiting for its deadline.
             if (RunEventTypeEnum::AgentCommandRejected->value === ($events[0] ?? null)?->type) {
                 $rejected = $events[0];
                 $end = array_find($events, static fn (RunEvent $event): bool => RunEventTypeEnum::AgentEnd->value === $event->type && 'cancelled' === ($event->payload['reason'] ?? null));
                 if (null !== $end) {
                     $events = [$end];
-                } elseif (\is_array($rejected->payload['message'] ?? null)) {
+                } elseif (\is_array($rejected->payload['message'] ?? null) && true !== ($rejected->payload['cancelling'] ?? false)) {
                     $reason = \is_string($rejected->payload['reason'] ?? null) && '' !== trim($rejected->payload['reason'])
                         ? trim($rejected->payload['reason'])
                         : 'Resume command was rejected.';

@@ -15,13 +15,16 @@ use Psr\Log\LoggerInterface;
 use function Amp\delay;
 
 /** Wait in the LLM worker, before the adapter takes its tool snapshot, never in the controller. */
-final readonly class McpStartupPlatform implements PlatformInterface
+final class McpStartupPlatform implements PlatformInterface
 {
+    /** @var array<string, true> */
+    private array $timedOut = [];
+
     public function __construct(
-        private PlatformInterface $inner,
-        private McpToolCatalogStoreInterface $catalogs,
-        private RunOperationalStatusReaderInterface $statuses,
-        private LoggerInterface $logger,
+        private readonly PlatformInterface $inner,
+        private readonly McpToolCatalogStoreInterface $catalogs,
+        private readonly RunOperationalStatusReaderInterface $statuses,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -38,6 +41,10 @@ final readonly class McpStartupPlatform implements PlatformInterface
             while (!$token->isCancellationRequested()) {
                 $remaining = $deadline - hrtime(true) / 1e9;
                 if ($remaining <= 0) {
+                    if (isset($this->timedOut[$runId])) {
+                        break;
+                    }
+                    $this->timedOut[$runId] = true;
                     $this->logger->warning('MCP startup timed out; continuing with the tools discovered so far', [
                         'component' => 'mcp', 'event_type' => 'mcp.startup_timeout',
                         'run_id' => $runId, 'session_id' => $runId,

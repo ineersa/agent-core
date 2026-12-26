@@ -1164,6 +1164,17 @@ final class SubagentPathGuaranteesTest extends PerMethodIsolatedKernelTestCase
         }
     }
 
+    public function testReopenedSessionKeepsHealthyCardsWhenOneProjectionIsCorrupt(): void
+    {
+        $children = $this->launchTwo();
+        self::getContainer()->get('doctrine')->getConnection()->executeStatement("UPDATE deferred_subagent_child SET child_lifecycle_projection = '{\"child_status\":\"bogus\"}' WHERE child_run_id = ?", [$children['call-2']]);
+        $this->sealView();
+
+        $cards = $this->cardsAtAttach();
+        $this->assertSame([$children['call-1'], 'inspect call-1', 'running'], self::identity($cards['call-1']));
+        $this->assertArrayNotHasKey('subagent_progress', $cards['call-2']['meta']);
+    }
+
     public function testReopenedSessionShowsAQueuedResumeAndLeavesSettledCardsAsTheyAre(): void
     {
         $child = $this->launch();
