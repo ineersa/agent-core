@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Ineersa\CodingAgent\Mcp\Config;
 
 use Ineersa\CodingAgent\Config\SettingsPathResolver;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Serializer\Exception\ExtraAttributesException;
 use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
@@ -165,16 +167,16 @@ final class McpConfigLoader
     {
         $resolved = $this->pathResolver->resolve($pathPattern, $baseDir);
 
-        error_clear_last();
-        $content = @file_get_contents($resolved);
-        $reason = error_get_last()['message'] ?? null;
-        // A directory or a partial read can return a string alongside a PHP read error.
-        if (false === $content || null !== $reason) {
-            if (false === $content && str_ends_with($reason ?? '', 'No such file or directory') && !is_link($resolved)) {
+        try {
+            $content = (new Filesystem())->readFile($resolved);
+        } catch (IOException $e) {
+            // A failed stat also means the directory might not be searchable.
+            $parent = \dirname($resolved);
+            if (!file_exists($resolved) && !is_link($resolved) && (!file_exists($parent) || is_executable($parent))) {
                 return [];
             }
 
-            throw new \RuntimeException(\sprintf('Cannot read MCP config file "%s": %s', $resolved, $reason ?? 'read failed'));
+            throw new \RuntimeException($e->getMessage(), previous: $e);
         }
 
         $decoded = json_decode($content, true);

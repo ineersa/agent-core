@@ -130,8 +130,13 @@ JSON;
 
     public function testEmptyConfigWhenNoFilesExist(): void
     {
-        $loader = $this->createLoader();
-        $config = $loader->load();
+        // Runtime handlers can consume silenced warnings before error_get_last() sees them.
+        set_error_handler(static fn (): bool => true);
+        try {
+            $config = $this->createLoader()->load();
+        } finally {
+            restore_error_handler();
+        }
 
         $this->assertCount(0, $config->servers);
     }
@@ -566,7 +571,7 @@ JSON;
     {
         mkdir($this->projectDir.'/.hatfield/mcp.json');
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Is a directory');
+        $this->expectExceptionMessage('File is a directory');
         $this->createLoader()->load();
     }
 
