@@ -503,7 +503,7 @@ class ChatScreenTest extends TestCase
         $this->assertStringContainsString('[Output capped: 26964 chars (~6741 tokens) > 20000-char cap]', $replayed);
     }
 
-    public function testShortSessionCompletionShrinkKeepsFooterAtLastOwnedRow(): void
+    public function testShortSessionCompletionShrinkMovesFooterUpAndClearsSpareRowsBelow(): void
     {
         $output = new VirtualTerminal(columns: 100, rows: 30);
         $terminal = $this->createStub(TerminalInterface::class);
@@ -524,33 +524,49 @@ class ChatScreenTest extends TestCase
             $tui->processRender();
             $buffer->write($output->consumeOutput());
         };
+        $findUniqueFooterRow = function () use ($buffer): array {
+            $rows = explode("\n", $buffer->getScreen());
+            $footerRows = array_keys(array_filter($rows, static fn (string $row): bool => str_contains($row, 'SHORT_SESSION_FOOTER')));
+            $this->assertCount(1, $footerRows);
+
+            return [$rows, $footerRows[0]];
+        };
         $render();
         $history = $buffer->getScrollback();
+        [, $initialFooterRow] = $findUniqueFooterRow();
+
         $menu = new CompletionMenu($theme);
         $state = new CompletionState();
         $state->open(array_map(static fn (int $i): CompletionSuggestion => new CompletionSuggestion('CHOICE_'.$i, 'insert', '', 0, 0), range(1, 10)));
         $menu->open($screen, $state, $terminal);
         $render();
-        $rows = explode("\n", $buffer->getScreen());
-        $footerRows = array_keys(array_filter($rows, static fn (string $row): bool => str_contains($row, 'SHORT_SESSION_FOOTER')));
-        $this->assertCount(1, $footerRows);
-        $lastOwnedRow = $footerRows[0];
+        [, $expandedFooterRow] = $findUniqueFooterRow();
+        $this->assertGreaterThan($initialFooterRow, $expandedFooterRow);
         $this->assertStringContainsString('CHOICE_1', $buffer->getScreen());
         $this->assertSame($history, $buffer->getScrollback());
 
         $state->open([new CompletionSuggestion('NARROW_CHOICE', 'insert', '', 0, 0)]);
         $menu->open($screen, $state, $terminal);
         $render();
+        [$filteredRows, $filteredFooterRow] = $findUniqueFooterRow();
+        $this->assertGreaterThan($initialFooterRow, $filteredFooterRow);
+        $this->assertLessThan($expandedFooterRow, $filteredFooterRow);
+        for ($row = $filteredFooterRow + 1; $row <= $expandedFooterRow; ++$row) {
+            $this->assertSame('', trim($filteredRows[$row] ?? ''));
+        }
         $this->assertStringContainsString('NARROW_CHOICE', $buffer->getScreen());
         $this->assertStringNotContainsString('CHOICE_1', $buffer->getScreen());
-        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
         $this->assertSame($history, $buffer->getScrollback());
 
         $menu->close($screen);
         $render();
+        [$closedRows, $closedFooterRow] = $findUniqueFooterRow();
+        $this->assertSame($initialFooterRow, $closedFooterRow);
+        for ($row = $closedFooterRow + 1; $row <= $expandedFooterRow; ++$row) {
+            $this->assertSame('', trim($closedRows[$row] ?? ''));
+        }
         $this->assertStringNotContainsString('NARROW_CHOICE', $buffer->getScreen());
         $this->assertStringContainsString('SHORT_TRANSCRIPT', $buffer->getScreen());
-        $this->assertStringContainsString('SHORT_SESSION_FOOTER', explode("\n", $buffer->getScreen())[$lastOwnedRow] ?? '');
         $this->assertSame($history, $buffer->getScrollback());
     }
 
