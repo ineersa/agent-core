@@ -3,6 +3,13 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.6.3 (2026-12-27)
+
+### Fixed
+
+- In short sessions, filtering or closing the completion menu no longer leaves a gap between the transcript and the editor. The footer moves up as the menu shrinks.
+- Restarting the terminal UI after a resize now preserves output written by other programs while it was stopped.
+
 ## 0.6.2 (2026-12-27)
 
 ### Fixed
