@@ -3,10 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
-## Unreleased
+## 0.6.2 (2026-12-27)
 
 ### Fixed
 
+- The terminal now redraws widgets that changed during rendering or while detached from the layout.
+  Wrapped styled text no longer gains blank lines.
+- Resuming a subagent while it is being cancelled no longer reports a failure instead of cancellation.
+- Short MCP tool results stay inline when only a redundant copy in the structured response exceeds the output limit.
 - Unreadable MCP configuration files now report the read error instead of silently disabling servers.
 - Reopening a session keeps healthy subagent progress cards even if one card cannot be restored.
 
