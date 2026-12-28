@@ -575,15 +575,18 @@ final class InstalledArtifactCache
             $offset += \strlen($close[0]);
         }
         $size = filesize($source);
-        if (false === $size || $offset + 12 > \strlen($head)) {
-            return false;
+        if (false === $size) {
+            throw new \RuntimeException('Unable to stat install source for PHAR inspection: '.$source);
+        }
+        if ($offset + 12 > \strlen($head)) {
+            throw new \RuntimeException('Install source has a truncated PHAR manifest: '.$source);
         }
         $manifest = unpack('Vlength/Vfiles', substr($head, $offset, 8));
-        if (false === $manifest) {
-            return false;
+        if (false === $manifest || $manifest['length'] < 22 || $manifest['files'] < 1 || $offset + $manifest['length'] > $size) {
+            throw new \RuntimeException('Install source has an invalid PHAR manifest: '.$source);
         }
 
-        return $manifest['length'] >= 22 && $manifest['files'] > 0 && $offset + $manifest['length'] <= $size;
+        return true;
     }
 
     private function stage(string $versions): string

@@ -1140,6 +1140,17 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
         throw new RuntimeException('Packaged topology smoke: unable to resolve copied artifact path.');
     }
 
+    $commandPath = $launchPath;
+    if ($isPhar) {
+        // Installed PHARs launch the stable symlink; Phar::running(false) must
+        // still resolve the physical .phar path so Amp does not stage a copy.
+        $installLink = $installDir.'/hatfield';
+        if (!symlink($launchPath, $installLink)) {
+            throw new RuntimeException('Packaged topology smoke: unable to create stable install symlink: '.$installLink);
+        }
+        $commandPath = $installLink;
+    }
+
     $sessionId = '1';
     $queuePaths = SessionSqliteQueuePaths::forSession(
         $tmp.'/.hatfield/sessions',
@@ -1185,7 +1196,7 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
         $fullEnv[$k] = $v;
     }
 
-    $cmd = [...($isPhar ? [\PHP_BINARY] : []), $launchPath, 'agent', '--controller', '--cwd='.$tmp];
+    $cmd = [...($isPhar ? [\PHP_BINARY] : []), $commandPath, 'agent', '--controller', '--cwd='.$tmp];
     $proc = proc_open($cmd, $descriptors, $pipes, $tmp, $fullEnv);
     if (!is_resource($proc)) {
         \CastorTasks\remove_path_checked($tmp);
