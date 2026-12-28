@@ -45,9 +45,17 @@ final readonly class ExtensionExecBridge implements ExecInterface
     {
         $options ??= new ExecOptionsDTO();
 
+        $currentEnv = getenv();
+        $inheritedEnv = array_merge(\is_array($currentEnv) ? $currentEnv : [], $_ENV);
+
         // Symfony Process merges env over the inherited one; false removes the
-        // session's internal variables from it while an explicit value wins.
-        $process = new Process([$command, ...$args], $options->cwd, [...array_fill_keys(RuntimeProcessConfig::SESSION_INTERNAL_ENV, false), ...$options->env]);
+        // session's internal variables or the worker's PHP scope marker from
+        // it while an explicit value wins.
+        $process = new Process([$command, ...$args], $options->cwd, [
+            ...array_fill_keys(RuntimeProcessConfig::SESSION_INTERNAL_ENV, false),
+            ...RuntimeProcessConfig::userPhpEnvironmentOverrides($inheritedEnv),
+            ...$options->env,
+        ]);
         // Manage timeout ourselves with a monotonic deadline so cancellation can
         // interleave; Process::run() cannot poll a cooperative token mid-wait.
         $process->setTimeout(null);
