@@ -60,7 +60,7 @@ $container->get('event_dispatcher')->addListener(ControllerSessionStartingEvent:
         $emitter = $container->get(RuntimeEventEmitter::class);
         (new ReflectionProperty($emitter, 'stdout'))->setValue($emitter, $writer);
         $signal = match ($terminalMode) {
-            'sigterm-terminal' => \SIGTERM, 'sigint-terminal' => \SIGINT, default => null,
+            'sigterm-terminal' => \SIGTERM, 'sigint-terminal' => \SIGINT, 'sighup-terminal' => \SIGHUP, default => null,
         };
         $signalObserved = false;
         $readWatcher = null;

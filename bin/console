@@ -24,6 +24,7 @@ use Monolog\LogRecord;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\ErrorHandler\ErrorHandler;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
@@ -205,6 +206,19 @@ $createApplication = static function (Kernel $kernel) use ($isPhar): Application
     // exit code instead of exiting the process (autoExit default). The loop
     // below mirrors the old semantics with an explicit final exit().
     $application->setAutoExit(false);
+    if (SignalRegistry::isSupported()) {
+        // Include hangup so SIGHUP before the event loop owns signals still exits
+        // through PHP shutdown and ConsoleErrorSubscriber's buffer cleanup.
+        $application->setSignalsToDispatchEvent(
+            \SIGINT,
+            \SIGQUIT,
+            \SIGTERM,
+            \SIGUSR1,
+            \SIGUSR2,
+            \SIGALRM,
+            \SIGHUP,
+        );
+    }
     // Castor-style default task: plain `hatfield` / `bin/console` runs agent.
     // One-arg form only — single-command mode would break exact named dispatch
     // used by controller relaunch (`agent --controller`) and ConsumerSupervisor

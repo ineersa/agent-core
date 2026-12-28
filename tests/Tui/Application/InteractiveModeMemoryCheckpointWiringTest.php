@@ -475,6 +475,53 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         }
     }
 
+    #[TestWith(['SIGTERM', 'SIGTERM'])]
+    #[TestWith(['SIGINT', 'SIGINT'])]
+    #[TestWith(['SIGHUP', 'SIGHUP'])]
+    public function testShutdownSignalLogsItsLabelAndHandsBackTheStartedTemporarySession(string $signalName, string $expectedLabel): void
+    {
+        if (!\function_exists('posix_kill') || !\function_exists('pcntl_async_signals')) {
+            $this->markTestSkipped('Requires pcntl and posix.');
+        }
+        $signal = match ($signalName) {
+            'SIGTERM' => \SIGTERM,
+            'SIGINT' => \SIGINT,
+            'SIGHUP' => \SIGHUP,
+            default => throw new \InvalidArgumentException('Unsupported shutdown signal '.$signalName),
+        };
+        $calls = 0;
+        $snapshot = $this->throwingSnapshot($calls);
+        $errorLog = $this->redirectErrorLog();
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{level: mixed, message: \Stringable|string, context: array<string, mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = ['level' => $level, 'message' => $message, 'context' => $context];
+            }
+        };
+        $sessions = [];
+        $mode = $this->createInteractiveMode($snapshot, [self::signalExitRecorder($sessions, $signal)], logger: $logger);
+        $client = $this->createMock(AgentSessionClient::class);
+        $client->method('start')->willReturn(new RunHandle('started-run'));
+        $client->method('events')->willReturn([]);
+        $client->expects($this->once())->method('shutdown');
+
+        try {
+            $result = $mode->run(client: $client, request: new StartRunRequest(prompt: 'hello'), temporary: true);
+        } finally {
+            $this->restoreErrorLog($errorLog);
+        }
+
+        $this->assertSame(0, $result->exitCode);
+        $this->assertSame($sessions[0]['id'], $result->endedTemporarySessionId);
+        $this->assertNotNull($sessions[0]['store']->findSession($sessions[0]['id']));
+        $signalRecords = array_values(array_filter($logger->records, static fn (array $record): bool => 'signal_exit' === ($record['context']['event_type'] ?? null)));
+        $this->assertCount(1, $signalRecords);
+        $this->assertSame($expectedLabel, $signalRecords[0]['context']['signal']);
+    }
+
     /**
      * Records every composed session, switches away after the first and quits on the second.
      *
@@ -545,18 +592,18 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
      *
      * @param list<array{id: string, store: HatfieldSessionStore}> $sessions
      */
-    private static function signalExitRecorder(array &$sessions): TuiListenerRegistrar
+    private static function signalExitRecorder(array &$sessions, int $signal = \SIGINT): TuiListenerRegistrar
     {
-        return new class($sessions) implements TuiListenerRegistrar {
-            public function __construct(private array &$sessions)
+        return new class($sessions, $signal) implements TuiListenerRegistrar {
+            public function __construct(private array &$sessions, private int $signal)
             {
             }
 
             public function register(TuiRuntimeContext $context): void
             {
                 $this->sessions[] = ['id' => $context->state->sessionId, 'store' => $context->sessionStore];
-                $context->ticks->add(static function (): ?bool {
-                    posix_kill(getmypid(), \SIGINT);
+                $context->ticks->add(function (): ?bool {
+                    posix_kill(getmypid(), $this->signal);
 
                     return null;
                 });
@@ -572,6 +619,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
         array $extraRegistrars,
         TuiTranscriptConfig $transcript = new TuiTranscriptConfig(),
         ?TuiSessionContextDecorator $contextApi = null,
+        ?AbstractLogger $logger = null,
     ): InteractiveMode {
         $cwd = TestDirectoryIsolation::createProjectTempDir('interactive-mem-');
         $this->tempDirs[] = $cwd;
@@ -636,7 +684,7 @@ final class InteractiveModeMemoryCheckpointWiringTest extends IsolatedKernelTest
             ],
             promptEditor: new PromptEditor(),
             blockFactory: new TranscriptBlockFactory(),
-            logger: new NullLogger(),
+            logger: $logger ?? new NullLogger(),
             appConfig: $appConfig,
             commandCatalog: new SlashCommandCatalog(),
             catalogRegistrars: [],

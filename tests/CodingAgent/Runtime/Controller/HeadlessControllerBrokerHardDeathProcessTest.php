@@ -133,6 +133,7 @@ final class HeadlessControllerBrokerHardDeathProcessTest extends ControllerRepla
         yield 'reader closes during terminal drain' => ['closed-terminal'];
         yield 'SIGTERM during blocked terminal drain' => ['sigterm-terminal'];
         yield 'SIGINT during blocked terminal drain' => ['sigint-terminal'];
+        yield 'SIGHUP during blocked terminal drain' => ['sighup-terminal'];
     }
 
     #[DataProvider('startupOutputModes')]

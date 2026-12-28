@@ -7,6 +7,7 @@ namespace Ineersa\CodingAgent\Tests\Runtime\Controller;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\ControllerReplayE2eTestCase;
 use Ineersa\CodingAgent\Tests\Runtime\Controller\E2E\Support\ControllerReplayBackgroundProcessSeeder;
 use Ineersa\CodingAgent\Tests\Support\TestDirectoryIsolation;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -33,7 +34,16 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
         TestCase::tearDown();
     }
 
-    public function testControllerRetainsAcceptedEvidenceAtStartupAndShutdown(): void
+    /** @return iterable<string, array{string}> */
+    public static function shutdownSignals(): iterable
+    {
+        yield 'SIGTERM' => ['SIGTERM'];
+        yield 'SIGINT' => ['SIGINT'];
+        yield 'SIGHUP' => ['SIGHUP'];
+    }
+
+    #[DataProvider('shutdownSignals')]
+    public function testControllerRetainsAcceptedEvidenceAtStartupAndShutdown(string $signalName): void
     {
         $startup = $this->seedAcceptedFinished('startup');
 
@@ -41,8 +51,14 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
         $this->waitForEvent('runtime.ready', $this->controllerReadyTimeout());
         $this->assertSeedRetained($startup);
 
+        // The event loop owns the controller signals once it handles a command.
+        $this->writeCommand(['v' => 1, 'id' => 'event-loop-probe', 'type' => 'unsupported_probe', 'runId' => 'probe']);
+        $probe = $this->collectEventsUntil(null, 5.0, static fn (array $event): bool => 'command.rejected' === ($event['type'] ?? '')
+            && 'event-loop-probe' === ($event['payload']['commandId'] ?? null));
+        $this->assertContains('command.rejected', array_column($probe, 'type'), $this->collectDiagnostics($probe));
+
         $shutdown = $this->seedAcceptedFinished('shutdown');
-        $this->signalOwnedControllerAndWaitForExit();
+        $this->signalOwnedControllerAndWaitForExit($signalName);
         $this->assertSeedRetained($shutdown);
     }
 
@@ -81,11 +97,17 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
         $this->assertFileExists($seed['pid']);
     }
 
-    private function signalOwnedControllerAndWaitForExit(): void
+    private function signalOwnedControllerAndWaitForExit(string $signalName): void
     {
+        $signal = match ($signalName) {
+            'SIGTERM' => \SIGTERM,
+            'SIGINT' => \SIGINT,
+            'SIGHUP' => \SIGHUP,
+            default => throw new \InvalidArgumentException('Unsupported shutdown signal '.$signalName),
+        };
         $rootPid = $this->controllerRootPid();
         $this->assertGreaterThan(1, $rootPid, 'Owned controller PID is unavailable.');
-        $this->assertTrue(posix_kill($rootPid, \SIGTERM), 'Unable to signal the owned controller root.');
+        $this->assertTrue(posix_kill($rootPid, $signal), 'Unable to signal the owned controller root.');
 
         // Reading is part of waiting. The controller can still write while shutting down
         // (PHP flushes its output buffers then), and a write left unread blocks once the
@@ -96,7 +118,17 @@ final class HeadlessControllerBackgroundProcessLifecycleProcessTest extends Cont
 
         $this->assertFalse(
             $this->isRunning(),
-            'Controller did not exit after SIGTERM. '.$this->collectDiagnostics($events),
+            'Controller did not exit after '.$signalName.'. '.$this->collectDiagnostics($events),
+        );
+        $status = proc_get_status($this->process);
+        $this->assertFalse(
+            $status['signaled'],
+            'Controller must run its shutdown handler for '.$signalName.', not die by signal.',
+        );
+        $this->assertSame(
+            0,
+            $status['exitcode'],
+            'Controller must exit normally through PHP shutdown after '.$signalName.'.',
         );
     }
 

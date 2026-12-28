@@ -109,6 +109,7 @@ final readonly class InteractiveMode
             };
             pcntl_signal(\SIGTERM, $requestShutdown);
             pcntl_signal(\SIGINT, $requestShutdown);
+            pcntl_signal(\SIGHUP, $requestShutdown);
         }
 
         $readShutdownSignal = static function () use (&$shutdownSignal): ?int {
@@ -387,7 +388,12 @@ final readonly class InteractiveMode
             $this->logger->info('TUI received shutdown signal', [
                 'component' => 'InteractiveMode',
                 'event_type' => 'signal_exit',
-                'signal' => \SIGTERM === $signal ? 'SIGTERM' : 'SIGINT',
+                'signal' => match ($signal) {
+                    \SIGHUP => 'SIGHUP',
+                    \SIGTERM => 'SIGTERM',
+                    \SIGINT => 'SIGINT',
+                    default => (string) $signal,
+                },
             ]);
             $client->shutdown();
         }

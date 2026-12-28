@@ -285,11 +285,14 @@ final class HeadlessController
             $this->consumerSupervisor->supervise();
         });
 
-        // Graceful shutdown on termination signals.
+        // Graceful shutdown on termination and terminal hangup signals.
         EventLoop::onSignal(\SIGTERM, function (): void {
             $this->shutdown();
         });
         EventLoop::onSignal(\SIGINT, function (): void {
+            $this->shutdown();
+        });
+        EventLoop::onSignal(\SIGHUP, function (): void {
             $this->shutdown();
         });
 
