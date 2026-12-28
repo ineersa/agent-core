@@ -256,8 +256,8 @@ Restarting a worker is not repair of a stranded effect. Broker death is terminal
 for the session; there is no transparent queue reconnect. Delivery remains
 at-least-once. See [state and recovery](state-and-recovery.md).
 
-Stdin EOF (parent disconnected), `SIGTERM`, `SIGINT`, a failed stdout write and
-broker exit all enter the same idempotent `shutdown()`:
+Stdin EOF (parent disconnected), `SIGTERM`, `SIGINT`, `SIGHUP`, a failed stdout
+write and broker exit all enter the same idempotent `shutdown()`:
 
 ```mermaid
 sequenceDiagram
