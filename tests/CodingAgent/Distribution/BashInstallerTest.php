@@ -57,17 +57,17 @@ final class BashInstallerTest extends TestCase
             $this->assertNoInstallTemps($installDir);
             $this->assertStringNotContainsString('Usage:', $process->getOutput().$process->getErrorOutput());
             $this->assertStringNotContainsString('install:publish [options]', $process->getOutput().$process->getErrorOutput());
-            $this->assertSame('.hatfield-versions/'.$hash, readlink($installDir.'/hatfield'));
-            $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash);
+            $this->assertSame('.hatfield-versions/'.$hash.'.phar', readlink($installDir.'/hatfield'));
+            $this->assertFileExists($installDir.'/.hatfield-versions/'.$hash.'.phar');
             $payload .= "// second build\n";
             $this->writeFixture($fixture.'/'.$asset, $payload);
             $secondHash = hash_file('sha256', $fixture.'/'.$asset);
             $this->writeFixture($fixture.'/SHA256SUMS', $secondHash.'  '.$asset."\n");
             $process->mustRun();
             clearstatcache(true);
-            $this->assertSame('.hatfield-versions/'.$secondHash, readlink($installDir.'/hatfield'));
+            $this->assertSame('.hatfield-versions/'.$secondHash.'.phar', readlink($installDir.'/hatfield'));
             $record = json_decode((string) file_get_contents($installDir.'/.hatfield-versions/publication.json'), true);
-            $this->assertSame($hash, $record['from']);
+            $this->assertSame($hash.'.phar', $record['from']);
             $process->mustRun();
             $this->assertSame($record, json_decode((string) file_get_contents($installDir.'/.hatfield-versions/publication.json'), true), 'Same-version reinstall must preserve previous');
         } finally {

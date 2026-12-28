@@ -75,8 +75,9 @@ the current checkout, then install it as `~/.local/bin/hatfield`. Use
 `castor package:local --install-dir=/path/to/bin` to install elsewhere. The task
 uses the same supported hosts, [static build toolchain](static-packaging.md),
 and smoke checks as `distribution:build-static`. After those checks pass, it
-publishes an immutable artifact in `.hatfield-versions/` next to the command and
-atomically switches the `hatfield` symlink. Existing versioned sessions keep
+publishes an immutable artifact in `.hatfield-versions/` next to the command
+(`.hatfield-versions/<sha256>.phar` for PHP archives, `.hatfield-versions/<sha256>`
+for native binaries) and atomically switches the `hatfield` symlink. Existing versioned sessions keep
 their original code; new sessions use the new version. The task does not stop
 or restart sessions. See the first-install migration requirement below.
 
@@ -181,10 +182,13 @@ Run the installer again to upgrade or reinstall. It performs these steps:
 - Resolves GitHub release assets for the requested version (`latest` or explicit tag).
 - Downloads the asset plus `SHA256SUMS`, verifies the checksum, then **smokes** the
   candidate (`--version`) in an isolated temp HOME/cache/log tree.
-- Publishes `.hatfield-versions/<sha256>` inside `--install-dir` (default
+- Publishes PHP archives as `.hatfield-versions/<sha256>.phar` and native
+  executables as `.hatfield-versions/<sha256>` inside `--install-dir` (default
   `~/.local/bin`) through the candidate's `install:publish` command, then atomically
-  switches `hatfield` to that immutable file. Bash and local Castor use this same
-  publisher, coordinated with collection by a Symfony publication lock.
+  switches `hatfield` to that immutable file. The physical `.phar` suffix avoids
+  Amp's temporary executable copies while preserving archive bytes and GZ
+  compression. Bash and local Castor use this same publisher, coordinated with
+  collection by a Symfony publication lock.
 - Failures must not replace a previous good install.
 - Re-running for the same or newer version is the supported upgrade/reinstall path
   (download → verify → smoke → atomic install).
@@ -200,8 +204,11 @@ version number.
 
 ### Coexistence and cleanup
 
-The stable `hatfield` command is a symlink to an immutable versioned archive, so a
-running session keeps the version it started with. The lock, publication-record and
+The stable `hatfield` command is a symlink to an immutable versioned file
+(`.hatfield-versions/<sha256>.phar` for PHP archives and
+`.hatfield-versions/<sha256>` for native binaries), so a running session keeps
+the version it started with. Existing extensionless versions remain runnable and
+are retained while current, previous or locked. The lock, publication-record and
 cleanup rules are described in [build and observability](../architecture/build-and-observability.md).
 
 To repeat cleanup manually (for example after an installer warning):
