@@ -62,6 +62,8 @@ final class SystemPromptBuilderTest extends TestCase
         // The built-in config/SYSTEM.md is used when no override exists.
         // Verify key structural elements are present.
         $this->assertStringContainsString('You are a coding assistant in Hatfield.', $result);
+        $this->assertStringContainsString('Standing merge approval covers reviewed PRs within the approved scope, including later tasks in that scope.', $result);
+        $this->assertStringContainsString('Releasing, force-pushing and deleting always need separate authorization.', $result);
         // Tools are declared by their schemas, not listed again.
         $this->assertStringNotContainsString('<available_tools>', $result);
         $this->assertStringContainsString('<context_channels>', $result);

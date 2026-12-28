@@ -3,6 +3,12 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.6.4 (2026-12-28)
+
+### Fixed
+
+- Hatfield and Hatfield 360 workers now honor standing merge approval for reviewed PRs within the scope you specified, including tasks created later. Releases, force-pushes and deletions still need separate authorization.
+
 ## 0.6.3 (2026-12-27)
 
 ### Fixed
