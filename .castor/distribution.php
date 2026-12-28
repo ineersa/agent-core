@@ -1292,6 +1292,13 @@ function distribution_smoke_packaged_process_topology(string $artifactPath, bool
 
         $ownedSnapshot = $descendants;
 
+        if ($isPhar) {
+            $stagedPharCopies = glob($tmp.'/scratch/phar-*.phar');
+            if (is_array($stagedPharCopies) && [] !== $stagedPharCopies) {
+                throw new RuntimeException('Packaged topology smoke: Amp staged PHAR copies at broker readiness: '.implode(', ', $stagedPharCopies));
+            }
+        }
+
         // Prove the same broker can enqueue/reserve/ack through the Amp worker.
         $client = Client::connect($queuePaths->endpointPath, 5.0);
         try {

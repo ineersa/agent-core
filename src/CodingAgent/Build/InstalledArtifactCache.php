@@ -22,7 +22,8 @@ use Symfony\Component\Validator\Validation;
 final class InstalledArtifactCache
 {
     private const string IDENTITY = '/^[a-f0-9]{64}-[a-f0-9]{64}$/D';
-    private const string VERSION = '/^[a-f0-9]{64}$/D';
+    private const string VERSION = '/^[a-f0-9]{64}(?:\.phar)?$/D';
+    private const string VERSION_LINK = '#^\.hatfield-versions/[a-f0-9]{64}(?:\.phar)?$#D';
     private const string PART = '/^part-[a-f0-9]{40}\.tmp$/D';
 
     /** @var list<array{action: string, path: string, identity: string, reason: string}> */
@@ -158,7 +159,8 @@ final class InstalledArtifactCache
             if (false === $hash) {
                 throw new \RuntimeException('Unable to hash install source: '.$source);
             }
-            $version = $versions.'/'.$hash;
+            $name = $hash.($this->isPharArchive($source) ? '.phar' : '');
+            $version = $versions.'/'.$name;
             if (file_exists($version) || is_link($version)) {
                 if (!$this->directEntry($versions, $version, false) || hash_file('sha256', $version) !== $hash || !is_executable($version)) {
                     throw new \RuntimeException('Existing immutable artifact is not the expected executable regular file: '.$version);
@@ -184,20 +186,20 @@ final class InstalledArtifactCache
             // Mode bits are not enough on a noexec mount. Execute at the final
             // filesystem location before changing either publication pointer.
             (new Process([$version, '--version']))->mustRun();
-            if ($current !== $hash || $repairRecord) {
+            if ($current !== $name || $repairRecord) {
                 // Recovery is tied to the actual stable link, not write order:
                 // before switch preserve previous; after switch preserve from.
-                $record = ['from' => $current, 'previous' => $previous, 'to' => $hash];
+                $record = ['from' => $current, 'previous' => $previous, 'to' => $name];
                 $this->writePublication($versions, $record);
                 $next = $versions.'/next';
                 if (file_exists($next) || is_link($next)) {
-                    if (!is_link($next) || !preg_match('#^\.hatfield-versions/[a-f0-9]{64}$#D', (string) readlink($next)) || realpath(\dirname($next)) !== $versions) {
+                    if (!is_link($next) || !preg_match(self::VERSION_LINK, (string) readlink($next)) || realpath(\dirname($next)) !== $versions) {
                         throw new \RuntimeException('Refusing unknown publication pointer: '.$next);
                     }
                     $this->filesystem->remove($next);
                     $this->event('remove', $next, 'replace_owned_publication_pointer');
                 }
-                $this->filesystem->symlink('.hatfield-versions/'.$hash, $next);
+                $this->filesystem->symlink('.hatfield-versions/'.$name, $next);
                 // A relative target is interpreted at its FINAL location.
                 $this->filesystem->rename($next, $destination, true);
             }
@@ -324,7 +326,7 @@ final class InstalledArtifactCache
                     $this->event('skip', $path, 'current_or_previous_version');
                     continue;
                 }
-                if (hash_file('sha256', $path) !== $name) {
+                if (hash_file('sha256', $path) !== $this->versionHash($name)) {
                     $this->event('skip', $path, 'content_hash_mismatch');
                     continue;
                 }
@@ -357,8 +359,9 @@ final class InstalledArtifactCache
             throw new \RuntimeException('Unable to resolve installed artifact: '.$artifact);
         }
 
-        // Published immutable basenames already carry the content hash. Avoid
-        // rereading a fused executable on every tiny pre-kernel helper launch.
+        // Published immutable basenames already carry the content hash (with
+        // an optional .phar suffix). Avoid rereading a fused executable on every
+        // tiny pre-kernel helper launch.
         return basename($path).'-'.hash('sha256', $path);
     }
 
@@ -522,6 +525,65 @@ final class InstalledArtifactCache
         $this->filesystem->mkdir($directory);
 
         return $directory;
+    }
+
+    private function versionHash(string $name): string
+    {
+        // VERSION guarantees the leading 64 characters are the content hash.
+        return substr($name, 0, 64);
+    }
+
+    /** PHP archives need a physical .phar suffix because Amp inspects Phar::running(false). */
+    private function isPharArchive(string $source): bool
+    {
+        if (str_ends_with(strtolower($source), '.phar')) {
+            return true;
+        }
+
+        error_clear_last();
+        $handle = @fopen($source, 'rb');
+        if (false === $handle) {
+            throw new \RuntimeException('Unable to open install source for PHAR inspection: '.$source.': '.(error_get_last()['message'] ?? 'fopen() failed'));
+        }
+        try {
+            error_clear_last();
+            $head = @fread($handle, 1048576);
+            if (false === $head) {
+                throw new \RuntimeException('Unable to read install source header: '.$source.': '.(error_get_last()['message'] ?? 'fread() failed'));
+            }
+        } finally {
+            fclose($handle);
+        }
+
+        // Fused PHP-micro binaries embed a PHAR but execute as native host
+        // binaries, so only PHP archive files take the .phar suffix.
+        foreach (["\x7fELF", 'MZ', "\xcf\xfa\xed\xfe", "\xce\xfa\xed\xfe", "\xfe\xed\xfa\xcf", "\xfe\xed\xfa\xce", "\xca\xfe\xba\xbe", "\xbe\xba\xfe\xca"] as $magic) {
+            if (str_starts_with($head, $magic)) {
+                return false;
+            }
+        }
+        if (1 !== preg_match('/__HALT_COMPILER\s*\(\s*\)\s*;/i', $head, $match)) {
+            return false;
+        }
+        $marker = strpos($head, $match[0]);
+        if (false === $marker) {
+            return false;
+        }
+        $offset = $marker + \strlen($match[0]);
+        $tail = substr($head, $offset);
+        if (1 === preg_match('/^[ \t]*\?>\r?\n?/', $tail, $close)) {
+            $offset += \strlen($close[0]);
+        }
+        $size = filesize($source);
+        if (false === $size || $offset + 12 > \strlen($head)) {
+            return false;
+        }
+        $manifest = unpack('Vlength/Vfiles', substr($head, $offset, 8));
+        if (false === $manifest) {
+            return false;
+        }
+
+        return $manifest['length'] >= 22 && $manifest['files'] > 0 && $offset + $manifest['length'] <= $size;
     }
 
     private function stage(string $versions): string

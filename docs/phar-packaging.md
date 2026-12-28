@@ -61,6 +61,7 @@ Freshness (`phar:ensure`) fingerprints the complete packaged input set including
 
 Writable state lives under the runtime CWD (`.hatfield/`) and the user's `~/.hatfield/`, never inside the archive.
 `AppResourceLocator` resolves bundled defaults/themes/docs from the app root (`phar://…` when running the archive).
+Installed PHAR versions use the physical `.hatfield-versions/<sha256>.phar` name so Amp worker launches do not copy the archive; published bytes keep their GZ compression.
 
 ## Tests
 

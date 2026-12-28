@@ -866,4 +866,69 @@ CHILD;
             putenv(false === $home ? 'HOME' : 'HOME='.$home);
         }
     }
+
+    public function testPharArchivesUsePharSuffixAndKeepLegacyVersionsSafe(): void
+    {
+        $f = $this->fixture;
+        $service = new InstalledArtifactCache();
+        $legacySource = $f->executable('legacy-source', 'legacy');
+        $legacy = $service->publish($legacySource, $f->path('install'));
+        $this->assertSame(hash_file('sha256', $legacySource), basename($legacy));
+        $this->assertSame('.hatfield-versions/'.basename($legacy), readlink($f->path('install/hatfield')));
+
+        // Existing extensionless versions stay runnable while new PHP archives
+        // get the physical .phar suffix Amp inspects at broker readiness.
+        $samePharSource = $f->write('same.phar', (string) file_get_contents($legacySource), true);
+        $phar = $service->publish($samePharSource, $f->path('install'));
+        $this->assertSame(basename($legacy).'.phar', basename($phar));
+        $this->assertSame('.hatfield-versions/'.basename($phar), readlink($f->path('install/hatfield')));
+        $this->assertSame([
+            'from' => basename($legacy),
+            'previous' => null,
+            'to' => basename($phar),
+        ], json_decode((string) file_get_contents($f->path('install/.hatfield-versions/publication.json')), true, flags: \JSON_THROW_ON_ERROR));
+        $this->assertFileExists($legacy);
+
+        $second = $service->publish($f->executable('second.phar', 'second'), $f->path('install'));
+        $third = $service->publish($f->executable('third.phar', 'third'), $f->path('install'));
+        $next = $f->path('install/.hatfield-versions/next');
+        symlink('.hatfield-versions/'.basename($third), $next);
+        $fourth = $service->publish($f->executable('fourth.phar', 'fourth'), $f->path('install'));
+        $this->assertFalse(is_link($next), 'Stale .phar next pointer must be recognized and replaced.');
+        $this->assertSame([
+            'from' => basename($third),
+            'previous' => basename($second),
+            'to' => basename($fourth),
+        ], json_decode((string) file_get_contents($f->path('install/.hatfield-versions/publication.json')), true, flags: \JSON_THROW_ON_ERROR));
+        foreach ([$phar, $second, $third, $fourth] as $version) {
+            $this->assertStringEndsWith('.phar', $version);
+            $this->assertSame(substr(basename($version), 0, 64), hash_file('sha256', $version));
+        }
+
+        $legacyLock = $service->acquireArtifact($legacy);
+        $pharLock = $service->acquireArtifact($phar);
+        $this->assertNotNull($legacyLock);
+        $this->assertNotNull($pharLock);
+        $f->collect($service, install: 'install');
+        $this->assertFileDoesNotExist($second);
+        $this->assertFileExists($legacy);
+        $this->assertFileExists($phar);
+        $this->assertFileExists($third);
+        $this->assertFileExists($fourth);
+
+        $legacyLock->release();
+        $f->collect($service, install: 'install');
+        $this->assertFileDoesNotExist($legacy);
+        $this->assertFileExists($phar);
+        $pharLock->release();
+        $f->collect($service, install: 'install');
+        $this->assertFileDoesNotExist($phar);
+        $this->assertFileExists($third);
+        $this->assertFileExists($fourth);
+
+        $mismatch = $f->write('install/.hatfield-versions/'.str_repeat('f', 64).'.phar', 'content-hash-mismatch', true);
+        $events = $f->collect($service, install: 'install');
+        $this->assertFileExists($mismatch);
+        $this->assertContains('content_hash_mismatch', array_column($events, 'reason'));
+    }
 }

@@ -148,6 +148,7 @@ fgets(STDIN);
 require 'phar://probe/lazy.php';
 echo LateLoaded::VERSION, "\n";
 CODE;
+$p->compressFiles(Phar::GZ);
 $p->setStub("#!/usr/bin/env php\n".'<?php Phar::mapPhar("probe"); require "phar://probe/main.php"; __HALT_COMPILER();');
 PHP;
             $fixture->write('build.php', $builder);
@@ -158,6 +159,14 @@ PHP;
             $path = $fixture->path('bin/hatfield');
             $publisher->publish($fixture->path('old'), $fixture->path('bin'));
             $physicalOld = realpath($path);
+            $this->assertIsString($physicalOld);
+            if ('' === $prefix) {
+                $this->assertStringEndsWith('.phar', $physicalOld);
+                $published = new \Phar($physicalOld);
+                $this->assertTrue($published['lazy.php']->isCompressed(), 'Published PHAR must preserve GZ compression.');
+            } else {
+                $this->assertStringEndsNotWith('.phar', $physicalOld, 'Native executables keep extensionless version names.');
+            }
             $command = '' === $prefix ? [\PHP_BINARY, $path] : [$path];
             // Pipe barrier, not a timing window: replacement occurs only after the
             // old PHAR manifest is loaded, and the lazy class only after replacement.
@@ -168,6 +177,12 @@ PHP;
             $publisher->publish($fixture->path('new'), $fixture->path('bin'));
             $physicalNew = realpath($path);
             $this->assertNotSame($physicalOld, $physicalNew);
+            $this->assertIsString($physicalNew);
+            if ('' === $prefix) {
+                $this->assertStringEndsWith('.phar', $physicalNew);
+            } else {
+                $this->assertStringEndsNotWith('.phar', $physicalNew);
+            }
             $fresh = new Process($command, $root, $env);
             $fresh->setInput("go\n");
             $fresh->mustRun();

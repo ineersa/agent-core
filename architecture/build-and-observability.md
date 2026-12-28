@@ -107,11 +107,19 @@ exporter. See [Logging](logging.md) for levels, fields and the sampler.
 
 ## Installed-version coexistence and cleanup
 
-The stable command is a relative symlink, `hatfield -> .hatfield-versions/<sha256>`.
-`.hatfield-versions/publication.json` records `{from, previous, to}`. The actual
+The stable command is a relative symlink to an immutable version file: PHP
+archives use `.hatfield-versions/<sha256>.phar` and native executables keep
+`.hatfield-versions/<sha256>`. The physical `.phar` suffix is required because
+Amp copies an executable into the system temporary directory when
+`Phar::running(false)` does not end with `.phar`; publishing copies the source
+bytes unchanged, preserving GZ compression, and the hash segment remains the
+content SHA-256. `.hatfield-versions/publication.json` records
+`{from, previous, to}` using the exact version basenames; legacy extensionless
+names remain valid for existing running versions, upgrade and rollback. The actual
 stable link determines whether publication reached its final switch: before it,
 `previous` stays protected; afterwards, `from` stays protected. Same-version
-reinstall preserves the record. PHAR resolution and ordinary subprocess launches
+reinstall preserves the record, including when the same bytes move from a legacy
+extensionless name to `.phar`. PHAR resolution and ordinary subprocess launches
 use the physical immutable path, not the stable command (an explicit
 `HATFIELD_BINARY_PATH` override still selects the caller's executable). This prevents late class
 loads from reading a different archive after an upgrade. Atomic replacement of
@@ -143,8 +151,9 @@ immediately previous targets. Unknown install files and symlinked deletion paths
 are never removed. Cleanup only operates within the resolved cache root and the
 install directory's `.hatfield-versions` directory. A directory containing a
 symlink is retained whole and reported; the symlink target is never touched.
-Exact allowlists exclude identity-shaped regular files, unknown names and nested
-surprises. A root's final component cannot be a symlink; ordinary ancestor aliases
+Exact allowlists accept legacy/native `<sha256>` and PHP archive `<sha256>.phar`
+version files, verify the leading 64-hex content hash, and exclude
+identity-shaped regular files, unknown names and nested surprises. A root's final component cannot be a symlink; ordinary ancestor aliases
 (such as a symlinked home mount) are resolved once and subsequent operations use
 the physical path. Deletion roots cannot be `/`, HOME, the working project
 directory or shallow top-level directories. Publication alone allows the install
