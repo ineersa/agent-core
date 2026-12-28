@@ -291,6 +291,24 @@ PHP;
         $this->assertSame('/explicit/marker', $env['H360_PHP_SCOPE_INI_DIR'] ?? null);
     }
 
+    public function testExecRemovesEmptyScopeMarkerWithoutChangingScan(): void
+    {
+        $saved = $this->setProcessEnvironment([
+            'H360_PHP_SCOPE_INI_DIR' => '',
+            'PHP_INI_SCAN_DIR' => '/user/ini:',
+        ]);
+        try {
+            $result = $this->execBridge->exec('env');
+        } finally {
+            $this->restoreProcessEnvironment($saved);
+        }
+
+        $this->assertSame(0, $result->exitCode, $result->stderr);
+        $env = $this->parseEnvOutput($result->stdout);
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        $this->assertSame('/user/ini:', $env['PHP_INI_SCAN_DIR'] ?? null);
+    }
+
     /**
      * Thesis: extension commands do not inherit the session's internal
      * variables, from getenv() or $_ENV, while an explicit env value wins.

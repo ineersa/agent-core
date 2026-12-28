@@ -148,11 +148,16 @@ final class RuntimeProcessConfig
     public static function userPhpEnvironmentOverrides(array $inherited): array
     {
         $marker = $inherited[self::PHP_SCOPE_INI_DIR_ENV] ?? null;
-        if (!\is_string($marker) || '' === $marker) {
+        if (!\is_string($marker)) {
             return [];
         }
 
+        // Remove the marker even without a usable directory value.
         $overrides = [self::PHP_SCOPE_INI_DIR_ENV => false];
+        if ('' === $marker) {
+            return $overrides;
+        }
+
         $scan = $inherited[self::PHP_INI_SCAN_DIR_ENV] ?? null;
         if (!\is_string($scan)) {
             return $overrides;

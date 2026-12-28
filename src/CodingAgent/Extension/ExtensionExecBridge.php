@@ -45,8 +45,7 @@ final readonly class ExtensionExecBridge implements ExecInterface
     {
         $options ??= new ExecOptionsDTO();
 
-        $currentEnv = getenv();
-        $inheritedEnv = array_merge(\is_array($currentEnv) ? $currentEnv : [], $_ENV);
+        $inheritedEnv = array_merge(getenv(), $_ENV);
 
         // Symfony Process merges env over the inherited one; false removes the
         // session's internal variables or the worker's PHP scope marker from

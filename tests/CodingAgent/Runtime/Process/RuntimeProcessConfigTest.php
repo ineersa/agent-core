@@ -122,6 +122,19 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
         $this->assertSame(self::SCOPE_INI_DIR.':/user/ini', $env['PHP_INI_SCAN_DIR'] ?? null);
     }
 
+    public function testUserProcessEnvironmentRemovesEmptyScopeMarkerWithoutChangingScan(): void
+    {
+        $this->setEnv([
+            'H360_PHP_SCOPE_INI_DIR' => '',
+            'PHP_INI_SCAN_DIR' => '/user/ini:',
+        ]);
+
+        $env = RuntimeProcessConfig::userProcessEnvironment();
+
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        $this->assertSame('/user/ini:', $env['PHP_INI_SCAN_DIR'] ?? null);
+    }
+
     public function testEverySessionAddedVariableIsRemovedOrKept(): void
     {
         $this->assertSame([], array_intersect(self::KEPT, RuntimeProcessConfig::SESSION_INTERNAL_ENV));
