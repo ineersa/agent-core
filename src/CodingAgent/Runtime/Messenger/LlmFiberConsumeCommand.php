@@ -96,7 +96,7 @@ final class LlmFiberConsumeCommand extends Command implements SignalableCommandI
         // Amp/Revolt resumes, so leases expire during Fiber HTTP. Keepalive uses
         // EventLoop::repeat below instead.
         return SignalRegistry::isSupported()
-            ? [\SIGTERM, \SIGINT, \SIGQUIT]
+            ? [\SIGTERM, \SIGINT, \SIGQUIT, \SIGHUP]
             : [];
     }
 

@@ -76,6 +76,7 @@ final class ControllerReplayDraftSelectionTest extends ControllerReplayE2eTestCa
 
     #[TestWith(['SIGTERM'])]
     #[TestWith(['SIGINT'])]
+    #[TestWith(['SIGHUP'])]
     public function testCatchableSignalDiscardsTheOwnedDraft(string $signal): void
     {
         $fixture = $this->runSignalFixture($signal);

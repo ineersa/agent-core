@@ -167,7 +167,7 @@ On a failed stdin read or EOF, Symfony cancels the input watcher so the event
 loop does not keep reading the same failed stream (symfony/symfony#68868).
 An empty read without EOF leaves the watcher active. Cancelling the watcher
 neither restores input nor stops the session. If Hatfield survives terminal
-loss (for example, because SIGHUP is ignored), it can keep running headless.
+loss without a shutdown signal, it can keep running headless.
 PHP CLI also ignores SIGPIPE: if a stdout pipe's reader exits (`hatfield | tee
 log`), the library drops the failed write and the session keeps running.
 
@@ -203,8 +203,8 @@ Session switching stops the old UI loop and constructs fresh session-scoped serv
 `/reload` instead shuts the client down and returns a dedicated exit code so the outer
 bootstrap rebuilds the kernel.
 
-`InteractiveMode` installs SIGTERM/SIGINT handlers (`pcntl_async_signals`) that only
-record the signal. A tick then stops the Tui, and `run()` logs `signal_exit` and calls
+`InteractiveMode` installs SIGTERM/SIGINT/SIGHUP handlers (`pcntl_async_signals`) that
+only record the signal. A tick then stops the Tui, and `run()` logs `signal_exit` and calls
 `$client->shutdown()` before it returns, so the controller stops without `exit()`.
 
 ## Extension UI

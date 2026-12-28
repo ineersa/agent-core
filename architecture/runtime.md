@@ -73,7 +73,7 @@ pipe retry happens once per command.
 | Consumer exceeds restart budget | Abandoned; controller emits a non-fatal `protocol.error` naming the transport and keeps running |
 | Lease renewal fails | Messenger logs a warning; it does not stop the handler. Expired leases allow redelivery |
 | Broker dies | Controller emits fatal `protocol.error`, then shuts down. Client keeps that diagnostic and refuses commands rather than transparently reconnecting |
-| Parent disconnects or signals | Stdin EOF, `SIGTERM` or `SIGINT` runs the ordinary controller shutdown |
+| Parent disconnects or signals | Stdin EOF, `SIGTERM`, `SIGINT` or `SIGHUP` runs the ordinary controller shutdown |
 | Signal during controller startup | Until the event loop owns the signals, Symfony Console's handler exits the process (`128 + signal`); open output buffers are discarded first so stdout stays protocol-only |
 | Unexpected nonfatal controller loss | Process client can replace the controller and reattach within its restart budget; durable history and operational evidence govern recovery |
 | Canonical commit succeeds, later publication fails | Events remain authoritative; discard owner-local state and reconstruct before continuing |

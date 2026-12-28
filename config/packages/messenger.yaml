@@ -57,6 +57,9 @@ parameters:
 framework:
     messenger:
         default_bus: agent.command.bus
+        # Keep the stock worker signal defaults and add hangup so worker children
+        # stop through PHP shutdown (unlinking Amp's PHAR copy) instead of dying.
+        stop_worker_on_signals: [SIGTERM, SIGINT, SIGQUIT, SIGALRM, SIGHUP]
         buses:
             agent.command.bus:
                 middleware:

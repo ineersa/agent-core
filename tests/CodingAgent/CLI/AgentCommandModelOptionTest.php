@@ -55,7 +55,7 @@ final class AgentCommandModelOptionTest extends IsolatedKernelTestCase
     private HatfieldSessionStore $sessionStore;
     private string $sessionId = '';
 
-    /** @var array{async: bool, sigterm: callable|int|string|null, sigint: callable|int|string|null, themes: array<string, ThemePalette>, migratorRan: bool}|null */
+    /** @var array{async: bool, sigterm: callable|int|string|null, sigint: callable|int|string|null, sighup: callable|int|string|null, themes: array<string, ThemePalette>, migratorRan: bool}|null */
     private ?array $armedCleanup = null;
 
     protected function setUp(): void
@@ -486,17 +486,20 @@ YAML);
         $async = false;
         $sigterm = null;
         $sigint = null;
+        $sighup = null;
         if (\function_exists('pcntl_async_signals') && \function_exists('pcntl_signal') && \function_exists('pcntl_signal_get_handler')) {
             // Snapshot before InteractiveMode::run installs exit(0) handlers.
             $async = (bool) pcntl_async_signals();
             $sigterm = pcntl_signal_get_handler(\SIGTERM);
             $sigint = pcntl_signal_get_handler(\SIGINT);
+            $sighup = pcntl_signal_get_handler(\SIGHUP);
         }
 
         $this->armedCleanup = [
             'async' => $async,
             'sigterm' => $sigterm,
             'sigint' => $sigint,
+            'sighup' => $sighup,
             'themes' => $themes,
             'migratorRan' => $migratorRan,
         ];
@@ -540,6 +543,9 @@ YAML);
             }
             if (null !== $cleanup['sigint']) {
                 pcntl_signal(\SIGINT, $cleanup['sigint']);
+            }
+            if (null !== $cleanup['sighup']) {
+                pcntl_signal(\SIGHUP, $cleanup['sighup']);
             }
         }
     }

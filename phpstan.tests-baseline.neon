@@ -3181,13 +3181,13 @@ parameters:
 			path: tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest.php
 
 		-
-			message: '#^Property Ineersa\\Tui\\Listener\\TuiListenerRegistrar@anonymous/tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest\.php\:525\:\:\$sessions is never read, only written\.$#'
+			message: '#^Property Ineersa\\Tui\\Listener\\TuiListenerRegistrar@anonymous/tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest\.php\:572\:\:\$sessions is never read, only written\.$#'
 			identifier: property.onlyWritten
 			count: 1
 			path: tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest.php
 
 		-
-			message: '#^Property Ineersa\\Tui\\Listener\\TuiListenerRegistrar@anonymous/tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest\.php\:550\:\:\$sessions is never read, only written\.$#'
+			message: '#^Property Ineersa\\Tui\\Listener\\TuiListenerRegistrar@anonymous/tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest\.php\:597\:\:\$sessions is never read, only written\.$#'
 			identifier: property.onlyWritten
 			count: 1
 			path: tests/Tui/Application/InteractiveModeMemoryCheckpointWiringTest.php

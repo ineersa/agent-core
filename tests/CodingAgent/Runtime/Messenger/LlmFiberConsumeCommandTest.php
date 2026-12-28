@@ -166,11 +166,18 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
             $this->assertContains(\SIGTERM, $signals);
             $this->assertContains(\SIGINT, $signals);
             $this->assertContains(\SIGQUIT, $signals);
+            $this->assertContains(\SIGHUP, $signals);
             $this->assertNotContains(
                 \SIGALRM,
                 $signals,
                 'Amp/UvDriver defers pcntl_alarm; Fiber llm keepalive must use Revolt EventLoop::repeat.',
             );
+
+            $stockConsume = $container->get('console.command.messenger_consume_messages');
+            $stockSignals = $stockConsume->getSubscribedSignals();
+            foreach ([\SIGTERM, \SIGINT, \SIGQUIT, \SIGALRM, \SIGHUP] as $stockSignal) {
+                $this->assertContains($stockSignal, $stockSignals, 'Stock Messenger workers must keep their default stop signals and handle hangup.');
+            }
         }
     }
 
@@ -179,25 +186,9 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
     #[TestWith(['tool'])]
     public function testAStopSignalThatCameBeforeTheWorkerExistedStopsIt(string $role): void
     {
-        $receiver = $this->createMock(ReceiverInterface::class);
-        $receiver->expects($this->never())->method('get');
-        $bus = $this->createStub(MessageBusInterface::class);
-        $dispatcher = new EventDispatcher();
-        // Ends a worker that missed the signal; one that did not is never idle.
-        $dispatcher->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event): void {
-            $event->getWorker()->stop();
-        });
-        $command = new LlmFiberConsumeCommand(
-            new RoutableMessageBus(new ServiceLocator(['default' => static fn () => $bus]), $bus),
-            new ServiceLocator([$role => static fn () => $receiver]),
-            $dispatcher,
-            'test-session',
-        );
-        $input = new ArrayInput(['--transport' => $role]);
-        $input->bind($command->getDefinition());
-
-        $this->assertFalse($command->handleSignal(\SIGTERM));
-        $this->assertSame(0, $command->run($input, new BufferedOutput()));
+        foreach ([\SIGTERM, \SIGINT, \SIGQUIT, \SIGHUP] as $signal) {
+            $this->assertPreWorkerStopSignalStopsTheWorker($role, $signal);
+        }
     }
 
     public function testExecuteUsesFixedLlmAdmissionLimit(): void
@@ -356,6 +347,32 @@ final class LlmFiberConsumeCommandTest extends IsolatedKernelTestCase
         $this->assertSame('critical', $records[0]['level']);
         $this->assertInstanceOf(ZstdCodecUnavailableException::class, $records[0]['context']['exception']);
         $this->assertStringContainsString('lacks the zstd extension', (string) preg_replace('/\s+/', ' ', $output->fetch()));
+    }
+
+    private function assertPreWorkerStopSignalStopsTheWorker(string $role, int $signal): void
+    {
+        $receiver = $this->createMock(ReceiverInterface::class);
+        $receiver->expects($this->never())->method('get');
+        $bus = $this->createStub(MessageBusInterface::class);
+        $dispatcher = new EventDispatcher();
+        // Ends a worker that missed the signal; one that did not is never idle.
+        $dispatcher->addListener(WorkerRunningEvent::class, static function (WorkerRunningEvent $event): void {
+            $event->getWorker()->stop();
+        });
+        $command = new LlmFiberConsumeCommand(
+            new RoutableMessageBus(new ServiceLocator(['default' => static fn () => $bus]), $bus),
+            new ServiceLocator([$role => static fn () => $receiver]),
+            $dispatcher,
+            'test-session',
+        );
+        $input = new ArrayInput(['--transport' => $role]);
+        $input->bind($command->getDefinition());
+
+        $this->assertFalse($command->handleSignal($signal));
+        if (\SIGHUP === $signal) {
+            $this->assertFalse($command->handleSignal($signal), 'A repeated hangup stays idempotent.');
+        }
+        $this->assertSame(0, $command->run($input, new BufferedOutput()));
     }
 
     private function assertWorkerAdmission(string $role, int $total, int $capacity, ?string $failure = null): void

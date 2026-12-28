@@ -21,7 +21,11 @@ $container = $kernel->getContainer()->get('test.service_container');
 ($container->get(StartupDatabaseMigrator::class))();
 $em = $container->get(EntityManagerInterface::class);
 $store = $container->get(HatfieldSessionStore::class);
-$signal = 'SIGTERM' === $argv[2] ? \SIGTERM : \SIGINT;
+$signal = match ($argv[2]) {
+    'SIGTERM' => \SIGTERM,
+    'SIGHUP' => \SIGHUP,
+    default => \SIGINT,
+};
 $id = null;
 $send = static function (HatfieldSession $draft) use ($signal, &$id): void {
     $id = (string) $draft->id;
