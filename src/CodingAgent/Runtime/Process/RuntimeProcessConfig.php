@@ -67,6 +67,8 @@ final class RuntimeProcessConfig
         'LINES',
         'COLUMNS',
     ];
+    private const string PHP_SCOPE_INI_DIR_ENV = 'H360_PHP_SCOPE_INI_DIR';
+    private const string PHP_INI_SCAN_DIR_ENV = 'PHP_INI_SCAN_DIR';
 
     public function __construct(
         private readonly AppExecutableLocator $executableLocator,
@@ -109,13 +111,71 @@ final class RuntimeProcessConfig
     }
 
     /**
-     * The current process environment without SESSION_INTERNAL_ENV, for
-     * launchers that take a complete replacement environment.
+     * The current process environment without SESSION_INTERNAL_ENV and a
+     * scoped worker's private PHP ini scan directory, for launchers that take
+     * a complete replacement environment.
      *
      * @return array<string, string>
      */
     public static function userProcessEnvironment(): array
     {
-        return array_diff_key(getenv(), array_flip(self::SESSION_INTERNAL_ENV));
+        $env = array_diff_key(getenv(), array_flip(self::SESSION_INTERNAL_ENV));
+        foreach (self::userPhpEnvironmentOverrides($env) as $name => $value) {
+            if (false === $value) {
+                unset($env[$name]);
+            } else {
+                $env[$name] = $value;
+            }
+        }
+
+        return $env;
+    }
+
+    /**
+     * Environment overrides that undo a scoped worker's private PHP ini scan
+     * directory for a user-facing process.
+     *
+     * 360 appends that directory to PHP_INI_SCAN_DIR and exports it as
+     * H360_PHP_SCOPE_INI_DIR. Only an exact matching final component is
+     * stripped, and the marker is compared as text, never as a filesystem
+     * path. A string replaces the inherited value; false removes it for
+     * Symfony Process, whose explicit values win when merged after these.
+     *
+     * @param array<string, mixed> $inherited
+     *
+     * @return array<string, string|false>
+     */
+    public static function userPhpEnvironmentOverrides(array $inherited): array
+    {
+        $marker = $inherited[self::PHP_SCOPE_INI_DIR_ENV] ?? null;
+        if (!\is_string($marker)) {
+            return [];
+        }
+
+        // Remove the marker even without a usable directory value.
+        $overrides = [self::PHP_SCOPE_INI_DIR_ENV => false];
+        if ('' === $marker) {
+            return $overrides;
+        }
+
+        $scan = $inherited[self::PHP_INI_SCAN_DIR_ENV] ?? null;
+        if (!\is_string($scan)) {
+            return $overrides;
+        }
+
+        $suffix = ':'.$marker;
+        if ($scan === $marker) {
+            // The marker alone stands for an originally empty (explicitly
+            // disabled) scan path.
+            $overrides[self::PHP_INI_SCAN_DIR_ENV] = '';
+        } elseif ($scan === $suffix) {
+            // The leading colon stood for the default scan path; unset
+            // restores it.
+            $overrides[self::PHP_INI_SCAN_DIR_ENV] = false;
+        } elseif (str_ends_with($scan, $suffix)) {
+            $overrides[self::PHP_INI_SCAN_DIR_ENV] = substr($scan, 0, -\strlen($suffix));
+        }
+
+        return $overrides;
     }
 }

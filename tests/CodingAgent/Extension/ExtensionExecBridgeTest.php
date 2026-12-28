@@ -24,6 +24,8 @@ use function Amp\Socket\listen;
  */
 final class ExtensionExecBridgeTest extends TestCase
 {
+    private const string SCOPE_INI_DIR = '/tmp/hatfield-scoped-ini';
+
     private ExtensionExecBridge $execBridge;
 
     protected function setUp(): void
@@ -232,6 +234,81 @@ PHP;
         }
     }
 
+    /** @return iterable<string, array{?string, ?string}> */
+    public static function scopedPhpScanCases(): iterable
+    {
+        $marker = self::SCOPE_INI_DIR;
+
+        yield 'marker without scan path removes marker and keeps scan unset' => [null, null];
+        yield 'marker alone restores explicitly empty scan path' => [$marker, ''];
+        yield 'colon plus marker restores unset scan path' => [':'.$marker, null];
+        yield 'custom scan path plus marker restores custom verbatim' => ['/user/ini:'.$marker, '/user/ini'];
+        yield 'non-matching final component leaves scan path unchanged' => [$marker.':/user/ini', $marker.':/user/ini'];
+    }
+
+    #[DataProvider('scopedPhpScanCases')]
+    public function testExecRestoresUserPhpScanConfiguration(?string $scan, ?string $expected): void
+    {
+        $saved = $this->setProcessEnvironment([
+            'H360_PHP_SCOPE_INI_DIR' => self::SCOPE_INI_DIR,
+            'PHP_INI_SCAN_DIR' => $scan ?? false,
+        ]);
+        try {
+            $result = $this->execBridge->exec('env');
+        } finally {
+            $this->restoreProcessEnvironment($saved);
+        }
+
+        $this->assertSame(0, $result->exitCode, $result->stderr);
+        $env = $this->parseEnvOutput($result->stdout);
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        if (null === $expected) {
+            $this->assertArrayNotHasKey('PHP_INI_SCAN_DIR', $env);
+        } else {
+            $this->assertArrayHasKey('PHP_INI_SCAN_DIR', $env);
+            $this->assertSame($expected, $env['PHP_INI_SCAN_DIR']);
+        }
+    }
+
+    public function testExecPreservesExplicitPhpScanEnvironmentOverride(): void
+    {
+        $saved = $this->setProcessEnvironment([
+            'H360_PHP_SCOPE_INI_DIR' => self::SCOPE_INI_DIR,
+            'PHP_INI_SCAN_DIR' => '/user/ini:'.self::SCOPE_INI_DIR,
+        ]);
+        try {
+            $result = $this->execBridge->exec('env', [], new ExecOptionsDTO(env: [
+                'PHP_INI_SCAN_DIR' => '/explicit/ini',
+                'H360_PHP_SCOPE_INI_DIR' => '/explicit/marker',
+            ]));
+        } finally {
+            $this->restoreProcessEnvironment($saved);
+        }
+
+        $this->assertSame(0, $result->exitCode, $result->stderr);
+        $env = $this->parseEnvOutput($result->stdout);
+        $this->assertSame('/explicit/ini', $env['PHP_INI_SCAN_DIR'] ?? null);
+        $this->assertSame('/explicit/marker', $env['H360_PHP_SCOPE_INI_DIR'] ?? null);
+    }
+
+    public function testExecRemovesEmptyScopeMarkerWithoutChangingScan(): void
+    {
+        $saved = $this->setProcessEnvironment([
+            'H360_PHP_SCOPE_INI_DIR' => '',
+            'PHP_INI_SCAN_DIR' => '/user/ini:',
+        ]);
+        try {
+            $result = $this->execBridge->exec('env');
+        } finally {
+            $this->restoreProcessEnvironment($saved);
+        }
+
+        $this->assertSame(0, $result->exitCode, $result->stderr);
+        $env = $this->parseEnvOutput($result->stdout);
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        $this->assertSame('/user/ini:', $env['PHP_INI_SCAN_DIR'] ?? null);
+    }
+
     /**
      * Thesis: extension commands do not inherit the session's internal
      * variables, from getenv() or $_ENV, while an explicit env value wins.
@@ -263,5 +340,55 @@ PHP;
         $this->assertSame(['APP_ENV'], array_values(array_intersect(RuntimeProcessConfig::SESSION_INTERNAL_ENV, $names)));
         $this->assertContains('APP_ENV=explicit', $lines);
         $this->assertContains('HATFIELD_SESSION_ID=leaked', $lines);
+    }
+
+    /**
+     * @param array<string, string|false> $values
+     *
+     * @return array<string, array{string|false, mixed}>
+     */
+    private function setProcessEnvironment(array $values): array
+    {
+        $saved = [];
+        foreach ($values as $name => $value) {
+            $saved[$name] = [getenv($name), $_ENV[$name] ?? null];
+            if (false === $value) {
+                putenv($name);
+                unset($_ENV[$name]);
+            } else {
+                putenv($name.'='.$value);
+                $_ENV[$name] = $value;
+            }
+        }
+
+        return $saved;
+    }
+
+    /** @param array<string, array{string|false, mixed}> $saved */
+    private function restoreProcessEnvironment(array $saved): void
+    {
+        foreach ($saved as $name => [$value, $envValue]) {
+            false === $value ? putenv($name) : putenv($name.'='.$value);
+            if (null === $envValue) {
+                unset($_ENV[$name]);
+            } else {
+                $_ENV[$name] = $envValue;
+            }
+        }
+    }
+
+    /** @return array<string, string> */
+    private function parseEnvOutput(string $stdout): array
+    {
+        $env = [];
+        foreach (explode("\n", trim($stdout)) as $line) {
+            if (!str_contains($line, '=')) {
+                continue;
+            }
+            [$name, $value] = explode('=', $line, 2);
+            $env[$name] = $value;
+        }
+
+        return $env;
     }
 }

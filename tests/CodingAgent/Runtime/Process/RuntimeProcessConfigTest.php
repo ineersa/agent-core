@@ -23,6 +23,7 @@ use Ineersa\CodingAgent\Tests\TestCase\IsolatedKernelTestCase;
 use Ineersa\CodingAgent\Tool\BackgroundProcessManager;
 use Ineersa\CodingAgent\Tool\ToolFilterRuntimeConfig;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 
 /**
@@ -38,6 +39,8 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
      * signal session-tagged processes" rule, and nested Hatfield commands read it.
      */
     private const array KEPT = ['HATFIELD_SESSION_ID'];
+
+    private const string SCOPE_INI_DIR = '/tmp/hatfield-scoped-ini';
 
     private string $tmpDir;
 
@@ -73,6 +76,63 @@ final class RuntimeProcessConfigTest extends IsolatedKernelTestCase
         $this->assertSame('session-7', $env['HATFIELD_SESSION_ID'] ?? null);
         $this->assertSame('/user/hatfield', $env['HATFIELD_BINARY_PATH'] ?? null);
         $this->assertSame(getenv('PATH'), $env['PATH'] ?? null);
+    }
+
+    /** @return iterable<string, array{?string, ?string}> */
+    public static function scopedPhpScanCases(): iterable
+    {
+        $marker = self::SCOPE_INI_DIR;
+
+        yield 'marker without scan path removes marker and keeps scan unset' => [null, null];
+        yield 'marker alone restores explicitly empty scan path' => [$marker, ''];
+        yield 'colon plus marker restores unset scan path' => [':'.$marker, null];
+        yield 'custom scan path plus marker restores custom verbatim' => ['/user/ini:/second:'.$marker, '/user/ini:/second'];
+        yield 'non-matching final component leaves scan path unchanged' => ['/user/ini:'.$marker.':other', '/user/ini:'.$marker.':other'];
+    }
+
+    #[DataProvider('scopedPhpScanCases')]
+    public function testUserProcessEnvironmentRestoresPhpScanConfiguration(?string $scan, ?string $expected): void
+    {
+        $this->setEnv([
+            'H360_PHP_SCOPE_INI_DIR' => self::SCOPE_INI_DIR,
+            'PHP_INI_SCAN_DIR' => $scan ?? false,
+        ]);
+
+        $env = RuntimeProcessConfig::userProcessEnvironment();
+
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        if (null === $expected) {
+            $this->assertArrayNotHasKey('PHP_INI_SCAN_DIR', $env);
+        } else {
+            $this->assertArrayHasKey('PHP_INI_SCAN_DIR', $env);
+            $this->assertSame($expected, $env['PHP_INI_SCAN_DIR']);
+        }
+    }
+
+    public function testUserProcessEnvironmentKeepsPhpScanWithoutScopeMarker(): void
+    {
+        $this->setEnv([
+            'H360_PHP_SCOPE_INI_DIR' => false,
+            'PHP_INI_SCAN_DIR' => self::SCOPE_INI_DIR.':/user/ini',
+        ]);
+
+        $env = RuntimeProcessConfig::userProcessEnvironment();
+
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        $this->assertSame(self::SCOPE_INI_DIR.':/user/ini', $env['PHP_INI_SCAN_DIR'] ?? null);
+    }
+
+    public function testUserProcessEnvironmentRemovesEmptyScopeMarkerWithoutChangingScan(): void
+    {
+        $this->setEnv([
+            'H360_PHP_SCOPE_INI_DIR' => '',
+            'PHP_INI_SCAN_DIR' => '/user/ini:',
+        ]);
+
+        $env = RuntimeProcessConfig::userProcessEnvironment();
+
+        $this->assertArrayNotHasKey('H360_PHP_SCOPE_INI_DIR', $env);
+        $this->assertSame('/user/ini:', $env['PHP_INI_SCAN_DIR'] ?? null);
     }
 
     public function testEverySessionAddedVariableIsRemovedOrKept(): void
