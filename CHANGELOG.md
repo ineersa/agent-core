@@ -3,6 +3,14 @@
 User- and extension-author-facing changes, newest release first. Each release adds
 its section before its tag is pushed; see [distribution](docs/distribution.md#changelog).
 
+## 0.6.5 (2026-12-28)
+
+### Fixed
+
+- Reinstall or upgrade the PHAR to avoid a full temporary executable copy when the SQLite broker starts. The `hatfield` command and archive compression are unchanged.
+- The terminal UI, controller and Messenger workers now request an orderly shutdown on terminal hangup so PHP can remove temporary files.
+- When Hatfield 360 assigns a private PHP temporary directory to a worker, Bash commands, extension commands and external MCP servers use the original PHP scan configuration unless explicitly overridden.
+
 ## 0.6.4 (2026-12-28)
 
 ### Fixed
