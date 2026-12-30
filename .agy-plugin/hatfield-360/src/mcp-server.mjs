@@ -1,13 +1,24 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { deliverViaAgentApi, detectResumedConversationId } from './agy-api.mjs';
+import {
+    deliverViaAgentApi,
+    detectResumedLaunch,
+    fetchConversationTitle,
+    findLocalTranscriptPath,
+    inspectTranscriptUserInput,
+} from './agy-api.mjs';
 import { enqueueInbox, isWakeDaemonAlive } from './inbox.mjs';
+import { launch } from './launch.mjs';
+import { observe, snapshot } from './lifecycle.mjs';
 import { MailClient } from './mail-client.mjs';
-import { diagnostic, object, token, uuid } from './protocol.mjs';
-import { tryReadSessionId } from './state.mjs';
+import { diagnostic, object, send, token, uuid, WorkerEventsUnsupportedError } from './protocol.mjs';
+import { privateDirectory, tryReadSessionId, withState } from './state.mjs';
+import { workerEvents } from './worker-events.mjs';
 
 const MAIL_APP_SENDER = 'hatfield-360';
 const MAIL_LEAD_ADDRESS = 'lead';
@@ -32,7 +43,7 @@ const launchParameters = {
 const PEER_TOOLS = [
     {
         name: 'list_peers',
-        description: 'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.',
+        description: 'List your peers: the other assistants open in Hatfield 360 panes that you can message, with name, provider, project, conversation title and state (working, idle, needs-input, unknown, starting). The entry with "you": true is you; workers show their lead, and your own workers are marked "yours". show "closed" or "all" also lists your closed workers that resume_worker can reopen, and a lead also gets the folders start_worker accepts. show "recent" lists instead the saved conversations of the last 14 days in those folders that start_worker can open by session: session ID, provider, folder, title and last activity.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -265,7 +276,84 @@ const pendingInbound = [];
 let flushingInbound = false;
 let retryTimer = null;
 
-const resumedConversationId = detectResumedConversationId();
+const resumedLaunch = detectResumedLaunch();
+const resumedConversationId = resumedLaunch?.conversationId ?? null;
+let restoredReported = false;
+
+/**
+ * AGY `--conversation` resume skips the `SessionStart` hook, leaving restored idle
+ * panes without a status snapshot until a turn begins. Report an initial idle snapshot
+ * (plus capabilities and transcript path) when opened without an interactive prompt,
+ * coordinating through the shared launch state lock so any earlier hook takes precedence.
+ */
+async function reportRestoredSession(conversationId) {
+    if (!statusEndpoint || !statusEndpoint.startsWith('/') || statusEndpoint.includes('\0') ||
+        Buffer.byteLength(statusEndpoint) > 103 || !privateDirectory(dirname(statusEndpoint)) ||
+        !existsSync(statusEndpoint)) {
+        return false;
+    }
+    const context = launch(statusEndpoint);
+    if (!context) return false;
+    const deadline = performance.now() + 5000;
+    const transcriptPath = findLocalTranscriptPath(conversationId);
+    const titlePromise = fetchConversationTitle(conversationId, deadline - 500, transcriptPath);
+    const transcriptUserInput = transcriptPath ? inspectTranscriptUserInput(transcriptPath) : null;
+
+    return withState(dirname(statusEndpoint), context, deadline, async (previous, save) => {
+        if (previous !== null) return false;
+        const hook = {
+            hookEventName: 'SessionStart',
+            conversationId,
+            rootConversationId: conversationId,
+            ...(transcriptPath ? { transcriptPath } : {}),
+        };
+        const result = observe(null, hook, { transcriptUserInput });
+        if (!result) return false;
+        const state = result.state;
+        state.title = (await titlePromise) ?? state.title;
+        if (transcriptUserInput?.lastUserInputOffset !== null && transcriptUserInput?.lastUserInputOffset !== undefined) {
+            state.lastUserInputOffset = transcriptUserInput.lastUserInputOffset;
+        }
+        state.negotiationKey = createHash('sha256')
+            .update(JSON.stringify([statusEndpoint, context.name, context.secret]))
+            .digest('hex');
+
+        const fields = snapshot(state);
+        const reports = workerEvents(null, state, hook, fields);
+        if (!await save(state)) return false;
+
+        const credential = await context.authorize(deadline);
+        if (!credential) return false;
+
+        const frames = [{ kind: result.kind, fields }, ...reports];
+        let sent = true;
+        for (const [index, reportFrame] of frames.entries()) {
+            if (reportFrame.kind !== result.kind && (state.workerEventsUnsupported === true ||
+                (reportFrame.kind !== 'worker.capabilities' && state.capabilitiesReported !== true))) {
+                continue;
+            }
+            if (index > 0) ++state.sequence;
+            if (!await save(state)) return false;
+            const frameFields = reportFrame.kind === 'session.snapshot' ? snapshot(state) : reportFrame.fields;
+            let accepted;
+            try {
+                accepted = await send(statusEndpoint, credential, state, reportFrame.kind, frameFields, deadline);
+            } catch (error) {
+                if (!(error instanceof WorkerEventsUnsupportedError)) throw error;
+                state.workerEventsUnsupported = true;
+                diagnostic('worker_events_unsupported', error);
+                if (!await save(state)) return false;
+                continue;
+            }
+            if (accepted && reportFrame.kind === 'session.snapshot') state.snapshotReported = true;
+            if (accepted && reportFrame.kind === 'worker.capabilities') state.capabilitiesReported = true;
+            if (accepted && reportFrame.kind === 'session.transcript') state.transcriptReported = reportFrame.fields.path;
+            if (accepted && !await save(state)) return false;
+            sent = accepted && sent;
+        }
+        return sent;
+    }, true);
+}
 
 function resolveTargetConversationId() {
     if (statusEndpoint && uuid(launchId)) {
@@ -538,6 +626,12 @@ async function handleJsonRpc(msg) {
     const isRequest = msg.id !== undefined && msg.id !== null;
     if (msg.method === 'notifications/initialized') {
         if (mailClient) void mailClient.connect();
+        if (!restoredReported && resumedLaunch && !resumedLaunch.hasPrompt) {
+            restoredReported = true;
+            void reportRestoredSession(resumedLaunch.conversationId).catch(error => {
+                diagnostic('restored_session_report_failed', error);
+            });
+        }
         return;
     }
     if (!isRequest) return;
