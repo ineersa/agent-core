@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { countActiveSubagents, inspectTranscriptUserInput, parseResumedConversationId, readLocalConversationTitle, readTranscriptTail } from '../src/agy-api.mjs';
+import { countActiveSubagents, inspectTranscriptUserInput, parseInteractivePrompt, parseResumedConversationId, readLocalConversationTitle, readTranscriptTail } from '../src/agy-api.mjs';
 import { mkdirSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { mapTerminationReason, observe, snapshot } from '../src/lifecycle.mjs';
@@ -194,6 +194,15 @@ test('parseResumedConversationId extracts AGY resume flags and stops at --', () 
     assert.equal(parseResumedConversationId(['agy', '--', `--conversation=${CONV_A}`]), null);
     assert.equal(parseResumedConversationId(['agy', '--conversation=not-a-uuid']), null);
     assert.equal(parseResumedConversationId(['agy', '--effort=low']), null);
+});
+
+test('parseInteractivePrompt detects interactive prompt flags and stops at --', () => {
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`]), false);
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`, '-i', 'Work']), true);
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`, '-i=Work']), true);
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`, '--prompt-interactive', 'Work']), true);
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`, '--prompt-interactive=Work']), true);
+    assert.equal(parseInteractivePrompt(['agy', `--conversation=${CONV_A}`, '--', '-i', 'Work']), false);
 });
 
 test('terminationReason maps completed, cancelled, and failed accurately without response on non-completed turns', () => {

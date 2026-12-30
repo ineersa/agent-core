@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { diagnostic, text, uuid } from './protocol.mjs';
@@ -75,7 +76,23 @@ export function resolveAppDataDir(transcriptPath) {
         if (match) return match[1];
     }
     const envDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
-    return typeof envDir === 'string' && envDir.startsWith('/') && !envDir.includes('\0') ? envDir : null;
+    if (typeof envDir === 'string' && envDir.startsWith('/') && !envDir.includes('\0')) return envDir;
+    const home = process.env.HOME || homedir();
+    return typeof home === 'string' && home.startsWith('/') && !home.includes('\0')
+        ? join(home, '.gemini', 'antigravity-cli')
+        : null;
+}
+
+export function findLocalTranscriptPath(conversationId) {
+    if (!uuid(conversationId)) return null;
+    const appDataDir = resolveAppDataDir(null);
+    if (!appDataDir) return null;
+    const logsDir = join(appDataDir, 'brain', conversationId, '.system_generated', 'logs');
+    for (const file of ['transcript.jsonl', 'transcript_full.jsonl']) {
+        const candidate = join(logsDir, file);
+        if (existsSync(candidate)) return candidate;
+    }
+    return null;
 }
 
 async function readTitleFromSummaryDb(appDataDir, conversationId) {
@@ -299,6 +316,20 @@ export function parseResumedConversationId(argv) {
     return found;
 }
 
+export function parseInteractivePrompt(argv) {
+    if (!Array.isArray(argv)) return false;
+    for (let i = 1; i < argv.length; ++i) {
+        const arg = argv[i];
+        if (typeof arg !== 'string') continue;
+        if (arg === '--') break;
+        if (arg === '-i' || arg === '--prompt-interactive' ||
+            arg.startsWith('-i=') || arg.startsWith('--prompt-interactive=')) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'ash']);
 
 function readProcessInfo(pid) {
@@ -342,18 +373,24 @@ function readProcessInfo(pid) {
  * a non-resumed `agy` inside another agent's shell never inherits a grandparent
  * conversation ID.
  */
-export function detectResumedConversationId() {
+export function detectResumedLaunch() {
     let pid = process.ppid;
     for (let depth = 0; depth < 4 && pid > 1; ++depth) {
         const info = readProcessInfo(pid);
         if (!info || info.argv.length === 0) break;
-        const found = parseResumedConversationId(info.argv);
-        if (found) return found;
+        const conversationId = parseResumedConversationId(info.argv);
+        if (conversationId) {
+            return { conversationId, hasPrompt: parseInteractivePrompt(info.argv) };
+        }
         const name = basename(info.argv[0]).replace(/^-/, '');
         if (!SHELL_NAMES.has(name)) break;
         pid = info.ppid;
     }
     return null;
+}
+
+export function detectResumedConversationId() {
+    return detectResumedLaunch()?.conversationId ?? null;
 }
 
 export function deliverViaAgentApi(conversationId, title, content, timeoutMs = 15_000) {

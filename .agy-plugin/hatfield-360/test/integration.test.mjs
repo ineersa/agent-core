@@ -685,3 +685,121 @@ child.once('close', code => process.exit(code ?? 0));
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('mcp-server.mjs reports baseline idle status on idle --conversation restore and stays silent when --prompt-interactive is passed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'h360-agy-restore-status-'));
+    chmodSync(dir, 0o700);
+    const statusSock = join(dir, 'status.sock');
+    const appDataDir = join(dir, 'agy-data');
+    const logsDir = join(appDataDir, 'brain', CONV_ID, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    mkdirSync(join(appDataDir, 'cache'), { recursive: true });
+    const transcript = join(logsDir, 'transcript.jsonl');
+    writeFileSync(transcript, [
+        JSON.stringify({ type: 'USER_INPUT', content: 'Previous task' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Previous reply' }),
+    ].join('\n') + '\n');
+    writeFileSync(join(appDataDir, 'cache', 'conversation_metadata.json'), JSON.stringify({
+        conversations: {
+            [CONV_ID]: { summary: { Title: 'Restored AGY Task' } },
+        },
+    }));
+
+    const wrapper = join(dir, 'fake-agy-parent.mjs');
+    writeFileSync(wrapper, `
+import { spawn } from 'node:child_process';
+const child = spawn(process.execPath, [${JSON.stringify(join(pluginRoot, 'src', 'mcp-server.mjs'))}], {
+    env: process.env,
+    stdio: 'inherit',
+});
+child.once('close', code => process.exit(code ?? 0));
+`);
+
+    const received = [];
+    const statusServer = createServer(socket => {
+        createInterface({ input: socket }).on('line', line => {
+            const msg = JSON.parse(line);
+            received.push(msg);
+            const reply = msg.kind === 'worker.capabilities'
+                ? { ok: true, status: 'accepted', capabilities: ['snapshot.context', 'snapshot.reasoning'] }
+                : { ok: true, status: 'accepted' };
+            socket.write(JSON.stringify(reply) + '\n');
+        });
+    });
+
+    await new Promise(resolve => statusServer.listen(statusSock, resolve));
+    const spawnMcp = (args, launchId) => spawn(process.execPath, [wrapper, ...args], {
+        env: {
+            PATH: process.env.PATH,
+            H360_STATUS_ENDPOINT: statusSock,
+            H360_STATUS_LAUNCH_ID: launchId,
+            H360_STATUS_TOKEN: TOKEN,
+            ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const idleChild = spawnMcp([`--conversation=${CONV_ID}`], LAUNCH_ID);
+    const promptedLaunchId = '22222222-3333-4444-8555-666666666666';
+    const promptedChild = spawnMcp([`--conversation=${CONV_ID}`, '--prompt-interactive=Continue'], promptedLaunchId);
+    try {
+        for (const child of [idleChild, promptedChild]) {
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n');
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+        }
+
+        const deadline = Date.now() + 5000;
+        while (received.length < 3 && Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 25));
+        }
+
+        assert.deepEqual(received.map(m => m.kind), [
+            'session.snapshot',
+            'worker.capabilities',
+            'session.transcript',
+        ]);
+        assert.ok(received.every(m => m.launchId === LAUNCH_ID), 'prompted resume must not emit idle baseline');
+        assert.equal(received[0].provider, 'agy');
+        assert.equal(received[0].sessionId, CONV_ID);
+        assert.equal(received[0].title, 'Restored AGY Task');
+        assert.equal(received[0].turn, null);
+        assert.equal(received[2].path, transcript);
+
+        // Subsequent PreInvocation hook continues in the same epoch with strictly increasing sequence
+        // and does not re-emit worker.capabilities, session.transcript, or stale prompt.submitted.
+        const hookRes = await runHook({
+            H360_STATUS_ENDPOINT: statusSock,
+            H360_STATUS_LAUNCH_ID: LAUNCH_ID,
+            H360_STATUS_TOKEN: TOKEN,
+            ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+        }, JSON.stringify({
+            hookEventName: 'PreInvocation',
+            conversationId: CONV_ID,
+            rootConversationId: CONV_ID,
+            invocationNum: 0,
+            lastUserInput: 'Previous task',
+            modelName: 'gemini-4-neon-high',
+            transcriptPath: transcript,
+        }));
+        assert.equal(hookRes.code, 0, hookRes.stderr);
+        assert.deepEqual(received.map(m => m.kind), [
+            'session.snapshot',
+            'worker.capabilities',
+            'session.transcript',
+            'session.snapshot',
+        ]);
+        assert.equal(received[3].sessionEpoch, 1);
+        assert.equal(received[3].sequence, 4);
+        assert.equal(received[3].turn.status, 'working');
+        assert.equal(received[3].title, 'Restored AGY Task');
+    } finally {
+        idleChild.stdin.end();
+        promptedChild.stdin.end();
+        await Promise.all([
+            new Promise(resolve => idleChild.once('close', resolve)),
+            new Promise(resolve => promptedChild.once('close', resolve)),
+        ]);
+        statusServer.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
